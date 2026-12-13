@@ -96,7 +96,8 @@ void pick_source(const Game& g, const std::string& path, std::string* source, st
   const std::string name = lower(fs::path(path).filename().string());
   const bool program = std::find(g.rules.programs.begin(), g.rules.programs.end(), name) != g.rules.programs.end();
   const bool image = name.size() > 4 && (name.compare(name.size() - 4, 4, ".iso") == 0 || name.compare(name.size() - 4, 4, ".cue") == 0 ||
-                                         name.compare(name.size() - 4, 4, ".bin") == 0 || name.compare(name.size() - 4, 4, ".img") == 0);
+                                         name.compare(name.size() - 4, 4, ".bin") == 0 || name.compare(name.size() - 4, 4, ".img") == 0 ||
+                                         name.compare(name.size() - 4, 4, ".nrg") == 0);
   if (program || image || archive_name(name)) return;
   *source = fs::path(path).parent_path().string();  // find_source takes the recipe's programs as their folder already
   if (g.find) *file = path;

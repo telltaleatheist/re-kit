@@ -12,6 +12,7 @@
 #include "rekit/archive.h"
 #include "rekit/cue_audio.h"
 #include "rekit/disc.h"
+#include "rekit/nrg.h"
 #include "narrow.h"
 
 namespace fs = std::filesystem;
@@ -276,8 +277,28 @@ void walk_archive(ArchiveReader& r, const std::string& path, const std::vector<S
     } else if (ends(base, ".cue")) {
       const std::vector<uint8_t> b = read_whole(r, 1u << 20);
       cues.emplace_back(dir_of(e.path), parse_cue(std::string(b.begin(), b.end())));
-    } else if (ends(base, ".iso") || ends(base, ".bin") || ends(base, ".img")) {
-      const ImageInfo info = read_image(w.watched(r.entry_stream(), e.path), image_clues);
+    } else if (ends(base, ".iso") || ends(base, ".bin") || ends(base, ".img") || ends(base, ".nrg")) {
+      ArchiveReader::ReadFn stream = w.watched(r.entry_stream(), e.path);
+      uint64_t skip = 0;
+      if (ends(base, ".nrg")) {
+        // A Nero image: its data track starts at the sniffed place (nrg.h); the footer, at the end, is read on extraction.
+        std::vector<uint8_t> head(kNrgSniffBytes);
+        size_t got = 0;
+        while (got < head.size()) {
+          const int64_t n = stream(head.data() + got, head.size() - got);
+          if (n <= 0) break;
+          got += static_cast<size_t>(n);
+        }
+        head.resize(got);
+        const int64_t at = nrg_sniff_start(head.data(), head.size());
+        if (at < 0) {
+          w.detail += "  " + e.path + ": a Nero image whose data track is not at its usual place\n";
+          continue;
+        }
+        skip = static_cast<uint64_t>(at);
+        stream = prefixed(std::vector<uint8_t>(head.begin() + at, head.end()), stream);
+      }
+      const ImageInfo info = read_image(stream, image_clues);
       if (!info.image) continue;
       Identity id;
       id.why = "it holds none of the game's files";
@@ -287,6 +308,7 @@ void walk_archive(ArchiveReader& r, const std::string& path, const std::vector<S
       if (id.game.empty()) continue;
       Step s;
       s.kind = info.raw ? Step::kRawImage : Step::kImage, s.entry = e.path, s.raw_offset = info.offset;
+      s.skip = skip;
       Found f;
       take(f, id);
       f.kind = Found::kDisc, f.path = path, f.steps = steps, f.label = info.label;
@@ -389,7 +411,7 @@ Found find_source(const std::string& path, const SourceRules& rules, const Sourc
     Disc disc;
     std::string err;
     const std::string lp = lower(ps);
-    const bool image_or_folder = fs::is_directory(p, ec) || ends(lp, ".iso") || ends(lp, ".cue") || ends(lp, ".bin") ||
+    const bool image_or_folder = fs::is_directory(p, ec) || ends(lp, ".iso") || ends(lp, ".cue") || ends(lp, ".bin") || ends(lp, ".nrg") ||
                                  ends(lp, ".img");
     if (image_or_folder && disc.open(ps, &err)) {
       for (const Clue& c : rules.clues) {

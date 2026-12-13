@@ -7,6 +7,7 @@
 #include <system_error>
 
 #include "rekit/cue_audio.h"
+#include "rekit/nrg.h"
 #include "narrow.h"
 
 namespace rekit {
@@ -36,6 +37,7 @@ Disc::~Disc() {
 
 std::string Disc::kind() const {
   if (!root_.empty()) return "folder";
+  if (nero_) return "Nero image";
   return sector_ == kUser ? "ISO image" : "raw image (" + std::to_string(sector_) + "-byte sectors)";
 }
 
@@ -137,6 +139,20 @@ bool Disc::open(const std::string& path, std::string* error) {
   }
   image_ = std::fopen(image.c_str(), "rb");
   if (!image_) return *error = "cannot open " + image, false;
+  if (start < 0 && ends_with(lower(path), ".nrg")) {
+    // A Nero image: the footer names its tracks; the first with data is read.
+    std::fseek(image_, 0, SEEK_END);
+    const uint64_t size = static_cast<uint64_t>(std::ftell(image_));
+    std::vector<NrgTrack> tracks;
+    std::string why;
+    const NrgReadAt at = [&](uint64_t off, uint8_t* out, size_t n) {
+      return std::fseek(image_, static_cast<long>(off), SEEK_SET) == 0 && std::fread(out, 1, n, image_) == n;
+    };
+    if (!read_nrg(at, size, &tracks, &why)) return *error = path + ": " + why, false;
+    const NrgTrack* t = nrg_data_track(tracks);
+    if (!t) return *error = path + ": no data track", false;
+    nero_ = true, sector_ = t->sector, user_ = t->user, start = static_cast<int64_t>(t->start);
+  }
   if (start < 0) {
     // A bare image: raw sectors start with the 12-byte sync pattern.
     uint8_t h[16] = {};

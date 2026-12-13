@@ -6,7 +6,8 @@
 
 // The files of a disc (from mw3-re): a folder or drive, an ISO 9660 image
 // (2048-byte sectors or raw 2352-byte ones), or a cue sheet's first data
-// track (MODE1/2352, MODE2/2352 XA form 1, MODE1/2048). Paths are
+// track (MODE1/2352, MODE2/2352 XA form 1, MODE1/2048), or a Nero .nrg's first
+// data track (rekit/nrg.h). Paths are
 // '/'-separated as the disc has them, without ";1".
 namespace rekit {
 
@@ -26,13 +27,14 @@ class Disc {
   const File* find(const std::string& path) const;  // any case
   // `n` bytes of `f` from `off`.
   bool read(const File& f, uint64_t off, size_t n, uint8_t* out);
-  std::string kind() const;     // "folder", "ISO image", "raw image (2352-byte sectors)"
+  std::string kind() const;     // "folder", "ISO image", "raw image (2352-byte sectors)", "Nero image"
   std::string cue;              // the cue sheet it was opened from, if any
 
  private:
   bool read_image_dir(uint64_t sector, uint64_t size, const std::string& prefix, int depth);
   bool read_sectors(uint64_t sector, uint32_t in, size_t n, uint8_t* out);
   std::string root_;            // a folder's
+  bool nero_ = false;           // opened from an .nrg
   std::FILE* image_ = nullptr;  // an image's
   int64_t start_ = 0;           // the data track's first byte in the image file
   uint32_t sector_ = 2048, user_ = 0;  // bytes a sector, and the 2048 user bytes' offset in it

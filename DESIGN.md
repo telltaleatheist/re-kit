@@ -11,7 +11,7 @@ not one per game.
 - A player starts any game (mech3-re, mech3-pm-re, mech1-remake-re,
   mech1-re, inception-re, ...) without the launcher. With no game files
   found it opens the setup screen: point at an installed copy, the disc or
-  its drive, a disc image (.iso, .cue/.bin), or any of those inside an
+  its drive, a disc image (.iso, .cue/.bin, Nero .nrg), or any of those inside an
   archive (.zip, .7z, .rar, .tar...), at any depth. Nothing is unpacked or
   installed by hand.
 - From a disc, an image or an archive, the game is installed into a folder

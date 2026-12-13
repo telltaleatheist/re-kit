@@ -6,7 +6,7 @@
 
 // Where a game is in whatever a player points setup at (from mw3-re): an
 // installed copy (its folder or its program), the disc or its drive, a disc
-// image (.iso, or a .cue with its .bin tracks), or any of those inside
+// image (.iso, a Nero .nrg, or a .cue with its .bin tracks), or any of those inside
 // archives at any depth. The kit knows no game: the recipe names its clue
 // files and judges their bytes; the walk finds them, reading archives
 // forward once and a disc image inside one only up to its clue.
@@ -18,6 +18,7 @@ struct Step {
   enum Kind { kArchive, kImage, kRawImage } kind = kArchive;
   std::string entry;     // the entry's path in the container before it
   int raw_offset = 16;   // kRawImage: the user data's place in a sector (MODE1 16, MODE2 24)
+  uint64_t skip = 0;     // an .nrg's: the bytes before its data track, as sniffed (rekit/nrg.h)
 };
 
 // A recipe's verdict on a clue file's bytes.
