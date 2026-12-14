@@ -1243,9 +1243,10 @@ struct SplashRun {
     return n;
   }
 };
-// The brightest pixel inside the box, the picture drawn at `t`.
-int brightest(SplashRun& r, uint64_t t, float x0, float y0, float x1, float y1) {
+// The brightest pixel inside the box, the picture drawn at `t` (mean: the box's mean brightness instead).
+int brightest(SplashRun& r, uint64_t t, float x0, float y0, float x1, float y1, bool mean = false) {
   int best = -1;
+  long sum = 0, n = 0;
   r.host.now = 1000 + t;
   r.host.game_and_menu(*r.m);
   SDL_Surface* got = SDL_RenderReadPixels(r.host.ren, nullptr);
@@ -1256,9 +1257,10 @@ int brightest(SplashRun& r, uint64_t t, float x0, float y0, float x1, float y1) 
       Uint8 cr = 0, cg = 0, cb = 0, ca = 0;
       SDL_ReadSurfacePixel(got, x, y, &cr, &cg, &cb, &ca);
       best = std::max(best, (cr + cg + cb) / 3);
+      sum += (cr + cg + cb) / 3, ++n;
     }
   SDL_DestroySurface(got);
-  return best;
+  return mean ? static_cast<int>(n ? sum / n : -1) : best;
 }
 }  // namespace
 
@@ -1282,8 +1284,8 @@ TEST(game_menu_splash_holds_then_fades_into_the_game) {
   EXPECT(h0 > 30 && h0 < 100 && h300 == 255 && h_end == -1);  // its own fade in, from the frame the splash ended (5.8 s)
 }
 
-// The light crosses the button: on its left half 1 s in, on its right half 2 s in, gone by 2.9 s (along the top strip
-// above the words); the glint blinks at its far corner at 3.25 s and is gone by 3.6 s.
+// The light crosses the button: on its left half 1 s in, on its right half 2 s in, gone by 2.9 s (the top strip above the
+// words, each half's mean brightness against 2.9 s); the glint blinks at its far corner at 3.25 s and is gone by 3.6 s.
 TEST(game_menu_splash_light_crosses_the_button_then_glints) {
   SplashRun r(nullptr);
   int w = 0, h = 0;
@@ -1291,17 +1293,19 @@ TEST(game_menu_splash_light_crosses_the_button_then_glints) {
   r.at(0);
   // The button: the keys' words in Saira Bold 40 plus 44 a side, 84 high, centred at 42% of the height.
   const float cy = h * 0.42f, top = cy - 42;
-  const int left_1s = brightest(r, 1000, w / 2.0f - 150, top + 4, w / 2.0f - 10, top + 14);
-  const int right_1s = brightest(r, 1000, w / 2.0f + 10, top + 4, w / 2.0f + 150, top + 14);
-  const int left_2s = brightest(r, 2000, w / 2.0f - 150, top + 4, w / 2.0f - 10, top + 14);
-  const int right_2s = brightest(r, 2000, w / 2.0f + 10, top + 4, w / 2.0f + 150, top + 14);
-  const int all_2900 = brightest(r, 2900, w / 2.0f - 150, top + 4, w / 2.0f + 150, top + 14);
+  // Each half's mean against the same half at 2.9 s, the light gone (the words' edges differ between platforms).
+  auto half = [&](uint64_t t, bool right) {
+    return right ? brightest(r, t, w / 2.0f + 10, top + 4, w / 2.0f + 150, top + 14, true)
+                 : brightest(r, t, w / 2.0f - 150, top + 4, w / 2.0f - 10, top + 14, true);
+  };
+  const int left_1s = half(1000, false), right_1s = half(1000, true), left_2s = half(2000, false), right_2s = half(2000, true);
+  const int left_off = half(2900, false), right_off = half(2900, true);
   // The glint's points reach above the button's far corner, where the rest is black.
   const int glint_3250 = brightest(r, 3250, w / 2.0f, top - 20, w / 2.0f + 400, top - 2);
   const int glint_3600 = brightest(r, 3600, w / 2.0f, top - 20, w / 2.0f + 400, top - 2);
-  std::printf("  1 s: left %d right %d; 2 s: left %d right %d; 2.9 s %d; glint 3.25 s %d, 3.6 s %d\n", left_1s, right_1s, left_2s,
-              right_2s, all_2900, glint_3250, glint_3600);
-  EXPECT(left_1s > right_1s + 60 && right_2s > left_2s + 60 && all_2900 < 80);
+  std::printf("  mean 1 s: left %d right %d; 2 s: left %d right %d; 2.9 s: left %d right %d; glint 3.25 s %d, 3.6 s %d\n", left_1s,
+              right_1s, left_2s, right_2s, left_off, right_off, glint_3250, glint_3600);
+  EXPECT(left_1s > left_off + 8 && right_1s < right_off + 3 && right_2s > right_off + 8 && left_2s < left_off + 3);
   EXPECT(glint_3250 > 60 && glint_3600 == 0);
   EXPECT(r.logged("menu: the splash"));
 }
