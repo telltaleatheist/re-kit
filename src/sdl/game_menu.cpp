@@ -52,10 +52,13 @@ uint64_t hint_in_ms() { return std::max<uint64_t>(1, ms(rekit::kit_settings().hi
 uint64_t hint_out_ms() { return std::max<uint64_t>(1, ms(rekit::kit_settings().hint_fade_out_seconds)); }
 uint64_t notice_ms() { return ms(rekit::kit_settings().update_notice_seconds); }
 
-enum Page { kFiles, kUpdates, kReport, kCheck, kReset, kData };
-constexpr int kPages = 6;
+enum Page { kFiles, kUpdates, kReport, kCheck, kReset, kData, kDisplay };
+constexpr int kPages = 7;
 const char* const kPageNames[kPages] = {"GAME FILES",     "UPDATES",        "REPORT A PROBLEM",
-                                        "CHECK MY FILES", "RESET SETTINGS", "OPEN MY DATA FOLDER"};
+                                        "CHECK MY FILES", "RESET SETTINGS", "OPEN MY DATA FOLDER", "DISPLAY"};
+// The column's order: DISPLAY after GAME FILES, only when the game has display settings.
+const Page kPageOrder[kPages] = {kFiles, kDisplay, kUpdates, kReport, kCheck, kReset, kData};
+constexpr int kDisplaySettings = 5, kDisplayChoices = 8;
 size_t listed() { return static_cast<size_t>(rekit::kit_settings().check_listed); }  // named, the rest counted
 
 enum Id {
@@ -67,6 +70,7 @@ enum Id {
   kUpdBox = 40, kUpdCheckNow, kUpdNow, kUpdGo, kUpdKeep, kUpdPage, kPromptGo, kPromptLater, kPromptNever, kPromptPage,
   kCheckGo = 50, kCheckCancel,
   kResetAsk = 55, kResetGo, kResetKeep,
+  kDisplayChoice = 60,  // + setting * kDisplayChoices + choice
   kNav = 100,    // + page
   kEntry = 200,  // + entry
 };
@@ -290,6 +294,7 @@ struct GameMenu::Impl {
   int hot = kNone;
   Sound click, hover;
   SDL_AudioStream* audio[2] = {};  // click, hover: each its own, so a hover never cuts a click off
+  bool audio_held = false;         // the kit's own hold on SDL's audio, while its streams live
   bool audio_tried = false;
   // UPDATES: the start-up check, the last check's verdict, the prompt, and CHECK NOW / UPDATE NOW on a worker thread
   // (its results taken in frame(), on the game's thread).
@@ -366,6 +371,7 @@ struct GameMenu::Impl {
     if (live.joinable()) live.join();
     for (SDL_AudioStream* a : audio)
       if (a) SDL_DestroyAudioStream(a);
+    if (audio_held) SDL_QuitSubSystem(SDL_INIT_AUDIO);
     drop_picture();
   }
 
@@ -454,6 +460,7 @@ struct GameMenu::Impl {
 
   // --- Open and close.
   void show(int p) {
+    if (p == kDisplay && h.display.empty()) p = kFiles;
     start_live();  // the report page and the rest read live when the player opens the menu (at most every live_every_hours)
     if (open) return;
     release_game();
@@ -736,6 +743,7 @@ struct GameMenu::Impl {
       hide();
       return;
     }
+    if (id >= kDisplayChoice && id < kDisplayChoice + kDisplaySettings * kDisplayChoices) return choose_display(id);
     switch (id) {
       case kReturn: return hide();
       case kChange: confirm_change = true, dirty = true, hot = kChangeKeep; return;
@@ -1068,6 +1076,8 @@ struct GameMenu::Impl {
     if (!s.buf || kit_test() || !SDL_WasInit(SDL_INIT_AUDIO)) return;  // a test run is silent, the game's audio up or not
     if (!audio_tried) {
       audio_tried = true;
+      // The kit's own hold, so the game closing its audio first (SDL_QuitSubSystem) can't destroy the kit's streams.
+      audio_held = SDL_InitSubSystem(SDL_INIT_AUDIO);
       for (int i = 0; i < 2; ++i) {
         const Sound& one = i ? hover : click;
         if (!one.buf) continue;
@@ -1176,7 +1186,11 @@ struct GameMenu::Impl {
     const float rw = static_cast<float>(bold.width(ret, 17)) + 36;
     // The sections, then the game's own entries, then RETURN TO GAME (the header's button) in the keys' order.
     float y = py + 86;
-    for (int p = 0; p < kPages; ++p, y += 46) add(kNav + p, {px + 1, y, 229, 44}, kPageNames[p], 0);
+    for (const Page p : kPageOrder) {
+      if (p == kDisplay && h.display.empty()) continue;
+      add(kNav + p, {px + 1, y, 229, 44}, kPageNames[p], 0);
+      y += 46;
+    }
     if (!h.entries.empty()) {
       fill({px + 22, y + 4, 186, 1}, t.rule);
       y += 12;
@@ -1203,6 +1217,7 @@ struct GameMenu::Impl {
       case kCheck: check_page(x, top, w); break;
       case kReset: reset_page(x, top, w); break;
       case kData: data_page(x, top, w); break;
+      case kDisplay: display_page(x, top, w); break;
     }
     if (!status.empty()) {  // at the panel's foot, as many lines as it takes
       const float hgt = static_cast<float>(body.wrap(status, 16, static_cast<int>(w)).size() * body.line_skip(16));
@@ -1456,6 +1471,29 @@ struct GameMenu::Impl {
     top += para(body, "Reset every setting to its default?", 17, t.bad, x, top, w) + 12;
     const float r = page_button(kResetGo, "RESET", x, top - 2, true);
     page_button(kResetKeep, "KEEP THEM", r + 12, top);
+  }
+  void display_page(float x, float top, float w) {
+    top += para(body, "How the game is shown. A choice is saved as you pick it.", 17, t.dim, x, top, w) + 14;
+    for (int i = 0; i < static_cast<int>(h.display.size()) && i < kDisplaySettings; ++i) {
+      const DisplaySetting& d = h.display[static_cast<size_t>(i)];
+      words(bold, upper(d.label), 18, t.text, x, top + 10);
+      top += 28;
+      const int now = d.current ? d.current() : -1;
+      float bx = x;
+      for (int c = 0; c < static_cast<int>(d.choices.size()) && c < kDisplayChoices; ++c)
+        bx = page_button(kDisplayChoice + i * kDisplayChoices + c, upper(d.choices[static_cast<size_t>(c)]), bx, c == now ? top : top + 2, c == now) + 12;
+      top += 62;
+    }
+  }
+  void choose_display(int id) {
+    const int i = (id - kDisplayChoice) / kDisplayChoices, c = (id - kDisplayChoice) % kDisplayChoices;
+    if (i >= static_cast<int>(h.display.size())) return;
+    const DisplaySetting& d = h.display[static_cast<size_t>(i)];
+    if (c >= static_cast<int>(d.choices.size())) return;
+    log("menu: DISPLAY: " + upper(d.label) + " " + upper(d.choices[static_cast<size_t>(c)]));
+    const std::string said = d.choose ? d.choose(c) : "";
+    say(said, false);
+    dirty = true;
   }
   void data_page(float x, float top, float w) {
     top += para(body, "Your saves, settings, logs, music and mods are in:", 17, t.dim, x, top, w) + 8;

@@ -542,6 +542,14 @@ it in two places in its loop:
     first, then calls `hooks.restart_for_setup`; the game closes and
     `relaunch_for_setup({"--setup"})` starts it again with its windowed
     setup. No picker opens over a running game.
+  - DISPLAY, only when the game lists settings in `hooks.display` (none:
+    no section, and the column is as it was). Each `DisplaySetting` is a
+    label and its choices in the game's words (a screen shape, window or
+    fullscreen, a resolution), drawn as a row of buttons with the one in
+    use (`current`, asked as the page draws) lit. Picking one calls
+    `choose`; the game applies it, or keeps it for when it can, and saves
+    it, and what it returns is said at the panel's foot. The kit names no
+    setting: MechCommander Gold lists its screen shape and window mode.
   - UPDATES (step 3; see Updates below): the newest version and every
     newer version's notes, a "Check for updates when <game> starts"
     checkbox, CHECK NOW, the backup line and UPDATE NOW, which asks to

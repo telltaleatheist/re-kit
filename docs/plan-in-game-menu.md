@@ -83,6 +83,8 @@ across the launcher and every game.
 ## 3. What's in the menu
 
 - **GAME FILES:** today's setup screen (find, pick, download the originals).
+- **DISPLAY** (when the game has settings to offer): the game's own display
+  choices, listed through hooks (`hooks.display`), saved as they are picked.
 - **UPDATES:**
   - the installed version, and the newest with its notes (every version
     between, newest first);

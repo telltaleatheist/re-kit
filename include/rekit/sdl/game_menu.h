@@ -53,6 +53,17 @@ struct MenuEntry {
   std::string unavailable_note = "";         // in the game's words, e.g. "Only in a mission"
 };
 
+// One of the game's display settings on the DISPLAY page (a screen shape, window or fullscreen, a resolution): its
+// choices in the game's words and what picking one does. The kit names no setting; the game lists its own.
+struct DisplaySetting {
+  std::string label;                 // "SCREEN SHAPE", shown in capitals
+  std::vector<std::string> choices;  // "FIT MY SCREEN", "ORIGINAL 4:3" (at most 8)
+  std::function<int()> current;      // the choice in use, an index into choices (-1 none); asked each time the page draws
+  // The player picked choice i: the game applies it (or keeps it for when it can) and saves it. What it returns is
+  // said at the panel's foot ("Takes effect at the next screen."); "" says nothing.
+  std::function<std::string(int)> choose;
+};
+
 struct MenuHooks {
   // --- Drawing and input (required).
   SDL_Window* window = nullptr;                      // its size and pixel density set the picture's
@@ -105,6 +116,9 @@ struct MenuHooks {
   UpdateSource update;
   std::function<void()> quit;
   std::vector<MenuEntry> entries;
+  // DISPLAY (after GAME FILES): the game's display settings, at most 5, each a row of its choices. Empty: no DISPLAY
+  // section, and the menu is as it was without one.
+  std::vector<DisplaySetting> display;
   // Each log line ("menu: open"); null: printed on stdout after "rekit: ".
   std::function<void(const std::string&)> log;
   // --- For checks; each null: the real thing.

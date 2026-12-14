@@ -20,6 +20,7 @@
 #include "rekit/settings.h"
 
 namespace fs = std::filesystem;
+using rekit::sdl::DisplaySetting;
 using rekit::sdl::GameMenu;
 using rekit::sdl::MenuEntry;
 using rekit::sdl::MenuHooks;
@@ -433,6 +434,41 @@ TEST(game_menu_game_entry_shows_picks_and_resumes) {
   down(b, 6);
   enter(b);
   EXPECT(!b.is_open() && bare.said == (std::vector<std::string>{"pause", "resume"}));
+}
+
+// DISPLAY: the game's settings after GAME FILES, each a row of its choices; a pick goes to the game, which says what
+// it did. No settings: no DISPLAY (the sections' ring is as before).
+TEST(game_menu_display_page_picks_the_games_choices) {
+  Env env;
+  env.set("RE_KIT_TEST", nullptr), env.set("RE_LAUNCHER", "2.2.0");
+  Host host;
+  MenuHooks h = host.hooks();
+  int shape = 0, window = 0;
+  h.display.push_back(DisplaySetting{"Screen shape", {"Fit my screen", "Original 4:3"}, [&shape] { return shape; },
+                                     [&](int c) { return host.said.push_back("shape " + std::to_string(c)), shape = c, std::string("Saved."); }});
+  h.display.push_back(DisplaySetting{"Window", {"Window", "Fullscreen"}, [&window] { return window; },
+                                     [&](int c) { return host.said.push_back("window " + std::to_string(c)), window = c, std::string(); }});
+  h.entries.push_back(MenuEntry{"Upgrades", [&host] { host.said.push_back("pick"); }});
+  GameMenu m(std::move(h), {});
+  m.show();
+  down(m), right(m);  // DISPLAY, its first choice: FIT MY SCREEN
+  host.shot(m, "display");
+  down(m), enter(m);  // ORIGINAL 4:3
+  EXPECT(shape == 1 && host.has("shape 1") && host.logged("menu: DISPLAY: SCREEN SHAPE ORIGINAL 4:3"));
+  down(m, 2), enter(m);  // FULLSCREEN
+  EXPECT(window == 1 && host.has("window 1") && m.is_open());
+  host.shot(m, "display-picked");
+  // The column: GAME FILES, DISPLAY, the kit's five, then the entry.
+  tap(m, SDLK_LEFT, SDL_SCANCODE_LEFT), up(m), down(m, 7), enter(m);
+  EXPECT(!m.is_open() && host.has("pick"));
+  // No settings: DISPLAY is not there, and six downs reach the entry as before.
+  Host bare;
+  MenuHooks b = bare.hooks();
+  b.entries.push_back(MenuEntry{"Upgrades", [&bare] { bare.said.push_back("pick"); }});
+  GameMenu n(std::move(b), {});
+  n.show();
+  down(n, 6), enter(n);
+  EXPECT(!n.is_open() && bare.has("pick"));
 }
 
 // REPORT A PROBLEM: the log's folder opened (a file:// address, escaped), its path copied, the report page opened (a
@@ -1147,4 +1183,25 @@ TEST(game_menu_setup_wait_clears_the_games_id) {
   SDL_DestroyProcess(show);
   while (!seen.empty() && (seen.back() == '\n' || seen.back() == '\r')) seen.pop_back();
   EXPECT(seen == unset);
+}
+
+// The menu's sounds play on the game's audio, and the game may close its audio before the menu goes (MechCommander
+// Gold's does: its sound system quits SDL's audio, then its window closes with the menu). The kit holds SDL's audio
+// itself while its streams live, so the game's quit leaves them be and the menu's end frees them once.
+TEST(game_menu_sounds_outlive_the_games_audio) {
+  Env env;
+  env.set("RE_KIT_TEST", nullptr);
+  SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
+  EXPECT(SDL_InitSubSystem(SDL_INIT_AUDIO));  // the game's
+  Host host;
+  {
+    GameMenu m(host.hooks(), {});
+    press_keys(m);
+    down(m, 2);
+    EXPECT(m.is_open());
+    SDL_QuitSubSystem(SDL_INIT_AUDIO);  // the game closes its audio first
+    EXPECT(SDL_WasInit(SDL_INIT_AUDIO) != 0);
+  }
+  EXPECT(SDL_WasInit(SDL_INIT_AUDIO) == 0);
+  SDL_ResetHint(SDL_HINT_AUDIO_DRIVER);
 }
