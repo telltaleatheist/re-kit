@@ -151,7 +151,9 @@ std::vector<std::string> download_candidates(const SearchHints& h, const std::st
   if (!home.empty()) {
     for (const char* n : {"Downloads", "Desktop", "Documents"}) places.push_back(fs::path(home) / n);
   } else {
-#if defined(_WIN32)
+#if defined(__APPLE__)
+    return out;
+#elif defined(_WIN32)
     for (const KNOWNFOLDERID* id : {&FOLDERID_Downloads, &FOLDERID_Desktop, &FOLDERID_Documents})
       for (const fs::path& p : known_folder(*id)) places.push_back(p);
 #else
@@ -183,6 +185,9 @@ std::vector<std::string> disc_drive_candidates() {
     return out;
   }
 #if defined(_WIN32)
+  // An empty drive would raise the system's "There is no disk in the drive" box: the thread's error mode stops that.
+  DWORD old_mode = 0;
+  const BOOL moded = SetThreadErrorMode(SEM_FAILCRITICALERRORS, &old_mode);
   const DWORD drives = GetLogicalDrives();
   for (int i = 0; i < 26; ++i) {
     if (!(drives & (1u << i))) continue;
@@ -191,18 +196,17 @@ std::vector<std::string> disc_drive_candidates() {
     // An empty drive fails here (no disc) and is skipped.
     if (GetVolumeInformationA(root, nullptr, 0, nullptr, nullptr, nullptr, nullptr, 0)) add(root);
   }
+  if (moded) SetThreadErrorMode(old_mode, nullptr);
+#elif defined(__APPLE__)
+  return out;
 #else
   std::vector<std::string> parents;
-#if defined(__APPLE__)
-  parents.push_back("/Volumes");
-#else
   if (const char* user = std::getenv("USER"); user && *user) {
     parents.push_back(std::string("/media/") + user);
     parents.push_back(std::string("/run/media/") + user);
   }
   parents.push_back("/media");
   parents.push_back("/mnt");
-#endif
   for (const std::string& p : parents)
     for (const Entry& e : listing(p))
       if (e.dir) add(e.path);

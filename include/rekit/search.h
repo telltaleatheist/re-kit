@@ -55,12 +55,16 @@ std::vector<std::string> install_candidates(const SearchHints& hints, const std:
 // folders one level down (up to 200 entries a folder, by name, no links, no hidden folders). A file is named when its
 // extension is a disc image's or an archive's (.zip .7z) and it fits `hints.known_files` by name or size (see there),
 // from the directory's entry alone: nothing is opened. A .cue is named when a .bin beside it fits, and its .bin not
-// again; a .bin alone is named as an image. Read-only.
+// again; a .bin alone is named as an image. Read-only. On the Mac `home` "" names none: reading Downloads, the Desktop
+// or Documents makes macOS ask the player for each folder, so the search leaves them alone and the picker opens in
+// Downloads instead (a folder the player picks is granted). A `home` given is read as asked (a scratch home is not
+// protected).
 std::vector<std::string> download_candidates(const SearchHints& hints, const std::string& home = {});
 
 // The disc drives with something in them, and on the Mac and Linux the mounted volumes (/Volumes, /media/$USER,
 // /run/media/$USER, /media, /mnt; links skipped). REKIT_DISC_DRIVES names a folder whose subfolders stand in for them
-// (checks). The caller checks which game each holds.
+// (checks). The caller checks which game each holds. On the Mac none unless REKIT_DISC_DRIVES is set: a removable
+// volume under /Volumes makes macOS ask for access.
 std::vector<std::string> disc_drive_candidates();
 
 // The folder an installer's value names: a folder, or a program's full path

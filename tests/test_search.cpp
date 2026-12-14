@@ -161,7 +161,7 @@ TEST(search_disc_drives_stand_in_folders) {
   EXPECT(d.size() == 1 && d[0] == root + "/CDROM1");
 }
 
-#if !defined(_WIN32) && REKIT_HAVE_LIBARCHIVE
+#if !defined(_WIN32) && !defined(__APPLE__) && REKIT_HAVE_LIBARCHIVE
 TEST(search_copy_offers_a_disc_image_from_downloads_and_else_nothing) {
   const std::string home = std::string(REKIT_TEST_TMP) + "/copy-home";
   fs::remove_all(fs::path(home));
@@ -195,5 +195,24 @@ TEST(search_copy_offers_a_disc_image_from_downloads_and_else_nothing) {
   EXPECT(none.empty() && wrong.empty());
   EXPECT(right == home + "/Downloads/Games/demo.iso");
   EXPECT(off.empty());
+}
+#endif
+
+#if defined(__APPLE__)
+TEST(search_on_the_mac_leaves_the_protected_folders_and_volumes_alone) {
+  const std::string home = std::string(REKIT_TEST_TMP) + "/mac-home";
+  fs::remove_all(fs::path(home));
+  touch(home + "/Downloads/Mechcom_gold.nrg", 1000);
+  rekit::SearchHints h;
+  h.known_files = {{"mechcom_gold.nrg", 0}};
+  const char* old = std::getenv("HOME");
+  const std::string saved = old ? old : "";
+  unsetenv("REKIT_DISC_DRIVES");
+  setenv("HOME", home.c_str(), 1);
+  const std::vector<std::string> real = rekit::download_candidates(h);  // asks macOS for nothing: none
+  const std::vector<std::string> drives = rekit::disc_drive_candidates();
+  if (old) setenv("HOME", saved.c_str(), 1);
+  EXPECT(real.empty() && drives.empty());
+  EXPECT(rekit::download_candidates(h, home).size() == 1);  // a home given is read as asked
 }
 #endif

@@ -619,6 +619,12 @@ void Screen::open_picker() {
     a.kind = ask_folder_ ? PickerKind::kOpenFolder : PickerKind::kOpenFile;
     a.done = Pick::done, a.user = &pick_, a.parent = win_;
     if (!ask_folder_) a.filters = kFiles, a.filter_count = 1;
+#if defined(__APPLE__)
+    // The automatic search leaves the Mac's protected folders alone (search.h); the picker opens in Downloads, where a
+    // player's disc image or download is, and what the player picks there is granted without a question.
+    static std::string downloads;
+    if (const char* home = std::getenv("HOME"); home && *home) downloads = std::string(home) + "/Downloads", a.start = downloads.c_str();
+#endif
     if (!::rekit::sdl::open_picker(a)) say("no picker in a run no player is at: cancelled");
   }
 }
