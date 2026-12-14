@@ -1285,7 +1285,8 @@ TEST(game_menu_splash_holds_then_fades_into_the_game) {
 }
 
 // The light crosses the button: on its left half 1 s in, on its right half 2 s in, gone by 2.9 s (the top strip above the
-// words, each half's mean brightness against 2.9 s); the glint blinks at its far corner at 3.25 s and is gone by 3.6 s.
+// words, each half's mean brightness against 2.9 s); the glint blinks at its far corner (bottom right, where the band
+// ends) at 3.25 s and is gone by 3.6 s.
 TEST(game_menu_splash_light_crosses_the_button_then_glints) {
   SplashRun r(nullptr);
   int w = 0, h = 0;
@@ -1300,13 +1301,16 @@ TEST(game_menu_splash_light_crosses_the_button_then_glints) {
   };
   const int left_1s = half(1000, false), right_1s = half(1000, true), left_2s = half(2000, false), right_2s = half(2000, true);
   const int left_off = half(2900, false), right_off = half(2900, true);
-  // The glint's points reach above the button's far corner, where the rest is black.
-  const int glint_3250 = brightest(r, 3250, w / 2.0f, top - 20, w / 2.0f + 400, top - 2);
-  const int glint_3600 = brightest(r, 3600, w / 2.0f, top - 20, w / 2.0f + 400, top - 2);
-  std::printf("  mean 1 s: left %d right %d; 2 s: left %d right %d; 2.9 s: left %d right %d; glint 3.25 s %d, 3.6 s %d\n", left_1s,
-              right_1s, left_2s, right_2s, left_off, right_off, glint_3250, glint_3600);
+  // The glint's points reach below the button's far corner, the bottom right, where the rest is black; above its top
+  // right nothing shows.
+  const float bottom = cy + 42;
+  const int glint_3250 = brightest(r, 3250, w / 2.0f, bottom + 2, w / 2.0f + 400, bottom + 20);
+  const int glint_3600 = brightest(r, 3600, w / 2.0f, bottom + 2, w / 2.0f + 400, bottom + 20);
+  const int above_3250 = brightest(r, 3250, w / 2.0f, top - 20, w / 2.0f + 400, top - 2);
+  std::printf("  mean 1 s: left %d right %d; 2 s: left %d right %d; 2.9 s: left %d right %d; glint 3.25 s %d, 3.6 s %d; above "
+              "3.25 s %d\n", left_1s, right_1s, left_2s, right_2s, left_off, right_off, glint_3250, glint_3600, above_3250);
   EXPECT(left_1s > left_off + 8 && right_1s < right_off + 3 && right_2s > right_off + 8 && left_2s < left_off + 3);
-  EXPECT(glint_3250 > 60 && glint_3600 == 0);
+  EXPECT(glint_3250 > 60 && glint_3600 == 0 && above_3250 == 0);
   EXPECT(r.logged("menu: the splash"));
 }
 

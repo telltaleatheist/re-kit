@@ -1676,8 +1676,8 @@ struct GameMenu::Impl {
     const float bandw = 26 * s, span = static_cast<float>(x1 - x0) + static_cast<float>(y1 - y0) + 2 * bandw;
     const float centre = static_cast<float>(x0) - bandw + span * sweep;
     const bool lit = sweep < 1;
-    const float gx = static_cast<float>(x1) - 10 * s, gy = static_cast<float>(y0) + 10 * s, gr = 22 * s;
-    for (int y = std::max(0, y0 - static_cast<int>(gr)); y < std::min(surf->h, y1); ++y) {
+    const float gx = static_cast<float>(x1) - 10 * s, gy = static_cast<float>(y1) - 10 * s, gr = 22 * s;
+    for (int y = std::max(0, y0); y < std::min(surf->h, y1 + static_cast<int>(gr)); ++y) {
       uint8_t* row = static_cast<uint8_t*>(surf->pixels) + static_cast<size_t>(y) * surf->pitch;
       for (int x = std::max(0, x0); x < std::min(surf->w, x1 + static_cast<int>(gr)); ++x) {
         float add = 0;
