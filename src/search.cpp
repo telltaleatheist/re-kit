@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cstdlib>
 #include <filesystem>
+#include <set>
 
 #include "narrow.h"
 
@@ -13,6 +14,8 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <knownfolders.h>
+#include <shlobj.h>
 #endif
 
 namespace rekit {
@@ -57,7 +60,155 @@ std::string win(std::string n) {
 }
 #endif
 
+bool ends(const std::string& s, const char* suffix) {
+  const std::string x(suffix);
+  return s.size() >= x.size() && s.compare(s.size() - x.size(), x.size(), x) == 0;
+}
+bool image_name(const std::string& l) { return ends(l, ".iso") || ends(l, ".bin") || ends(l, ".img") || ends(l, ".nrg"); }
+
+bool fits(const SearchHints& h, const std::string& lname, uint64_t size) {
+  for (const SearchHints::KnownFile& k : h.known_files)
+    if ((!k.name.empty() && lower(k.name) == lname) || (k.size != 0 && k.size == size)) return true;
+  return false;
+}
+
+// A folder's files and folders, as the directory gives them: names, sizes and kinds only.
+struct Entry {
+  std::string path, lname;
+  uint64_t size = 0;
+  bool dir = false;
+};
+std::vector<Entry> listing(const fs::path& dir) {
+  std::vector<Entry> out;
+  std::error_code ec;
+  for (auto it = fs::directory_iterator(dir, fs::directory_options::skip_permission_denied, ec);
+       !ec && it != fs::directory_iterator() && out.size() < 200; it.increment(ec)) {
+    std::error_code e;
+    if (it->is_symlink(e)) continue;
+    Entry en;
+    std::string name;
+    if (!narrow(it->path().filename(), &name) || !narrow(it->path(), &en.path)) continue;
+    en.lname = lower(name);
+    if (it->is_directory(e)) {
+      if (name.rfind('.', 0) == 0) continue;
+      en.dir = true;
+    } else if (it->is_regular_file(e)) {
+      en.size = it->file_size(e);
+      if (e) continue;
+    } else {
+      continue;
+    }
+    out.push_back(en);
+  }
+  std::sort(out.begin(), out.end(), [](const Entry& a, const Entry& b) { return a.lname < b.lname; });
+  return out;
+}
+
+void candidates_in(const SearchHints& h, const fs::path& dir, std::vector<std::string>* out) {
+  const std::vector<Entry> files = listing(dir);
+  auto stem = [](const std::string& l) { return l.substr(0, l.rfind('.')); };
+  auto bin_beside = [&](const Entry& cue) -> const Entry* {
+    for (const Entry& e : files)
+      if (!e.dir && ends(e.lname, ".bin") && stem(e.lname) == stem(cue.lname)) return &e;
+    return nullptr;
+  };
+  for (const Entry& e : files) {
+    if (e.dir) continue;
+    bool take = false;
+    if (ends(e.lname, ".cue")) {
+      // Its .bin is the track data: it is the one whose name or size is known (a cue is a few hundred bytes).
+      const Entry* bin = bin_beside(e);
+      take = bin && (h.known_files.empty() || fits(h, bin->lname, bin->size) || fits(h, e.lname, e.size));
+    } else if (ends(e.lname, ".bin")) {
+      const bool cue_beside = std::any_of(files.begin(), files.end(), [&](const Entry& c) {
+        return !c.dir && ends(c.lname, ".cue") && stem(c.lname) == stem(e.lname);
+      });
+      take = !cue_beside && (h.known_files.empty() || fits(h, e.lname, e.size));
+    } else if (image_name(e.lname)) {
+      take = h.known_files.empty() || fits(h, e.lname, e.size);
+    } else if (ends(e.lname, ".zip") || ends(e.lname, ".7z")) {
+      take = fits(h, e.lname, e.size);
+    }
+    if (take && std::find(out->begin(), out->end(), e.path) == out->end()) out->push_back(e.path);
+  }
+}
+
+#if defined(_WIN32)
+std::vector<fs::path> known_folder(const KNOWNFOLDERID& id) {
+  std::vector<fs::path> r;
+  PWSTR w = nullptr;
+  if (SUCCEEDED(SHGetKnownFolderPath(id, KF_FLAG_DONT_VERIFY, nullptr, &w)) && w) r.push_back(fs::path(w));
+  CoTaskMemFree(w);
+  return r;
+}
+#endif
+
 }  // namespace
+
+std::vector<std::string> download_candidates(const SearchHints& h, const std::string& home) {
+  std::vector<std::string> out;
+  std::vector<fs::path> places;
+  if (!home.empty()) {
+    for (const char* n : {"Downloads", "Desktop", "Documents"}) places.push_back(fs::path(home) / n);
+  } else {
+#if defined(_WIN32)
+    for (const KNOWNFOLDERID* id : {&FOLDERID_Downloads, &FOLDERID_Desktop, &FOLDERID_Documents})
+      for (const fs::path& p : known_folder(*id)) places.push_back(p);
+#else
+    const char* h_env = std::getenv("HOME");
+    if (h_env && *h_env)
+      for (const char* n : {"Downloads", "Desktop", "Documents"}) places.push_back(fs::path(h_env) / n);
+#endif
+  }
+  std::set<std::string> seen;
+  for (const fs::path& place : places) {
+    std::error_code ec;
+    std::string at;
+    if (!fs::is_directory(place, ec) || !narrow(place, &at) || !seen.insert(at).second) continue;
+    candidates_in(h, place, &out);
+    for (const Entry& e : listing(place))
+      if (e.dir) candidates_in(h, fs::path(e.path), &out);
+  }
+  return out;
+}
+
+std::vector<std::string> disc_drive_candidates() {
+  std::vector<std::string> out;
+  auto add = [&](const std::string& d) {
+    if (!d.empty() && std::find(out.begin(), out.end(), d) == out.end()) out.push_back(d);
+  };
+  if (const char* at = std::getenv("REKIT_DISC_DRIVES")) {
+    for (const Entry& e : listing(at))
+      if (e.dir) add(e.path);
+    return out;
+  }
+#if defined(_WIN32)
+  const DWORD drives = GetLogicalDrives();
+  for (int i = 0; i < 26; ++i) {
+    if (!(drives & (1u << i))) continue;
+    const char root[4] = {static_cast<char>('A' + i), ':', '\\', 0};
+    if (GetDriveTypeA(root) != DRIVE_CDROM) continue;
+    // An empty drive fails here (no disc) and is skipped.
+    if (GetVolumeInformationA(root, nullptr, 0, nullptr, nullptr, nullptr, nullptr, 0)) add(root);
+  }
+#else
+  std::vector<std::string> parents;
+#if defined(__APPLE__)
+  parents.push_back("/Volumes");
+#else
+  if (const char* user = std::getenv("USER"); user && *user) {
+    parents.push_back(std::string("/media/") + user);
+    parents.push_back(std::string("/run/media/") + user);
+  }
+  parents.push_back("/media");
+  parents.push_back("/mnt");
+#endif
+  for (const std::string& p : parents)
+    for (const Entry& e : listing(p))
+      if (e.dir) add(e.path);
+#endif
+  return out;
+}
 
 std::string install_of_program_value(std::string value) {
   if (value.size() >= 2 && value.front() == '"' && value.back() == '"') value = value.substr(1, value.size() - 2);

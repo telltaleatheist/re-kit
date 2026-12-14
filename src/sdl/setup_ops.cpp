@@ -86,6 +86,16 @@ std::string search_copy(const Game& g, const std::string& program_dir) {
     const Found f = find_source(place, g.rules);
     if (f.kind != Found::kNothing && f.game == g.id) return place;
   }
+  // No installed copy: a disc in a drive, then a disc image or download in Downloads, the Desktop or Documents,
+  // named by the hints' file names and sizes alone (search.h). A recipe with no disc clue and no archives looks at none.
+  std::vector<std::string> more;
+  if (g.hints.scan_drives && has_disc_clue(g.rules)) more = disc_drive_candidates();
+  if (g.hints.scan_downloads && (has_disc_clue(g.rules) || archives_supported()))
+    for (const std::string& p : download_candidates(g.hints)) more.push_back(p);
+  for (const std::string& place : more) {
+    const Found f = find_source(place, g.rules);
+    if (f.kind != Found::kNothing && f.game == g.id) return place;
+  }
   return {};
 }
 

@@ -8,6 +8,13 @@
 
 #include "check.h"
 #include "rekit/search.h"
+#include "rekit/archive.h"
+#include "rekit/sdl/setup_screen.h"
+#include "../src/sdl/setup_ops.h"
+#include <fstream>
+#if REKIT_HAVE_LIBARCHIVE
+#include "archive_maker.h"
+#endif
 
 namespace fs = std::filesystem;
 
@@ -73,5 +80,120 @@ TEST(search_finds_a_game_folder_dropped_beside_the_program_or_its_appimage) {
   h.drop_in = false;
   const std::vector<std::string> d = rekit::install_candidates(h, root + "/bin/");
   EXPECT(std::find(d.begin(), d.end(), root + "/My Old MW3 Copy") == d.end());
+}
+#endif
+
+namespace {
+void touch(const std::string& p, uint64_t size = 0, const std::string& bytes = "x") {
+  fs::create_directories(fs::path(p).parent_path());
+  std::ofstream(fs::path(p), std::ios::binary) << bytes;
+  if (size) fs::resize_file(fs::path(p), size);
+}
+bool has(const std::vector<std::string>& c, const std::string& p) { return std::find(c.begin(), c.end(), p) != c.end(); }
+}  // namespace
+
+TEST(search_downloads_name_files_by_name_or_size_without_opening_any) {
+  const std::string home = std::string(REKIT_TEST_TMP) + "/dl-home-\xC3\xA9";  // a home folder outside ASCII
+  fs::remove_all(fs::path(home));
+  touch(home + "/Downloads/Mechcom_gold.nrg", 1000);                     // a known name
+  touch(home + "/Downloads/MECHCOM_GOLD.NRG.bak", 1000);                 // not an image's extension
+  touch(home + "/Downloads/other.nrg", 999);                             // unrelated: skipped, never read
+  touch(home + "/Downloads/huge-unrelated.zip", 3ull << 30);             // a 3 GB sparse file: skipped on name and size
+  touch(home + "/Desktop/some.iso", 1234);                               // a known size
+  touch(home + "/Documents/Jeux \xC3\xA9/game.zip", 77);                // one folder down, a known name, a non-ASCII folder
+  touch(home + "/Documents/a/b/deep.nrg", 1234);                         // two folders down: not looked in
+  touch(home + "/Downloads/.hidden/Mechcom_gold.nrg", 1000);             // a hidden folder
+  touch(home + "/Downloads/disc.cue", 0, "FILE \"disc.bin\" BINARY");
+  touch(home + "/Downloads/disc.bin", 5000);                             // its .bin, beside it
+  touch(home + "/Desktop/lonely.cue");                                   // no .bin beside it
+  touch(home + "/Documents/lonely.bin", 5000);
+  touch(home + "/Documents/free.bin", 4242);                             // a .bin with no cue, a known size
+  rekit::SearchHints h;
+  h.known_files = {{"mechcom_gold.nrg", 0}, {"game.zip", 0}, {"", 1234}, {"disc.bin", 0}, {"", 4242}};
+  const std::vector<std::string> c = rekit::download_candidates(h, home);
+  for (const std::string& s : c) std::printf("  %s\n", s.c_str());
+  EXPECT(has(c, home + "/Downloads/Mechcom_gold.nrg"));
+  EXPECT(has(c, home + "/Desktop/some.iso"));
+  EXPECT(has(c, home + "/Documents/Jeux \xC3\xA9/game.zip"));
+  EXPECT(has(c, home + "/Downloads/disc.cue") && !has(c, home + "/Downloads/disc.bin"));
+  EXPECT(has(c, home + "/Documents/free.bin"));
+  EXPECT(!has(c, home + "/Downloads/other.nrg") && !has(c, home + "/Downloads/huge-unrelated.zip"));
+  EXPECT(!has(c, home + "/Downloads/MECHCOM_GOLD.NRG.bak") && !has(c, home + "/Documents/a/b/deep.nrg"));
+  EXPECT(!has(c, home + "/Downloads/.hidden/Mechcom_gold.nrg"));
+  EXPECT(!has(c, home + "/Desktop/lonely.cue") && !has(c, home + "/Documents/lonely.bin"));
+  EXPECT(c.size() == 5);
+  // No names or sizes known: the disc images only (cheap to read), never an archive.
+  rekit::SearchHints none;
+  const std::vector<std::string> d = rekit::download_candidates(none, home);
+  EXPECT(has(d, home + "/Downloads/other.nrg") && has(d, home + "/Desktop/some.iso") && !has(d, home + "/Documents/Jeux \xC3\xA9/game.zip") &&
+         !has(d, home + "/Downloads/huge-unrelated.zip"));
+  EXPECT(rekit::download_candidates(h, home + "/nowhere").empty());
+#if !defined(_WIN32)
+  // A named file nobody can read is still named: the directory's entry alone decided.
+  fs::permissions(fs::path(home + "/Downloads/Mechcom_gold.nrg"), fs::perms::none);
+  EXPECT(has(rekit::download_candidates(h, home), home + "/Downloads/Mechcom_gold.nrg"));
+  fs::permissions(fs::path(home + "/Downloads/Mechcom_gold.nrg"), fs::perms::owner_all);
+  // A link is passed over.
+  fs::create_symlink(fs::path(home + "/Desktop/some.iso"), fs::path(home + "/Desktop/link.iso"));
+  EXPECT(!has(rekit::download_candidates(h, home), home + "/Desktop/link.iso"));
+#endif
+}
+
+TEST(search_disc_drives_stand_in_folders) {
+  const std::string root = std::string(REKIT_TEST_TMP) + "/drives";
+  fs::remove_all(fs::path(root));
+  fs::create_directories(root + "/CDROM1");
+  touch(root + "/not-a-drive.txt");
+  const char* old = std::getenv("REKIT_DISC_DRIVES");
+  const std::string saved = old ? old : "";
+#if defined(_WIN32)
+  _putenv_s("REKIT_DISC_DRIVES", root.c_str());
+#else
+  setenv("REKIT_DISC_DRIVES", root.c_str(), 1);
+#endif
+  const std::vector<std::string> d = rekit::disc_drive_candidates();
+#if defined(_WIN32)
+  _putenv_s("REKIT_DISC_DRIVES", saved.c_str());
+#else
+  if (old) setenv("REKIT_DISC_DRIVES", saved.c_str(), 1);
+  else unsetenv("REKIT_DISC_DRIVES");
+#endif
+  EXPECT(d.size() == 1 && d[0] == root + "/CDROM1");
+}
+
+#if !defined(_WIN32) && REKIT_HAVE_LIBARCHIVE
+TEST(search_copy_offers_a_disc_image_from_downloads_and_else_nothing) {
+  const std::string home = std::string(REKIT_TEST_TMP) + "/copy-home";
+  fs::remove_all(fs::path(home));
+  fs::create_directories(home);
+  rekit::sdl::Game g;
+  g.id = "demo", g.title = "Demo Game";
+  g.rules.clues.push_back({rekit::Clue::kDisc, "setup.hdr", 1u << 20, [](const std::vector<uint8_t>& b) {
+                             rekit::Identity id;
+                             if (b.size() >= 4 && std::string(b.begin(), b.begin() + 4) == "DHDR") id.game = "demo", id.rank = 5;
+                             else id.why = "not the demo's";
+                             return id;
+                           }});
+  g.hints.known_files = {{"demo.iso", 0}, {"stranger.iso", 0}};
+  g.hints.scan_drives = false;
+  const char* old = std::getenv("HOME");
+  const std::string saved = old ? old : "";
+  const char* oldwp = std::getenv("WINEPREFIX");
+  unsetenv("WINEPREFIX");
+  setenv("HOME", home.c_str(), 1);
+  // Nothing there: empty (the setup offers Choose).
+  const std::string none = rekit::sdl::detail::search_copy(g, "");
+  // An image of another game with a known name, then the right one one folder down.
+  touch(home + "/Downloads/stranger.iso", 0, write_archive("iso9660", {{"OTHER.TXT", "x"}}));
+  const std::string wrong = rekit::sdl::detail::search_copy(g, "");
+  touch(home + "/Downloads/Games/demo.iso", 0, write_archive("iso9660", {{"SETUP.HDR", "DHDR1"}}));
+  const std::string right = rekit::sdl::detail::search_copy(g, "");
+  g.hints.scan_downloads = false;
+  const std::string off = rekit::sdl::detail::search_copy(g, "");
+  if (old) setenv("HOME", saved.c_str(), 1);
+  if (oldwp) setenv("WINEPREFIX", oldwp, 1);
+  EXPECT(none.empty() && wrong.empty());
+  EXPECT(right == home + "/Downloads/Games/demo.iso");
+  EXPECT(off.empty());
 }
 #endif

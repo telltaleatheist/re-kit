@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -28,6 +29,17 @@ struct SearchHints {
   // beside the Mac's .app or Linux's AppImage), so "put your game's folder next to this program" works
   // whatever the folder is called. The caller still checks which game each holds.
   bool drop_in = true;
+  // The files the game is known to come as, for the search of Downloads, the Desktop and Documents: a file name
+  // (any case) or a size in bytes, either alone fits. `name` "" or `size` 0 is not used. With none given only disc
+  // images (.iso .cue .bin .img .nrg) are looked at, which is cheap; an archive is looked at only when a known name or
+  // size fits it.
+  struct KnownFile {
+    std::string name;
+    uint64_t size = 0;
+  };
+  std::vector<KnownFile> known_files;
+  bool scan_downloads = true;  // search_copy's look in the home folder's Downloads, Desktop and Documents
+  bool scan_drives = true;     // and in mounted disc drives
 };
 
 // The folders in order, each once: the registry's, the installer's defaults,
@@ -37,6 +49,19 @@ struct SearchHints {
 // each followed by its subfolders (drop_in, up to 200 a place, by name).
 // Windows-only parts are skipped elsewhere.
 std::vector<std::string> install_candidates(const SearchHints& hints, const std::string& program_dir);
+
+// Files that may be the game's, in the home folder's Downloads, Desktop and Documents (`home` "": the real ones; on
+// Windows the known folders, a Desktop or Documents moved to OneDrive too): each folder's own files and those of its
+// folders one level down (up to 200 entries a folder, by name, no links, no hidden folders). A file is named when its
+// extension is a disc image's or an archive's (.zip .7z) and it fits `hints.known_files` by name or size (see there),
+// from the directory's entry alone: nothing is opened. A .cue is named when a .bin beside it fits, and its .bin not
+// again; a .bin alone is named as an image. Read-only.
+std::vector<std::string> download_candidates(const SearchHints& hints, const std::string& home = {});
+
+// The disc drives with something in them, and on the Mac and Linux the mounted volumes (/Volumes, /media/$USER,
+// /run/media/$USER, /media, /mnt; links skipped). REKIT_DISC_DRIVES names a folder whose subfolders stand in for them
+// (checks). The caller checks which game each holds.
+std::vector<std::string> disc_drive_candidates();
 
 // The folder an installer's value names: a folder, or a program's full path
 // (InstallShield's App Paths default), quotes and spaces trimmed.
