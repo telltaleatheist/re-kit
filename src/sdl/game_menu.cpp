@@ -51,6 +51,14 @@ uint64_t hint_ms() { return ms(rekit::kit_settings().hint_seconds); }
 uint64_t hint_in_ms() { return std::max<uint64_t>(1, ms(rekit::kit_settings().hint_fade_in_seconds)); }
 uint64_t hint_out_ms() { return std::max<uint64_t>(1, ms(rekit::kit_settings().hint_fade_out_seconds)); }
 uint64_t notice_ms() { return ms(rekit::kit_settings().update_notice_seconds); }
+// The start splash (2026-12-14): 5 s at its usual length, every part scaled by splash_seconds / 5. REKIT_SPLASH_SECONDS
+// (checks) stands in for the setting.
+constexpr const char* kSplashLine = "To update or configure the game.";
+double splash_scale() {
+  double s = rekit::kit_settings().splash_seconds;
+  if (const char* v = SDL_getenv("REKIT_SPLASH_SECONDS"); v && *v) s = std::clamp(std::strtod(v, nullptr), 0.0, 30.0);
+  return s / 5.0;
+}
 
 enum Page { kFiles, kUpdates, kReport, kCheck, kReset, kData, kDisplay };
 constexpr int kPages = 7;
@@ -272,6 +280,10 @@ struct GameMenu::Impl {
   std::set<Uint8> menu_mouse, eat_mouse;
   std::set<PadButton> menu_pad, eat_pad;
   bool runs_on_drawn = false;  // the header's NOT PAUSED (hooks.runs_on) as last drawn
+  // The start splash: its first frame, its fade-out's start, and whether it holds the game (pause called).
+  bool splash_on = false, splash_started = false, splash_fading = false, splash_paused = false;
+  uint64_t splash_from = 0, splash_fade_from = 0;
+  double splash_k = 1;
   // The hint.
   bool hint_on = false, hint_started = false;
   // The corner's one thing at a time (2026-11-29): an update notice, then the game's start note, then the SETUP hint.
@@ -288,7 +300,7 @@ struct GameMenu::Impl {
   float lw = 0, lh = 0;          // the window's logical size
   float k = 1, ox = 0, oy = 0;   // design units to the window's logical pixels, the design frame's place
   bool dirty = true, drawing = false;
-  enum Shown { kNothing, kMenu, kHint } shown = kNothing;
+  enum Shown { kNothing, kMenu, kHint, kSplash } shown = kNothing;
   uint64_t serial = 0;
   std::vector<Button> buttons;
   int hot = kNone;
@@ -407,6 +419,28 @@ struct GameMenu::Impl {
 
   // --- The hint: at every start, from the launcher or not (2026-11-29; it showed on the first three starts only, and
   // never under the launcher, so a player hardly saw it). Nothing is counted: the earlier count's file goes, once.
+  void start_splash() {
+    splash_k = splash_scale();
+    if (kit_test() || splash_k <= 0) return;
+    splash_on = true, dirty = true;
+    log("menu: the splash: " + splash_words());
+  }
+  std::string splash_words() const { return h.splash_line.empty() ? kSplashLine : h.splash_line; }
+  uint64_t splash_part(double seconds) const { return std::max<uint64_t>(1, ms(seconds * splash_k)); }
+  // Its fade-out: from the 5 s mark, or at once when skipped. The game goes on from here, its start fading in under it.
+  void fade_splash(uint64_t n, const char* why) {
+    if (!splash_on || splash_fading) return;
+    if (!splash_started) splash_started = true, splash_from = n;
+    splash_fading = true, splash_fade_from = n, dirty = true;
+    if (splash_paused && h.resume) h.resume();
+    splash_paused = false;
+    log(std::string("menu: the splash fades (") + why + ")");
+  }
+  void end_splash() {
+    if (splash_paused && h.resume) h.resume();
+    splash_on = splash_paused = false, dirty = true;
+    log("menu: the splash ends");
+  }
   void show_hint_at_start() {
     if (!h.start_note.empty()) log("menu: the start note: " + h.start_note);
     if (kit_test()) return;
@@ -464,10 +498,12 @@ struct GameMenu::Impl {
     start_live();  // the report page and the rest read live when the player opens the menu (at most every live_every_hours)
     if (open) return;
     release_game();
+    const bool held = splash_on && splash_paused;  // the splash's pause carries on as the menu's
+    if (splash_on) splash_on = splash_paused = false, log("menu: the splash ends (the menu opens)");
     open = true, page = p, confirm_change = false, confirm_reset = false, confirm_update = false, status.clear(), pending_entry = -1,
          hint_on = notice = note_on = note_pending = hint_after = false;
     hot = kNav + page, dirty = true;
-    if (h.pause) h.pause();
+    if (h.pause && !held) h.pause();
     let_mouse_go();
     log("menu: open (" + std::string(kPageNames[page]) + ")");
   }
@@ -575,6 +611,18 @@ struct GameMenu::Impl {
   }
   bool on_event(const SDL_Event& e) {
     if (eaten(e)) return true;
+    if (splash_on && !splash_fading && !(keys_on && combo(e))) {  // any key, click or pad button skips it, and stays the kit's
+      const bool down = (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
+                        e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+      if (down) {
+        if (e.type == SDL_EVENT_KEY_DOWN) eat_keys.insert(e.key.scancode);
+        if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) eat_mouse.insert(e.button.button);
+        if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) eat_pad.insert({e.gbutton.which, e.gbutton.button});
+        fade_splash(now(), "skipped");
+        return true;
+      }
+      if (is_input(e.type)) return true;  // the game holds still: what it would have had stays the kit's
+    }
     if (keys_on && combo(e)) {
       eat_keys.insert(e.key.scancode);  // F1's up
       if (open) hide();
@@ -1591,6 +1639,76 @@ struct GameMenu::Impl {
     fade(box);
   }
 
+  // The start splash (docs/plan-in-game-menu.md, the start splash): black over the whole window, the setup keys as one
+  // button in the middle, the game's line under it. From 0 to 3 s a diagonal band of light crosses the button; at 3 s
+  // a glint blinks once in its far corner; it holds to 5 s, then fades out over 0.8 s (each time scaled). The same
+  // kit colors in every game. Room is left under the line.
+  void draw_splash(uint64_t n) {
+    const float s = density();
+    bold.set_scale(s), body.set_scale(s);
+    SDL_SetRenderScale(ren, s, s);
+    SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_NONE);
+    SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
+    SDL_RenderClear(ren);
+    const std::string keys = keys_words();
+    const int size = 40, line_size = 22;
+    const float kw = static_cast<float>(bold.width(keys, size)), bh = 84, bw = kw + 2 * 44;
+    const SDL_FRect b{std::round((lw - bw) / 2), std::round(lh * 0.42f - bh / 2), std::round(bw), bh};
+    SDL_SetRenderDrawColor(ren, t.plate_colour.r, t.plate_colour.g, t.plate_colour.b, 255);
+    SDL_RenderFillRect(ren, &b);
+    SDL_SetRenderDrawColor(ren, t.accent.r, t.accent.g, t.accent.b, 255);
+    SDL_RenderRect(ren, &b);
+    const SDL_FRect inner{b.x + 1, b.y + 1, b.w - 2, b.h - 2};
+    SDL_RenderRect(ren, &inner);
+    SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
+    bold.draw(ren, keys, size, t.text, static_cast<int>(b.x + b.w / 2), static_cast<int>(b.y + b.h / 2), 0);
+    const auto lines = body.wrap(splash_words(), line_size, static_cast<int>(std::min(lw - 80, 900.0f)));
+    const float skip = static_cast<float>(body.line_skip(line_size));
+    for (size_t i = 0; i < lines.size(); ++i)
+      body.draw(ren, lines[i], line_size, t.dim, static_cast<int>(lw / 2), static_cast<int>(b.y + b.h + 44 + skip * static_cast<float>(i)), 0);
+    SDL_RenderPresent(ren);
+    const uint64_t t0 = n - splash_from;
+    const float sweep = std::min(1.0f, static_cast<float>(t0) / static_cast<float>(splash_part(3)));
+    const float glint_t = t0 >= splash_part(3) ? static_cast<float>(t0 - splash_part(3)) / static_cast<float>(splash_part(0.5)) : -1;
+    const float glint = glint_t >= 0 && glint_t < 1 ? std::sin(glint_t * 3.14159265f) : 0;
+    // In the picture's pixels: the band runs up and to the right (x + y), crossing from the button's left to its right.
+    const int x0 = static_cast<int>(b.x * s), y0 = static_cast<int>(b.y * s), x1 = static_cast<int>((b.x + b.w) * s), y1 = static_cast<int>((b.y + b.h) * s);
+    const float bandw = 26 * s, span = static_cast<float>(x1 - x0) + static_cast<float>(y1 - y0) + 2 * bandw;
+    const float centre = static_cast<float>(x0) - bandw + span * sweep;
+    const bool lit = sweep < 1;
+    const float gx = static_cast<float>(x1) - 10 * s, gy = static_cast<float>(y0) + 10 * s, gr = 22 * s;
+    for (int y = std::max(0, y0 - static_cast<int>(gr)); y < std::min(surf->h, y1); ++y) {
+      uint8_t* row = static_cast<uint8_t*>(surf->pixels) + static_cast<size_t>(y) * surf->pitch;
+      for (int x = std::max(0, x0); x < std::min(surf->w, x1 + static_cast<int>(gr)); ++x) {
+        float add = 0;
+        if (lit && x < x1 && y >= y0) {
+          const float d = std::fabs(static_cast<float>(x) + static_cast<float>(y - y0) - centre);
+          if (d < bandw) add = 0.55f * (1 - d / bandw);
+        }
+        if (glint > 0) {  // a four-pointed star: bright along its two axes, a soft core
+          const float dx = std::fabs(static_cast<float>(x) - gx), dy = std::fabs(static_cast<float>(y) - gy);
+          const float r = std::sqrt(dx * dx + dy * dy);
+          float g = 0;
+          if (r < gr) g = std::max(std::max(0.0f, 1 - std::min(dx, dy) / (1.6f * s)) * (1 - r / gr), std::max(0.0f, 1 - r / (5 * s)));
+          add = std::max(add, g * glint);
+        }
+        if (add <= 0) continue;
+        uint8_t* p = row + x * 4;
+        for (int c = 0; c < 3; ++c) p[c] = static_cast<uint8_t>(p[c] + (255 - p[c]) * std::min(1.0f, add));
+        p[3] = 255;
+      }
+    }
+    // The whole picture's alpha: in over 0.15 s, out over its fade.
+    float a = std::min(1.0f, static_cast<float>(t0) / static_cast<float>(splash_part(0.15)));
+    if (splash_fading) a = std::min(a, 1 - std::min(1.0f, static_cast<float>(n - splash_fade_from) / static_cast<float>(splash_part(0.8))));
+    if (a >= 1) return;
+    const uint8_t k = static_cast<uint8_t>(std::lround(255 * std::max(0.0f, a)));
+    for (int y = 0; y < surf->h; ++y) {
+      uint8_t* row = static_cast<uint8_t*>(surf->pixels) + static_cast<size_t>(y) * surf->pitch;
+      for (int x = 0; x < surf->w; ++x) row[x * 4 + 3] = static_cast<uint8_t>((row[x * 4 + 3] * k + 127) / 255);
+    }
+  }
+
   // The game's start note in the corner's place: its words wrapped in a box as wide as the window allows (640 at most).
   void draw_note() {
     const int size = 17;
@@ -1627,6 +1745,21 @@ struct GameMenu::Impl {
     poll_updates();
     const uint64_t n = now();
     push_test_keys(n);
+    if (splash_on) {
+      if (!splash_started) {
+        splash_started = true, splash_from = n;
+        if (!splash_fading && h.pause) h.pause(), splash_paused = true;
+      }
+      if (!splash_fading && n - splash_from >= splash_part(5)) fade_splash(n, "done");
+      if (splash_fading && n - splash_fade_from >= splash_part(0.8)) end_splash();
+    }
+    if (splash_on) {
+      if (!picture()) return;
+      draw_splash(n);
+      ++serial, shown = kSplash, dirty = true;
+      if (h.draw) h.draw({surf->pixels, surf->w, surf->h, surf->pitch, serial});
+      return;
+    }
     if (hint_on && !hint_started) hint_started = true, hint_from = n;
     if (hint_on && n >= hint_end()) end_corner();
     if (hint_on && hint_alpha_at(n) != hint_alpha) hint_alpha = hint_alpha_at(n), dirty = true;  // a new picture only while fading
@@ -1675,6 +1808,7 @@ GameMenu::GameMenu(MenuHooks hooks, const Theme& theme) : impl_(std::make_unique
     m.prefs = read_update_prefs(m.h.user_folder);
     m.update_check = std::make_unique<StartUpdateCheck>(m.h.update, m.h.user_folder);
   }
+  m.start_splash();  // the splash first; the corner's things start after it
   m.take_launcher_update();  // first: the corner's order puts its notice before the start note and the hint
   m.show_hint_at_start();
   if (!m.theme_dropped.empty()) m.log("menu: theme: the kit's look in every game; this game's " + m.theme_dropped + " not used");
@@ -1686,6 +1820,7 @@ GameMenu::~GameMenu() = default;
 bool GameMenu::event(const SDL_Event& e) { return impl_->on_event(e); }
 void GameMenu::frame() { impl_->frame(); }
 bool GameMenu::is_open() const { return impl_->open; }
+bool GameMenu::holds_game() const { return impl_->open || (impl_->splash_on && !impl_->splash_fading); }
 void GameMenu::show() { impl_->show(kFiles); }
 void GameMenu::hide() { impl_->hide(); }
 void GameMenu::set_report_url(const std::string& url) {

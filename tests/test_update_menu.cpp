@@ -37,7 +37,9 @@ struct Host {
   SDL_Texture* tex = nullptr;
   uint64_t serial = 0;
   std::vector<std::string> said, log;
+  Env splash;  // no start splash (test_game_menu.cpp checks it)
   Host() {
+    splash.set("REKIT_SPLASH_SECONDS", "0");
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_InitSubSystem(SDL_INIT_VIDEO);
     win = SDL_CreateWindow("game", 1280, 720, SDL_WINDOW_HIDDEN);

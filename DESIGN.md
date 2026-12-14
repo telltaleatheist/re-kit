@@ -606,8 +606,21 @@ it in two places in its loop:
   so the note can be read, but a click or Enter does not pick it (the log
   says why). Revenge's UPGRADES opens only at certain points; MechWarrior
   3's is not reachable in a debug mission run.
+- **The start splash** (2026-12-14) comes first, at every start, before the
+  game's first picture: black over the whole window, the setup keys as one
+  button in the middle and a line under it. A band of light crosses the
+  button diagonally from 0 to 3 s, a glint blinks once in its far corner at
+  3 s, it holds to 5 s and fades out over 0.8 s while the game's start fades
+  in under it. The game holds still until the fade (`holds_game()`, and
+  `pause` at its first frame, `resume` at the fade). The line is the game's
+  (`MenuHooks::splash_line`), else the kit's "To update or configure the
+  game.", which names no setting. The same kit colors in every game. Any key,
+  click or pad button skips to the fade, and that input, down and up, never
+  reaches the game; the keys themselves open the menu over it.
+  `splash_seconds` (5) scales all of it, 0 none; `RE_KIT_TEST=1` none;
+  `REKIT_SPLASH_SECONDS` stands in for the setting in checks.
 - **The hint** is "SETUP Shift + Alt + F1", bottom left, for the first 10
-  seconds of every start, from the launcher or not (2026-11-29: it showed
+  seconds of every start (from the end of the splash), from the launcher or not (2026-11-29: it showed
   on the first three starts only, and never from the launcher). Nothing is
   counted; an earlier kit's `setup-hint.txt` is removed once.
   `hint_starts` in the settings is its switch: 0 never, any other value
@@ -1119,7 +1132,7 @@ folders are refused, the detail in the update log.
 ## Settings (2026-11-28)
 
 The kit's tunable values live in data, not in the code (`rekit/settings.h`, `assets/setup-kit-settings.json`):
-the hint's starts, time and fades, CHECK MY FILES' list length, the menu's volumes, REPORT A PROBLEM's page, where
+the start splash's time, the hint's starts, time and fades, CHECK MY FILES' list length, the menu's volumes, REPORT A PROBLEM's page, where
 the signed catalog is asked, how often the update check and the live values run, and the network time limits.
 
 Layers, each over the one before:

@@ -24,9 +24,14 @@ through its recipe and theme.
 - **The keys are swallowed whole:** the modifiers and F1, key-down and
   key-up, never reach the game (games forward F1 and track held keys).
   Windows' Alt+Shift input-language switch is checked so it doesn't fire.
-- **The hint:** for the first 5 seconds of a start, small text bottom-left:
-  "Setup: Shift+Alt+F1" (the Mac's keys on a Mac). It shows on the first few
-  starts (a count kept in the game's user folder), then no more.
+- **The start splash** (2026-12-14, the owner's design): about 5 seconds of
+  black before the game's first picture, the setup keys as a button with a
+  band of light crossing it and a glint at its corner, the game's line under
+  it, then a fade into the game's own start. Each game says its own line
+  (`splash_line`; the kit's default, "To update or configure the game.",
+  names no setting). DESIGN.md, the in-game menu, has the timings.
+- **The hint:** after the splash, small text bottom-left: "SETUP Shift + Alt
+  + F1" (the Mac's keys on a Mac), at every start.
 - **No game files yet, the usual way (no menu at all):** the game finds
   them by itself. A copy found on this computer (an install, a disc in a
   drive) is used at once. With none found, the original files download at

@@ -55,7 +55,9 @@ struct Host {
   std::vector<std::string> said;  // "pause", "resume", "pick", "restart", "open <url>", "copy <text>"
   std::vector<SDL_Event> got;     // the events the game was handed
   std::vector<std::string> log;
+  Env splash;  // no start splash unless a check asks for one (game_menu_splash_*)
   Host() {
+    splash.set("REKIT_SPLASH_SECONDS", "0");
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_InitSubSystem(SDL_INIT_VIDEO);
     win = SDL_CreateWindow("game", 1280, 720, SDL_WINDOW_HIDDEN);
@@ -1204,4 +1206,149 @@ TEST(game_menu_sounds_outlive_the_games_audio) {
   }
   EXPECT(SDL_WasInit(SDL_INIT_AUDIO) == 0);
   SDL_ResetHint(SDL_HINT_AUDIO_DRIVER);
+}
+
+// --- The start splash (docs/plan-in-game-menu.md, the start splash).
+namespace {
+struct SplashRun {
+  Env env;
+  Host host;
+  HintSeen seen;
+  std::unique_ptr<GameMenu> m;
+  SplashRun(const char* seconds, const std::string& line = "", const char* kit_test = nullptr) {
+    env.set("RE_KIT_TEST", kit_test), env.set("RE_LAUNCHER", nullptr);
+    std::error_code ec;
+    fs::remove_all(tmp("user"), ec);
+    host.splash.set("REKIT_SPLASH_SECONDS", seconds);  // null: the setting's own, 5 s
+    host.now = 1000;
+    MenuHooks h = hint_hooks(host, seen);
+    h.splash_line = line;
+    m = std::make_unique<GameMenu>(std::move(h), rekit::sdl::Theme{});
+  }
+  ~SplashRun() {
+    m.reset();
+    std::error_code ec;
+    fs::remove_all(tmp("user"), ec);
+  }
+  // A frame at `t` ms from the start: the picture's highest alpha (-1 none) and its centre pixel.
+  int at(uint64_t t) {
+    host.now = 1000 + t, seen = HintSeen{};
+    host.frame(*m);
+    return seen.alpha;
+  }
+  bool logged(const std::string& s) const { return host.logged(s); }
+  int count(const std::string& s) const {
+    int n = 0;
+    for (const std::string& l : host.said) n += l == s;
+    return n;
+  }
+};
+// The brightest pixel inside the box, the picture drawn at `t`.
+int brightest(SplashRun& r, uint64_t t, float x0, float y0, float x1, float y1) {
+  int best = -1;
+  r.host.now = 1000 + t;
+  r.host.game_and_menu(*r.m);
+  SDL_Surface* got = SDL_RenderReadPixels(r.host.ren, nullptr);
+  SDL_RenderPresent(r.host.ren);
+  if (!got) return best;
+  for (int y = static_cast<int>(y0); y < static_cast<int>(y1); ++y)
+    for (int x = static_cast<int>(x0); x < static_cast<int>(x1); ++x) {
+      Uint8 cr = 0, cg = 0, cb = 0, ca = 0;
+      SDL_ReadSurfacePixel(got, x, y, &cr, &cg, &cb, &ca);
+      best = std::max(best, (cr + cg + cb) / 3);
+    }
+  SDL_DestroySurface(got);
+  return best;
+}
+}  // namespace
+
+// The splash's timeline, by the clock: shown at once (a short fade in), whole from 0.15 s; it holds the game (pause at
+// its first frame) to the 5 s mark, then fades out over 0.8 s with the game going on (resume), and ends; the corner's
+// SETUP hint starts after it, not at the program's start.
+TEST(game_menu_splash_holds_then_fades_into_the_game) {
+  SplashRun r(nullptr);
+  EXPECT(r.m->holds_game() && r.logged("menu: the splash: To update or configure the game."));
+  const int a0 = r.at(0), a100 = r.at(100), a150 = r.at(150), a4990 = r.at(4990);
+  const bool held = r.m->holds_game() && r.count("pause") == 1 && r.count("resume") == 0;
+  const int a5000 = r.at(5000);
+  const bool going = !r.m->holds_game() && r.count("resume") == 1 && r.logged("menu: the splash fades (done)");
+  const int a5400 = r.at(5400), a5800 = r.at(5800);
+  const bool ended = r.logged("menu: the splash ends");
+  const int h0 = r.at(5900), h300 = r.at(6200), h_end = r.at(5900 + 10000);
+  std::printf("  splash alpha 0 s %d, 0.1 s %d, 0.15 s %d, 4.99 s %d, 5 s %d, 5.4 s %d, 5.8 s %d; hint 0 s %d, 0.3 s %d, 10 s %d\n", a0,
+              a100, a150, a4990, a5000, a5400, a5800, h0, h300, h_end);
+  EXPECT(a0 == 0 && a100 > 120 && a100 < 220 && a150 == 255 && a4990 == 255 && held);
+  EXPECT(a5000 == 255 && going && a5400 > 90 && a5400 < 170 && ended);
+  EXPECT(h0 > 30 && h0 < 100 && h300 == 255 && h_end == -1);  // its own fade in, from the frame the splash ended (5.8 s)
+}
+
+// The light crosses the button: on its left half 1 s in, on its right half 2 s in, gone by 2.9 s (along the top strip
+// above the words); the glint blinks at its far corner at 3.25 s and is gone by 3.6 s.
+TEST(game_menu_splash_light_crosses_the_button_then_glints) {
+  SplashRun r(nullptr);
+  int w = 0, h = 0;
+  SDL_GetWindowSize(r.host.win, &w, &h);
+  r.at(0);
+  // The button: the keys' words in Saira Bold 40 plus 44 a side, 84 high, centred at 42% of the height.
+  const float cy = h * 0.42f, top = cy - 42;
+  const int left_1s = brightest(r, 1000, w / 2.0f - 150, top + 4, w / 2.0f - 10, top + 14);
+  const int right_1s = brightest(r, 1000, w / 2.0f + 10, top + 4, w / 2.0f + 150, top + 14);
+  const int left_2s = brightest(r, 2000, w / 2.0f - 150, top + 4, w / 2.0f - 10, top + 14);
+  const int right_2s = brightest(r, 2000, w / 2.0f + 10, top + 4, w / 2.0f + 150, top + 14);
+  const int all_2900 = brightest(r, 2900, w / 2.0f - 150, top + 4, w / 2.0f + 150, top + 14);
+  // The glint's points reach above the button's far corner, where the rest is black.
+  const int glint_3250 = brightest(r, 3250, w / 2.0f, top - 20, w / 2.0f + 400, top - 2);
+  const int glint_3600 = brightest(r, 3600, w / 2.0f, top - 20, w / 2.0f + 400, top - 2);
+  std::printf("  1 s: left %d right %d; 2 s: left %d right %d; 2.9 s %d; glint 3.25 s %d, 3.6 s %d\n", left_1s, right_1s, left_2s,
+              right_2s, all_2900, glint_3250, glint_3600);
+  EXPECT(left_1s > right_1s + 60 && right_2s > left_2s + 60 && all_2900 < 80);
+  EXPECT(glint_3250 > 60 && glint_3600 == 0);
+  EXPECT(r.logged("menu: the splash"));
+}
+
+// Any key skips it: the key never reaches the game, down or up, and the fade starts at once; a click and a pad button
+// the same. Before it, the game had nothing (its input waits behind the splash).
+TEST(game_menu_splash_skip_keeps_the_input) {
+  for (int kind = 0; kind < 2; ++kind) {
+    SplashRun r(nullptr);
+    r.at(0), r.at(1000);
+    const size_t before = r.host.got.size();
+    if (kind == 0) tap(*r.m, SDLK_SPACE, SDL_SCANCODE_SPACE);
+    else click(*r.m, r.host.win, 100, 100);
+    const bool fading = !r.m->holds_game() && r.logged("menu: the splash fades (skipped)") && r.count("resume") == 1;
+    std::printf("  %s: the game got %zu events, fading %d\n", kind == 0 ? "key" : "click", r.host.got.size() - before, fading);
+    EXPECT(r.host.got.size() == before && fading);
+    r.at(1800);
+    EXPECT(r.logged("menu: the splash ends"));
+    if (kind == 0) tap(*r.m, SDLK_SPACE, SDL_SCANCODE_SPACE);
+    EXPECT(kind != 0 || r.host.got.size() == before + 2);  // after it, keys are the game's again
+  }
+}
+
+// The game's line, or the kit's when it gives none; splash_seconds 0 and RE_KIT_TEST=1 show none (no hold, no pause),
+// and the hint starts at once as before.
+TEST(game_menu_splash_line_and_switches) {
+  {
+    SplashRun r(nullptr, "For the screen shape, window or fullscreen, updates and your game files.");
+    EXPECT(r.logged("menu: the splash: For the screen shape, window or fullscreen, updates and your game files."));
+  }
+  {
+    SplashRun r("0");
+    EXPECT(!r.m->holds_game() && !r.logged("menu: the splash"));
+    r.at(0);
+    const int h300 = r.at(300);
+    EXPECT(h300 > 90 && r.count("pause") == 0);
+  }
+  {
+    SplashRun r(nullptr, "", "1");
+    EXPECT(!r.m->holds_game() && !r.logged("menu: the splash") && r.at(300) == -1);
+  }
+  {
+    SplashRun r("10");  // twice as long: the fade from 10 s
+    r.at(0);
+    r.at(9900);
+    const bool still = r.m->holds_game();
+    r.at(10000);
+    EXPECT(still && !r.m->holds_game());
+  }
 }
