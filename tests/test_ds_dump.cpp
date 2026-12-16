@@ -2,6 +2,7 @@
 // NCCH of invented bytes), read, verified and walked as a source; encrypted ones, damaged ones, and what is no dump. Nothing
 // of a real game is used or committed.
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -10,6 +11,9 @@
 #include <vector>
 
 #include "check.h"
+#if REKIT_HAVE_LIBARCHIVE
+#include "archive_maker.h"
+#endif
 #include "rekit/ds_dump.h"
 #include "rekit/hash.h"
 #include "rekit/sources.h"
@@ -520,3 +524,237 @@ TEST(ds_dump_a_huge_offset_or_size_in_an_untrusted_dump_is_refused_without_a_cra
   uint8_t one;
   EXPECT(f && !d.read(*f, 0xFFFFFFFFFFFFFFFFull, 1, &one));
 }
+
+// ---- made-up CIA containers: every wrap and size check of the CIA path ------------------------------------------------
+//
+// A CIA is a header (0x2020 bytes), certificates, a ticket, the title metadata and the contents. Each case below changes
+// one field of a good CIA so that exactly one check has to refuse it, with the sizes chosen to wrap a sum in 64 bits where
+// the check subtracts to keep it from wrapping.
+namespace {
+constexpr size_t kTmdAt = 0x2040;                            // make_cia's title metadata
+constexpr size_t kTmdH = 4 + 0x13C;                          // its fixed part (signature type 0x10004)
+constexpr size_t kTmdCount = kTmdAt + kTmdH + 0x9E;          // the number of content records, big endian
+constexpr size_t kTmdRec = kTmdAt + kTmdH + 0xC4 + 64 * 0x24;  // the first content record
+
+struct CiaCase {
+  const char* name;
+  const char* wants;  // the plain words the refusal has to contain
+  bool encrypted;     // true: refused as an encrypted dump
+  void (*change)(Bytes&);
+};
+
+const CiaCase kCiaCases[] = {
+    {"content size past the file", "cut short", false, [](Bytes& b) { put(b, 24, b.size(), 8); }},
+    {"content size that wraps 64 bits", "cut short", false, [](Bytes& b) { put(b, 24, 0xFFFFFFFFFFFFFFFFull, 8); }},
+    {"certificate size that puts the metadata past the file", "cut short", false, [](Bytes& b) { put(b, 8, 0xFFFFFFF0u, 4); }},
+    {"ticket size that puts the metadata past the file", "cut short", false, [](Bytes& b) { put(b, 12, 0xFFFFFFF0u, 4); }},
+    {"metadata size past the file", "cut short", false, [](Bytes& b) { put(b, 16, 0xFFFFFFFFu, 4); }},
+    {"metadata too small to hold its header", "title metadata cannot be read", false, [](Bytes& b) { put(b, 16, 0x1FF, 4); }},
+    {"metadata with an unknown signature type", "unknown signature type", false, [](Bytes& b) { put(b, kTmdAt, 0x10006, 4, true); }},
+    {"no content records", "title metadata is damaged", false, [](Bytes& b) { put(b, kTmdCount, 0, 2, true); }},
+    {"more content records than the metadata holds", "title metadata is damaged", false, [](Bytes& b) { put(b, kTmdCount, 0xFFFF, 2, true); }},
+    {"one more content record than the metadata holds", "title metadata is damaged", false, [](Bytes& b) { put(b, kTmdCount, 2, 2, true); }},
+    {"a content record that runs past the file", "cut short", false, [](Bytes& b) { put(b, kTmdRec + 8, b.size(), 8, true); }},
+    {"a content record whose size wraps 64 bits", "cut short", false, [](Bytes& b) { put(b, kTmdRec + 8, 0xFFFFFFFFFFFFFFF0ull, 8, true); }},
+    {"no main content (index 0 missing)", "no main content", false, [](Bytes& b) { put(b, kTmdRec + 4, 1, 2, true); }},
+    {"a main content with no NCCH header", "not a 3DS game or the file is damaged", false, [](Bytes& b) { put(b, b.size() - make_ncch(Spec()).size() + 0x100, 0, 4); }},
+    {"an encrypted main content", "GodMode9", true,
+     [](Bytes& b) { put(b, kTmdRec + 6, 1, 2, true), put(b, b.size() - make_ncch(Spec()).size() + 0x100, 0, 4); }},
+    {"a header that is not a CIA's", "not a 3DS game image", false, [](Bytes& b) { put(b, 0, 0x2021, 4); }},
+};
+}  // namespace
+
+TEST(ds_dump_a_made_up_cia_is_refused_at_every_wrap_and_size_check) {
+  rekit::ds::Dump good;
+  std::string err;
+  EXPECT(good.open(write(make_cia(make_ncch(Spec())), "ds_cia_good.cia"), &err));  // the unchanged CIA reads
+  for (const CiaCase& c : kCiaCases) {
+    Bytes b = make_cia(make_ncch(Spec()));
+    c.change(b);
+    rekit::ds::Dump d;
+    const bool opened = d.open(write(b, "ds_cia_case.cia"), &err);
+    if (opened || d.encrypted() != c.encrypted || err.find(c.wants) == std::string::npos) std::printf("  CIA case \"%s\": opened %d, encrypted %d, said \"%s\"\n", c.name, opened, d.encrypted(), err.c_str());
+    EXPECT(!opened);
+    EXPECT(d.encrypted() == c.encrypted);
+    EXPECT(err.find(c.wants) != std::string::npos);
+    EXPECT(d.files().empty());
+  }
+}
+
+// ---- a dump kept in a folder, or in an archive ----------------------------------------------------------------------------
+
+namespace {
+std::string folder(const std::string& name) {
+  const fs::path d = fs::path(REKIT_TEST_TMP) / name;
+  std::error_code ec;
+  fs::remove_all(d, ec);
+  fs::create_directories(d);
+  return d.string();
+}
+void put_file(const fs::path& p, const Bytes& b) {
+  fs::create_directories(p.parent_path());
+  std::ofstream(p, std::ios::binary).write(reinterpret_cast<const char*>(b.data()), static_cast<std::streamsize>(b.size()));
+}
+// What an archive copy left in `dir` (the kit's own names).
+int copies_left(const std::string& dir) {
+  int n = 0;
+  std::error_code ec;
+  for (const auto& e : fs::directory_iterator(dir, ec))
+    if (e.path().filename().string().rfind("rekit-dump-", 0) == 0) ++n;
+  return n;
+}
+std::string as_text(const Bytes& b) { return std::string(b.begin(), b.end()); }
+}  // namespace
+
+TEST(ds_dump_a_picked_folder_holding_a_dump_is_found_through_the_reader) {
+  const std::string d = folder("ds_folder");
+  put_file(fs::path(d) / "notes.txt", str("hello"));
+  put_file(fs::path(d) / "Games" / "cart.3ds", make_ncsd(make_ncch(Spec())));
+  const rekit::Found f = rekit::find_source(d, clue_rules(true));
+  EXPECT(f.kind == rekit::Found::kDisc && f.game == "testgame" && f.on_disk);
+  EXPECT(f.path == d);  // what was picked
+  EXPECT(f.steps.size() == 1 && f.steps[0].kind == rekit::Step::kDump && f.steps[0].entry == "Games/cart.3ds");
+  // No reader registered: the folder is walked as before and holds nothing.
+  EXPECT(rekit::find_source(d, clue_rules(false)).kind == rekit::Found::kNothing);
+  // A folder three levels down is not looked in; hidden folders and links are not either.
+  const std::string deep = folder("ds_folder_deep");
+  put_file(fs::path(deep) / "a" / "b" / "c" / "cart.3ds", make_ncsd(make_ncch(Spec())));
+  put_file(fs::path(deep) / ".hidden" / "cart.3ds", make_ncsd(make_ncch(Spec())));
+  EXPECT(rekit::find_source(deep, clue_rules(true)).kind == rekit::Found::kNothing);
+  const std::string two = folder("ds_folder_two");
+  put_file(fs::path(two) / "a" / "b" / "cart.cia", make_cia(make_ncch(Spec())));
+  const rekit::Found g = rekit::find_source(two, clue_rules(true));
+  EXPECT(g.kind == rekit::Found::kDisc && g.steps.size() == 1 && g.steps[0].entry == "a/b/cart.cia");
+}
+
+TEST(ds_dump_only_files_with_a_readers_ending_are_offered_to_the_readers) {
+  const std::string d = folder("ds_folder_offer");
+  put_file(fs::path(d) / "a.txt", str("one"));
+  put_file(fs::path(d) / "sub" / "b.DAT", str("two"));
+  put_file(fs::path(d) / "sub" / "c.3DS", str("not a dump"));
+  rekit::SourceRules r = clue_rules(true);
+  int offered = 0;
+  r.readers.push_back([&](const std::string& p, const rekit::SourceRules&, rekit::Found*, std::string*) {
+    ++offered;
+    return p.empty();
+  });
+  rekit::find_source(d, r);
+  EXPECT(offered == 1);  // only c.3DS
+}
+
+TEST(ds_dump_an_encrypted_dump_in_a_folder_gets_the_console_message) {
+  Spec s;
+  s.scramble = true;
+  const std::string d = folder("ds_folder_enc");
+  put_file(fs::path(d) / "cart.3ds", make_ncsd(make_ncch(s)));
+  const rekit::Found f = rekit::find_source(d, clue_rules(true));
+  EXPECT(f.kind == rekit::Found::kNothing && f.refused == rekit::ds::kEncryptedMessage);
+  // A good dump beside it is found, and nothing is said.
+  put_file(fs::path(d) / "good.3ds", make_ncsd(make_ncch(Spec())));
+  const rekit::Found g = rekit::find_source(d, clue_rules(true));
+  EXPECT(g.kind == rekit::Found::kDisc && g.refused.empty());
+}
+
+#if REKIT_HAVE_LIBARCHIVE
+namespace {
+rekit::SourceRules archive_rules(const std::string& tmp, bool with_reader = true) {
+  rekit::SourceRules r = clue_rules(with_reader);
+  r.temp_dir = tmp;
+  return r;
+}
+}  // namespace
+
+TEST(ds_dump_a_zip_holding_a_dump_is_found_and_the_temporary_copy_is_deleted) {
+  const std::string tmp = folder("ds_zip_tmp");
+  const std::string zip = temp_file("ds_in.zip", write_archive("zip", {{"readme.txt", "hi"}, {"carts/game.3ds", as_text(make_ncsd(make_ncch(Spec())))}}));
+  const rekit::Found f = rekit::find_source(zip, archive_rules(tmp));
+  EXPECT(f.kind == rekit::Found::kDisc && f.game == "testgame" && !f.on_disk);
+  EXPECT(f.path == zip);
+  EXPECT(f.steps.size() == 1 && f.steps[0].kind == rekit::Step::kDump && f.steps[0].entry == "carts/game.3ds");
+  EXPECT(f.version == "remaster version 3");
+  EXPECT(f.detail.find("rekit-dump-") == std::string::npos);  // the log names the entry, not the copy
+  EXPECT(copies_left(tmp) == 0);
+  // A CIA in a 7z, and a zip inside a zip.
+  const std::string sz = temp_file("ds_in.7z", write_archive("7zip", {{"game.cia", as_text(make_cia(make_ncch(Spec())))}}));
+  const rekit::Found c = rekit::find_source(sz, archive_rules(tmp));
+  EXPECT(c.kind == rekit::Found::kDisc && c.steps.size() == 1 && c.steps[0].entry == "game.cia");
+  const std::string outer = temp_file("ds_outer.zip", write_archive("zip", {{"inner/pack.zip", write_archive("zip", {{"game.cxi", as_text(make_ncch(Spec()))}})}}));
+  const rekit::Found n = rekit::find_source(outer, archive_rules(tmp));
+  EXPECT(n.kind == rekit::Found::kDisc && n.steps.size() == 2);
+  if (n.steps.size() == 2) EXPECT(n.steps[0].kind == rekit::Step::kArchive && n.steps[0].entry == "inner/pack.zip" && n.steps[1].kind == rekit::Step::kDump && n.steps[1].entry == "game.cxi");
+  EXPECT(copies_left(tmp) == 0);
+  // No reader registered: nothing found and nothing copied.
+  EXPECT(rekit::find_source(zip, archive_rules(tmp, false)).kind == rekit::Found::kNothing);
+  EXPECT(copies_left(tmp) == 0);
+}
+
+TEST(ds_dump_an_encrypted_dump_in_a_zip_gets_the_console_message_and_leaves_no_copy) {
+  Spec s;
+  s.scramble = true;
+  const std::string tmp = folder("ds_zip_enc_tmp");
+  const std::string zip = temp_file("ds_enc.zip", write_archive("zip", {{"game.3ds", as_text(make_ncsd(make_ncch(s)))}}));
+  const rekit::Found f = rekit::find_source(zip, archive_rules(tmp));
+  EXPECT(f.kind == rekit::Found::kNothing && f.refused == rekit::ds::kEncryptedMessage);
+  EXPECT(copies_left(tmp) == 0);
+  // Another entry that is fine wins, and nothing is said.
+  const std::string both = temp_file("ds_both.zip", write_archive("zip", {{"a.3ds", as_text(make_ncsd(make_ncch(s)))}, {"b.3ds", as_text(make_ncsd(make_ncch(Spec())))}}));
+  const rekit::Found g = rekit::find_source(both, archive_rules(tmp));
+  EXPECT(g.kind == rekit::Found::kDisc && g.refused.empty() && g.steps.size() == 1 && g.steps[0].entry == "b.3ds");
+}
+
+TEST(ds_dump_a_name_already_taken_in_the_temporary_folder_is_never_written_to) {
+  const std::string tmp = folder("ds_zip_taken_tmp");
+  const std::string zip = temp_file("ds_taken.zip", write_archive("zip", {{"game.3ds", as_text(make_ncsd(make_ncch(Spec())))}}));
+  const auto name = [&](uint64_t n) {
+    char hex[17];
+    std::snprintf(hex, sizeof hex, "%016llx", static_cast<unsigned long long>(n));
+    return (fs::path(tmp) / (std::string("rekit-dump-") + hex + ".3ds")).string();
+  };
+  const auto slurp = [](const std::string& p) {
+    std::ifstream in(p, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+  };
+  // The first name the copy would take is already a file: it is kept as it is, and the next name is used.
+  put_file(name(1), str("KEEP ME"));
+  std::vector<uint64_t> names = {1, 2};
+  size_t at = 0;
+  rekit::SourceRules r = archive_rules(tmp);
+  r.temp_random = [&] { return names[std::min(at++, names.size() - 1)]; };
+  const rekit::Found f = rekit::find_source(zip, r);
+  EXPECT(f.kind == rekit::Found::kDisc);
+  EXPECT(slurp(name(1)) == "KEEP ME");
+  EXPECT(!fs::exists(name(2)));  // the copy made under the second name is gone
+  // Every name is taken: nothing is written, the dump is not found, and the log says why.
+  names = {1};
+  at = 0;
+  const rekit::Found g = rekit::find_source(zip, r);
+  EXPECT(g.kind == rekit::Found::kNothing && g.detail.find("temporary file could not be made") != std::string::npos);
+  EXPECT(slurp(name(1)) == "KEEP ME");
+#if !defined(_WIN32)
+  // A link left at the name (to a player's file) is not followed.
+  const std::string victim = (fs::path(tmp) / "victim.txt").string();
+  put_file(victim, str("PLAYER FILE"));
+  fs::remove(name(3));
+  fs::create_symlink(victim, name(3));
+  names = {3, 4};
+  at = 0;
+  const rekit::Found h = rekit::find_source(zip, r);
+  EXPECT(h.kind == rekit::Found::kDisc);
+  EXPECT(slurp(victim) == "PLAYER FILE");
+  EXPECT(fs::is_symlink(name(3)));
+#endif
+}
+
+TEST(ds_dump_a_zip_is_not_opened_without_room_for_the_copy) {
+  const std::string tmp = folder("ds_zip_room_tmp");
+  const std::string zip = temp_file("ds_room.zip", write_archive("zip", {{"game.3ds", as_text(make_ncsd(make_ncch(Spec())))}}));
+  rekit::SourceRules r = archive_rules(tmp);
+  r.temp_margin = ~0ull / 2;  // more free space than any disk has
+  const rekit::Found f = rekit::find_source(zip, r);
+  EXPECT(f.kind == rekit::Found::kNothing);
+  EXPECT(f.refused.find("free space") != std::string::npos && f.refused.find("game.3ds") != std::string::npos);
+  EXPECT(copies_left(tmp) == 0);
+  r.temp_margin = 0;
+  EXPECT(rekit::find_source(zip, r).kind == rekit::Found::kDisc);
+}
+#endif

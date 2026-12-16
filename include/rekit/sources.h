@@ -13,9 +13,12 @@
 namespace rekit {
 
 // One way into the next container, from the picked path: an archive entry
-// opened as an archive, or as a disc image (raw 2352-byte sectors or 2048).
+// opened as an archive, or as a disc image (raw 2352-byte sectors or 2048), or
+// (kDump, always last) the file a module's reader found the game in: a path
+// under the picked folder, or an archive entry a consumer copies to a temporary
+// file before reading it (a reader seeks).
 struct Step {
-  enum Kind { kArchive, kImage, kRawImage } kind = kArchive;
+  enum Kind { kArchive, kImage, kRawImage, kDump } kind = kArchive;
   std::string entry;     // the entry's path in the container before it
   int raw_offset = 16;   // kRawImage: the user data's place in a sector (MODE1 16, MODE2 24)
   uint64_t skip = 0;     // an .nrg's: the bytes before its data track, as sniffed (rekit/nrg.h)
@@ -50,6 +53,14 @@ using SourceReader = std::function<bool(const std::string& path, const SourceRul
 
 struct SourceRules {
   std::vector<SourceReader> readers;
+  // File name endings (lower case, with the dot) that the readers read inside a picked folder's files and inside
+  // archives. An archive entry with one is copied to a temporary file first (a reader seeks), after checking the free
+  // space, offered to the readers and deleted; a picked folder's files (and those in the folders under it, two deep) are
+  // offered as they are. A module that adds a reader (register_ds_dump) names its endings here; no endings, no cost.
+  std::vector<std::string> reader_extensions;
+  std::string temp_dir;                // where an archive entry is copied; "" the system's temporary folder
+  uint64_t temp_margin = 64ull << 20;  // free space that must be left after the copy
+  std::function<uint64_t()> temp_random;  // the copy's random name part (a test's); null: std::random_device
   std::vector<Clue> clues;
   std::vector<std::string> programs;  // file names (lower case) whose pick means their folder ("mech3.exe")
 };
@@ -72,7 +83,7 @@ struct Found {
   bool raw = false;
   std::string detail;          // what was read, for the log
   bool cancelled = false;      // the look was stopped (SourceProgress)
-  std::string refused;         // a plain message for the player: the file was a dump the kit may not read (encrypted)
+  std::string refused;         // a plain message for the player: a dump the kit may not read (encrypted), or no room to look inside an archive
   std::string reader;          // the module's reader that found it ("" the walk's own)
 };
 

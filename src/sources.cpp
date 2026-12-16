@@ -5,8 +5,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <memory>
+#include <random>
 #include <sstream>
 
 #include "rekit/archive.h"
@@ -14,6 +16,15 @@
 #include "rekit/disc.h"
 #include "rekit/nrg.h"
 #include "narrow.h"
+#if defined(_WIN32)
+#include <fcntl.h>
+#include <io.h>
+#include <share.h>
+#include <sys/stat.h>
+#else
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 namespace fs = std::filesystem;
 
@@ -247,6 +258,159 @@ std::vector<uint8_t> read_whole(ArchiveReader& r, size_t limit) {
   return out;
 }
 
+// Offers a plain file to the module readers, in order; the first to find the game ends it. A reader's plain message
+// (an encrypted dump) is kept for the player. True when one found the game (`f` filled; the caller places it).
+bool run_readers(const std::string& file, Walk& w, Found* f) {
+  for (const SourceReader& read : w.rules->readers) {
+    std::string why;
+    *f = Found();
+    if (read(file, *w.rules, f, &why)) return true;
+    if (!why.empty()) w.refused = why;
+    w.detail += f->detail;
+  }
+  return false;
+}
+
+bool has_reader_extension(const SourceRules& rules, const std::string& lower_name) {
+  for (const std::string& e : rules.reader_extensions)
+    if (ends(lower_name, e)) return true;
+  return false;
+}
+
+// The picked folder's files (and the folders under it, two deep, no links, nothing hidden) go to the readers before the
+// walk's own rules: a dump kept in a folder.
+void walk_folder_for_readers(const fs::path& dir, Walk& w) {
+  if (w.rules->readers.empty()) return;
+  std::error_code ec;
+  size_t seen = 0;
+  const std::string top = dir.generic_string();
+  fs::recursive_directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end;
+  for (; !ec && it != end && seen < 20000; it.increment(ec)) {
+    std::string name;
+    if (!narrow(it->path().filename(), &name) || name.empty() || name[0] == '.') {
+      if (it->is_directory(ec)) it.disable_recursion_pending();
+      continue;
+    }
+    if (it->is_symlink(ec)) continue;
+    if (it->is_directory(ec)) {
+      if (it.depth() >= 2) it.disable_recursion_pending();
+      continue;
+    }
+    if (!it->is_regular_file(ec)) continue;
+    ++seen;
+    std::string lname = name;
+    for (char& c : lname) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (!has_reader_extension(*w.rules, lname)) continue;
+    const std::string full = it->path().generic_string();
+    if (!w.go(name)) return;
+    Found f;
+    if (!run_readers(full, w, &f)) continue;
+    Step s;
+    s.kind = Step::kDump;
+    s.entry = full.size() > top.size() ? full.substr(top.size() + (top.back() == '/' ? 0 : 1)) : name;
+    f.steps = {s}, f.on_disk = true;
+    w.detail += f.detail;
+    w.consider(f);
+  }
+}
+
+// A new file at `p` for writing, made only if nothing is there (nothing, not even a link, is followed or overwritten);
+// null when one is, or it cannot be made.
+std::FILE* create_new_file(const fs::path& p) {
+#if defined(_WIN32)
+  int fd = -1;
+  if (_wsopen_s(&fd, p.c_str(), _O_CREAT | _O_EXCL | _O_WRONLY | _O_BINARY, _SH_DENYWR, _S_IWRITE) != 0 || fd < 0) return nullptr;
+  std::FILE* f = _fdopen(fd, "wb");
+  if (!f) _close(fd);
+  return f;
+#else
+  const int fd = ::open(p.c_str(), O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0600);
+  if (fd < 0) return nullptr;
+  std::FILE* f = ::fdopen(fd, "wb");
+  if (!f) ::close(fd);
+  return f;
+#endif
+}
+
+// A temporary file that is gone when it goes out of scope.
+struct TempCopy {
+  fs::path path;
+  ~TempCopy() {
+    std::error_code ec;
+    if (!path.empty()) fs::remove(path, ec);
+  }
+};
+
+// An archive entry a module's reader reads (a 3DS dump): copied to a temporary file (a reader seeks; the archive is
+// forward only), judged, and deleted. The free space is checked first, and every 64 MB of an entry whose size the archive
+// does not say.
+void read_entry_with_readers(ArchiveReader& r, const ArchiveReader::Entry& e, const std::string& archive, const std::vector<Step>& steps,
+                             const std::string& base, Walk& w) {
+  std::error_code ec;
+  fs::path dir = w.rules->temp_dir.empty() ? fs::temp_directory_path(ec) : fs::path(w.rules->temp_dir);
+  const uint64_t margin = w.rules->temp_margin;
+  auto room = [&](uint64_t need) {
+    std::error_code e2;
+    const fs::space_info sp = fs::space(dir, e2);
+    return !e2 && sp.available >= margin && sp.available - margin >= need;
+  };
+  auto no_room = [&](uint64_t need) {
+    w.detail += "  " + e.path + ": not enough free space to look inside it\n";
+    w.refused = "There is not enough free space to look inside " + base + ". It needs " + std::to_string((need + margin + (1u << 20) - 1) >> 20) +
+                " MB free in the temporary folder.";
+  };
+  if (ec || !room(e.size > 0 ? static_cast<uint64_t>(e.size) : 0)) return no_room(e.size > 0 ? static_cast<uint64_t>(e.size) : 0);
+  TempCopy tmp;
+  std::FILE* out = nullptr;
+  {
+    // An unguessable name, made exclusively: a name someone else has put there first (a link to another file) is skipped.
+    std::random_device rd;
+    const std::string ext = base.substr(base.find_last_of('.'));
+    for (int attempt = 0; attempt < 8 && !out; ++attempt) {
+      const uint64_t n = w.rules->temp_random ? w.rules->temp_random() : (static_cast<uint64_t>(rd()) << 32 | rd());
+      char hex[17];
+      std::snprintf(hex, sizeof hex, "%016llx", static_cast<unsigned long long>(n));
+      const fs::path at = dir / ("rekit-dump-" + std::string(hex) + ext);
+      out = create_new_file(at);
+      if (out) tmp.path = at;
+    }
+  }
+  {
+    if (!out) {
+      w.detail += "  " + e.path + ": a temporary file could not be made\n";
+      return;
+    }
+    ArchiveReader::ReadFn stream = w.watched(r.entry_stream(), e.path);
+    std::vector<uint8_t> buf(1u << 20);
+    uint64_t done = 0;
+    bool ok = true;
+    for (int64_t n; ok && (n = stream(buf.data(), buf.size())) > 0;) {
+      ok = std::fwrite(buf.data(), 1, static_cast<size_t>(n), out) == static_cast<size_t>(n);
+      done += static_cast<uint64_t>(n);
+      if (ok && e.size < 0 && (done & ((64ull << 20) - 1)) < static_cast<uint64_t>(n) && !room(0)) {
+        std::fclose(out);
+        return no_room(done);
+      }
+    }
+    ok = std::fclose(out) == 0 && ok;
+    if (w.stopped) return;
+    if (!ok) {
+      w.detail += "  " + e.path + ": copying it out failed (no room, or the archive is damaged)\n";
+      return;
+    }
+  }
+  Found f;
+  if (!run_readers(tmp.path.string(), w, &f)) return;
+  // The reader's log names the temporary copy; the player's file is the entry.
+  const std::string t = tmp.path.string();
+  for (size_t at; (at = f.detail.find(t)) != std::string::npos;) f.detail.replace(at, t.size(), e.path);
+  Step s;
+  s.kind = Step::kDump, s.entry = e.path;
+  f.path = archive, f.steps = steps, f.steps.push_back(s), f.on_disk = false;
+  w.detail += f.detail;
+  w.consider(f);
+}
+
 void walk_archive(ArchiveReader& r, const std::string& path, const std::vector<Step>& steps, int depth, Walk& w) {
   std::vector<std::pair<std::string, std::vector<CueTrackAt>>> cues;  // their folder, their tracks
   std::vector<std::pair<std::string, Found>> images;                  // the data tracks found, by entry
@@ -316,6 +480,8 @@ void walk_archive(ArchiveReader& r, const std::string& path, const std::vector<S
       f.steps.push_back(s);
       f.data_track = e.path, f.raw = info.raw, f.raw_offset = info.offset;
       images.emplace_back(e.path, f);
+    } else if (has_reader_extension(*w.rules, base)) {
+      read_entry_with_readers(r, e, path, steps, base, w);
     } else if (archive_name(base) && depth < 4) {
       ArchiveReader inner;
       if (!inner.open_stream(w.watched(r.entry_stream(), e.path))) continue;
@@ -387,6 +553,8 @@ Found find_source(const std::string& path, const SourceRules& rules, const Sourc
     if (std::find(rules.programs.begin(), rules.programs.end(), name) != rules.programs.end()) p = p.parent_path();
   }
   const std::string ps = p.string();
+  // A dump a module's reader finds among a picked folder's files.
+  if (fs::is_directory(p, ec)) walk_folder_for_readers(p, w);
   // An installed copy, on disk: its folder holds an install clue.
   bool install_clue = false;
   if (fs::is_directory(p, ec))
@@ -443,20 +611,15 @@ Found find_source(const std::string& path, const SourceRules& rules, const Sourc
       // A file a module's reader knows (rules.readers), else an archive, perhaps.
       bool by_reader = false;
       std::string refused;
-      for (const SourceReader& read : rules.readers) {
-        Found f;
-        std::string why;
-        if (read(ps, rules, &f, &why)) {
-          f.path = ps, f.on_disk = true;
-          w.consider(f);
-          by_reader = true;
-          w.detail += f.detail;
-          break;
-        }
-        if (!why.empty()) refused = why;
+      Found f;
+      if (run_readers(ps, w, &f)) {
+        f.path = ps, f.on_disk = true;
+        w.consider(f);
+        by_reader = true;
         w.detail += f.detail;
       }
-      if (!by_reader && !refused.empty()) w.refused = refused;
+      refused = w.refused;
+      if (by_reader) w.refused.clear();
       ArchiveReader r;
       if (!by_reader && refused.empty() && r.open_file(ps)) {
         w.top = &r, w.top_size = std::max<uint64_t>(1, fs::file_size(p, ec));

@@ -590,6 +590,11 @@ bool find_in_dump(const std::string& path, const SourceRules& rules, Found* out,
 }
 }  // namespace
 
-void register_ds_dump(SourceRules& rules) { rules.readers.push_back(find_in_dump); }
+void register_ds_dump(SourceRules& rules) {
+  rules.readers.push_back(find_in_dump);
+  for (const char* e : {".3ds", ".cci", ".cxi", ".cia"})
+    if (std::find(rules.reader_extensions.begin(), rules.reader_extensions.end(), e) == rules.reader_extensions.end())
+      rules.reader_extensions.push_back(e);
+}
 
 }  // namespace rekit::ds
