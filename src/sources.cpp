@@ -198,6 +198,7 @@ struct Walk {
   const SourceRules* rules = nullptr;
   Found best;
   std::string detail;
+  std::string refused;  // a reader's plain message when it refused a file
   SourceProgress progress;
   ArchiveReader* top = nullptr;  // the picked file's reader: its place for the fraction
   uint64_t top_size = 1;
@@ -439,13 +440,29 @@ Found find_source(const std::string& path, const SourceRules& rules, const Sourc
         w.consider(f);
       }
     } else if (fs::is_regular_file(p, ec)) {
-      // Anything else: an archive, perhaps.
+      // A file a module's reader knows (rules.readers), else an archive, perhaps.
+      bool by_reader = false;
+      std::string refused;
+      for (const SourceReader& read : rules.readers) {
+        Found f;
+        std::string why;
+        if (read(ps, rules, &f, &why)) {
+          f.path = ps, f.on_disk = true;
+          w.consider(f);
+          by_reader = true;
+          w.detail += f.detail;
+          break;
+        }
+        if (!why.empty()) refused = why;
+        w.detail += f.detail;
+      }
+      if (!by_reader && !refused.empty()) w.refused = refused;
       ArchiveReader r;
-      if (r.open_file(ps)) {
+      if (!by_reader && refused.empty() && r.open_file(ps)) {
         w.top = &r, w.top_size = std::max<uint64_t>(1, fs::file_size(p, ec));
         walk_archive(r, ps, {}, 0, w);
         if (!r.error().empty()) w.detail += "  " + r.error() + "\n";
-      } else {
+      } else if (!by_reader && refused.empty()) {
         w.detail += "  not an archive this reads: " + r.error() + "\n";
       }
     }
@@ -458,6 +475,7 @@ Found find_source(const std::string& path, const SourceRules& rules, const Sourc
   Found f = w.best;
   f.path = ps;
   f.detail = w.detail;
+  if (f.kind == Found::kNothing) f.refused = w.refused;
   return f;
 }
 

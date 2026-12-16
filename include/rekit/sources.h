@@ -40,7 +40,16 @@ struct Clue {
   std::function<Identity(const std::vector<uint8_t>& bytes)> judge;
 };
 
+struct Found;
+struct SourceRules;
+
+// A reader a module adds (rekit::ds::register_ds_dump): given a plain file on disk, it either finds the game in it (true,
+// `out` filled, kind kDisc, on_disk) or says nothing (false). `refused`, when set, is a plain message for the player
+// (an encrypted dump). The walk knows no format; the module owns it.
+using SourceReader = std::function<bool(const std::string& path, const SourceRules& rules, Found* out, std::string* refused)>;
+
 struct SourceRules {
+  std::vector<SourceReader> readers;
   std::vector<Clue> clues;
   std::vector<std::string> programs;  // file names (lower case) whose pick means their folder ("mech3.exe")
 };
@@ -63,6 +72,8 @@ struct Found {
   bool raw = false;
   std::string detail;          // what was read, for the log
   bool cancelled = false;      // the look was stopped (SourceProgress)
+  std::string refused;         // a plain message for the player: the file was a dump the kit may not read (encrypted)
+  std::string reader;          // the module's reader that found it ("" the walk's own)
 };
 
 // The share of the picked file read so far (0..1, an archive's) and the

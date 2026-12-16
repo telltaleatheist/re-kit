@@ -44,6 +44,12 @@ set_target_properties(rekit PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # third_party: miniz's inflate (tinfl), public for a game that inflates too.
 target_include_directories(rekit PUBLIC include third_party)
 
+# The 3DS module: a player's decrypted 3DS dump as a source (rekit/ds_dump.h). Its own target: only a game that links it
+# and calls rekit::ds::register_ds_dump carries any 3DS reading.
+add_library(rekit_3ds STATIC src/ds_dump.cpp)
+target_link_libraries(rekit_3ds PUBLIC rekit)
+set_target_properties(rekit_3ds PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
 # Test programs link this as well (never a shipped one): /Applications becomes REKIT_APPLICATIONS (rekit/test_build.h).
 add_library(rekit_test_build OBJECT src/test_build.cpp)
 target_compile_definitions(rekit_test_build PUBLIC REKIT_TEST_BUILD)
@@ -112,11 +118,11 @@ if(TARGET SDL3::SDL3)
 endif()
 
 if(PROJECT_IS_TOP_LEVEL)
-  add_executable(rekit_tests tests/main.cpp tests/test_archive.cpp tests/test_cue_audio.cpp tests/test_cabinets.cpp tests/test_files.cpp tests/test_family_folder.cpp tests/test_game_folder.cpp tests/test_game_location.cpp tests/test_shared_original.cpp tests/test_needs.cpp tests/test_sources.cpp tests/test_search.cpp tests/test_status.cpp tests/test_backup.cpp tests/test_update.cpp tests/test_names.cpp tests/test_nrg.cpp tests/test_original.cpp tests/test_sign.cpp tests/test_sign_notarize.cpp tests/test_data_folder.cpp tests/test_program_record.cpp tests/test_settings.cpp tests/test_slow_watch.cpp tests/test_code_page.cpp tests/test_old_install.cpp tests/test_portable.cpp)
+  add_executable(rekit_tests tests/main.cpp tests/test_archive.cpp tests/test_cue_audio.cpp tests/test_cabinets.cpp tests/test_files.cpp tests/test_family_folder.cpp tests/test_game_folder.cpp tests/test_game_location.cpp tests/test_shared_original.cpp tests/test_needs.cpp tests/test_sources.cpp tests/test_search.cpp tests/test_status.cpp tests/test_backup.cpp tests/test_update.cpp tests/test_names.cpp tests/test_nrg.cpp tests/test_original.cpp tests/test_sign.cpp tests/test_sign_notarize.cpp tests/test_data_folder.cpp tests/test_program_record.cpp tests/test_settings.cpp tests/test_slow_watch.cpp tests/test_code_page.cpp tests/test_old_install.cpp tests/test_portable.cpp tests/test_ds_dump.cpp)
   target_include_directories(rekit_tests PRIVATE tests)
   target_compile_definitions(rekit_tests PRIVATE REKIT_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
   target_sources(rekit_tests PRIVATE tests/test_manifest.cpp)  # the install record (CHECK MY FILES)
-  target_link_libraries(rekit_tests PRIVATE rekit rekit_test_build)
+  target_link_libraries(rekit_tests PRIVATE rekit rekit_3ds rekit_test_build)
   target_compile_definitions(rekit_tests PRIVATE REKIT_TEST_TMP_ROOT="${CMAKE_BINARY_DIR}")
   if(TARGET rekit_sdl)
     target_sources(rekit_tests PRIVATE tests/test_sdl.cpp tests/test_game_menu.cpp tests/test_setup_screen.cpp tests/test_setup_serve.cpp tests/test_update_sdl.cpp tests/test_update_menu.cpp tests/test_counts.cpp)
