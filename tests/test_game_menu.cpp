@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "check.h"
+#include "rekit/family.h"
 #include "rekit/manifest.h"
 #include "rekit/original.h"
 #include "rekit/sdl/theme.h"
@@ -604,6 +605,63 @@ TEST(game_menu_draws_over_the_game) {
   down(m);
   host.frame(m);
   EXPECT(host.uploads == 2);
+}
+
+// BT-85: the family's theme file. BattleTech's (assets/battletech-theme.json, built in) is the look the kit had before,
+// colour for colour; a made-up family's file draws the menu in its colours; a file with a wrong colour is refused.
+namespace {
+bool same(const SDL_Color& a, const SDL_Color& b) { return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a; }
+}  // namespace
+
+TEST(theme_battletech_file_is_the_look_before) {
+  const rekit::sdl::Theme t = rekit::sdl::family_theme(), was;
+  EXPECT(&rekit::family() == &rekit::kBattleTechFamily && rekit::kBattleTechFamily.theme == nullptr);
+  const std::pair<const char*, std::pair<SDL_Color, SDL_Color>> all[] = {
+      {"bg", {t.bg, was.bg}}, {"band", {t.band_colour, was.band_colour}}, {"rule", {t.rule, was.rule}},
+      {"panel", {t.panel, was.panel}}, {"text", {t.text, was.text}}, {"dim", {t.dim, was.dim}},
+      {"accent", {t.accent, was.accent}}, {"plate", {t.plate_colour, was.plate_colour}},
+      {"plate_off", {t.plate_off, was.plate_off}}, {"plate_edge", {t.plate_edge, was.plate_edge}},
+      {"plate_text", {t.plate_text, was.plate_text}}, {"on_accent", {t.on_accent, was.on_accent}},
+      {"good", {t.good, was.good}}, {"bad", {t.bad, was.bad}}, {"ready", {t.ready, was.ready}},
+      {"scrim", {t.scrim, was.scrim}}, {"nav_on", {t.nav_on, was.nav_on}}, {"well", {t.well, was.well}}};
+  int differ = 0;
+  for (const auto& [name, c] : all)
+    if (!same(c.first, c.second)) ++differ, std::printf("  %s differs\n", name);
+  EXPECT(differ == 0);
+  EXPECT(t.font.empty() && t.font_body.empty() && t.click_wav.empty() && t.hover_wav.empty());  // the built-in ones
+  EXPECT(same(rekit::sdl::Theme{}.rule, SDL_Color{0x3c, 0x45, 0x52, 255}) && same(was.accent, SDL_Color{0xf2, 0xa5, 0x1f, 255}));
+}
+
+TEST(theme_file_a_made_up_family_draws_in_its_colours) {
+  static constexpr rekit::Family kOther{"Other Works", nullptr, "other-root.txt", "Other launcher", "C:/Games/Other",
+                                        R"({"theme": 1, "colours": {"panel": "#123456", "accent": "#00ff80", "scrim": "#00000000"},
+                                           "font": "/nowhere/other.ttf"})"};
+  rekit::sdl::Theme t;
+  std::string why;
+  EXPECT(!rekit::sdl::theme_from_json(R"({"theme": 1, "colours": {"panel": "#12345"}})", &t, true, &why) &&
+         why.find("panel") != std::string::npos);
+  EXPECT(!rekit::sdl::theme_from_json(R"({"colours": {}})", &t, true, &why) && why == "not a theme file");
+  struct Back {
+    ~Back() { rekit::use_family(rekit::kBattleTechFamily); }
+  } back;
+  rekit::use_family(kOther);
+  t = rekit::sdl::family_theme();
+  EXPECT(same(t.panel, SDL_Color{0x12, 0x34, 0x56, 255}) && same(t.accent, SDL_Color{0, 255, 0x80, 255}));
+  EXPECT(same(t.rule, rekit::sdl::Theme{}.rule) && t.font == "/nowhere/other.ttf");  // the rest as before
+  EXPECT(!rekit::sdl::theme_font(t, false).empty());  // a font that won't read: the built-in one
+  Env env;
+  env.set("RE_KIT_TEST", nullptr), env.set("RE_LAUNCHER", "2.2.0");
+  Host host;
+  rekit::sdl::Theme game;
+  game.panel = {0, 90, 90, 255};  // the game's own: still not used
+  GameMenu m(host.hooks(), game);
+  m.show();
+  host.game_and_menu(m);
+  const SDL_Color in = host.pixel(900, 600), out = host.pixel(40, 40);
+  std::printf("  panel %d,%d,%d; outside %d,%d,%d\n", in.r, in.g, in.b, out.r, out.g, out.b);
+  EXPECT(in.r == 0x12 && in.g == 0x34 && in.b == 0x56);
+  EXPECT(out.r == 72 && out.g == 82 && out.b == 96);  // its scrim clear: the game undimmed
+  SDL_RenderPresent(host.ren);
 }
 
 TEST(catalog_report_reads_the_entrys_page) {

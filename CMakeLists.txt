@@ -125,15 +125,31 @@ if(NOT TARGET SDL3::SDL3)
   find_package(SDL3 CONFIG QUIET)
 endif()
 if(TARGET SDL3::SDL3)
-  # The setup screen draws its text with stb_truetype and reads PNG art with stb_image (third_party/stb). Its default
-  # look, the launcher's fonts and sounds (assets/), is built in.
+  # The setup screen draws its text with stb_truetype and reads PNG art with stb_image (third_party/stb). Its look is
+  # the family's theme file (BT-85): its colours, fonts and sounds built in, only that family's.
+  set(REKIT_FAMILY_THEME "${CMAKE_CURRENT_SOURCE_DIR}/assets/battletech-theme.json" CACHE FILEPATH "the family's theme file (DESIGN.md, The rule)")
   include(cmake/embed_assets.cmake)
+  file(READ "${REKIT_FAMILY_THEME}" theme_json)
+  get_filename_component(theme_dir "${REKIT_FAMILY_THEME}" DIRECTORY)
+  foreach(k font font_body click hover)
+    string(JSON theme_${k} GET "${theme_json}" ${k})
+  endforeach()
   set(REKIT_ASSETS_CPP "${CMAKE_CURRENT_BINARY_DIR}/rekit_assets.cpp")
   rekit_embed_assets("${REKIT_ASSETS_CPP}"
-    kit_font_bold "${CMAKE_CURRENT_SOURCE_DIR}/assets/SairaCondensed-Bold.ttf"
-    kit_font_body "${CMAKE_CURRENT_SOURCE_DIR}/assets/SairaCondensed-Medium.ttf"
-    kit_click_wav "${CMAKE_CURRENT_SOURCE_DIR}/assets/click.wav"
-    kit_hover_wav "${CMAKE_CURRENT_SOURCE_DIR}/assets/hover.wav")
+    kit_theme_json "${REKIT_FAMILY_THEME}"
+    kit_font_bold "${theme_dir}/${theme_font}"
+    kit_font_body "${theme_dir}/${theme_font_body}"
+    kit_click_wav "${theme_dir}/${theme_click}"
+    kit_hover_wav "${theme_dir}/${theme_hover}")
+  set(theme_notices "")
+  string(JSON n_notices LENGTH "${theme_json}" notices)
+  if(n_notices GREATER 0)
+    math(EXPR last_notice "${n_notices} - 1")
+    foreach(i RANGE 0 ${last_notice})
+      string(JSON f GET "${theme_json}" notices ${i})
+      list(APPEND theme_notices "${theme_dir}/${f}")
+    endforeach()
+  endif()
   # rekit_sdl over the whole kit (rekit), rekit_sdl_core over rekit_core: the same objects.
   add_library(rekit_sdl_objs OBJECT src/sdl/child.cpp src/sdl/game_menu.cpp src/sdl/setup_ops.cpp src/sdl/setup_original.cpp src/sdl/setup_screen.cpp src/sdl/setup_serve.cpp src/sdl/setup_text.cpp src/sdl/theme.cpp src/sdl/update.cpp src/sdl/update_serve.cpp src/sdl/uninstall_serve.cpp "${REKIT_ASSETS_CPP}")
   target_include_directories(rekit_sdl_objs PRIVATE src/sdl)
@@ -145,7 +161,7 @@ if(TARGET SDL3::SDL3)
   set_target_properties(rekit_sdl_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
   # What a game's package must ship beside its program for rekit_sdl: the built-in fonts' licence (OFL). A game's
   # packaging copies every file in this list, so all games ship the same notices (THIRD-PARTY.md).
-  set(REKIT_NOTICE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/assets/OFL.txt" CACHE INTERNAL "files a package with rekit_sdl ships")
+  set(REKIT_NOTICE_FILES "${theme_notices}" CACHE INTERNAL "files a package with rekit_sdl ships")
   target_link_libraries(rekit_sdl PUBLIC rekit SDL3::SDL3)
   set_target_properties(rekit_sdl PROPERTIES POSITION_INDEPENDENT_CODE ON)
   message(STATUS "rekit: SDL layer (rekit_sdl)")

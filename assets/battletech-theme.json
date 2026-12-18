@@ -1,0 +1,29 @@
+{
+  "theme": 1,
+  "_read_me": "The BattleTech family's look (BT-85, DESIGN.md, The rule): every game of the family draws its setup screen and in-game menu with it. Colours are #rrggbb or #rrggbbaa. The files are beside this one; CMake builds them into rekit_sdl (REKIT_FAMILY_THEME names another family's file), and every file in notices ships with each game.",
+  "colours": {
+    "bg": "#0b0e13",
+    "band": "#11151c",
+    "rule": "#3c4552",
+    "panel": "#141920",
+    "text": "#f4f5f7",
+    "dim": "#c3c9d2",
+    "accent": "#f2a51f",
+    "plate": "#20262f",
+    "plate_off": "#181c22",
+    "plate_edge": "#4a535f",
+    "plate_text": "#e9ecf0",
+    "on_accent": "#141920",
+    "good": "#dfe3e8",
+    "bad": "#ff9680",
+    "ready": "#7fd69a",
+    "scrim": "#05080cb8",
+    "nav_on": "#262d37",
+    "well": "#10151b"
+  },
+  "font": "SairaCondensed-Bold.ttf",
+  "font_body": "SairaCondensed-Medium.ttf",
+  "click": "click.wav",
+  "hover": "hover.wav",
+  "notices": ["OFL.txt"]
+}
