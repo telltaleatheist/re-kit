@@ -503,7 +503,7 @@ TEST(setup_screen_downloads_the_original_files) {
       std::ifstream af(args_file);
       const std::string a((std::istreambuf_iterator<char>(af)), std::istreambuf_iterator<char>());
       const auto fresh = [&](const std::string& u) {
-        const size_t at = a.find("\n" + u + "\n"), from = at == std::string::npos ? at : a.rfind("re-setup-kit\n", at);
+        const size_t at = a.find("\n" + u + "\n"), from = at == std::string::npos ? at : a.rfind("\n--user-agent\n", at);  // BT-143
         return at != std::string::npos && from != std::string::npos &&
                a.substr(from, at - from + 1).find("\n--header\nCache-Control: no-cache\n--header\nPragma: no-cache\n") != std::string::npos;
       };
