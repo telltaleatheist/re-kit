@@ -10,11 +10,14 @@
 #include "upgrades/update/sources.h"
 
 #if defined(__APPLE__)
+#include <libproc.h>
 #include <mach-o/dyld.h>
 #endif
 #if !defined(_WIN32)
 #include <dirent.h>
 #include <fcntl.h>
+#include <sys/stat.h>
+#include <sys/time.h>
 #include <unistd.h>
 #endif
 #if defined(_WIN32)
@@ -25,10 +28,12 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <tlhelp32.h>
 #endif
 
 #include <SDL3/SDL.h>
 
+#include <cerrno>
 #include <cstdio>
 #include <cctype>
 #include <algorithm>
@@ -785,6 +790,8 @@ void rename_waiting(const fs::path& from, const fs::path& to, std::error_code& e
 }
 }  // namespace
 
+Installed put_portable(const fs::path& staged, const fs::path& base);
+
 Installed install_portable(const std::string& zip, const std::string& dir) {
   Installed in;
   std::error_code ec;
@@ -800,6 +807,13 @@ Installed install_portable(const std::string& zip, const std::string& dir) {
     games::clear_staged(staged.string());
     return in.words = std::string("The downloaded zip holds no ") + kLauncherExe + ": nothing was changed.", in;
   }
+  return put_portable(staged, base);
+}
+
+// An unpacked portable update (`staged`, inside the copy) put in place, file by file (BT-136: also at a start).
+Installed put_portable(const fs::path& staged, const fs::path& base) {
+  Installed in;
+  std::error_code ec;
   std::vector<fs::path> files;
   for (fs::recursive_directory_iterator it(staged, ec), end; !ec && it != end; it.increment(ec))
     if (it->is_regular_file(ec) && it->path().filename() != ".rebuild-staging")  // sdl_games' mark, not the package's
@@ -1196,6 +1210,405 @@ bool take_update_note(const std::string& dir, std::string* from, std::string* to
   std::error_code ec;
   fs::remove(p, ec);  // taken: never reported twice, whatever comes of it
   return !to->empty();
+}
+
+// BT-136 (docs/launcher.md, Updates on their own).
+namespace {
+const char* const kWayNames[] = {"none", "mac-app", "appimage", "portable", "setup"};
+fs::path stage_note(const std::string& dir) { return fs::u8path(dir) / kStageNote; }
+[[maybe_unused]] fs::path setup_stage_dir(const std::string& dir) { return fs::u8path(dir) / "staged-setup"; }
+
+bool same_file(const std::string& a, const std::string& b) {
+  std::error_code ec;
+  if (a.empty() || b.empty()) return false;
+  if (fs::equivalent(fs::u8path(a), fs::u8path(b), ec)) return true;
+  return fs::weakly_canonical(fs::u8path(a), ec) == fs::weakly_canonical(fs::u8path(b), ec);
+}
+
+void write_stage(const std::string& dir, const Stage& s) {
+  std::ofstream f(stage_note(dir), std::ios::binary | std::ios::trunc);
+  f << "tag=" << s.tag << "\nway=" << s.way << "\nstaged=" << s.staged << "\ntarget=" << s.target << "\nprogram=" << s.program
+    << "\nsha256=" << s.sha256 << "\nstarted=" << (s.started ? 1 : 0) << "\n";
+}
+
+// A staged copy left by an earlier try, removed only when it is ours (an app with our program, a file, our staging).
+void clear_staged_copy(const std::string& staged) {
+  std::error_code ec;
+  const fs::path p = fs::u8path(staged);
+  const fs::file_status st = fs::symlink_status(p, ec);
+  if (!fs::exists(st)) return;
+  const bool app = fs::is_regular_file(p / "Contents" / "MacOS" / sdlfe::family::get().program, ec);  // "X.app.staged"
+  if (fs::is_regular_file(st) || app || p.filename() == kPortableStaging || p.parent_path().filename() == "staged-setup") fs::remove_all(p, ec);
+}
+
+std::string stage_target(AutoWay w) {
+#if defined(_WIN32)
+  (void)w;
+  return portable_dir();
+#else
+  (void)w;
+  return running_package();
+#endif
+}
+}  // namespace
+
+// This copy's version as the auto-update sees it; MW3_STAGE_AS_VERSION (checks) stands in for a release build's.
+std::string self_version() {
+  const char* v = sdlfe::family::env("STAGE_AS_VERSION");
+  return v && *v ? std::string(v) : own_version();
+}
+
+const char* auto_way_name(AutoWay w) { return kWayNames[static_cast<int>(w)]; }
+
+AutoWay auto_way(std::string* why) {
+  if (const std::string v = self_version(); v.empty() || !std::isdigit(static_cast<unsigned char>(v[0])) || v.find_first_not_of("0123456789.") != std::string::npos)
+    return *why = "a development build (" + self_version() + ")", AutoWay::kNoWay;
+#if defined(_WIN32)
+  if (portable_copy()) return AutoWay::kPortable;
+  const char* scope = registered_scope();
+  if (!scope) return *why = "not a Setup's registered install", AutoWay::kNoWay;
+  if (std::string(scope) != "/CURRENTUSER") return *why = "an all-users install: its Setup needs an administrator", AutoWay::kNoWay;
+  return AutoWay::kSetup;
+#else
+  const std::string target = running_package();
+  if (target.empty()) return *why = "not running from its app or AppImage", AutoWay::kNoWay;
+  const std::string parent = fs::u8path(target).parent_path().u8string();
+#if defined(__APPLE__)
+  if (!is_our_app(fs::u8path(target))) return *why = "not running from its app", AutoWay::kNoWay;
+  if (target.find("/AppTranslocation/") != std::string::npos) return *why = "running from a read-only copy macOS made", AutoWay::kNoWay;
+  if (access(parent.c_str(), W_OK) != 0 || access((target + "/Contents").c_str(), W_OK) != 0)
+    return *why = "its app's folder can't be written by this user", AutoWay::kNoWay;
+  return AutoWay::kMacApp;
+#else
+  if (fs::u8path(target).extension() != ".AppImage") return *why = "not running as an AppImage", AutoWay::kNoWay;
+  if (access(parent.c_str(), W_OK) != 0 || access(target.c_str(), W_OK) != 0) return *why = "its AppImage can't be written by this user", AutoWay::kNoWay;
+  return AutoWay::kAppImage;
+#endif
+#endif
+}
+
+bool read_stage(const std::string& dir, Stage* s) {
+  *s = {};
+  std::ifstream f(stage_note(dir), std::ios::binary);
+  if (!f) return false;
+  for (std::string line; std::getline(f, line);) {
+    const size_t eq = line.find('=');
+    if (eq == std::string::npos) continue;
+    const std::string k = line.substr(0, eq), v = line.substr(eq + 1);
+    if (k == "tag") s->tag = v;
+    else if (k == "way") s->way = v;
+    else if (k == "staged") s->staged = v;
+    else if (k == "target") s->target = v;
+    else if (k == "program") s->program = v;
+    else if (k == "sha256") s->sha256 = v;
+    else if (k == "started") s->started = v == "1";
+  }
+  return !s->tag.empty() && !s->way.empty() && !s->staged.empty();
+}
+
+void drop_stage(const std::string& dir, const std::string& why) {
+  Stage s;
+  std::error_code ec;
+  if (read_stage(dir, &s)) clear_staged_copy(s.staged);
+  fs::remove(stage_note(dir), ec);
+  std::printf("mw3: launcher: update: the staged %s thrown away: %s\n", s.tag.empty() ? "copy" : s.tag.c_str(), why.c_str());
+}
+
+bool stage_update(const std::string& dir, const upgrades::update::Release& r, const std::function<bool()>& go_on, std::string* words) {
+  std::string why;
+  const AutoWay way = auto_way(&why);
+  if (way == AutoWay::kNoWay) return *words = "not staged: " + why, false;
+  Stage s;
+  if (read_stage(dir, &s) && s.tag == r.tag && s.way == auto_way_name(way)) return *words = r.tag + " is staged already", true;
+  if (!s.tag.empty()) drop_stage(dir, "a newer release (" + r.tag + ") is staged in its place");
+  std::error_code ec;
+  const std::string tmp = (fs::temp_directory_path(ec) / (sdlfe::family::get().temp_stem + "update")).string();
+  const Downloaded d = download_update(r, tmp, [&](double, uint64_t, bool) { return go_on(); });
+  if (!d.ok) return *words = "not staged: " + (d.cancelled ? std::string("stopped") : d.words + (d.detail.empty() ? "" : " (" + d.detail + ")")), false;
+  s = {};
+  s.tag = r.tag, s.way = auto_way_name(way), s.target = stage_target(way);
+  std::string error;
+  const auto fail = [&](const std::string& w) {
+    clear_staged_copy(s.staged);
+    fs::remove(fs::u8path(d.path), ec);
+    return *words = "not staged: " + w, false;
+  };
+  switch (way) {
+#if defined(__APPLE__)
+    case AutoWay::kMacApp: {  // the app copied out of its image exactly (ditto: its signature, staple and attributes)
+      s.staged = s.target + ".staged", s.program = "Contents/MacOS/" + sdlfe::family::get().program;
+      clear_staged_copy(s.staged);
+      const fs::path mnt = fs::temp_directory_path(ec) / (sdlfe::family::get().temp_stem + "stage-mount-" + unique_part());
+      fs::create_directories(mnt, ec);
+      std::string said;
+      if (run_tool(dmg_attach_args(mnt.string(), d.path, true), sdlfe::settings::whole(sdlfe::settings::kDmgMountSeconds), &said) != 0) {
+        fs::remove(mnt, ec);
+        return fail("its disk image could not be opened");
+      }
+      fs::path fresh;
+      for (const auto& e : fs::directory_iterator(mnt, ec))
+        if (is_our_app(e.path())) fresh = e.path();
+      const int copied = fresh.empty() ? -1 : run_tool({"/usr/bin/ditto", fresh.string(), s.staged}, 120, &said);
+      std::string detached;
+      run_tool({"/usr/bin/hdiutil", "detach", mnt.string(), "-quiet"}, 30, &detached);
+      fs::remove(mnt, ec);
+      if (fresh.empty()) return fail("its disk image holds no " + sdlfe::family::get().app + " app");
+      if (copied != 0) return fail("its app could not be copied out (" + said + ")");
+      break;
+    }
+#endif
+#if !defined(_WIN32) && !defined(__APPLE__)
+    case AutoWay::kAppImage:
+      s.staged = s.target + ".staged";
+      clear_staged_copy(s.staged);
+      fs::copy_file(fs::u8path(d.path), fs::u8path(s.staged), fs::copy_options::overwrite_existing, ec);
+      if (ec) return fail("it could not be written beside the running AppImage (" + ec.message() + ")");
+      fs::permissions(fs::u8path(s.staged), fs::perms::owner_exec | fs::perms::group_exec | fs::perms::others_exec, fs::perm_options::add, ec);
+      break;
+#endif
+#if defined(_WIN32)
+    case AutoWay::kPortable:
+      s.staged = (fs::u8path(s.target) / kPortableStaging).u8string(), s.program = kLauncherExe;
+      games::clear_staged(s.staged);
+      if (!games::unzip_staged(d.path, s.staged, &error)) return fail("it could not be unpacked (" + error + ")");
+      if (!fs::is_regular_file(fs::u8path(s.staged) / kLauncherExe, ec)) return fail(std::string("its zip holds no ") + kLauncherExe);
+      break;
+    case AutoWay::kSetup:
+      fs::create_directories(setup_stage_dir(dir), ec);
+      s.staged = (setup_stage_dir(dir) / fs::u8path(d.path).filename()).u8string();
+      fs::remove(fs::u8path(s.staged), ec);
+      fs::copy_file(fs::u8path(d.path), fs::u8path(s.staged), ec);
+      if (ec) return fail("it could not be kept (" + ec.message() + ")");
+      break;
+#endif
+    default: return fail("this system has no such way");
+  }
+  fs::remove(fs::u8path(d.path), ec);
+  const fs::path program = s.program.empty() ? fs::u8path(s.staged) : fs::u8path(s.staged) / fs::u8path(s.program);
+  if (way != AutoWay::kSetup) {  // it answers --version with its tag's version, or it is never put in place
+    std::string said;
+    const int code = run_tool({program.u8string(), "--version"}, 10, &said);
+    if (code != 0 || said.find(upgrades::update::plain_version(r.tag)) == std::string::npos)
+      return fail("it did not answer --version with " + upgrades::update::plain_version(r.tag) + " (exit " + std::to_string(code) + ")");
+  }
+  s.sha256 = rekit::sha256_path_hex(program);
+  if (s.sha256.empty()) return fail("it could not be read back");
+  write_stage(dir, s);
+  return *words = r.tag + " staged (" + s.way + "): put in place at the next " + (way == AutoWay::kSetup ? "exit" : "start"), true;
+}
+
+namespace {
+#if defined(_WIN32)
+// The window a start shows while the Setup its last exit started runs (no font: SDL's own debug text).
+void finishing_window(const std::string& setup) {
+  SDL_Window* w = SDL_CreateWindow(("Finishing the update - " + sdlfe::family::get().launcher).c_str(), 420, 72, 0);
+  SDL_Renderer* r = w ? SDL_CreateRenderer(w, nullptr) : nullptr;
+  const Uint64 until = SDL_GetTicks() + 10 * 60 * 1000;
+  while (program_running(setup) && SDL_GetTicks() < until) {
+    for (SDL_Event e; SDL_PollEvent(&e);) {}
+    if (r) {
+      SDL_SetRenderDrawColor(r, 16, 16, 16, 255);
+      SDL_RenderClear(r);
+      SDL_SetRenderDrawColor(r, 230, 230, 230, 255);
+      SDL_RenderDebugText(r, 24, 32, "Finishing the update...");
+      SDL_RenderPresent(r);
+    }
+    SDL_Delay(100);
+  }
+  if (r) SDL_DestroyRenderer(r);
+  if (w) SDL_DestroyWindow(w);
+}
+#endif
+}  // namespace
+
+bool apply_stage_at_start(const std::string& dir, int argc, char** argv) {
+#if defined(_WIN32)
+  {  // a waiting copy an earlier start left in the temp folder (not this program's own folder)
+    std::error_code ec;
+    const std::string stem = sdlfe::family::get().temp_stem + "finishing-";
+    const fs::path mine = fs::u8path(portable_dir()).lexically_normal();
+    for (const auto& e : fs::directory_iterator(fs::temp_directory_path(ec), ec))
+      if (e.path().filename().u8string().rfind(stem, 0) == 0 && e.path().lexically_normal() != mine && fs::path(e.path() / "").lexically_normal() != mine)
+        fs::remove_all(e.path(), ec);
+  }
+#endif
+  Stage s;
+  if (!read_stage(dir, &s)) return false;
+  settings::load("", dir);  // the player's update_launcher_automatically (run_launcher reads them all again, logged)
+  std::string why;
+  const AutoWay way = auto_way(&why);
+#if defined(_WIN32)
+  if (s.way == "setup" && s.started) {  // its Setup ran at the last exit: waited for, then the new copy started
+    wchar_t self[4096];
+    const DWORD n = GetModuleFileNameW(nullptr, self, 4096);
+    const fs::path me = n > 0 && n < 4096 ? fs::path(std::wstring(self, n)) : fs::path();
+    const fs::path installed = fs::u8path(s.target) / kLauncherExe;
+    std::vector<std::string> args(argv + 1, argv + argc);
+    std::error_code ec;
+    if (program_running(s.staged)) {
+      if (!me.empty() && same_file(me.u8string(), installed.u8string())) {
+        // This program is a file the Setup replaces: never left running beside it. A copy of it (and its DLLs) in the
+        // temp folder waits instead, and this one quits at once.
+        const fs::path wait = fs::temp_directory_path(ec) / (sdlfe::family::get().temp_stem + "finishing-" + unique_part());
+        fs::create_directories(wait, ec);
+        bool copied = !ec;
+        for (const auto& e : fs::directory_iterator(me.parent_path(), ec))
+          if (e.path() == me || e.path().extension() == ".dll") copied = fs::copy_file(e.path(), wait / e.path().filename(), ec) && copied;
+        std::printf("mw3: launcher: update: the Setup the last exit started is still running: a copy in %s waits for it\n", wait.u8string().c_str());
+        if (copied && start_detached((wait / me.filename()).u8string(), args)) return true;
+        std::printf("mw3: launcher: update: that copy could not be started: this one waits\n");
+      }
+      finishing_window(s.staged);
+    }
+    fs::remove(stage_note(dir), ec);
+    fs::remove_all(setup_stage_dir(dir), ec);
+    if (!me.empty() && !same_file(me.u8string(), installed.u8string())) {  // the waiting copy: the installed one started
+      const bool started = start_detached(installed.u8string(), args);
+      std::printf("mw3: launcher: update: the Setup ended: %s %s\n", installed.u8string().c_str(), started ? "started" : "could not be started");
+      return started;
+    }
+    return false;  // this copy is the installed one: the new version, or the old one if the Setup failed
+  }
+#endif
+  if (way == AutoWay::kNoWay) return drop_stage(dir, "this copy no longer updates on its own (" + why + ")"), false;
+  if (s.way != auto_way_name(way) || !same_file(s.target, stage_target(way))) return drop_stage(dir, "staged for another copy (" + s.target + ")"), false;
+  if (upgrades::update::compare_versions(s.tag, self_version()) <= 0) return drop_stage(dir, "not newer than this copy (" + self_version() + ")"), false;
+  if (!settings::on(settings::kAutoUpdateLauncher)) return drop_stage(dir, "update_launcher_automatically is off"), false;
+  if (way == AutoWay::kSetup) return false;  // put in place at exit
+  const Uint64 t0 = SDL_GetTicks();
+  const fs::path staged = fs::u8path(s.staged), target = fs::u8path(s.target);
+  const fs::path program = s.program.empty() ? staged : staged / fs::u8path(s.program);
+  if (rekit::sha256_path_hex(program) != s.sha256) return drop_stage(dir, "its program does not match the sum taken when it was staged"), false;
+  std::printf("mw3: launcher: update: updating the launcher to %s\n", upgrades::update::plain_version(s.tag).c_str());
+  std::error_code ec;
+  std::string restart;
+  switch (way) {
+#if defined(__APPLE__)
+    case AutoWay::kMacApp: {  // the two Contents exchanged in one step (the Dock keeps the folder); the old one set aside
+      if (renamex_np((staged / "Contents").c_str(), (target / "Contents").c_str(), RENAME_SWAP) != 0)
+        return drop_stage(dir, std::string("its Contents could not be exchanged: ") + std::strerror(errno)), false;
+      const fs::path old = fs::u8path(s.target + ".old");
+      if (is_our_app(old) || fs::is_regular_file(old, ec)) fs::remove_all(old, ec);
+      fs::rename(staged, old, ec);
+      if (ec) fs::remove_all(staged, ec);
+      utimes(target.c_str(), nullptr);
+      restart = (target / "Contents" / "MacOS" / sdlfe::family::get().program).string();
+      break;
+    }
+#endif
+#if !defined(_WIN32) && !defined(__APPLE__)
+    case AutoWay::kAppImage: {
+      const fs::path old = fs::u8path(s.target + ".old");
+      fs::remove(old, ec);
+      fs::rename(target, old, ec);
+      if (ec) return drop_stage(dir, "the running AppImage could not be moved aside (" + ec.message() + ")"), false;
+      fs::rename(staged, target, ec);
+      if (ec) {
+        const std::string m = ec.message();
+        fs::rename(old, target, ec);
+        return drop_stage(dir, "the new AppImage could not be put in place (" + m + ")"), false;
+      }
+      restart = target.string();
+      break;
+    }
+#endif
+#if defined(_WIN32)
+    case AutoWay::kPortable: {
+      const Installed in = put_portable(staged, target);
+      if (!in.ok) return drop_stage(dir, in.words), false;
+      restart = in.restart;
+      break;
+    }
+#endif
+    default: return drop_stage(dir, "this system has no such way"), false;
+  }
+  fs::remove(stage_note(dir), ec);
+  write_update_note(dir, own_version(), upgrades::update::plain_version(s.tag), true);
+  std::printf("mw3: launcher: update: %s put in place in %llu ms: starting it\n", s.tag.c_str(), static_cast<unsigned long long>(SDL_GetTicks() - t0));
+  std::fflush(stdout);
+  if (sdlfe::family::env("UPDATE_NO_RESTART")) return true;  // checks: nothing started
+  std::vector<std::string> args(argv + 1, argv + argc);
+#if !defined(_WIN32)
+  std::vector<char*> av = {const_cast<char*>(restart.c_str())};
+  for (std::string& a : args) av.push_back(a.data());
+  av.push_back(nullptr);
+  execv(restart.c_str(), av.data());
+  std::printf("mw3: launcher: update: the new copy could not be started (%s): this one goes on\n", std::strerror(errno));
+  return false;
+#else
+  return start_detached(restart, args);
+#endif
+}
+
+void apply_stage_at_exit(const std::string& dir) {
+#if defined(_WIN32)
+  Stage s;
+  if (!read_stage(dir, &s) || s.way != "setup" || s.started) return;
+  std::string why;
+  if (auto_way(&why) != AutoWay::kSetup || !settings::on(settings::kAutoUpdateLauncher)) return drop_stage(dir, why.empty() ? "update_launcher_automatically is off" : why);
+  if (upgrades::update::compare_versions(s.tag, self_version()) <= 0) return drop_stage(dir, "not newer than this copy");
+  if (rekit::sha256_path_hex(fs::u8path(s.staged)) != s.sha256) return drop_stage(dir, "its Setup does not match the sum taken when it was staged");
+  std::vector<std::string> args;
+  if (const char* a = sdlfe::family::env("UPDATE_SETUP_ARGS"); a && *a) {  // checks: the twin's scratch folders
+    const std::string all = a;
+    for (size_t at = 0; at < all.size();) {
+      const size_t nl = std::min(all.find('\n', at), all.size());
+      if (nl > at) args.push_back(all.substr(at, nl - at));
+      at = nl + 1;
+    }
+  } else {
+    args = {"/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/DIR=" + own_folder()};
+  }
+  if (!start_detached(s.staged, args)) return drop_stage(dir, "its Setup could not be started");
+  s.started = true;
+  write_stage(dir, s);
+  write_update_note(dir, own_version(), upgrades::update::plain_version(s.tag), true);
+  std::printf("mw3: launcher: update: %s's Setup started silently at exit\n", s.tag.c_str());
+#else
+  (void)dir;
+#endif
+}
+
+bool program_running(const std::string& path) {
+  std::error_code ec;
+  const fs::path want = fs::weakly_canonical(fs::u8path(path), ec);
+#if defined(__APPLE__)
+  std::vector<pid_t> pids(4096);
+  const int bytes = proc_listpids(PROC_UID_ONLY, getuid(), pids.data(), static_cast<int>(pids.size() * sizeof(pid_t)));
+  for (int i = 0; i < bytes / static_cast<int>(sizeof(pid_t)); ++i) {
+    char buf[PROC_PIDPATHINFO_MAXSIZE];
+    if (pids[i] > 0 && proc_pidpath(pids[i], buf, sizeof buf) > 0 && fs::weakly_canonical(fs::path(buf), ec) == want) return true;
+  }
+  return false;
+#elif defined(_WIN32)
+  HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if (snap == INVALID_HANDLE_VALUE) return false;
+  PROCESSENTRY32W e{};
+  e.dwSize = sizeof e;
+  bool found = false;
+  for (BOOL ok = Process32FirstW(snap, &e); ok && !found; ok = Process32NextW(snap, &e)) {
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, e.th32ProcessID);
+    if (!h) continue;
+    wchar_t buf[4096];
+    DWORD n = 4096;
+    if (QueryFullProcessImageNameW(h, 0, buf, &n)) found = fs::weakly_canonical(fs::path(std::wstring(buf, n)), ec) == want;
+    CloseHandle(h);
+  }
+  CloseHandle(snap);
+  return found;
+#else
+  const uid_t me = getuid();
+  for (const auto& e : fs::directory_iterator("/proc", ec)) {
+    const std::string name = e.path().filename().string();
+    if (name.empty() || name.find_first_not_of("0123456789") != std::string::npos) continue;
+    struct stat st {};
+    if (stat(e.path().c_str(), &st) != 0 || st.st_uid != me) continue;
+    std::error_code e2;
+    const fs::path exe = fs::read_symlink(e.path() / "exe", e2);
+    if (!e2 && fs::weakly_canonical(exe, e2) == want) return true;
+  }
+  return false;
+#endif
 }
 
 }  // namespace sdlfe

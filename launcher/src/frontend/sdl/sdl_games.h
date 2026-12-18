@@ -108,8 +108,10 @@ struct Done {
 // against its line (nothing installed without it), unpacked, and put in place of the game's folder.
 // `folder`: `root` is the game's folder L (2026-11-28): the program directly in it, the swap inside it (what stays
 // never moves); else an older launcher's games folder, the copy in <root>/<key>.
+// `may_put` (BT-136, the background update): asked once the release is unpacked and recorded, just before it is put in
+// place; it may wait (for the game to close). False: nothing put in place, the unpacked copy removed.
 Done install_release(const std::string& root, u::Game g, const u::Release& r, const Progress& progress, const Meter* meter = nullptr,
-                     bool folder = false);
+                     bool folder = false, const std::function<bool()>& may_put = nullptr);
 
 // INSTALL FROM FILE: what a SHA256SUMS beside the file says of it.
 struct FileCheck {

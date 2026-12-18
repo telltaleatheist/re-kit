@@ -51,6 +51,8 @@ enum Id {
   kFramesWithoutVsync,    // the timed sleep's frames a second
   kHiddenWakeMs,          // covered, minimized or behind a game: woken this often
   kSendUpdateCounts,      // a finished install or update reported to the site's counts (2.1.0; installs 2.4.0; 1 on, 0 off)
+  kAutoUpdateLauncher,    // BT-136: its own update downloaded in the background, put in place at the next start (1 on, 0 off)
+  kAutoUpdateGames,       // BT-136: a game's update downloaded in the background, put in place while it isn't running
   kCount
 };
 

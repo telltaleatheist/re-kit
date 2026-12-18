@@ -337,6 +337,8 @@ class Launcher {
       SDL_Delay(10);
     games_check_.reset();
     self_check_.reset();
+    bg_stage_.reset();  // its download stopped above (stop_asking) or by its own flag
+    bg_game_.reset();   // the same; one waiting for its game to close stops waiting
     SDL_RemoveEventWatch(&Launcher::exposed, this);
     ui_.detach();
     if (ren_) SDL_DestroyRenderer(ren_);
@@ -836,6 +838,35 @@ class Launcher {
     }
   };
   std::unique_ptr<SelfCheck> self_check_;
+  // BT-136: a newer launcher downloaded and staged in the background (stage_update), put in place at the next start.
+  struct BgStage {
+    std::thread th;
+    std::atomic<bool> done{false}, stop{false};
+    ~BgStage() {
+      stop = true;
+      if (th.joinable()) th.join();
+    }
+  };
+  std::unique_ptr<BgStage> bg_stage_;
+  // BT-136: one game's update downloaded in the background while PLAY stays live, put in place once the game isn't
+  // running (busy: its launcher-started run, set each frame; any copy of its program, scanned by the worker).
+  struct BgGame {
+    std::thread th;
+    std::atomic<bool> done{false}, stop{false}, busy{false};
+    int game = -1;
+    bool asks = false;
+    std::string from, to;
+    sdlfe::games::Done result;
+    ~BgGame() {
+      stop = true;
+      if (th.joinable()) th.join();
+    }
+  };
+  std::unique_ptr<BgGame> bg_game_;
+  bool auto_tried_[upgrades::update::kMaxGames] = {};
+  void auto_update_games();
+  void take_bg_game();
+  void start_bg_stage(const upgrades::update::Verdict& v);
   std::shared_ptr<upgrades::update::Verdict> self_update_;  // the start's verdict when it is kNewer, else null
   void start_self_check();
   void take_self_check();
@@ -1631,6 +1662,26 @@ void Launcher::self_verdict(const upgrades::update::Verdict& v) {
   if (v.kind != upgrades::update::Verdict::kNewer) return;
   self_update_ = std::make_shared<upgrades::update::Verdict>(v);
   std::printf("mw3: launcher: UPDATE AVAILABLE %s (in UPDATE ALL, bottom left)\n", upgrades::update::plain_version(v.release.tag).c_str());
+  start_bg_stage(v);
+}
+
+void Launcher::start_bg_stage(const upgrades::update::Verdict& v) {
+  if (bg_stage_ || o_.write_dir.empty()) return;
+  if (!settings::on(settings::kAutoUpdateLauncher)) {
+    std::printf("mw3: launcher: update: not staged (update_launcher_automatically is off)\n");
+    return;
+  }
+  if ((o_.hidden || !o_.shot.empty()) && !sdlfe::family::sdl_env("UPDATE_STAGE")) return;  // checks: MW3_UPDATE_STAGE
+  bg_stage_ = std::make_unique<BgStage>();
+  BgStage* b = bg_stage_.get();
+  const std::string dir = o_.write_dir;
+  const upgrades::update::Release r = v.release;
+  b->th = std::thread([b, dir, r] {
+    std::string words;
+    sdlfe::stage_update(dir, r, [b] { return !b->stop; }, &words);
+    std::printf("mw3: launcher: update: %s\n", words.c_str());
+    b->done = true;
+  });
 }
 
 // How often the catalog is fetched again while open: the settings' (every 4 hours, never under 4; 0 never),
@@ -2217,9 +2268,87 @@ void Launcher::ask_place(int i) {
   }
 }
 
+// BT-136 (docs/launcher.md, Updates on their own): each installed game of the launcher's own with a newer release,
+// one at a time, in the background; a copy elsewhere (an older launcher's, to be moved) keeps its UPDATE button.
+void Launcher::auto_update_games() {
+  using namespace upgrades::update;
+  if (bg_game_) {
+    bg_game_->busy = running(bg_game_->game);
+    return;
+  }
+  if (!settings::on(settings::kAutoUpdateGames) || o_.write_dir.empty() || work_) return;
+  if ((o_.hidden || !o_.shot.empty()) && !sdlfe::family::sdl_env("GAMES_AUTO_UPDATE")) return;  // checks: MW3_GAMES_AUTO_UPDATE
+  for (int i = 0; i < game_count(); ++i) {
+    if (auto_tried_[i] || checks_[i].kind != GameCheck::kNewer || source_[i] != kOwnCopy || !has_installed_[i]) continue;
+    const Game g = game_at(i);
+    const std::string root = new_place(i);
+    auto_tried_[i] = true;
+    if (root.empty() || sdlfe::games::copy_dir(game_root(i), g) != root) {  // a move first: its UPDATE does that
+      std::printf("mw3: launcher: games: %s: not updated in the background: its copy moves into %s with its UPDATE\n", game_info(g).key, root.c_str());
+      continue;
+    }
+    auto b = std::make_unique<BgGame>();
+    b->game = i, b->from = tag_of(i), b->to = checks_[i].release.tag;
+    b->asks = kit_known_[i] && kit_status_[i].update >= rekit::kServedUpdateLauncherCopy;
+    b->busy = running(i);
+    const Release r = checks_[i].release;
+    const std::string bin = game_bin(i), prog = bin;
+    const std::vector<std::string> more = b->asks ? status_args(i) : std::vector<std::string>();
+    const int wait = update_wait_seconds();
+    std::printf("mw3: launcher: games: %s: %s downloads in the background (%s)\n", game_info(g).key, r.tag.c_str(),
+                b->asks ? "the game updates itself once it is closed" : "put in place once it is closed");
+    BgGame* p = b.get();
+    // Free: no run of the launcher's, no copy of its program running anywhere; asked every half second until it is.
+    const auto free_to_put = [p, prog] {
+      for (;;) {
+        if (p->stop) return false;
+        if (!p->busy && (prog.empty() || !sdlfe::program_running(prog))) return true;
+        SDL_Delay(500);
+      }
+    };
+    p->th = std::thread([p, g, r, root, bin, more, wait, free_to_put] {
+      const auto progress = [p](double, const std::string&) { return !p->stop; };
+      if (p->asks) {  // update 2 (BT-99): the game's own --update --to once it is closed
+        if (free_to_put()) p->result = sdlfe::games::ask_update(bin, g, r.tag, more, progress, wait);
+        else p->result.cancelled = true, p->result.words = "the launcher closed first";
+      } else {
+        p->result = sdlfe::games::install_release(root, g, r, progress, nullptr, true, free_to_put);
+      }
+      p->result.game = g;
+      p->done = true;
+    });
+    bg_game_ = std::move(b);
+    return;
+  }
+}
+
+void Launcher::take_bg_game() {
+  using namespace upgrades::update;
+  if (!bg_game_ || !bg_game_->done) return;
+  bg_game_->th.join();
+  const std::unique_ptr<BgGame> b = std::move(bg_game_);
+  const int i = b->game;
+  const sdlfe::games::Done& d = b->result;
+  std::printf("mw3: launcher: games: %s: background update: %s\n", game_info(game_at(i)).key, d.words.c_str());
+  if (!d.ok) return;
+  if (b->asks) resolve_game(i, true);  // the game counted itself
+  else {
+    const int was = std::exchange(work_game_, i);  // as its own UPDATE's: its folder kept, never a file's
+    game_installed(d);
+    work_game_ = was;
+    count_update("update", game_info(game_at(i)).key, game_version(b->from), game_version(b->to), d.github ? "github" : "mirror");
+  }
+  if (status_.empty() || status_good_) status_ = std::string(game_info(game_at(i)).name) + " is updated to " + game_version(b->to) + ".", status_good_ = true;
+  if (screen_ == kMain) layout();
+}
+
 void Launcher::install_game_now(int i) {
   using namespace upgrades::update;
   if (i < 0 || i >= upgrades::update::game_count() || work_ || checks_[i].kind != GameCheck::kNewer) return;
+  if (bg_game_ && bg_game_->game == i) {  // BT-136: its update is already coming in the background
+    status_ = std::string(game_info(game_at(i)).name) + " is updating in the background.", status_good_ = true;
+    return layout();
+  }
   if (running(i)) {  // never under a running game; begun when it exits (the run loop)
     update_after_[i] = true;
     status_ = runs_[i].name + " updates when it closes.", status_good_ = true;
@@ -5934,6 +6063,8 @@ LauncherChoice Launcher::run() {
     if (work_ && work_->done) finish_work();
     take_games_check();
     take_self_check();
+    take_bg_game();
+    auto_update_games();
     take_notes_ask();
     take_catalog();
     job_tick();
@@ -6014,7 +6145,8 @@ LauncherChoice Launcher::run() {
       const std::string h = std::string(",") + hold + ",";
       return h.find(std::string(",") + what + ",") != std::string::npos;
     };
-    const bool holding = (holds("checks") && (self_check_ || games_check_ || work_ || job_)) || (holds("running") && any_running());
+    const bool holding = (holds("checks") && (self_check_ || games_check_ || work_ || job_)) || (holds("running") && any_running()) ||
+                         (holds("background") && (bg_game_ || (bg_stage_ && !bg_stage_->done)));  // BT-136
     if (quit_after_ > 0 && frames_ >= quit_after_ && !any_checking() && !notes_ask_ && !pressing && !holding) done_ = true;
     // No vsync: the rest of a frame at the settings' rate (60 a second), to the nanosecond. With it, never faster than a little over the display:
     // macOS does not hold a present back for a window not on screen (behind a fullscreen game), and at some 950 frames a

@@ -197,6 +197,33 @@ std::string keep_appimage_from_children();
 // `update_tag` (2026-11-29, a game's start): the newer release this launcher found for it, as RE_UPDATE_AVAILABLE=<tag>
 // (re-setup-kit's game_menu.h: the game's corner shows UPDATE AVAILABLE and sends the player here); "" sets none.
 constexpr const char* kUpdateAvailableEnv = "RE_UPDATE_AVAILABLE";
+// BT-136 (docs/launcher.md, Updates on their own): the launcher's update downloaded in the background, staged, and put
+// in place at the next start (Windows' per-user Setup: at exit). kNoWay: this copy keeps the UPDATE button (an
+// all-users Setup, a copy the player can't write, a development build).
+enum class AutoWay { kNoWay, kMacApp, kAppImage, kPortable, kSetup };
+const char* auto_way_name(AutoWay w);
+AutoWay auto_way(std::string* why);
+// The stage's note in the data folder: tag, way, staged, target, program (the file probed and summed) and sha256.
+constexpr const char* kStageNote = "launcher-staged.txt";
+struct Stage {
+  std::string tag, way, staged, target, program, sha256;
+  bool started = false;  // Windows: its Setup started at the last exit
+};
+bool read_stage(const std::string& dir, Stage* s);
+void drop_stage(const std::string& dir, const std::string& why);
+// On a worker: `r` downloaded and checked, made ready for a rename (the Mac's app copied out of its image by ditto, an
+// AppImage beside the running one, a portable zip unpacked in the copy, a Setup kept), its program asked --version;
+// false with `words` when anything fails (nothing left staged). `go_on` false stops it.
+bool stage_update(const std::string& dir, const upgrades::update::Release& r, const std::function<bool()>& go_on, std::string* words);
+// main, before the screen: a stage of a newer release for this copy put in place and started (true: the caller quits),
+// or thrown away with a log line. Windows' Setup: waits, with a small window, while the one started at exit runs.
+bool apply_stage_at_start(const std::string& dir, int argc, char** argv);
+// main, after the window closed: Windows' staged per-user Setup started silently.
+void apply_stage_at_exit(const std::string& dir);
+// A program of this user's running from `path` (BT-136: a game's update waits for it; the Mac's proc_pidpath, Linux's
+// /proc, Windows' process snapshot).
+bool program_running(const std::string& path);
+
 struct ChildEnv {
   ChildEnv(SDL_PropertiesID props, const std::string& bin, const std::string& update_tag = std::string());
   ~ChildEnv();

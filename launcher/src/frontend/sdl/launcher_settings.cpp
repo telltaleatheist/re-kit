@@ -59,6 +59,10 @@ const std::vector<Key> kKeys = {
     {kHiddenWakeMs, "hidden_wake_ms", 100, 50, 500, true, false, "milliseconds", "while covered, minimized or behind a game, the launcher wakes this often"},
     {kSendUpdateCounts, "send_update_counts", 1, 0, 1, true, false, "1 on, 0 off (or true, false)",
      "after an install or update, tell {counts} which game and versions (counts only, nothing about you)"},
+    {kAutoUpdateLauncher, "update_launcher_automatically", 1, 0, 1, true, false, "1 on, 0 off (or true, false)",
+     "a newer launcher downloaded in the background and put in place at the next start"},
+    {kAutoUpdateGames, "update_games_automatically", 1, 0, 1, true, false, "1 on, 0 off (or true, false)",
+     "a game's update downloaded in the background and put in place while the game isn't running"},
 };
 
 double g_values[kCount];

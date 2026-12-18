@@ -881,7 +881,8 @@ std::vector<u::Notes> ask_notes(u::Game g) {
   return u::judge_game(g, "", game_answers(g, "notes: "), u::this_platform()).notes;
 }
 
-Done install_release(const std::string& root, u::Game g, const u::Release& r, const Progress& progress, const Meter* meter, bool folder) {
+Done install_release(const std::string& root, u::Game g, const u::Release& r, const Progress& progress, const Meter* meter, bool folder,
+                     const std::function<bool()>& may_put) {
   Done d;
   d.game = g;
   const std::string name = u::game_info(g).name, version = u::game_version(r.tag);
@@ -937,6 +938,12 @@ Done install_release(const std::string& root, u::Game g, const u::Release& r, co
   make_runnable(inside);
   portable_as_launcher(inside, folder ? fs::path(root) : fs::path(root) / u::game_info(g).key);
   list_package(staged);
+  if (may_put && !may_put()) {  // BT-136: stopped while it waited for the game to close
+    std::string e2;
+    clear_ours(staged, kStagingMark, &e2);
+    d.cancelled = true;
+    return d.words = name + " " + version + " was not put in place: the launcher closed first.", d;
+  }
   if (!write_text(staged / u::kInstalledName, u::installed_text({u::game_info(g).key, r.tag, file->name, got, "github"})) ||
       !(folder ? put_in_folder(root, g, &error) : put_in_place(root, g, staged, &error))) {
     std::string e2;
