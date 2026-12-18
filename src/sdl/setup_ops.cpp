@@ -93,15 +93,14 @@ std::string search_copy(const Game& g, const std::string& program_dir) {
   // No installed copy: a disc in a drive, then a disc image or download in Downloads, the Desktop or Documents,
   // named by the hints' file names and sizes alone (search.h). Only what could be found is looked for: a disc clue,
   // or known files an archive reader can open (BT-103: on the Mac a look in Downloads asks the player).
-  std::vector<std::string> more;
-  if (g.hints.scan_drives && has_disc_clue(g.rules)) more = disc_drive_candidates();
-  if (looks_in_downloads(g))
-    for (const std::string& p : download_candidates(g.hints)) more.push_back(p);
-  for (const std::string& place : more) {
+  const auto ours = [&g](const std::string& place) {
     const Found f = find_source(place, g.rules);
-    if (f.kind != Found::kNothing && f.game == g.id) return place;
-  }
-  return {};
+    return f.kind != Found::kNothing && f.game == g.id;
+  };
+  if (g.hints.scan_drives && has_disc_clue(g.rules))
+    for (const std::string& place : disc_drive_candidates())
+      if (ours(place)) return place;
+  return looks_in_downloads(g) ? find_download(g.hints, ours) : std::string();
 }
 
 void pick_source(const Game& g, const std::string& path, std::string* source, std::string* file) {

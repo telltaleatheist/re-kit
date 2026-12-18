@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -289,4 +290,58 @@ TEST(search_looks_in_downloads_only_with_a_clue_or_known_files) {
   EXPECT(rekit::sdl::detail::looks_in_downloads(g));
   g.hints.scan_downloads = false;
   EXPECT(!rekit::sdl::detail::looks_in_downloads(g));
+}
+
+// find_download: the first download place the caller's check takes; nothing looked at without scan_downloads or when
+// every known file is an archive this build can't read; a place the check throws on is skipped (BT-103).
+TEST(search_find_download_takes_the_first_place_the_check_takes) {
+  const std::string stand = std::string(REKIT_TEST_TMP) + "/find-download-home";
+  fs::remove_all(fs::path(stand));
+  touch(stand + "/Downloads/a_game.zip", 100);
+  touch(stand + "/Downloads/b_game.zip", 100);
+  rekit::SearchHints h;
+  h.known_files = {{"a_game.zip", 0}, {"b_game.zip", 0}};
+  const char* t = std::getenv("RE_KIT_TEST");
+  const std::string saved_t = t ? t : "";
+#if defined(_WIN32)
+  _putenv_s("REKIT_SEARCH_HOME", stand.c_str());
+  _putenv_s("RE_KIT_TEST", "1");
+#else
+  setenv("REKIT_SEARCH_HOME", stand.c_str(), 1);
+  setenv("RE_KIT_TEST", "1", 1);
+#endif
+  std::vector<std::string> asked;
+  const auto name = [](const std::string& p) { return fs::path(p).filename().string(); };
+  const std::string b = rekit::find_download(h, [&](const std::string& p) {
+    asked.push_back(name(p));
+    return name(p) == "b_game.zip";
+  });
+  std::vector<std::string> after_throw;
+  const std::string past = rekit::find_download(h, [&](const std::string& p) {
+    after_throw.push_back(name(p));
+    if (name(p) == "a_game.zip") throw std::runtime_error("unreadable");
+    return true;
+  });
+  rekit::SearchHints off = h;
+  off.scan_downloads = false;
+  bool off_asked = false;
+  const std::string none = rekit::find_download(off, [&](const std::string&) { return off_asked = true; });
+#if defined(_WIN32)
+  _putenv_s("RE_KIT_TEST", saved_t.c_str());
+  _putenv_s("REKIT_SEARCH_HOME", "");
+#else
+  unsetenv("REKIT_SEARCH_HOME");
+  if (t) setenv("RE_KIT_TEST", saved_t.c_str(), 1);
+  else unsetenv("RE_KIT_TEST");
+#endif
+  if (rekit::archives_supported()) {
+    EXPECT(name(b) == "b_game.zip");
+    EXPECT(asked == (std::vector<std::string>{"a_game.zip", "b_game.zip"}));
+    EXPECT(name(past) == "b_game.zip");
+    EXPECT(after_throw == (std::vector<std::string>{"a_game.zip", "b_game.zip"}));
+  } else {
+    EXPECT(b.empty() && asked.empty());  // only archives known, none readable: Downloads not listed
+    EXPECT(past.empty() && after_throw.empty());
+  }
+  EXPECT(none.empty() && !off_asked);
 }

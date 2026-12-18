@@ -1,8 +1,12 @@
 #include "rekit/search.h"
 
+#include "rekit/archive.h"
+
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <cstdlib>
+#include <exception>
 #include <filesystem>
 #include <set>
 
@@ -180,6 +184,25 @@ std::vector<std::string> download_candidates(const SearchHints& h, const std::st
       if (e.dir) candidates_in(h, fs::path(e.path), &out);
   }
   return out;
+}
+
+std::string find_download(const SearchHints& h, const std::function<bool(const std::string&)>& accept) {
+  if (!h.scan_downloads || !accept) return {};
+  const auto zipped = [](const SearchHints::KnownFile& k) {
+    std::string n = k.name;
+    for (char& c : n) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return ends(n, ".zip") || ends(n, ".7z");
+  };
+  if (!archives_supported() && !h.known_files.empty() && std::all_of(h.known_files.begin(), h.known_files.end(), zipped))
+    return {};
+  for (const std::string& place : download_candidates(h)) {
+    try {
+      if (accept(place)) return place;
+    } catch (const std::exception& e) {
+      std::fprintf(stderr, "rekit: %s can't be looked at: %s\n", place.c_str(), e.what());
+    }
+  }
+  return {};
 }
 
 std::vector<std::string> disc_drive_candidates() {

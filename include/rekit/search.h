@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -63,6 +64,12 @@ std::vector<std::string> install_candidates(const SearchHints& hints, const std:
 // `hints.mac_downloads`: macOS asks the player for each protected folder read, and one question is the most the
 // search may cause (BT-103). The Desktop, Documents and the rest go through the picker (a folder picked is granted).
 std::vector<std::string> download_candidates(const SearchHints& hints, const std::string& home = {});
+
+// The first of download_candidates(hints) that `accept` takes (the caller's check of what the file holds), else "".
+// Nothing is looked at without `hints.scan_downloads`, nor when every known file is an archive (.zip .7z) and this
+// build reads none: on the Mac listing Downloads is what asks the player. A place `accept` throws on is skipped, said
+// on stderr. For a game with its own search (Game::search), which skips the setup's look in Downloads (BT-103).
+std::string find_download(const SearchHints& hints, const std::function<bool(const std::string&)>& accept);
 
 // The disc drives with something in them, and on the Mac and Linux the mounted volumes (/Volumes, /media/$USER,
 // /run/media/$USER, /media, /mnt; links skipped). REKIT_DISC_DRIVES names a folder whose subfolders stand in for them
