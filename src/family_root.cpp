@@ -100,7 +100,7 @@ std::string user_data_base() {
 std::string family_settings_root() {
   if (portable().on) return portable().data;  // a portable copy keeps the family's settings and record in its folder
   const std::string base = user_data_base();
-  return base.empty() ? std::string() : (fs::path(base) / kFamilyOrg).string();
+  return base.empty() ? std::string() : (fs::path(base) / family().folder).string();
 }
 
 std::string fallback_data_folder(const std::string& game, const std::string& program_dir, std::string* why) {
@@ -114,10 +114,10 @@ std::string fallback_data_folder(const std::string& game, const std::string& pro
     return false;
   };
   const std::string base = user_data_base();
-  if (!base.empty() && made(fs::path(base) / kFamilyOrg / game)) {
+  if (!base.empty() && made(fs::path(base) / family().folder / game)) {
     if (why) *why = "the system named no folder for the game's settings and saves; using " +
-                    (fs::path(base) / kFamilyOrg / game).string();
-    return (fs::path(base) / kFamilyOrg / game).string();
+                    (fs::path(base) / family().folder / game).string();
+    return (fs::path(base) / family().folder / game).string();
   }
   if (!program_dir.empty() && made(fs::path(program_dir) / "user-data")) {
     if (why) *why = "the system named no folder for the game's settings and saves" +
@@ -137,7 +137,7 @@ std::string fallback_data_folder(const std::string& game, const std::string& pro
 
 std::string family_root_record_path() {
   const std::string s = family_settings_root();
-  return s.empty() ? std::string() : (fs::path(s) / kFamilyRootRecord).string();
+  return s.empty() ? std::string() : (fs::path(s) / family().root_record).string();
 }
 
 bool parse_family_root(const std::string& text, FamilyRoot* out) {
@@ -214,20 +214,20 @@ std::string default_family_root(bool all_users) {
 #if defined(_WIN32)
   if (all_users) {
     const std::string pf = env("ProgramFiles");
-    return pf.empty() ? std::string() : (fs::path(pf) / kFamilyOrg).string();
+    return pf.empty() ? std::string() : (fs::path(pf) / family().folder).string();
   }
   const std::string local = env("LOCALAPPDATA");
-  return local.empty() ? std::string() : (fs::path(local) / "Programs" / kFamilyOrg).string();
+  return local.empty() ? std::string() : (fs::path(local) / "Programs" / family().folder).string();
 #elif defined(__APPLE__)
   (void)all_users;
-  const fs::path shared = fs::path(applications_folder()) / kFamilyOrg;  // a test build's stand-in (test_build.h)
+  const fs::path shared = fs::path(applications_folder()) / family().folder;  // a test build's stand-in (test_build.h)
   if (can_write_or_make(shared.string())) return shared.string();
   const std::string home = env("HOME");
-  return home.empty() ? shared.string() : (fs::path(home) / "Applications" / kFamilyOrg).string();
+  return home.empty() ? shared.string() : (fs::path(home) / "Applications" / family().folder).string();
 #else
   (void)all_users;
   const std::string home = env("HOME");
-  return home.empty() ? std::string() : (fs::path(home) / kFamilyOrg).string();
+  return home.empty() ? std::string() : (fs::path(home) / family().folder).string();
 #endif
 }
 
@@ -251,7 +251,7 @@ std::string family_root(bool all_users, std::string* why) {
 bool may_record_run(const std::string& game_folder, bool all_users) {
   const fs::path parent = fs::path(game_folder).parent_path();
   if (parent.empty()) return false;
-  if (parent.filename() == kFamilyOrg) return true;
+  if (parent.filename() == family().folder) return true;
   FamilyRoot r;
   if (read_family_root(&r) && same_folder(parent, r.root)) return true;
   return same_folder(parent, default_family_root(all_users));

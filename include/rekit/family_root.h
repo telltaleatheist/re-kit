@@ -1,13 +1,15 @@
 #pragma once
 #include <string>
 
+#include "rekit/family.h"
+
 // The family folder (DESIGN.md, Where a game lives, 2026-11-28): every game's folder L sits in one family root, the
-// launcher at its top. battletech-root.txt, in the family's settings folder, keeps the root last placed into, so each
+// launcher at its top. The root record (family().root_record), in the family's settings folder, keeps the root last placed into, so each
 // next game defaults to where the others are. Only placements write it (a Setup, the launcher, an explicit pick, the
 // Mac first-run move, or a run whose game folder already sits in a family root: may_record_run).
 namespace rekit {
 
-inline constexpr const char* kFamilyRootRecord = "battletech-root.txt";
+inline constexpr const char* kFamilyRootRecord = kBattleTechFamily.root_record;  // the BattleTech family's (BT-86)
 
 struct FamilyRoot {
   std::string root;   // required
@@ -21,14 +23,14 @@ struct FamilyRoot {
 // from the account (getpwuid). "" when none can be named.
 std::string user_data_base();
 
-// The family's settings folder, the parent of every game's user folder: user_data_base()/BattleTech ("" without one).
+// The family's settings folder, the parent of every game's user folder: user_data_base()/<family().folder> ("" without one).
 std::string family_settings_root();
 
 // A game's user folder when SDL_GetPrefPath names none (2026-11-29: XDG_DATA_HOME set but empty, no HOME):
-// user_data_base()/BattleTech/<game>, else <program_dir>/user-data, the first that can be made and written, made.
+// user_data_base()/<family().folder>/<game>, else <program_dir>/user-data, the first that can be made and written, made.
 // `why` says what was used and why (to log); "" when neither can be (`why` names each folder tried).
 std::string fallback_data_folder(const std::string& game, const std::string& program_dir, std::string* why);
-std::string family_root_record_path();  // family_settings_root()/battletech-root.txt
+std::string family_root_record_path();  // family_settings_root()/<family().root_record>
 
 // The record's UTF-8 key=value lines (split at the first '='; unknown keys ignored); false without a root.
 bool parse_family_root(const std::string& text, FamilyRoot* out);
@@ -37,8 +39,8 @@ bool read_family_root(FamilyRoot* out);
 // Written atomically (a temp file, then a rename); `at` filled with today's date when empty.
 bool write_family_root(const FamilyRoot& r, std::string* error);
 
-// The platform default: %LOCALAPPDATA%\Programs\BattleTech (per-user) or %ProgramFiles%\BattleTech (all users);
-// /Applications/BattleTech when this user can make or write it, else ~/Applications/BattleTech; ~/BattleTech.
+// The platform default, F being family().folder: %LOCALAPPDATA%\Programs\F (per-user) or %ProgramFiles%\F (all
+// users); /Applications/F when this user can make or write it, else ~/Applications/F; ~/F.
 // A test build's stand-in for /Applications: rekit/test_build.h.
 std::string default_family_root(bool all_users);
 
@@ -48,7 +50,7 @@ std::string default_family_root(bool all_users);
 std::string family_root(bool all_users, std::string* why);
 
 // Whether a run (not an install) may record its game folder's parent: only when that parent already is the recorded
-// root, the default root, or a folder named BattleTech. A zip run from Downloads never makes Downloads the default.
+// root, the default root, or a folder named family().folder. A zip run from Downloads never makes Downloads the default.
 bool may_record_run(const std::string& game_folder, bool all_users);
 
 // This user can make a file in `dir`, or make `dir` (its nearest existing folder writable).

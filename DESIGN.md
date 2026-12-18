@@ -829,6 +829,31 @@ files (`L/install`). Saves, settings and mods stay in the game's user folder
 (`SDL_GetPrefPath("BattleTech", "<Game>")`). Every game's folder sits in one
 family folder, with the launcher at its root.
 
+### A family of games (BT-84, 2026-12-18)
+
+Everything below names the BattleTech family. The kit takes those names from one
+`rekit::Family` value (`rekit/family.h`), so another family of games (retro-re,
+BT-83) gets folders of its own from the same code:
+
+| Field | BattleTech | Used for |
+|---|---|---|
+| `folder` | `BattleTech` | `<user data>/<folder>/<Game>`, the settings root, the default roots' last folder, a run's parent `may_record_run` accepts |
+| `old_folder` | `MicroProse` | the earlier user folder a player's saves move from once; `nullptr` for none |
+| `root_record` | `battletech-root.txt` | the root record's name in the settings root |
+| `launcher` | `BattleTech launcher` | "for the BattleTech launcher" in the program record |
+| `example_root` | `C:/Games/BattleTech` | the setup screen's made-up example rows |
+
+`rekit::family()` is the process's family: `kBattleTechFamily` unless the game
+calls `rekit::use_family(f)` at the start, before any folder lookup, with a
+constant `f`. One process serves one family. Each place and line the BattleTech
+value gives is the same, byte for byte, as before families existed
+(`family_battletech_names_every_place_as_before`), and a second family never
+reads or writes the first's folders, record or user data
+(`family_a_second_family_keeps_off_the_first`). `kFamilyOrg`, `kOldOrg` and
+`kFamilyRootRecord` stay as the BattleTech value's fields, for the games that
+name them until they read `family()` (BT-86). The words a game passes in itself
+(a menu's "change them in the BattleTech launcher") are the game's.
+
 ### The family folder and each game's folder
 
 | Platform | Family root (the default) | A game's folder L |

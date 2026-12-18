@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <string>
 #include <vector>
 #if !defined(_WIN32)
@@ -17,6 +18,7 @@
 #include "rekit/game_folder.h"
 #include "rekit/game_location.h"
 #include "rekit/manifest.h"
+#include "rekit/program_record.h"
 #include "rekit/test_build.h"
 #include "rekit/update.h"
 
@@ -535,4 +537,105 @@ TEST(test_build_puts_applications_in_the_stand_in) {
 #if defined(__APPLE__)
   EXPECT(rekit::default_family_root(true) == (home / "Applications" / rekit::kFamilyOrg).string());  // no one can write it
 #endif
+}
+
+// BT-84: a family of games (rekit/family.h, DESIGN.md, A family of games). The BattleTech family's value names every
+// place and line as the kit did before it had families, literal for literal.
+namespace {
+std::map<std::string, std::string> tree(const std::vector<fs::path>& tops) {
+  std::map<std::string, std::string> out;
+  std::error_code ec;
+  for (const fs::path& top : tops) {
+    out[top.string()] = fs::exists(top, ec) ? "there" : "none";
+    for (fs::recursive_directory_iterator it(top, ec), end; !ec && it != end; it.increment(ec))
+      out[it->path().string()] = it->is_regular_file(ec) ? read(it->path()) : "folder";
+  }
+  return out;
+}
+#if defined(_WIN32)
+fs::path family_base(const fs::path& home) { return home / "Roaming"; }
+#elif defined(__APPLE__)
+fs::path family_base(const fs::path& home) { return home / "Library" / "Application Support"; }
+#else
+fs::path family_base(const fs::path& home) { return home / "share"; }
+#endif
+}  // namespace
+
+TEST(family_battletech_names_every_place_as_before) {
+  const rekit::Family& f = rekit::family();
+  EXPECT(&f == &rekit::kBattleTechFamily);  // nothing set: BattleTech
+  EXPECT(std::string(f.folder) == "BattleTech" && std::string(f.old_folder) == "MicroProse");
+  EXPECT(std::string(f.root_record) == "battletech-root.txt" && std::string(f.launcher) == "BattleTech launcher");
+  EXPECT(std::string(f.example_root) == "C:/Games/BattleTech");
+  EXPECT(std::string(rekit::kFamilyOrg) == "BattleTech" && std::string(rekit::kOldOrg) == "MicroProse" &&
+         std::string(rekit::kFamilyRootRecord) == "battletech-root.txt");
+  const fs::path home = fresh("family-battletech");
+  ProcessEnv env;
+  own_home(env, home);
+  const fs::path base = family_base(home);
+  EXPECT(rekit::family_settings_root() == (base / "BattleTech").string());
+  EXPECT(rekit::family_root_record_path() == (base / "BattleTech" / "battletech-root.txt").string());
+#if defined(_WIN32)
+  EXPECT(rekit::default_family_root(false) == (home / "Local" / "Programs" / "BattleTech").string());
+  EXPECT(rekit::default_family_root(true) == (home / "Program Files" / "BattleTech").string());
+#elif defined(__APPLE__)
+  EXPECT(rekit::default_family_root(true) == (home / "Applications-shared" / "BattleTech").string());
+#else
+  EXPECT(rekit::default_family_root(true) == (home / "BattleTech").string());
+#endif
+  std::string why;
+  EXPECT(rekit::fallback_data_folder("Test Game", (home / "prog").string(), &why) == (base / "BattleTech" / "Test Game").string());
+  EXPECT(fs::path(rekit::old_org_folder((base / "BattleTech" / "Test Game").string())) == base / "MicroProse" / "Test Game");
+  EXPECT(rekit::may_record_run((home / "D-Games" / "BattleTech" / "Test Game").string(), false));
+  fs::create_directories(home / "user");
+  EXPECT(rekit::record_program((home / "user").string(), "demo", "demo-v1"));
+  EXPECT(read(home / "user" / rekit::kProgramRecord).rfind("# Where this game is, for the BattleTech launcher (it links a copy installed without it).\n", 0) == 0);
+}
+
+// A second, made-up family: its own settings folder, root record, default roots and words; the BattleTech family's
+// folders, record and user data untouched, and none of its old names reached.
+TEST(family_a_second_family_keeps_off_the_first) {
+  static constexpr rekit::Family kZephyr{"Zephyr Works", nullptr, "zephyr-root.txt", "Zephyr launcher", "C:/Games/Zephyr"};
+  const fs::path home = fresh("family-second");
+  ProcessEnv env;
+  own_home(env, home);
+  const fs::path base = family_base(home);
+  // The BattleTech family as a player has it: a record, a game's saves, the old-name folder, a default root's game.
+  std::string error;
+  EXPECT(rekit::write_family_root({(home / "BT root").string(), "user", "mw3", "2026-12-18"}, &error));
+  put(base / "BattleTech" / "Test Game" / "save.dat", "pilot");
+  put(base / "MicroProse" / "Test Game" / "old.dat", "old");
+  put(fs::path(rekit::default_family_root(false)) / "Test Game" / "game.txt", "installed");
+  const std::vector<fs::path> bt = {base / "BattleTech", base / "MicroProse", rekit::default_family_root(false),
+                                    rekit::default_family_root(true), home / "BT root"};
+  const std::map<std::string, std::string> before = tree(bt);
+  struct Back {
+    ~Back() { rekit::use_family(rekit::kBattleTechFamily); }
+  } back;
+  rekit::use_family(kZephyr);
+  EXPECT(&rekit::family() == &kZephyr);
+  EXPECT(rekit::family_settings_root() == (base / "Zephyr Works").string());
+  EXPECT(rekit::family_root_record_path() == (base / "Zephyr Works" / "zephyr-root.txt").string());
+  rekit::FamilyRoot r;
+  EXPECT(!rekit::read_family_root(&r));  // BattleTech's record isn't this family's
+  EXPECT(rekit::write_family_root({(home / "Z root").string(), "user", "zelda", ""}, &error));
+  EXPECT(rekit::read_family_root(&r) && r.root == (home / "Z root").string());
+  EXPECT(fs::path(rekit::default_family_root(false)).filename() == "Zephyr Works" &&
+         fs::path(rekit::default_family_root(true)).filename() == "Zephyr Works");
+  std::string why;
+  EXPECT(rekit::family_root(false, &why) == (home / "Z root").string());
+  EXPECT(rekit::fallback_data_folder("Test Game", (home / "prog").string(), &why) == (base / "Zephyr Works" / "Test Game").string());
+  EXPECT(rekit::old_org_folder((base / "Zephyr Works" / "Test Game").string()).empty());  // no old name
+  EXPECT(rekit::old_org_folder((base / "BattleTech" / "Test Game").string()).empty());
+  EXPECT(!rekit::may_record_run((home / "D-Games" / "BattleTech" / "Test Game").string(), false));
+  EXPECT(rekit::may_record_run((home / "D-Games" / "Zephyr Works" / "Test Game").string(), false));
+  fs::create_directories(home / "zuser");
+  EXPECT(rekit::record_program((home / "zuser").string(), "zelda", "z-v1"));
+  EXPECT(read(home / "zuser" / rekit::kProgramRecord).rfind("# Where this game is, for the Zephyr launcher (", 0) == 0);
+  const std::map<std::string, std::string> after = tree(bt);
+  for (const auto& [p, v] : after)
+    if (!before.count(p) || before.at(p) != v) std::printf("  the BattleTech family's %s changed\n", p.c_str());
+  for (const auto& [p, v] : before)
+    if (!after.count(p)) std::printf("  the BattleTech family's %s is gone\n", p.c_str());
+  EXPECT(after == before && before.size() >= 8);
 }

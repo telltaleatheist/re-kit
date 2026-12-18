@@ -14,8 +14,9 @@ std::string old_org_folder(const std::string& folder) {
   fs::path p = fs::path(folder);
   while (!p.empty() && p.filename().empty()) p = p.parent_path();  // a trailing separator
   const fs::path org = p.parent_path();
-  if (org.filename() != kFamilyOrg) return {};
-  return (org.parent_path() / kOldOrg / p.filename()).string();
+  const Family& f = family();
+  if (!f.old_folder || org.filename() != f.folder) return {};
+  return (org.parent_path() / f.old_folder / p.filename()).string();
 }
 
 FolderMove move_once(const std::string& from, const std::string& to, const std::vector<std::string>& leftovers) {
