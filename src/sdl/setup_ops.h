@@ -14,6 +14,10 @@ std::string find_sub(const Game& g);    // FIND THE GAME's second line
 std::string find_words(const Game& g);  // the find screen's sentences
 std::string found_words(const Game& g, const Found& f);
 
+// Whether the automatic search looks in Downloads (and on Windows and Linux the Desktop and Documents): only when it
+// could find something there, a disc clue or known files an archive reader opens (BT-103).
+bool looks_in_downloads(const Game& g);
+
 // The automatic search: a copy found on this computer, or "".
 std::string search_copy(const Game& g, const std::string& program_dir);
 

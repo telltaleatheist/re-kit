@@ -145,15 +145,22 @@ std::vector<fs::path> known_folder(const KNOWNFOLDERID& id) {
 
 }  // namespace
 
-std::vector<std::string> download_candidates(const SearchHints& h, const std::string& home) {
+std::vector<std::string> download_candidates(const SearchHints& h, const std::string& given) {
   std::vector<std::string> out;
   std::vector<fs::path> places;
+  std::string home = given;
+  if (const char* stand_in = std::getenv("RE_KIT_TEST") ? std::getenv("REKIT_SEARCH_HOME") : nullptr; home.empty() && stand_in && *stand_in)
+    home = stand_in;
+#if defined(__APPLE__)
+  if (!h.mac_downloads) return out;
+  if (home.empty())
+    if (const char* h_env = std::getenv("HOME")) home = h_env;
+  if (!home.empty()) places.push_back(fs::path(home) / "Downloads");
+#else
   if (!home.empty()) {
     for (const char* n : {"Downloads", "Desktop", "Documents"}) places.push_back(fs::path(home) / n);
   } else {
-#if defined(__APPLE__)
-    return out;
-#elif defined(_WIN32)
+#if defined(_WIN32)
     for (const KNOWNFOLDERID* id : {&FOLDERID_Downloads, &FOLDERID_Desktop, &FOLDERID_Documents})
       for (const fs::path& p : known_folder(*id)) places.push_back(p);
 #else
@@ -162,6 +169,7 @@ std::vector<std::string> download_candidates(const SearchHints& h, const std::st
       for (const char* n : {"Downloads", "Desktop", "Documents"}) places.push_back(fs::path(h_env) / n);
 #endif
   }
+#endif
   std::set<std::string> seen;
   for (const fs::path& place : places) {
     std::error_code ec;
@@ -271,8 +279,7 @@ std::vector<std::string> install_candidates(const SearchHints& h, const std::str
     for (const char* many : {"/.steam/steam/steamapps/compatdata", "/.local/share/Steam/steamapps/compatdata",
                              "/.var/app/com.valvesoftware.Steam/data/Steam/steamapps/compatdata"})
       for (const std::string& d : entries(home + many)) prefixes.push_back(d + "/pfx");
-    for (const char* many : {"/Games", "/Library/Application Support/CrossOver/Bottles",
-                             "/Library/Containers/com.isaacmarovitz.Whisky/Bottles"})
+    for (const char* many : {"/Games", "/Library/Application Support/CrossOver/Bottles"})
       for (const std::string& d : entries(home + many)) prefixes.push_back(d);
   }
   for (const std::string& pfx : prefixes)

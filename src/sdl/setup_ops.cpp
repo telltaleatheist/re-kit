@@ -80,6 +80,10 @@ std::string find_sub(const Game& g) {
                                   : program + " in an installed copy";
 }
 
+bool looks_in_downloads(const Game& g) {
+  return g.hints.scan_downloads && (has_disc_clue(g.rules) || (archives_supported() && !g.hints.known_files.empty()));
+}
+
 std::string search_copy(const Game& g, const std::string& program_dir) {
   if (g.search) return g.search();
   for (const std::string& place : install_candidates(g.hints, program_dir)) {
@@ -87,10 +91,11 @@ std::string search_copy(const Game& g, const std::string& program_dir) {
     if (f.kind != Found::kNothing && f.game == g.id) return place;
   }
   // No installed copy: a disc in a drive, then a disc image or download in Downloads, the Desktop or Documents,
-  // named by the hints' file names and sizes alone (search.h). A recipe with no disc clue and no archives looks at none.
+  // named by the hints' file names and sizes alone (search.h). Only what could be found is looked for: a disc clue,
+  // or known files an archive reader can open (BT-103: on the Mac a look in Downloads asks the player).
   std::vector<std::string> more;
   if (g.hints.scan_drives && has_disc_clue(g.rules)) more = disc_drive_candidates();
-  if (g.hints.scan_downloads && (has_disc_clue(g.rules) || archives_supported()))
+  if (looks_in_downloads(g))
     for (const std::string& p : download_candidates(g.hints)) more.push_back(p);
   for (const std::string& place : more) {
     const Found f = find_source(place, g.rules);

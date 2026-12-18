@@ -40,6 +40,9 @@ struct SearchHints {
   std::vector<KnownFile> known_files;
   bool scan_downloads = true;  // search_copy's look in the home folder's Downloads, Desktop and Documents
   bool scan_drives = true;     // and in mounted disc drives
+  // The Mac's one look in ~/Downloads (macOS asks the player once). false for a game that downloads its own files
+  // when no copy is found: on the Mac it reads no protected folder at all. Windows and Linux ignore it.
+  bool mac_downloads = true;
 };
 
 // The folders in order, each once: the registry's, the installer's defaults,
@@ -50,15 +53,15 @@ struct SearchHints {
 // Windows-only parts are skipped elsewhere.
 std::vector<std::string> install_candidates(const SearchHints& hints, const std::string& program_dir);
 
-// Files that may be the game's, in the home folder's Downloads, Desktop and Documents (`home` "": the real ones; on
-// Windows the known folders, a Desktop or Documents moved to OneDrive too): each folder's own files and those of its
+// Files that may be the game's, in the home folder's Downloads, Desktop and Documents (`home` "": the real ones, or
+// under RE_KIT_TEST the folder REKIT_SEARCH_HOME names; on Windows the known folders, a Desktop or Documents moved
+// to OneDrive too): each folder's own files and those of its
 // folders one level down (up to 200 entries a folder, by name, no links, no hidden folders). A file is named when its
 // extension is a disc image's or an archive's (.zip .7z) and it fits `hints.known_files` by name or size (see there),
 // from the directory's entry alone: nothing is opened. A .cue is named when a .bin beside it fits, and its .bin not
-// again; a .bin alone is named as an image. Read-only. On the Mac `home` "" names none: reading Downloads, the Desktop
-// or Documents makes macOS ask the player for each folder, so the search leaves them alone and the picker opens in
-// Downloads instead (a folder the player picks is granted). A `home` given is read as asked (a scratch home is not
-// protected).
+// again; a .bin alone is named as an image. Read-only. On the Mac only Downloads, and only with
+// `hints.mac_downloads`: macOS asks the player for each protected folder read, and one question is the most the
+// search may cause (BT-103). The Desktop, Documents and the rest go through the picker (a folder picked is granted).
 std::vector<std::string> download_candidates(const SearchHints& hints, const std::string& home = {});
 
 // The disc drives with something in them, and on the Mac and Linux the mounted volumes (/Volumes, /media/$USER,

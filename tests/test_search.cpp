@@ -116,20 +116,25 @@ TEST(search_downloads_name_files_by_name_or_size_without_opening_any) {
   h.known_files = {{"mechcom_gold.nrg", 0}, {"game.zip", 0}, {"", 1234}, {"disc.bin", 0}, {"", 4242}};
   const std::vector<std::string> c = rekit::download_candidates(h, home);
   for (const std::string& s : c) std::printf("  %s\n", s.c_str());
+#if defined(__APPLE__)
+  const bool beyond = false;  // the Mac: Downloads alone (BT-103)
+#else
+  const bool beyond = true;
+#endif
   EXPECT(has(c, home + "/Downloads/Mechcom_gold.nrg"));
-  EXPECT(has(c, home + "/Desktop/some.iso"));
-  EXPECT(has(c, home + "/Documents/Jeux \xC3\xA9/game.zip"));
+  EXPECT(has(c, home + "/Desktop/some.iso") == beyond);
+  EXPECT(has(c, home + "/Documents/Jeux \xC3\xA9/game.zip") == beyond);
   EXPECT(has(c, home + "/Downloads/disc.cue") && !has(c, home + "/Downloads/disc.bin"));
-  EXPECT(has(c, home + "/Documents/free.bin"));
+  EXPECT(has(c, home + "/Documents/free.bin") == beyond);
   EXPECT(!has(c, home + "/Downloads/other.nrg") && !has(c, home + "/Downloads/huge-unrelated.zip"));
   EXPECT(!has(c, home + "/Downloads/MECHCOM_GOLD.NRG.bak") && !has(c, home + "/Documents/a/b/deep.nrg"));
   EXPECT(!has(c, home + "/Downloads/.hidden/Mechcom_gold.nrg"));
   EXPECT(!has(c, home + "/Desktop/lonely.cue") && !has(c, home + "/Documents/lonely.bin"));
-  EXPECT(c.size() == 5);
+  EXPECT(c.size() == (beyond ? 5u : 2u));
   // No names or sizes known: the disc images only (cheap to read), never an archive.
   rekit::SearchHints none;
   const std::vector<std::string> d = rekit::download_candidates(none, home);
-  EXPECT(has(d, home + "/Downloads/other.nrg") && has(d, home + "/Desktop/some.iso") && !has(d, home + "/Documents/Jeux \xC3\xA9/game.zip") &&
+  EXPECT(has(d, home + "/Downloads/other.nrg") && has(d, home + "/Desktop/some.iso") == beyond && !has(d, home + "/Documents/Jeux \xC3\xA9/game.zip") &&
          !has(d, home + "/Downloads/huge-unrelated.zip"));
   EXPECT(rekit::download_candidates(h, home + "/nowhere").empty());
 #if !defined(_WIN32)
@@ -138,8 +143,9 @@ TEST(search_downloads_name_files_by_name_or_size_without_opening_any) {
   EXPECT(has(rekit::download_candidates(h, home), home + "/Downloads/Mechcom_gold.nrg"));
   fs::permissions(fs::path(home + "/Downloads/Mechcom_gold.nrg"), fs::perms::owner_all);
   // A link is passed over.
-  fs::create_symlink(fs::path(home + "/Desktop/some.iso"), fs::path(home + "/Desktop/link.iso"));
-  EXPECT(!has(rekit::download_candidates(h, home), home + "/Desktop/link.iso"));
+  fs::create_symlink(fs::path(home + "/Downloads/Mechcom_gold.nrg"), fs::path(home + "/Downloads/link.nrg"));
+  h.known_files.push_back({"link.nrg", 0});
+  EXPECT(!has(rekit::download_candidates(h, home), home + "/Downloads/link.nrg"));
 #endif
 }
 
@@ -203,20 +209,85 @@ TEST(search_copy_offers_a_disc_image_from_downloads_and_else_nothing) {
 #endif
 
 #if defined(__APPLE__)
-TEST(search_on_the_mac_leaves_the_protected_folders_and_volumes_alone) {
-  const std::string home = std::string(REKIT_TEST_TMP) + "/mac-home";
+// BT-103 (Owen, 2026-12-17: at most one "is this okay" question): the Mac's search reads ~/Downloads and no other
+// folder macOS protects, and none at all for a game that downloads its own files. Run with REKIT_READ_GUARD set to
+// the stand-in home under tools/macos/test_sandbox.sh, a read of its Desktop, Documents or Containers kills the run.
+TEST(search_on_the_mac_reads_downloads_and_no_other_protected_folder) {
+  const char* guard = std::getenv("REKIT_READ_GUARD");
+  const std::string home = guard && *guard ? std::string(guard) : std::string(REKIT_TEST_TMP) + "/mac-home";
   fs::remove_all(fs::path(home));
-  touch(home + "/Downloads/Mechcom_gold.nrg", 1000);
+  for (const char* in : {"/Downloads/", "/Desktop/", "/Documents/", "/Library/Mobile Documents/"}) touch(home + in + "Mechcom_gold.nrg", 1000);
+  fs::create_directories(home + "/Library/Containers/com.isaacmarovitz.Whisky/Bottles/b1/drive_c/Mechcom");
+  fs::create_directories(home + "/Library/Application Support/CrossOver/Bottles/b2/drive_c/Mechcom");
   rekit::SearchHints h;
   h.known_files = {{"mechcom_gold.nrg", 0}};
+  h.other_folders = {"Mechcom"};
+  h.drop_in = false;
   const char* old = std::getenv("HOME");
   const std::string saved = old ? old : "";
   unsetenv("REKIT_DISC_DRIVES");
   setenv("HOME", home.c_str(), 1);
-  const std::vector<std::string> real = rekit::download_candidates(h);  // asks macOS for nothing: none
+  const std::vector<std::string> found = rekit::download_candidates(h);
   const std::vector<std::string> drives = rekit::disc_drive_candidates();
+  const std::vector<std::string> installs = rekit::install_candidates(h, "");
+  rekit::SearchHints own = h;
+  own.mac_downloads = false;  // a game that downloads its own files
+  const std::vector<std::string> none = rekit::download_candidates(own);
   if (old) setenv("HOME", saved.c_str(), 1);
-  EXPECT(real.empty() && drives.empty());
-  EXPECT(rekit::download_candidates(h, home).size() == 1);  // a home given is read as asked
+  EXPECT(found == std::vector<std::string>{home + "/Downloads/Mechcom_gold.nrg"});
+  EXPECT(drives.empty() && none.empty());
+  EXPECT(has(installs, home + "/Library/Application Support/CrossOver/Bottles/b2/drive_c/Mechcom"));
+  EXPECT(std::none_of(installs.begin(), installs.end(), [](const std::string& p) { return p.find("/Library/Containers/") != std::string::npos; }));
 }
 #endif
+
+// REKIT_SEARCH_HOME stands in for the home only in a check (RE_KIT_TEST), so a find run never reads a real Downloads.
+TEST(search_home_stand_in_only_in_a_check) {
+  const std::string stand = std::string(REKIT_TEST_TMP) + "/stand-in-home";
+  const std::string other = std::string(REKIT_TEST_TMP) + "/other-home";
+  fs::remove_all(fs::path(stand));
+  fs::remove_all(fs::path(other));
+  touch(stand + "/Downloads/Game_1989.zip", 4321);
+  fs::create_directories(other + "/Downloads");
+  rekit::SearchHints h;
+  h.known_files = {{"game_1989.zip", 0}};
+  const char* t = std::getenv("RE_KIT_TEST");
+  const std::string saved_t = t ? t : "";
+  const char* o = std::getenv("HOME");
+  const std::string saved_o = o ? o : "";
+#if defined(_WIN32)
+  _putenv_s("REKIT_SEARCH_HOME", stand.c_str());
+  _putenv_s("RE_KIT_TEST", "1");
+  const std::vector<std::string> used = rekit::download_candidates(h);
+  _putenv_s("RE_KIT_TEST", saved_t.c_str());
+  _putenv_s("REKIT_SEARCH_HOME", "");
+  EXPECT(has(used, stand + "/Downloads/Game_1989.zip") || has(used, stand + "/Downloads\\Game_1989.zip") ||
+         has(used, (fs::path(stand) / "Downloads" / "Game_1989.zip").string()));
+#else
+  setenv("REKIT_SEARCH_HOME", stand.c_str(), 1);
+  setenv("HOME", other.c_str(), 1);
+  setenv("RE_KIT_TEST", "1", 1);
+  const std::vector<std::string> used = rekit::download_candidates(h);
+  unsetenv("RE_KIT_TEST");
+  const std::vector<std::string> ignored = rekit::download_candidates(h);
+  unsetenv("REKIT_SEARCH_HOME");
+  if (t) setenv("RE_KIT_TEST", saved_t.c_str(), 1);
+  if (o) setenv("HOME", saved_o.c_str(), 1);
+  EXPECT(used == std::vector<std::string>{stand + "/Downloads/Game_1989.zip"});
+  EXPECT(ignored.empty());
+#endif
+}
+
+// The search looks in Downloads only when it could find something there (BT-103: on the Mac a look asks the player).
+TEST(search_looks_in_downloads_only_with_a_clue_or_known_files) {
+  rekit::sdl::Game g;
+  g.id = "demo";
+  EXPECT(!rekit::sdl::detail::looks_in_downloads(g));  // no disc clue, no known files
+  g.hints.known_files = {{"demo.zip", 0}};
+  EXPECT(rekit::sdl::detail::looks_in_downloads(g) == rekit::archives_supported());
+  g.hints.known_files.clear();
+  g.rules.clues.push_back({rekit::Clue::kDisc, "setup.hdr", 1u << 20, [](const std::vector<uint8_t>&) { return rekit::Identity{}; }});
+  EXPECT(rekit::sdl::detail::looks_in_downloads(g));
+  g.hints.scan_downloads = false;
+  EXPECT(!rekit::sdl::detail::looks_in_downloads(g));
+}
