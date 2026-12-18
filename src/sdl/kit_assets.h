@@ -9,6 +9,7 @@ struct Asset {
   size_t size = 0;
 };
 
+Asset kit_theme_json();  // the family's theme file (REKIT_FAMILY_THEME)
 Asset kit_font_bold();  // Saira Condensed Bold: titles, buttons, labels
 Asset kit_font_body();  // Saira Condensed Medium: sentences, paths, progress
 Asset kit_click_wav();  // a button pressed

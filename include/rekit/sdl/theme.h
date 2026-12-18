@@ -1,8 +1,9 @@
 #pragma once
-// The kit's look, shared by the setup screen and the in-game menu (docs/plan-in-game-menu.md section 2): the
-// launcher's look, the same in every game (2026-11-28; its fonts and sounds built into rekit_sdl, assets/README.md).
-// A game's theme gives only its title (header) and its badge; one_look drops the rest, so the colours, fonts, art and
-// sounds below stay the kit's defaults whatever a game sets (the fields are kept so older games still build).
+// The family's look, shared by the setup screen and the in-game menu (docs/plan-in-game-menu.md section 2): one look
+// in every game of a family (2026-11-28; BT-85), from the family's theme file (assets/battletech-theme.json for
+// BattleTech, its fonts and sounds built into rekit_sdl, assets/README.md). A game's theme gives only its title
+// (header) and its badge; one_look drops the rest, so the colours, fonts, art and sounds stay the family's whatever a
+// game sets (the fields are kept so older games still build). The defaults below are BattleTech's.
 #include <SDL3/SDL.h>
 
 #include <cstddef>
@@ -42,6 +43,11 @@ std::vector<unsigned char> theme_font(const Theme& theme, bool body);
 // The look the kit draws with: the defaults, with the game's header and badge. `dropped` names what else the game set
 // ("accent, rule, font"), for its log; "" when nothing.
 Theme one_look(const Theme& game, std::string* dropped = nullptr);
+// A theme file's colours, and with `files` its fonts and sounds as paths, over `out` (DESIGN.md, The rule). false and
+// `why` on text that isn't one; a colour it doesn't name stays as it was.
+bool theme_from_json(const std::string& text, Theme* out, bool files, std::string* why = nullptr);
+// The family's look: family().theme's file (its files as paths), else the one built in (its files built in).
+Theme family_theme();
 // A badge's place inside its square `box`, its own shape kept and centred (2026-11-28: a wide badge was squeezed).
 SDL_FRect badge_fit(SDL_Texture* badge, const SDL_FRect& box);
 std::vector<unsigned char> theme_sound(const Theme& theme, bool hover);

@@ -10,6 +10,7 @@ struct Family {
   const char* root_record;   // the root record's file name, in the family's settings folder
   const char* launcher;      // the launcher in text: "for the <launcher>", "in the <launcher>"
   const char* example_root;  // the made-up root of the setup screen's example rows
+  const char* theme = nullptr;  // its theme file's text (BT-85); nullptr: the one built into this program
 };
 
 inline constexpr Family kBattleTechFamily{"BattleTech", "MicroProse", "battletech-root.txt", "BattleTech launcher",

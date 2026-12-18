@@ -1,12 +1,14 @@
-# The kit's default look (2026-11-27)
+# The BattleTech family's look (2026-11-27)
 
 The launcher's look, built into `rekit_sdl` (CMake makes `rekit_assets.cpp` from
-these files) so every game's setup has it with no files of its own to ship. A
-game's theme replaces any of them (`Theme::font`, `font_body`, `click_wav`,
-`hover_wav`).
+these files) so every game's setup has it with no files of its own to ship.
+`battletech-theme.json` names them and holds the colours (BT-85, DESIGN.md, The
+rule); another family's theme file (`REKIT_FAMILY_THEME`) brings its own files
+in their place.
 
 | file | what | from |
 | --- | --- | --- |
+| `battletech-theme.json` | the colours and which files below are which | the kit's defaults before BT-85, unchanged |
 | `SairaCondensed-Bold.ttf` | titles, buttons, labels | the hub's `assets/launcher/font.ttf`, unchanged |
 | `SairaCondensed-Medium.ttf` | sentences, paths, progress | the hub's `assets/launcher/font_body.ttf`, unchanged |
 | `OFL.txt` | the fonts' licence | the hub's `assets/launcher/font-OFL.txt` |
