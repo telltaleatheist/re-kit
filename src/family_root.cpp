@@ -199,11 +199,6 @@ bool write_family_root(const FamilyRoot& r, std::string* error) {
   return true;
 }
 
-namespace test_build {
-const char* (*applications_stand_in)() = nullptr;
-bool (*portable_anywhere)() = nullptr;
-}  // namespace test_build
-
 const char* applications_folder() {
   if (test_build::applications_stand_in) return test_build::applications_stand_in();
   const char* check = std::getenv("RE_KIT_TEST");
