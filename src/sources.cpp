@@ -12,10 +12,8 @@
 #include <sstream>
 
 #include "rekit/archive.h"
-#include "rekit/cue_audio.h"
-#include "rekit/disc.h"
-#include "rekit/nrg.h"
 #include "narrow.h"
+#include "source_modules.h"
 #if defined(_WIN32)
 #include <fcntl.h>
 #include <io.h>
@@ -49,160 +47,6 @@ std::string dir_of(const std::string& p) {
 // `l` (an entry's path, lower case) is the clue at some folder: the clue's whole path or "<folder>/<clue>".
 bool is_clue(const std::string& l, const std::string& clue) {
   return l == clue || (ends(l, clue) && l[l.size() - clue.size() - 1] == '/');
-}
-
-// A forward reader of a disc image's 2048-byte sectors from a stream.
-class SectorStream {
- public:
-  explicit SectorStream(ArchiveReader::ReadFn read) : read_(std::move(read)) {}
-  // Sector `n` (not before the last one read), into `out`.
-  bool get(uint64_t n, uint8_t* out) {
-    if (n < next_) return false;
-    while (next_ <= n) {
-      size_t got = 0;
-      while (got < 2048) {
-        const int64_t r = read_(out + got, 2048 - got);
-        if (r <= 0) return false;
-        got += static_cast<size_t>(r);
-      }
-      ++next_;
-    }
-    return true;
-  }
-
- private:
-  ArchiveReader::ReadFn read_;
-  uint64_t next_ = 0;
-};
-
-// A ReadFn that gives `prefix` first, then the rest of `rest`.
-ArchiveReader::ReadFn prefixed(std::vector<uint8_t> prefix, ArchiveReader::ReadFn rest) {
-  auto st = std::make_shared<std::pair<std::vector<uint8_t>, size_t>>(std::move(prefix), 0);
-  return [st, rest](uint8_t* buf, size_t n) -> int64_t {
-    if (st->second < st->first.size()) {
-      const size_t k = std::min(n, st->first.size() - st->second);
-      std::memcpy(buf, st->first.data() + st->second, k);
-      st->second += k;
-      return static_cast<int64_t>(k);
-    }
-    return rest(buf, n);
-  };
-}
-
-// A disc image read from a stream: its kind (raw or 2048-byte sectors), its
-// volume label, and the first disc clue its top folder lists (read when the
-// stream reaches it).
-struct ImageInfo {
-  bool image = false, raw = false;
-  int offset = 0;
-  std::string label;
-  const Clue* clue = nullptr;
-  std::vector<uint8_t> bytes;
-};
-ImageInfo read_image(ArchiveReader::ReadFn read, const std::vector<const Clue*>& clues) {
-  ImageInfo info;
-  std::vector<uint8_t> head;
-  head.resize(17 * 2352);
-  size_t got = 0;
-  while (got < head.size()) {
-    const int64_t r = read(head.data() + got, head.size() - got);
-    if (r <= 0) break;
-    got += static_cast<size_t>(r);
-  }
-  head.resize(got);
-  static const uint8_t sync[12] = {0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0};
-  ArchiveReader::ReadFn cooked;
-  if (head.size() >= 2352 && std::memcmp(head.data(), sync, 12) == 0) {
-    info.raw = true;
-    info.offset = head[15] == 2 ? 24 : 16;
-    cooked = cooked_sectors(prefixed(head, read), info.offset);
-  } else if (head.size() > 0x8006 && std::memcmp(head.data() + 0x8001, "CD001", 5) == 0) {
-    cooked = prefixed(head, read);
-  } else {
-    return info;  // not a data track (an audio track, or not an image)
-  }
-  SectorStream s(cooked);
-  uint8_t pvd[2048];
-  if (!s.get(16, pvd) || std::memcmp(pvd + 1, "CD001", 5) != 0) return info;
-  info.image = true;
-  info.label.assign(reinterpret_cast<char*>(pvd + 40), 32);
-  while (!info.label.empty() && info.label.back() == ' ') info.label.pop_back();
-  uint32_t root, root_size;
-  std::memcpy(&root, pvd + 156 + 2, 4);
-  std::memcpy(&root_size, pvd + 156 + 10, 4);
-  // The root directory: the clue's extent and size.
-  uint32_t at = 0, size = 0;
-  uint8_t sec[2048];
-  for (uint32_t i = 0; i < (root_size + 2047) / 2048 && !at; ++i) {
-    if (!s.get(root + i, sec)) return info;
-    for (uint32_t o = 0; o < 2048 && sec[o];) {
-      const uint8_t len = sec[o];
-      const uint8_t nl = sec[o + 32];
-      std::string name(reinterpret_cast<char*>(sec + o + 33), nl);
-      name = lower(name.substr(0, name.find(';')));
-      for (const Clue* c : clues)
-        if (name == c->path) {
-          std::memcpy(&at, sec + o + 2, 4);
-          std::memcpy(&size, sec + o + 10, 4);
-          info.clue = c;
-          break;
-        }
-      if (at) break;
-      o += len;
-    }
-  }
-  if (!at || size > info.clue->limit) {
-    info.clue = nullptr;
-    return info;
-  }
-  info.bytes.resize(size);
-  for (uint32_t i = 0; i * 2048 < size; ++i) {
-    if (!s.get(at + i, sec)) {
-      info.bytes.clear();
-      info.clue = nullptr;
-      return info;
-    }
-    std::memcpy(info.bytes.data() + i * 2048, sec, std::min<size_t>(2048, size - i * 2048));
-  }
-  return info;
-}
-
-// A cue sheet's tracks, from its text (one inside an archive has no path to read_cue).
-struct CueTrackAt {
-  std::string file;
-  int number = 0;
-  int64_t start = 0;  // INDEX 01, in bytes into its file
-  bool audio = false;
-};
-std::vector<CueTrackAt> parse_cue(const std::string& text) {
-  std::vector<CueTrackAt> out;
-  std::istringstream in(text);
-  std::string line, file;
-  while (std::getline(in, line)) {
-    std::istringstream w(line);
-    std::string kw;
-    w >> kw;
-    kw = lower(kw);
-    if (kw == "file") {
-      const size_t a = line.find('"'), b = line.rfind('"');
-      file = a != std::string::npos && b > a ? line.substr(a + 1, b - a - 1) : "";
-    } else if (kw == "track") {
-      std::string num, mode;
-      w >> num >> mode;
-      CueTrackAt t;
-      t.file = file;
-      t.number = std::atoi(num.c_str());
-      t.audio = lower(mode) == "audio";
-      out.push_back(t);
-    } else if (kw == "index" && !out.empty()) {
-      std::string num, msf;
-      w >> num >> msf;
-      int m = 0, sec = 0, fr = 0;
-      if (std::atoi(num.c_str()) == 1 && std::sscanf(msf.c_str(), "%d:%d:%d", &m, &sec, &fr) == 3)
-        out.back().start = (static_cast<int64_t>(m) * 60 * 75 + sec * 75 + fr) * 2352;
-    }
-  }
-  return out;
 }
 
 struct Walk {
@@ -268,6 +112,13 @@ bool run_readers(const std::string& file, Walk& w, Found* f) {
     if (!why.empty()) w.refused = why;
     w.detail += f->detail;
   }
+  return false;
+}
+
+// A name (lower case) one of the kit's modules reads besides the disc module: the 3DS module's (rekit/ds_dump.h).
+bool module_name(const std::string& lower_name) {
+  for (const char* e : {".3ds", ".cci", ".cxi", ".cia"})
+    if (ends(lower_name, e)) return true;
   return false;
 }
 
@@ -412,6 +263,8 @@ void read_entry_with_readers(ArchiveReader& r, const ArchiveReader::Entry& e, co
 }
 
 void walk_archive(ArchiveReader& r, const std::string& path, const std::vector<Step>& steps, int depth, Walk& w) {
+  using detail::CueTrackAt;
+  const detail::DiscModule* disc = detail::disc_module();
   std::vector<std::pair<std::string, std::vector<CueTrackAt>>> cues;  // their folder, their tracks
   std::vector<std::pair<std::string, Found>> images;                  // the data tracks found, by entry
   const std::vector<const Clue*> image_clues = w.disc_clues();
@@ -439,46 +292,18 @@ void walk_archive(ArchiveReader& r, const std::string& path, const std::vector<S
       w.detail += std::string(f.kind == Found::kInstall ? "  an installed copy at " : "  a disc's files at ") +
                   (f.root.empty() ? "the top" : f.root) + "\n";
       w.consider(f);
+    } else if (detail::disc_name(base) && !disc) {
+      w.detail += "  " + e.path + ": a disc image or cue sheet, which this game doesn't read\n";
     } else if (ends(base, ".cue")) {
       const std::vector<uint8_t> b = read_whole(r, 1u << 20);
-      cues.emplace_back(dir_of(e.path), parse_cue(std::string(b.begin(), b.end())));
-    } else if (ends(base, ".iso") || ends(base, ".bin") || ends(base, ".img") || ends(base, ".nrg")) {
-      ArchiveReader::ReadFn stream = w.watched(r.entry_stream(), e.path);
-      uint64_t skip = 0;
-      if (ends(base, ".nrg")) {
-        // A Nero image: its data track starts at the sniffed place (nrg.h); the footer, at the end, is read on extraction.
-        std::vector<uint8_t> head(kNrgSniffBytes);
-        size_t got = 0;
-        while (got < head.size()) {
-          const int64_t n = stream(head.data() + got, head.size() - got);
-          if (n <= 0) break;
-          got += static_cast<size_t>(n);
-        }
-        head.resize(got);
-        const int64_t at = nrg_sniff_start(head.data(), head.size());
-        if (at < 0) {
-          w.detail += "  " + e.path + ": a Nero image whose data track is not at its usual place\n";
-          continue;
-        }
-        skip = static_cast<uint64_t>(at);
-        stream = prefixed(std::vector<uint8_t>(head.begin() + at, head.end()), stream);
-      }
-      const ImageInfo info = read_image(stream, image_clues);
-      if (!info.image) continue;
-      Identity id;
-      id.why = "it holds none of the game's files";
-      if (info.clue) id = info.clue->judge(info.bytes);
-      w.detail += "  " + e.path + ": a disc image labelled \"" + info.label + "\"" +
-                  (id.game.empty() ? ", but " + id.why : "") + "\n";
-      if (id.game.empty()) continue;
-      Step s;
-      s.kind = info.raw ? Step::kRawImage : Step::kImage, s.entry = e.path, s.raw_offset = info.offset;
-      s.skip = skip;
+      cues.emplace_back(dir_of(e.path), disc->cue_text(std::string(b.begin(), b.end())));
+    } else if (detail::disc_name(base)) {
       Found f;
-      take(f, id);
-      f.kind = Found::kDisc, f.path = path, f.steps = steps, f.label = info.label;
-      f.steps.push_back(s);
-      f.data_track = e.path, f.raw = info.raw, f.raw_offset = info.offset;
+      if (!disc->entry(w.watched(r.entry_stream(), e.path), e.path, base, image_clues, &f, &w.detail)) continue;
+      f.path = path;
+      std::vector<Step> next = steps;
+      next.push_back(f.steps.front());
+      f.steps = next;
       images.emplace_back(e.path, f);
     } else if (has_reader_extension(*w.rules, base)) {
       read_entry_with_readers(r, e, path, steps, base, w);
@@ -542,7 +367,20 @@ std::string any_case_path(const std::string& dir, const std::string& rel) {
   return fs::exists(at, ec) ? at.string() : std::string{};
 }
 
+namespace detail {
+const DiscModule*& disc_module() {
+  static const DiscModule* m = nullptr;
+  return m;
+}
+bool disc_name(const std::string& lower_name) {
+  for (const char* e : {".iso", ".bin", ".img", ".nrg", ".cue"})
+    if (ends(lower_name, e)) return true;
+  return false;
+}
+}  // namespace detail
+
 Found find_source(const std::string& path, const SourceRules& rules, const SourceProgress& progress) {
+  detail::default_modules();
   Walk w;
   w.rules = &rules;
   w.progress = progress;
@@ -576,20 +414,28 @@ Found find_source(const std::string& path, const SourceRules& rules, const Sourc
       w.consider(f);
     }
   if (!install_clue) {
-    // A disc, a drive, an .iso or a .cue on disk.
-    Disc disc;
-    std::string err;
-    const std::string lp = lower(ps);
-    const bool image_or_folder = fs::is_directory(p, ec) || ends(lp, ".iso") || ends(lp, ".cue") || ends(lp, ".bin") || ends(lp, ".nrg") ||
-                                 ends(lp, ".img");
-    if (image_or_folder && disc.open(ps, &err)) {
+    // A disc, a drive, an .iso or a .cue on disk: the disc module's; with none, a folder's disc clues are read here and
+    // a disc image is refused.
+    const detail::DiscModule* disc = detail::disc_module();
+    const bool folder = fs::is_directory(p, ec);
+    const bool image = !folder && detail::disc_name(lower(ps));
+    bool done = false;
+    if ((folder || image) && disc) {
+      std::vector<Found> finds;
+      done = disc->on_disk(ps, rules, &finds, &w.detail);
+      for (Found& f : finds) {
+        f.path = ps, f.on_disk = true;
+        w.consider(f);
+      }
+    } else if (folder) {
+      done = true;
       for (const Clue& c : rules.clues) {
         if (c.kind != Clue::kDisc) continue;
-        const Disc::File* file = disc.find(c.path);
-        if (!file || file->size > c.limit) continue;
-        std::vector<uint8_t> b(static_cast<size_t>(file->size));
+        const std::string at = any_case_path(ps, c.path);
+        if (at.empty() || !fs::is_regular_file(at, ec) || fs::file_size(at, ec) > c.limit) continue;
+        std::vector<uint8_t> b;
         Identity id;
-        if (disc.read(*file, 0, b.size(), b.data())) id = c.judge(b);
+        if (read_file(at, c.limit, &b)) id = c.judge(b);
         else id.why = c.path + " could not be read";
         if (id.game.empty()) {
           if (!id.why.empty()) w.detail += "  " + id.why + "\n";
@@ -598,16 +444,14 @@ Found find_source(const std::string& path, const SourceRules& rules, const Sourc
         Found f;
         take(f, id);
         f.kind = Found::kDisc, f.path = ps, f.on_disk = true;
-        std::vector<CueTrack> tracks;
-        std::string cue_err;
-        if (!disc.cue.empty() && read_cue(disc.cue, &tracks, &cue_err))
-          for (const CueTrack& t : tracks)
-            if (t.audio)
-              f.audio.push_back(t.file), f.audio_track.push_back(t.number),
-                  f.audio_start.push_back(std::max<int64_t>(0, t.index1) * 2352);
         w.consider(f);
       }
-    } else if (fs::is_regular_file(p, ec)) {
+    } else if (image) {
+      done = true;
+      w.detail += "  a disc image or cue sheet, which this game doesn't read\n";
+      w.refused = kCantReadMessage;
+    }
+    if (!done && fs::is_regular_file(p, ec)) {
       // A file a module's reader knows (rules.readers), else an archive, perhaps.
       bool by_reader = false;
       std::string refused;
@@ -621,7 +465,11 @@ Found find_source(const std::string& path, const SourceRules& rules, const Sourc
       refused = w.refused;
       if (by_reader) w.refused.clear();
       ArchiveReader r;
-      if (!by_reader && refused.empty() && r.open_file(ps)) {
+      if (!by_reader && refused.empty() && module_name(lower(ps)) && !has_reader_extension(rules, lower(ps))) {
+        // A kind of file a module reads (a 3DS dump) that this game didn't register.
+        w.detail += "  a kind of file this game doesn't read\n";
+        w.refused = kCantReadMessage;
+      } else if (!by_reader && refused.empty() && r.open_file(ps)) {
         w.top = &r, w.top_size = std::max<uint64_t>(1, fs::file_size(p, ec));
         walk_archive(r, ps, {}, 0, w);
         if (!r.error().empty()) w.detail += "  " + r.error() + "\n";

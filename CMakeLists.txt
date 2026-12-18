@@ -5,13 +5,22 @@ project(re_setup_kit C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-add_library(rekit STATIC
+# The kit in modules (DESIGN.md, "Modules"). rekit_usage carries what every part compiles and links with; the core's
+# sources and each module's are compiled once, as object libraries, and gathered into the archives games link:
+#   rekit           the whole kit: the core and every module (disc images, CD audio, cabinets), registered by itself.
+#   rekit_core      the core alone; a game links the modules it uses beside it and registers them at start:
+#   rekit_disc      disc images and cue sheets as sources (rekit/disc_images.h: register_disc_images)
+#   rekit_cdaudio   a cue's audio tracks written as music files (rekit/cue_audio.h: write_cue_audio)
+#   rekit_cabinets  InstallShield cabinets (rekit/installshield.h)
+#   rekit_3ds       a 3DS dump as a source (rekit/ds_dump.h: register_ds_dump)
+# A game links rekit or rekit_core, never both; a module it doesn't link isn't in its program.
+add_library(rekit_usage INTERFACE)
+target_include_directories(rekit_usage INTERFACE include third_party)  # third_party: miniz's inflate (tinfl), public for a game that inflates too.
+add_library(rekit_objs OBJECT
   src/archive.cpp
   src/backup.cpp
   src/code_page.cpp
-  src/cue_audio.cpp
   src/data_folder.cpp
-  src/disc.cpp
   src/family_folder.cpp
   src/family_root.cpp
   src/files.cpp
@@ -19,11 +28,9 @@ add_library(rekit STATIC
   src/game_location.cpp
   src/shared_original.cpp
   src/needs.cpp
-  src/nrg.cpp
   src/old_install.cpp
   src/portable.cpp
   src/hash.cpp
-  src/installshield.cpp
   src/manifest.cpp
   src/original.cpp
   src/program_record.cpp
@@ -38,24 +45,42 @@ add_library(rekit STATIC
   third_party/monocypher/monocypher.c
   third_party/monocypher/monocypher-ed25519.c
 )
-# Position-independent: a game may link the kit into a shared library (mech3-pm-re's libpmprobe.so; GNU ld refuses
-# a non-PIC static archive there, found by MW1's first Linux build 2026-11-23).
-set_target_properties(rekit PROPERTIES POSITION_INDEPENDENT_CODE ON)
-# third_party: miniz's inflate (tinfl), public for a game that inflates too.
-target_include_directories(rekit PUBLIC include third_party)
-
-# The 3DS module: a player's decrypted 3DS dump as a source (rekit/ds_dump.h). Its own target: only a game that links it
-# and calls rekit::ds::register_ds_dump carries any 3DS reading.
+add_library(rekit_disc_objs OBJECT src/cue.cpp src/disc.cpp src/disc_source.cpp src/nrg.cpp)
+add_library(rekit_cdaudio_objs OBJECT src/cue_audio.cpp)
+add_library(rekit_cabinets_objs OBJECT src/installshield.cpp)
+foreach(o rekit_objs rekit_disc_objs rekit_cdaudio_objs rekit_cabinets_objs)
+  target_link_libraries(${o} PUBLIC rekit_usage)
+  # Position-independent: a game may link the kit into a shared library (mech3-pm-re's libpmprobe.so; GNU ld refuses
+  # a non-PIC static archive there, found by MW1's first Linux build 2026-11-23).
+  set_target_properties(${o} PROPERTIES POSITION_INDEPENDENT_CODE ON)
+endforeach()
+add_library(rekit STATIC src/modules_all.cpp $<TARGET_OBJECTS:rekit_objs> $<TARGET_OBJECTS:rekit_disc_objs>
+            $<TARGET_OBJECTS:rekit_cdaudio_objs> $<TARGET_OBJECTS:rekit_cabinets_objs>)
+add_library(rekit_core STATIC src/modules_none.cpp $<TARGET_OBJECTS:rekit_objs>)
+add_library(rekit_disc STATIC $<TARGET_OBJECTS:rekit_disc_objs>)
+target_link_libraries(rekit_disc PUBLIC rekit_core)
+add_library(rekit_cdaudio STATIC $<TARGET_OBJECTS:rekit_cdaudio_objs>)
+target_link_libraries(rekit_cdaudio PUBLIC rekit_disc)
+add_library(rekit_cabinets STATIC $<TARGET_OBJECTS:rekit_cabinets_objs>)
+target_link_libraries(rekit_cabinets PUBLIC rekit_core)
+# The 3DS module: a player's decrypted 3DS dump as a source (rekit/ds_dump.h). Only a game that links it and calls
+# rekit::ds::register_ds_dump carries any 3DS reading; it is not in rekit.
 add_library(rekit_3ds STATIC src/ds_dump.cpp)
-target_link_libraries(rekit_3ds PUBLIC rekit)
-set_target_properties(rekit_3ds PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_link_libraries(rekit_3ds PUBLIC rekit_core)
+foreach(l rekit rekit_core)
+  target_link_libraries(${l} PUBLIC rekit_usage)
+  target_include_directories(${l} PRIVATE src)
+endforeach()
+foreach(l rekit rekit_core rekit_disc rekit_cdaudio rekit_cabinets rekit_3ds)
+  set_target_properties(${l} PROPERTIES POSITION_INDEPENDENT_CODE ON)
+endforeach()
 
 # Test programs link this as well (never a shipped one): /Applications becomes REKIT_APPLICATIONS (rekit/test_build.h).
 add_library(rekit_test_build OBJECT src/test_build.cpp)
 target_compile_definitions(rekit_test_build PUBLIC REKIT_TEST_BUILD)
-target_link_libraries(rekit_test_build PUBLIC rekit)
+target_link_libraries(rekit_test_build PUBLIC rekit_usage)
 if(WIN32)
-  target_link_libraries(rekit PUBLIC advapi32 shell32 ole32)  # the install search reads the registry; user_data_base
+  target_link_libraries(rekit_usage INTERFACE advapi32 shell32 ole32)  # the install search reads the registry; user_data_base
 endif()
 set_source_files_properties(third_party/miniz/miniz_tinfl.c third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c PROPERTIES COMPILE_OPTIONS "$<IF:$<C_COMPILER_ID:MSVC>,/w,-w>")
 
@@ -71,10 +96,10 @@ if(NOT REKIT_LIBARCHIVE_LIB)
                HINTS /opt/homebrew/opt/libarchive/lib /usr/local/opt/libarchive/lib)
 endif()
 if(REKIT_LIBARCHIVE_INCLUDE AND REKIT_LIBARCHIVE_LIB)
-  target_include_directories(rekit PUBLIC "${REKIT_LIBARCHIVE_INCLUDE}")
-  target_link_libraries(rekit PUBLIC "${REKIT_LIBARCHIVE_LIB}")
+  target_include_directories(rekit_usage INTERFACE "${REKIT_LIBARCHIVE_INCLUDE}")
+  target_link_libraries(rekit_usage INTERFACE "${REKIT_LIBARCHIVE_LIB}")
   if(REKIT_LIBARCHIVE_LIB MATCHES "\\.(a|lib)$")
-    target_compile_definitions(rekit PUBLIC LIBARCHIVE_STATIC)
+    target_compile_definitions(rekit_usage INTERFACE LIBARCHIVE_STATIC)
     # A static libarchive needs its zlib and liblzma linked after it (GNU ld reads the line in order; a game's own
     # copies earlier on the line do not count): those beside it first, else the system's.
     get_filename_component(REKIT_LIBARCHIVE_DIR "${REKIT_LIBARCHIVE_LIB}" DIRECTORY)
@@ -82,14 +107,14 @@ if(REKIT_LIBARCHIVE_INCLUDE AND REKIT_LIBARCHIVE_LIB)
     find_library(REKIT_Z_LIB NAMES z zlibstatic zlib zs HINTS "${REKIT_LIBARCHIVE_DIR}")
     foreach(dep REKIT_LZMA_LIB REKIT_Z_LIB)
       if(${dep})
-        target_link_libraries(rekit PUBLIC "${${dep}}")
+        target_link_libraries(rekit_usage INTERFACE "${${dep}}")
       endif()
     endforeach()
   endif()
-  target_compile_definitions(rekit PUBLIC REKIT_HAVE_LIBARCHIVE=1)
+  target_compile_definitions(rekit_usage INTERFACE REKIT_HAVE_LIBARCHIVE=1)
   message(STATUS "rekit: libarchive ${REKIT_LIBARCHIVE_LIB}")
 else()
-  target_compile_definitions(rekit PUBLIC REKIT_HAVE_LIBARCHIVE=0)
+  target_compile_definitions(rekit_usage INTERFACE REKIT_HAVE_LIBARCHIVE=0)
   message(STATUS "rekit: no libarchive (folders, drives, .iso and .cue only)")
 endif()
 
@@ -107,8 +132,15 @@ if(TARGET SDL3::SDL3)
     kit_font_body "${CMAKE_CURRENT_SOURCE_DIR}/assets/SairaCondensed-Medium.ttf"
     kit_click_wav "${CMAKE_CURRENT_SOURCE_DIR}/assets/click.wav"
     kit_hover_wav "${CMAKE_CURRENT_SOURCE_DIR}/assets/hover.wav")
-  add_library(rekit_sdl STATIC src/sdl/child.cpp src/sdl/game_menu.cpp src/sdl/setup_ops.cpp src/sdl/setup_original.cpp src/sdl/setup_screen.cpp src/sdl/setup_serve.cpp src/sdl/setup_text.cpp src/sdl/theme.cpp src/sdl/update.cpp src/sdl/update_serve.cpp "${REKIT_ASSETS_CPP}")
-  target_include_directories(rekit_sdl PRIVATE src/sdl)
+  # rekit_sdl over the whole kit (rekit), rekit_sdl_core over rekit_core: the same objects.
+  add_library(rekit_sdl_objs OBJECT src/sdl/child.cpp src/sdl/game_menu.cpp src/sdl/setup_ops.cpp src/sdl/setup_original.cpp src/sdl/setup_screen.cpp src/sdl/setup_serve.cpp src/sdl/setup_text.cpp src/sdl/theme.cpp src/sdl/update.cpp src/sdl/update_serve.cpp "${REKIT_ASSETS_CPP}")
+  target_include_directories(rekit_sdl_objs PRIVATE src/sdl)
+  target_link_libraries(rekit_sdl_objs PUBLIC rekit_usage SDL3::SDL3)
+  set_target_properties(rekit_sdl_objs PROPERTIES POSITION_INDEPENDENT_CODE ON)
+  add_library(rekit_sdl STATIC $<TARGET_OBJECTS:rekit_sdl_objs>)
+  add_library(rekit_sdl_core STATIC $<TARGET_OBJECTS:rekit_sdl_objs>)
+  target_link_libraries(rekit_sdl_core PUBLIC rekit_core SDL3::SDL3)
+  set_target_properties(rekit_sdl_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
   # What a game's package must ship beside its program for rekit_sdl: the built-in fonts' licence (OFL). A game's
   # packaging copies every file in this list, so all games ship the same notices (THIRD-PARTY.md).
   set(REKIT_NOTICE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/assets/OFL.txt" CACHE INTERNAL "files a package with rekit_sdl ships")
@@ -118,12 +150,17 @@ if(TARGET SDL3::SDL3)
 endif()
 
 if(PROJECT_IS_TOP_LEVEL)
-  add_executable(rekit_tests tests/main.cpp tests/test_archive.cpp tests/test_cue_audio.cpp tests/test_cabinets.cpp tests/test_files.cpp tests/test_family_folder.cpp tests/test_game_folder.cpp tests/test_game_location.cpp tests/test_shared_original.cpp tests/test_needs.cpp tests/test_sources.cpp tests/test_search.cpp tests/test_status.cpp tests/test_backup.cpp tests/test_update.cpp tests/test_names.cpp tests/test_nrg.cpp tests/test_original.cpp tests/test_sign.cpp tests/test_sign_notarize.cpp tests/test_data_folder.cpp tests/test_program_record.cpp tests/test_settings.cpp tests/test_slow_watch.cpp tests/test_code_page.cpp tests/test_old_install.cpp tests/test_portable.cpp tests/test_ds_dump.cpp tests/test_own_home.cpp)
+  add_executable(rekit_tests tests/main.cpp tests/test_archive.cpp tests/test_cue_audio.cpp tests/test_cabinets.cpp tests/test_files.cpp tests/test_family_folder.cpp tests/test_game_folder.cpp tests/test_game_location.cpp tests/test_shared_original.cpp tests/test_needs.cpp tests/test_sources.cpp tests/test_search.cpp tests/test_status.cpp tests/test_backup.cpp tests/test_update.cpp tests/test_names.cpp tests/test_nrg.cpp tests/test_original.cpp tests/test_sign.cpp tests/test_sign_notarize.cpp tests/test_data_folder.cpp tests/test_program_record.cpp tests/test_settings.cpp tests/test_slow_watch.cpp tests/test_code_page.cpp tests/test_old_install.cpp tests/test_portable.cpp tests/test_ds_dump.cpp tests/test_own_home.cpp tests/test_modules.cpp)
   target_include_directories(rekit_tests PRIVATE tests)
   target_compile_definitions(rekit_tests PRIVATE REKIT_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
   target_sources(rekit_tests PRIVATE tests/test_manifest.cpp)  # the install record (CHECK MY FILES)
   target_link_libraries(rekit_tests PRIVATE rekit rekit_3ds rekit_test_build)
   target_compile_definitions(rekit_tests PRIVATE REKIT_TEST_TMP_ROOT="${CMAKE_BINARY_DIR}")
+  # The core alone, with the one module its test registers (tests/test_modules_core.cpp).
+  add_executable(rekit_core_tests tests/main.cpp tests/test_modules_core.cpp)
+  target_include_directories(rekit_core_tests PRIVATE tests src)
+  target_compile_definitions(rekit_core_tests PRIVATE REKIT_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}" REKIT_TEST_TMP_ROOT="${CMAKE_BINARY_DIR}")
+  target_link_libraries(rekit_core_tests PRIVATE rekit_disc rekit_core rekit_test_build)
   if(TARGET rekit_sdl)
     target_sources(rekit_tests PRIVATE tests/test_sdl.cpp tests/test_game_menu.cpp tests/test_setup_screen.cpp tests/test_setup_serve.cpp tests/test_update_sdl.cpp tests/test_update_menu.cpp tests/test_counts.cpp)
     target_link_libraries(rekit_tests PRIVATE rekit_sdl)

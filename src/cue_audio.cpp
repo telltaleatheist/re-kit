@@ -11,15 +11,6 @@ namespace {
 
 constexpr int64_t kSector = 2352;  // a raw CD frame: 588 stereo 16-bit samples
 
-// mm:ss:ff (75 frames a second) as frames; -1 when malformed.
-int64_t msf(const std::string& s) {
-  int m = 0, sec = 0, f = 0;
-  char a = 0, b = 0;
-  std::istringstream in(s);
-  if (!(in >> m >> a >> sec >> b >> f) || a != ':' || b != ':' || sec > 59 || f > 74) return -1;
-  return (static_cast<int64_t>(m) * 60 + sec) * 75 + f;
-}
-
 void put32(std::ofstream& o, uint32_t v) {
   const char b[4] = {static_cast<char>(v), static_cast<char>(v >> 8), static_cast<char>(v >> 16), static_cast<char>(v >> 24)};
   o.write(b, 4);
@@ -30,53 +21,6 @@ void put16(std::ofstream& o, uint16_t v) {
 }
 
 }  // namespace
-
-bool read_cue(const std::string& cue_path, std::vector<CueTrack>* tracks, std::string* err) {
-  tracks->clear();
-  std::ifstream in(cue_path);
-  if (!in) return *err = "cannot open " + cue_path, false;
-  std::string line, file;
-  while (std::getline(in, line)) {
-    if (!line.empty() && line.back() == '\r') line.pop_back();
-    std::istringstream ls(line);
-    std::string word;
-    if (!(ls >> word)) continue;
-    for (char& c : word) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-    if (word == "FILE") {
-      std::string rest;
-      std::getline(ls, rest);
-      const size_t q = rest.find('"');
-      if (q != std::string::npos) {
-        const size_t e = rest.find('"', q + 1);
-        file = rest.substr(q + 1, e == std::string::npos ? std::string::npos : e - q - 1);
-      } else {
-        std::istringstream rs(rest);
-        rs >> file;
-      }
-    } else if (word == "TRACK") {
-      CueTrack t;
-      std::string type;
-      ls >> t.number >> type;
-      for (char& c : type) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-      t.audio = type == "AUDIO";
-      t.mode = type;
-      t.file = file;
-      tracks->push_back(t);
-    } else if (word == "INDEX" && !tracks->empty()) {
-      int n = -1;
-      std::string at;
-      ls >> n >> at;
-      const int64_t f = msf(at);
-      if (f < 0) return *err = "bad INDEX in " + line, false;
-      if (n == 0) tracks->back().index0 = f;
-      if (n == 1) tracks->back().index1 = f;
-    }
-  }
-  if (tracks->empty()) return *err = "no tracks in " + cue_path, false;
-  for (const CueTrack& t : *tracks)
-    if (t.index1 < 0 || t.file.empty()) return *err = "track " + std::to_string(t.number) + " has no INDEX 01 or FILE", false;
-  return true;
-}
 
 int32_t write_cue_audio(const std::string& cue_path, const std::string& out_dir,
                         const std::function<void(int32_t, uint64_t)>& done, std::string* err,

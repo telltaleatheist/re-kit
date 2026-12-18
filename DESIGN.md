@@ -44,19 +44,27 @@ running game (docs/plan-in-game-menu.md).
 
 ## Layers
 
-1. **core** (C++20, no SDL; libarchive, zlib, liblzma):
-   - sources: walking whatever was picked (folder, file, archive in archive,
-     disc image) into a list of what it holds, read forward once;
+1. **core** (C++20, no SDL; libarchive, zlib, liblzma; target `rekit_core`):
+   - sources: walking whatever was picked (folder, file, archive in archive)
+     into a list of what it holds, read forward once; a disc's folder or drive;
    - archives (libarchive: zip/zip64, 7z, RAR4/5, tar and compressions,
      ISO 9660), raw CD sectors as 2048-byte data (`cooked_sectors`);
-   - cue sheets and their CD audio as `trackNN.wav`;
-   - InstallShield 5 cabinets (DATA1.HDR/.CAB), read in place, MD5-checked;
    - plain ZIP (self-extracting stubs too) and raw deflate;
    - staging: an install written to `<dir>.new` and renamed, a failure or a
      cancel leaving nothing; free-space checks; `safe_relative` paths;
    - the install search: registry values, default folders, Wine, Proton,
      Lutris, CrossOver and Whisky prefixes, beside the program;
    - the `--status` JSON and the `--setup` result.
+   **Modules** beside it (BT-90), each its own target, so a game carries only
+   the readers it uses (see "Modules" below):
+   - `rekit_disc`: disc images (.iso, .bin/.img, a Nero .nrg) and cue sheets
+     as sources, on disk and inside archives, with a cue's audio tracks listed
+     (`register_disc_images`);
+   - `rekit_cdaudio`: a cue's audio tracks written as `trackNN.wav`
+     (`write_cue_audio`);
+   - `rekit_cabinets`: InstallShield 5 cabinets (DATA1.HDR/.CAB), read in
+     place, MD5-checked;
+   - `rekit_3ds`: a decrypted 3DS dump as a source (`register_ds_dump`).
 2. **sdl** (SDL3): the system's file and folder pickers (never opened in a
    run no player is at), helper programs started with piped output, the
    setup screen itself (its own font and drawing, no game engine). It
@@ -64,6 +72,38 @@ running game (docs/plan-in-game-menu.md).
    name is used only where 3.2 has another way, as the update helper's
    working folder, which the swap script also sets itself).
 3. **recipe** (in each game's repo, against the kit's interface).
+
+### Modules (BT-90, 2026-12-17)
+
+A game links one of two archives, never both:
+
+- **`rekit`**, the whole kit as before: the core with the disc, CD audio and
+  cabinet modules, the disc module registered by itself before each walk. A
+  game that links it and calls no `register_*` reads everything it read
+  before. `rekit_sdl` is the SDL layer over it.
+- **`rekit_core`**, the core alone, with the modules the game names beside it
+  (`rekit_disc`, `rekit_cdaudio`, `rekit_cabinets`, `rekit_3ds`), each module
+  that adds a reader registered once at start (`rekit::register_disc_images()`,
+  `rekit::ds::register_ds_dump(rules)`). `rekit_sdl_core` is the SDL layer over
+  it. A module the game doesn't link isn't in its program (`nm` shows none of
+  its names); the 3DS module is in neither archive unless linked.
+
+What a module plugs into: the walk holds no format of its own beyond folders
+and archives. A reader module adds `SourceRules::readers` and the file endings
+it reads (`reader_extensions`); the disc module fills the walk's disc hooks
+(`src/source_modules.h`: an image entry in an archive, a cue sheet's text, a
+folder, drive or image on disk). A game's own reader plugs in the same way
+(`SourceRules::readers`), so logic only one game needs lives in that game.
+
+A file a module reads that the game registered no module for (a disc image or
+cue sheet without `rekit_disc`, a 3DS dump without `rekit_3ds`) is refused:
+`Found::refused` is `kCantReadMessage`, "This game can't read that kind of
+file." Inside an archive such an entry is passed over and the log says why.
+
+The core and module sources are compiled once (object libraries) and gathered
+into each archive, so a whole-kit link resolves in one archive under GNU ld's
+single pass; `rekit_core_tests` is the core's own test program (with
+`rekit_disc` registered in its last test).
 
 ## The recipe
 

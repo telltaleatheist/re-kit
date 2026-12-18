@@ -91,6 +91,10 @@ struct Found {
 // entry being looked at; false stops the look (`cancelled` set).
 using SourceProgress = std::function<bool(double fraction, const std::string& entry)>;
 
+// What the player is told about a file a module reads when this game has not registered that module (a disc image on
+// rekit_core without rekit_disc, a 3DS dump without rekit_3ds): Found::refused.
+inline constexpr const char* kCantReadMessage = "This game can't read that kind of file.";
+
 // Walks `path` (a folder, a file, an archive) for the rules' clues and gives
 // the best-ranked find.
 Found find_source(const std::string& path, const SourceRules& rules, const SourceProgress& progress = nullptr);
