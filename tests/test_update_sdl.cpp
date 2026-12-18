@@ -562,6 +562,21 @@ TEST(update_serve_installs_the_asked_tag_only) {
 #endif
 }
 
+// BT-151, every platform (a Setup copy: nothing is installed before the check): --from a file that is not the
+// release's is refused, nothing downloaded in its place and nothing run; the given file left as it was.
+TEST(update_serve_refuses_a_launchers_download_that_is_not_the_release) {
+  Env env;
+  env.set("RE_KIT_TEST", nullptr);
+  World w("serve-refuse", "Demo-{tag}.AppImage", "the new program");
+  const fs::path user = w.root / "user", given = w.root / "launcher" / "Demo-v1.4.0.AppImage";
+  put(given, "a different pgm");
+  const Asked a = ask_update(w.src, rekit::InstallKind::kWindowsSetupUser, user, {"--to", "v1.4.0", "--from", given.string()});
+  EXPECT(a.exit == 2 && !a.last.ok && a.last.pending.empty() && a.last.why.find("does not match") != std::string::npos);
+  EXPECT(has_step(a, "check-file") && !has_step(a, "download") && !has_step(a, "install") && read(given) == "a different pgm");
+  EXPECT(!fs::exists(w.root / "temp" / "rekit-update-demo" / "Demo-v1.4.0.AppImage"));
+  EXPECT(read(user / rekit::kUpdateLogName).find("the launcher's download refused") != std::string::npos);
+}
+
 #if !defined(_WIN32)
 // BT-151: --update --from <file>: the launcher's download installed with no download step, counted with the source it
 // names; a file that is not the release's is refused and nothing changes; --from with no file is as if not given.
