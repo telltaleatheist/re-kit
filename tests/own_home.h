@@ -181,7 +181,8 @@ struct RealPlace {
 };
 inline RealPlace look(const own_home_fs::path& p, bool deep = false) {
   std::error_code ec;
-  RealPlace r{p};
+  RealPlace r;
+  r.path = p;
   r.deep = deep;
   r.existed = !p.empty() && own_home_fs::exists(p, ec);
   if (!r.existed) return r;
