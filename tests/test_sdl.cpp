@@ -1,5 +1,6 @@
 // The SDL layer (rekit/sdl): no picker in an unattended run; a helper's whole output read through its pipe; a child
-// holds none of the program's files, yet still writes to the program's own log (Windows).
+// holds none of the program's files, yet still writes to the program's own log (Windows); a start marks the program's
+// files close-on-exec, its stdio and what it hands the child kept (elsewhere).
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -18,6 +19,10 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include <fcntl.h>
+#include <unistd.h>
+#include <vector>
 #endif
 
 TEST(sdl_no_picker_opens_unattended) {
@@ -116,6 +121,47 @@ TEST(sdl_child_still_writes_to_the_programs_log) {
 #endif
 
 #if !defined(_WIN32)
+// A start marks every descriptor the program has open close-on-exec first (BT-131): SDL's start lists each one open
+// without it for the child to close, and on macOS one another thread closes before the spawn fails the whole start.
+// Files and a pipe opened without it are marked by the start, stdin, stdout and stderr are left as they are, and a
+// file SDL hands the child as its stdout (dup2) still gets the child's output.
+TEST(sdl_child_start_marks_the_programs_files) {
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::path(REKIT_TEST_TMP) / "sdl" / "cloexec";
+  std::error_code ec;
+  fs::remove_all(dir, ec);
+  fs::create_directories(dir);
+  std::vector<int> held;
+  for (int i = 0; i < 3; ++i) held.push_back(::open("/dev/null", O_RDONLY));
+  int p[2] = {-1, -1};
+  EXPECT(::pipe(p) == 0);
+  held.push_back(p[0]), held.push_back(p[1]);
+  int std_was[3];
+  for (int fd = 0; fd < 3; ++fd) std_was[fd] = fcntl(fd, F_GETFD);
+  for (const int fd : held) EXPECT(fd > 2 && !(fcntl(fd, F_GETFD) & FD_CLOEXEC));
+  const std::string out = (dir / "child.out").string();
+  SDL_IOStream* io = SDL_IOFromFile(out.c_str(), "wb");
+  EXPECT(io != nullptr);
+  const char* args[] = {"/bin/sh", "-c", "echo from the child", nullptr};
+  const SDL_PropertiesID props = SDL_CreateProperties();
+  SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, const_cast<char**>(args));
+  SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_REDIRECT);
+  SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_POINTER, io);
+  SDL_Process* child = rekit::sdl::create_process(props);
+  SDL_DestroyProperties(props);
+  int code = -1;
+  if (child) SDL_WaitProcess(child, true, &code), SDL_DestroyProcess(child);
+  if (io) SDL_CloseIO(io);
+  for (const int fd : held) EXPECT(fcntl(fd, F_GETFD) & FD_CLOEXEC);
+  for (int fd = 0; fd < 3; ++fd) EXPECT(fcntl(fd, F_GETFD) == std_was[fd]);
+  EXPECT(rekit::sdl::stop_inheriting() == 0);  // nothing left to mark
+  std::ifstream in(out, std::ios::binary);
+  const std::string said((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  EXPECT(child != nullptr && code == 0 && said == "from the child\n");
+  for (const int fd : held) ::close(fd);
+  if (!check::failures) fs::remove_all(dir, ec);
+}
+
 // A child that writes slowly, in pieces, is read to its end (not to the first empty read).
 TEST(sdl_child_output_read_to_the_end) {
   const char* args[] = {"/bin/sh", "-c", "for i in 1 2 3; do printf 'line %s\\n' $i; sleep 0.2; done", nullptr};

@@ -16,6 +16,8 @@
 #else
 #include <cerrno>
 #include <csignal>
+#include <dirent.h>
+#include <fcntl.h>
 #include <unistd.h>
 #endif
 
@@ -66,7 +68,27 @@ int stop_inheriting() {
   }
   return -1;
 #else
-  return 0;
+#if defined(__APPLE__)
+  const char* const listing = "/dev/fd";
+#else
+  const char* const listing = "/proc/self/fd";
+#endif
+  std::vector<int> open;
+  if (DIR* d = opendir(listing)) {
+    const int own = dirfd(d);
+    while (const dirent* e = readdir(d)) {
+      char* end = nullptr;
+      const long fd = std::strtol(e->d_name, &end, 10);
+      if (end != e->d_name && *end == '\0' && fd > 2 && fd != own) open.push_back(static_cast<int>(fd));
+    }
+    closedir(d);
+  }
+  int marked = 0;
+  for (const int fd : open) {
+    const int flags = fcntl(fd, F_GETFD);
+    if (flags >= 0 && !(flags & FD_CLOEXEC) && fcntl(fd, F_SETFD, flags | FD_CLOEXEC) == 0) ++marked;
+  }
+  return marked;
 #endif
 }
 
