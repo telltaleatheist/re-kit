@@ -13,7 +13,7 @@
 
 namespace upgrades::update {
 
-extern const char kBuiltinSources[];  // sources_builtin.cpp, written by CMake from assets/launcher/sources.json
+extern const char kBuiltinSources[];  // sources_builtin.cpp, written by CMake from the family.json "sources" object
 
 namespace {
 using detail::Json;
