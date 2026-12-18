@@ -213,12 +213,15 @@ TEST(search_copy_offers_a_disc_image_from_downloads_and_else_nothing) {
 // folder macOS protects, and none at all for a game that downloads its own files. Run with REKIT_READ_GUARD set to
 // the stand-in home under tools/macos/test_sandbox.sh, a read of its Desktop, Documents or Containers kills the run.
 TEST(search_on_the_mac_reads_downloads_and_no_other_protected_folder) {
+  // Under the guard the home is made beforehand, outside the sandbox, as below: the guard kills even a look there.
   const char* guard = std::getenv("REKIT_READ_GUARD");
   const std::string home = guard && *guard ? std::string(guard) : std::string(REKIT_TEST_TMP) + "/mac-home";
-  fs::remove_all(fs::path(home));
-  for (const char* in : {"/Downloads/", "/Desktop/", "/Documents/", "/Library/Mobile Documents/"}) touch(home + in + "Mechcom_gold.nrg", 1000);
-  fs::create_directories(home + "/Library/Containers/com.isaacmarovitz.Whisky/Bottles/b1/drive_c/Mechcom");
-  fs::create_directories(home + "/Library/Application Support/CrossOver/Bottles/b2/drive_c/Mechcom");
+  if (!guard || !*guard) {
+    fs::remove_all(fs::path(home));
+    for (const char* in : {"/Downloads/", "/Desktop/", "/Documents/", "/Library/Mobile Documents/"}) touch(home + in + "Mechcom_gold.nrg", 1000);
+    fs::create_directories(home + "/Library/Containers/com.isaacmarovitz.Whisky/Bottles/b1/drive_c/Mechcom");
+    fs::create_directories(home + "/Library/Application Support/CrossOver/Bottles/b2/drive_c/Mechcom");
+  }
   rekit::SearchHints h;
   h.known_files = {{"mechcom_gold.nrg", 0}};
   h.other_folders = {"Mechcom"};
