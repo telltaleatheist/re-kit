@@ -5270,7 +5270,7 @@ void Launcher::activate(int id) {
         *from_github = d.github;
         std::printf("mw3: launcher: update: %s\n", d.words.c_str());
         f(own::Progress{"Installing", 0.95, ""});  // sitting 4: the platform's own way
-        const Installed in = install_update(d.path);
+        const Installed in = install_update(d.path, true);
         r.ok = in.ok, r.summary = in.words;
         *file = in.restart;
         return r;

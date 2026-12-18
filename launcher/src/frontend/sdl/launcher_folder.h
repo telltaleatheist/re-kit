@@ -19,6 +19,7 @@ std::string portable_root();
 
 // The usual place, BattleTech/<game>, or a portable launcher's <its folder>/<game>/user-data; MW3_USUAL_FOLDER names another (checks). An earlier MicroProse/<game> is moved
 // across once in a package (rekit::data_folder::family_move), never in a development build.
+// MW3_PREF_ROOT (checks): SDL's pref path is <it>/<family>/<game> instead.
 std::string usual_folder(const char* game = "MechWarrior 3");
 
 // `dir` set to the folder to use, through the pointer. One that cannot be used is said and asked about again (a

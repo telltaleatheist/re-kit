@@ -50,6 +50,11 @@ SDL_Process* start_quiet(SDL_PropertiesID props);
 // On Windows the start goes through the kit's (rekit/sdl/child.h): the child inherits none of the launcher's open
 // files (FIX (bug), 2026-12-01). SDL hands a child every inheritable handle, and one started while the portable
 // self-update wrote a staged file held it, so its rename failed "used by another process".
+// Every file the launcher has open marked close-on-exec (BT-131, docs/launcher.md, Starting programs); how many were
+// not. Windows: 0 (the kit's stop_inheriting clears inheritance there).
+int keep_files_from_children();
+// How many starts create_process has tried again in this process (checks).
+int start_retries();
 SDL_Process* create_process(SDL_PropertiesID props);
 bool wait_quiet(SDL_Process* p, bool block, int* code);
 
@@ -123,7 +128,11 @@ struct Installed {
   bool ok = false;
   std::string words, restart;
 };
-Installed install_update(const std::string& download);
+// `sum_checked`: the download's SHA-256 matched sums the launcher trusts (download_update), so hdiutil's own check is skipped.
+Installed install_update(const std::string& download, bool sum_checked);
+// hdiutil attach's arguments for a disk image, read-only and unseen (BT-98, docs/launcher.md, Installing a game):
+// -noverify only for a file whose SHA-256 the launcher checked against sums it trusts.
+std::vector<std::string> dmg_attach_args(const std::string& mount, const std::string& file, bool sum_checked);
 // A portable copy (2026-11-28, launcher item 4): the launcher unpacked from its zip, no uninstaller (unins*.exe)
 // beside it, so no Setup of its own. It updates from the release's zip, in place (install_update of a .zip).
 // MW3_UPDATE_PORTABLE=<folder> (checks, any system): that folder taken as such a copy.

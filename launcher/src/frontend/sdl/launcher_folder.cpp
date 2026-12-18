@@ -36,7 +36,16 @@ std::string usual_folder(const char* game) {
   // (<launcher folder>\<game>\user-data), so the launcher and the game share it as they share the usual one.
   if (const std::string root = portable_root(); !root.empty()) return (fs::path(root) / game / rekit::kPortableData).string();
   std::string dir;
-  if (char* p = SDL_GetPrefPath(sdlfe::family::get().name.c_str(), game)) dir = p, SDL_free(p);
+  // MW3_PREF_ROOT (checks, BT-135): SDL's pref path under it, as <root>/<family>/<game>; on Windows SDL's ignores
+  // APPDATA, so a check's launcher would otherwise reach the real one.
+  if (const char* root = std::getenv("MW3_PREF_ROOT"); root && *root) {
+    std::error_code ec;
+    const fs::path d = fs::u8path(root) / sdlfe::family::get().name / game;
+    fs::create_directories(d, ec);
+    dir = d.u8string();
+  } else if (char* p = SDL_GetPrefPath(sdlfe::family::get().name.c_str(), game)) {
+    dir = p, SDL_free(p);
+  }
   while (dir.size() > 1 && (dir.back() == '/' || dir.back() == '\\')) dir.pop_back();
   if (dir.empty()) return dir;
 #if defined(REKIT_LAUNCHER_PACKAGE)

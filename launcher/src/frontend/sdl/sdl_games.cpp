@@ -233,12 +233,16 @@ std::vector<fs::path> dmg_takes(const fs::path& root, std::string* why) {
 
 // The disk image attached read-only where nothing shows it, what it holds for the install (dmg_takes) copied into
 // `into`, detached.
-bool from_dmg(const std::string& file, const fs::path& into, std::string* error) {
+bool from_dmg(const std::string& file, const fs::path& into, bool sum_checked, std::string* error) {
   std::error_code ec;
   const fs::path mnt = fs::temp_directory_path(ec) / (sdlfe::family::get().temp_stem + "game-mount-" + unique_part());
   fs::create_directories(mnt, ec);
   std::string said;
-  if (run_program({"/usr/bin/hdiutil", "attach", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", mnt.string(), file}, sdlfe::settings::whole(sdlfe::settings::kDmgMountSeconds), &said) != 0) {
+  const std::vector<std::string> args = dmg_attach_args(mnt.string(), file, sum_checked);
+  const bool skips = std::find(args.begin(), args.end(), "-noverify") != args.end();
+  std::printf("mw3: launcher: games: %s attached %s\n", fs::path(file).filename().string().c_str(),
+              skips ? "without hdiutil's own check (its SHA-256 checked)" : "with hdiutil's own check (a file not checked against trusted sums)");
+  if (run_program(args, sdlfe::settings::whole(sdlfe::settings::kDmgMountSeconds), &said) != 0) {
     fs::remove(mnt, ec);
     return *error = "the disk image could not be opened", false;
   }
@@ -278,14 +282,17 @@ bool from_appimage(const std::string& file, const fs::path& into, std::string* e
 
 // A package unpacked into `into` (made, marked as the launcher's): a zip anywhere, a .dmg on the Mac, an
 // .AppImage on Linux.
-bool unpack(const std::string& file, const fs::path& into, const Progress& progress, std::string* error) {
+bool unpack(const std::string& file, const fs::path& into, const Progress& progress, bool sum_checked, std::string* error) {
   std::error_code ec;
   fs::create_directories(into, ec);
   if (!write_text(into / kStagingMark, "being installed by the launcher\n")) return *error = "could not write in " + into.string(), false;
   const std::string name = lower(fs::path(file).filename().string());
   if (ends_with(name, ".zip")) return unzip(file, into, progress, error);
+#if !defined(__APPLE__)
+  (void)sum_checked;
+#endif
 #if defined(__APPLE__)
-  if (ends_with(name, ".dmg")) return from_dmg(file, into, error);
+  if (ends_with(name, ".dmg")) return from_dmg(file, into, sum_checked, error);
 #elif !defined(_WIN32)
   if (ends_with(name, ".appimage")) return from_appimage(file, into, error);
 #endif
@@ -572,7 +579,7 @@ void make_runnable(const std::string& program) {
 
 bool unzip_staged(const std::string& zip, const std::string& into, std::string* error) {
   if (!clear_ours(into, kStagingMark, error)) return false;
-  return unpack(zip, into, nullptr, error);
+  return unpack(zip, into, nullptr, false, error);
 }
 
 bool clear_staged(const std::string& dir) {
@@ -900,7 +907,7 @@ Done install_release(const std::string& root, u::Game g, const u::Release& r, co
   const fs::path staged = fs::path(root) / (folder ? kPart : kIncoming);
   if (!clear_ours(staged, kStagingMark, &error)) return fs::remove(path, ec), d.words = "Nothing was installed: " + error + ".", d;
   if (progress) progress(0.85, "Installing " + name + " " + version);
-  if (!unpack(path, staged, nullptr, &error)) {
+  if (!unpack(path, staged, nullptr, true, &error)) {
     fs::remove(path, ec);
     std::string e2;
     clear_ours(staged, kStagingMark, &e2);
@@ -967,7 +974,7 @@ Done install_file(const std::string& root, const std::function<std::string(u::Ga
     d.words = words;
     return d;
   };
-  if (!unpack(file, staged, [&](double x, const std::string& w) { return !progress || progress(0.1 + x * 0.8, w); }, &error))
+  if (!unpack(file, staged, [&](double x, const std::string& w) { return !progress || progress(0.1 + x * 0.8, w); }, false, &error))
     return fail("Nothing was installed: " + error + ".");
   // Which game: the one program of ours in it.
   std::vector<u::Game> found;
