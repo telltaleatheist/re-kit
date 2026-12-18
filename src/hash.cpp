@@ -1,14 +1,59 @@
 #include "rekit/hash.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <vector>
 
+#if defined(__APPLE__)
+#include <CommonCrypto/CommonDigest.h>
+#elif defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <bcrypt.h>
+#endif
+
 namespace rekit {
 namespace {
 uint32_t le32(const uint8_t* p) { return p[0] | p[1] << 8 | p[2] << 16 | static_cast<uint32_t>(p[3]) << 24; }
+#if defined(_WIN32)
+BCRYPT_ALG_HANDLE sha256_provider() {
+  static const BCRYPT_ALG_HANDLE alg = [] {
+    BCRYPT_ALG_HANDLE a = nullptr;
+    return BCRYPT_SUCCESS(BCryptOpenAlgorithmProvider(&a, BCRYPT_SHA256_ALGORITHM, nullptr, 0)) ? a : nullptr;
+  }();
+  return alg;
+}
+#endif
 }  // namespace
+
+#if defined(__APPLE__)
+Sha256::Sha256() {
+  static_assert(sizeof(CC_SHA256_CTX) <= sizeof sys, "CC_SHA256_CTX");
+  on_sys = CC_SHA256_Init(reinterpret_cast<CC_SHA256_CTX*>(sys)) == 1;
+}
+Sha256::~Sha256() = default;
+#elif defined(_WIN32)
+Sha256::Sha256() {
+  static_assert(sizeof(BCRYPT_HASH_HANDLE) <= sizeof sys, "BCRYPT_HASH_HANDLE");
+  BCRYPT_HASH_HANDLE hh = nullptr;
+  if (const BCRYPT_ALG_HANDLE alg = sha256_provider(); alg && BCRYPT_SUCCESS(BCryptCreateHash(alg, &hh, nullptr, 0, nullptr, 0, 0)))
+    std::memcpy(sys, &hh, sizeof hh), on_sys = true;
+}
+Sha256::~Sha256() {
+  BCRYPT_HASH_HANDLE hh = nullptr;
+  if (on_sys) std::memcpy(&hh, sys, sizeof hh), BCryptDestroyHash(hh);
+}
+#else
+Sha256::Sha256() = default;
+Sha256::~Sha256() = default;
+#endif
 
 // SHA-256 (FIPS 180-4).
 void Sha256::block(const uint8_t* p) {
@@ -37,6 +82,21 @@ void Sha256::block(const uint8_t* p) {
 }
 
 void Sha256::add(const uint8_t* data, size_t n) {
+#if defined(__APPLE__)
+  if (on_sys) {
+    for (size_t step; n; data += step, n -= step)
+      step = std::min<size_t>(n, 1u << 30), CC_SHA256_Update(reinterpret_cast<CC_SHA256_CTX*>(sys), data, static_cast<CC_LONG>(step));
+    return;
+  }
+#elif defined(_WIN32)
+  if (on_sys) {
+    BCRYPT_HASH_HANDLE hh = nullptr;
+    std::memcpy(&hh, sys, sizeof hh);
+    for (size_t step; n; data += step, n -= step)
+      step = std::min<size_t>(n, 1u << 30), BCryptHashData(hh, const_cast<PUCHAR>(data), static_cast<ULONG>(step), 0);
+    return;
+  }
+#endif
   total += n;
   if (used) {  // a block begun by the call before
     const size_t take = std::min(n, sizeof buf - used);
@@ -50,6 +110,20 @@ void Sha256::add(const uint8_t* data, size_t n) {
 }
 
 std::string Sha256::hex() {
+  static const char* digits = "0123456789abcdef";
+  if (on_sys) {
+    uint8_t d[32] = {};
+#if defined(__APPLE__)
+    CC_SHA256_Final(d, reinterpret_cast<CC_SHA256_CTX*>(sys));
+#elif defined(_WIN32)
+    BCRYPT_HASH_HANDLE hh = nullptr;
+    std::memcpy(&hh, sys, sizeof hh);
+    if (!BCRYPT_SUCCESS(BCryptFinishHash(hh, d, sizeof d, 0))) return {};
+#endif
+    std::string s;
+    for (uint8_t b : d) s += digits[b >> 4], s += digits[b & 15];
+    return s;
+  }
   uint8_t last[128] = {};
   if (used) std::memcpy(last, buf, used);
   last[used] = 0x80;
@@ -58,10 +132,9 @@ std::string Sha256::hex() {
   for (int k = 0; k < 8; ++k) last[len - 1 - k] = static_cast<uint8_t>(bits >> (8 * k));
   block(last);
   if (len == 128) block(last + 64);
-  static const char* hex = "0123456789abcdef";
   std::string s;
   for (uint32_t v : h)
-    for (int k = 28; k >= 0; k -= 4) s += hex[(v >> k) & 15];
+    for (int k = 28; k >= 0; k -= 4) s += digits[(v >> k) & 15];
   return s;
 }
 

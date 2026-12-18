@@ -82,7 +82,7 @@ add_library(rekit_test_build OBJECT src/test_build.cpp)
 target_compile_definitions(rekit_test_build PUBLIC REKIT_TEST_BUILD)
 target_link_libraries(rekit_test_build PUBLIC rekit_usage)
 if(WIN32)
-  target_link_libraries(rekit_usage INTERFACE advapi32 shell32 ole32)  # the install search reads the registry; user_data_base
+  target_link_libraries(rekit_usage INTERFACE advapi32 shell32 ole32 bcrypt)  # the install search reads the registry; user_data_base; SHA-256
 endif()
 set_source_files_properties(third_party/miniz/miniz_tinfl.c third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c PROPERTIES COMPILE_OPTIONS "$<IF:$<C_COMPILER_ID:MSVC>,/w,-w>")
 
