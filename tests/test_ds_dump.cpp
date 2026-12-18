@@ -480,7 +480,7 @@ TEST(ds_dump_unsafe_romfs_names_are_left_out_not_made_into_paths) {
   const std::string nul("nul\0name", 8);
   s.romfs = {{"ok.txt", "fine"},        {"..", "x1"},        {".", "x2"},          {"a/b", "x3"},      {"back\\slash", "x4"},
              {"c:drive", "x5"},         {nul, "x6"},         {"ctl\x01z", "x7"},  {"dots.", "x8"},    {"..>inside.txt", "x9"},
-             {"fine>deep.txt", "x10"}};
+             {"fine>deep.txt", "x10"}, {"CON.txt", "x11"},  {"com1", "x12"},       {"nul >x.txt", "x13"}};
   rekit::ds::Dump d;
   std::string err;
   EXPECT(d.open(write(make_ncsd(make_ncch(s)), "ds_unsafe.3ds"), &err));

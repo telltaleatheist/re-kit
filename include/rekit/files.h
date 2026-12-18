@@ -11,13 +11,17 @@
 namespace rekit {
 
 // An entry's path made safe to write under a folder ('\\' read as '/', empty and "." parts dropped); "" for an
-// absolute path, a share, any ".." part, a ':' anywhere (a drive, an NTFS stream "name:x") or a control character.
-// The kit's one rule for a path a record, an archive or a list names (every reader uses it or is_safe_relative).
+// absolute path, a share, any ".." part, a ':' anywhere (a drive, an NTFS stream "name:x"), a control character or a
+// part that is a Windows device name (windows_device_name), on every system. The kit's one rule for a path a record, an archive or a list names (every reader uses it or is_safe_relative).
 std::string safe_relative(const std::string& entry);
 
 // Whether `p` is already safe and in that form: what safe_relative gives back unchanged (no '\\', no empty or "."
 // part, no '/' at either end). For records the kit writes itself, which are never read loosely.
 bool is_safe_relative(const std::string& p);
+
+// Whether one path part names a Windows device (CON, PRN, AUX, NUL, CONIN$, CONOUT$, COM0-9, LPT0-9 and COM/LPT with
+// a superscript 1-3), in any case, with any extension and trailing spaces or dots: writing it reaches the device.
+bool windows_device_name(const std::string& part);
 
 // This system's temporary folder as narrow text, the kit's paths' kind; "" with `why` when there is none, or (Windows)
 // when its name is outside the program's code page and it has no short (8.3) name that isn't: a user named outside

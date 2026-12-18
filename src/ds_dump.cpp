@@ -7,6 +7,7 @@
 #include <fstream>
 #include <map>
 
+#include "rekit/files.h"
 #include "rekit/hash.h"
 
 namespace rekit::ds {
@@ -106,10 +107,10 @@ bool blz_decompress(const std::vector<uint8_t>& d, std::vector<uint8_t>* out_v) 
 }
 
 // A RomFS name that is safe as one component of a path: not empty, ".", "..", and none of '/', '\\', ':', NUL or control
-// characters (a dump is a stranger's file; its names must not lead a copy out of its folder).
+// characters, no Windows device name (a dump is a stranger's file; its names must not lead a copy out of its folder).
 bool safe_name(const std::string& n) {
   if (n.empty() || n == "." || n == "..") return false;
-  if (n.back() == '.' || n.back() == ' ') return false;
+  if (n.back() == '.' || n.back() == ' ' || windows_device_name(n)) return false;
   for (unsigned char c : n)
     if (c < 0x20 || c == 0x7F || c == '/' || c == '\\' || c == ':') return false;
   return true;

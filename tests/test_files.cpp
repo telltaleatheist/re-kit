@@ -21,6 +21,16 @@ TEST(files_safe_relative_refuses_paths_that_leave) {
   EXPECT(safe_relative("a/c:/x") == "" && safe_relative("data/a.txt:hidden") == "" && safe_relative("x:") == "");
   EXPECT(safe_relative("a/b\tc") == "" && safe_relative(std::string("a\nb")) == "" && safe_relative("a\x7f") == "");
   EXPECT(safe_relative("caf\xc3\xa9/\xe6\x97\xa5.txt") == "caf\xc3\xa9/\xe6\x97\xa5.txt");  // UTF-8 names stay
+  // Windows device names (BT-92), in any part, any case, with an extension, trailing spaces or dots: refused everywhere.
+  for (const char* d : {"CON", "con", "Prn", "AUX", "NUL", "nul.txt", "CON.tar.gz", "NUL ", "nul .txt", "CON.", "aux...",
+                        "COM1", "com9", "COM0", "LPT1", "lpt5.log", "LPT9", "CONIN$", "conout$.x", "COM\xc2\xb9", "LPT\xc2\xb3.txt"}) {
+    EXPECT(safe_relative(d) == "" && safe_relative(std::string("a/") + d + "/b") == "" && safe_relative(std::string("a\\") + d) == "");
+    EXPECT(rekit::windows_device_name(d));
+  }
+  for (const char* ok : {"CONSOLE", "nul_file", "COM10", "LPT", "COMA", "LPT1x", "xNUL", "con_1.txt", "AUXILIARY.dat", "COM\xc2\xb4", "prn-list"}) {
+    EXPECT(safe_relative(std::string("a/") + ok) == std::string("a/") + ok);
+    EXPECT(!rekit::windows_device_name(ok));
+  }
   // is_safe_relative: already in that form, nothing to tidy.
   using rekit::is_safe_relative;
   EXPECT(is_safe_relative("a/b.txt") && is_safe_relative("MechWarrior 3/zbd/reader.zbd"));

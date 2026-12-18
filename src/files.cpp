@@ -43,13 +43,24 @@ std::string safe_relative(const std::string& entry) {
     const std::string part = p.substr(at, end - at);
     at = end + 1;
     if (part.empty() || part == ".") continue;
-    if (part == "..") return "";
+    if (part == ".." || windows_device_name(part)) return "";
     out += (out.empty() ? "" : "/") + part;
   }
   return out;
 }
 
 bool is_safe_relative(const std::string& p) { return !p.empty() && safe_relative(p) == p; }
+
+// BT-92
+bool windows_device_name(const std::string& part) {
+  std::string stem = part.substr(0, part.find('.'));
+  while (!stem.empty() && stem.back() == ' ') stem.pop_back();
+  for (char& c : stem) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+  if (stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL" || stem == "CONIN$" || stem == "CONOUT$") return true;
+  if (stem.compare(0, 3, "COM") != 0 && stem.compare(0, 3, "LPT") != 0) return false;
+  const std::string n = stem.substr(3);
+  return (n.size() == 1 && n[0] >= '0' && n[0] <= '9') || n == "\xc2\xb9" || n == "\xc2\xb2" || n == "\xc2\xb3";
+}
 
 std::string temp_folder(std::string* why) {
   std::error_code ec;
