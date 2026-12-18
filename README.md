@@ -1,4 +1,6 @@
-# re-setup-kit
+# re-kit
+
+(Named re-setup-kit until 2026-12-18; the old address leads here.)
 
 The shared "find your game files" kit used by the -re game rebuilds and
 remakes (mech3-re, mech3-pm-re, mech1-remake-re, mech1-re, inception-re and
@@ -33,11 +35,11 @@ DMG with a Developer ID, and notarizes and staples the DMG, so the game opens
 like any other app. A game's `make_app.sh` calls it in four steps:
 
 ```sh
-MODE=$(extern/re-setup-kit/tools/macos/sign_notarize.sh check)   # "notarize" or "unsigned"; refuses otherwise
-extern/re-setup-kit/tools/macos/sign_notarize.sh app "$APP" --entitlements my.entitlements
-extern/re-setup-kit/tools/macos/sign_notarize.sh notarize "$APP"  # its own ticket, before any image is made of it
+MODE=$(extern/re-kit/tools/macos/sign_notarize.sh check)   # "notarize" or "unsigned"; refuses otherwise
+extern/re-kit/tools/macos/sign_notarize.sh app "$APP" --entitlements my.entitlements
+extern/re-kit/tools/macos/sign_notarize.sh notarize "$APP"  # its own ticket, before any image is made of it
 # ... the DMG built from the signed, stapled app ...
-extern/re-setup-kit/tools/macos/sign_notarize.sh dmg "$DMG" "$APP"
+extern/re-kit/tools/macos/sign_notarize.sh dmg "$DMG" "$APP"
 ```
 
 The identity and the notary profile come from the environment

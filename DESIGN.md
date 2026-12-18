@@ -1,4 +1,4 @@
-# re-setup-kit: design
+# re-kit: design
 
 The shared "find your game files" kit for the -re games (Owen, 2026-11-21:
 one setup kit for Mac, Windows and Linux). Every game, started on its own,
@@ -1298,7 +1298,7 @@ MechWarrior 1's (BTECH.EXE and its revisions).
 1. This design; the repo; CMake target `rekit` (core) and `rekit_sdl`.
 2. The game-free leaves, moved with their tests: archives, cue, ZIP,
    InstallShield, safe paths and staging, pickers, helper programs.
-   mw3-re uses the kit as a git submodule (`extern/re-setup-kit`) on a
+   mw3-re uses the kit as a git submodule (`extern/re-setup-kit`, `extern/re-kit` since the 2026-12-18 rename) on a
    branch, merged after its 1.2.2 release; behaviour unchanged, every
    existing setup test passing.
 3. The recipe interface; MechWarrior 3's and Pirate's Moon's recipes in
