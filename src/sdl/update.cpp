@@ -369,6 +369,10 @@ bool move_loose_mac_app_at_start(const std::string& key, const std::string& name
 #endif
 }
 
+std::vector<std::string> disk_image_attach_args(const std::string& mount, const std::string& file) {
+  return {"/usr/bin/hdiutil", "attach", "-nobrowse", "-readonly", "-noautoopen", "-noverify", "-mountpoint", mount, file};
+}
+
 std::string disk_image_app(const std::string& mount, std::string* why) {
   // The .apps and the other folders directly in `dir`; false (with `why`) when it can't be read or an .app is a link.
   std::string linked;  // a link to a folder met at the top (never followed): named when nothing else is there
@@ -512,7 +516,7 @@ UpdateInstall install_update(const UpdateSource& src, InstallKind kind, const st
       const fs::path mount = fs::path(dir) / "mount";
       fs::create_directories(mount, ec);
       std::string said;
-      if (run_wait({"/usr/bin/hdiutil", "attach", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", mount.string(), file}, &said) != 0)
+      if (run_wait(disk_image_attach_args(mount.string(), file), &said) != 0)
         return fs::remove(mount, ec), r.words = "The update's disk image could not be opened.", r;
       std::string why;
       const fs::path app = disk_image_app(mount.string(), &why);

@@ -29,6 +29,7 @@
 #include <string>
 #include <thread>
 #include <tuple>
+#include <algorithm>
 #include <vector>
 
 #include "check.h"
@@ -227,6 +228,15 @@ TEST(update_sdl_folder_keeps_the_portable_mark) {
 }
 #endif
 #endif
+
+// The update's disk image attached read-only out of sight, without hdiutil's own checksum check (2-4 s on a new file):
+// install_update is reached only after download_update matched the file against the signed sums.
+TEST(update_sdl_disk_image_attached_without_its_own_check) {
+  const std::vector<std::string> a = rekit::sdl::disk_image_attach_args("/m", "/f.dmg");
+  auto has = [&](const char* x) { return std::find(a.begin(), a.end(), x) != a.end(); };
+  EXPECT(a.size() == 9 && a[0] == "/usr/bin/hdiutil" && a[1] == "attach" && a[7] == "/m" && a[8] == "/f.dmg" && a[6] == "-mountpoint");
+  EXPECT(has("-nobrowse") && has("-readonly") && has("-noautoopen") && has("-noverify"));
+}
 
 // A Mac update's disk image, read as the folder it mounts as: the flat layout (every release so far, the old-name
 // copies) and <Game>/<Game>.app, with what sits beside them (the Applications link, Read me.txt, dot names); refused:
