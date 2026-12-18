@@ -165,6 +165,12 @@ inline std::string real_user_data_base() {
 #endif
 }
 
+// A path as UTF-8 text: path::string() throws on Windows for a name outside the code page (a pinned
+// Battle.net shortcut, named with a middle dot), which ended the test program before any test (BT-135).
+inline std::string own_home_text(const own_home_fs::path& p) {
+  const auto s = p.u8string();
+  return std::string(s.begin(), s.end());
+}
 // A real place as it was: whether it was there and when it changed; a deep one, each file under it too.
 struct RealPlace {
   own_home_fs::path path;
@@ -182,7 +188,7 @@ inline RealPlace look(const own_home_fs::path& p, bool deep = false) {
   r.changed = own_home_fs::last_write_time(p, ec);
   if (deep && own_home_fs::is_directory(p, ec))
     for (own_home_fs::recursive_directory_iterator it(p, ec), end; !ec && it != end && r.files.size() < 20000; it.increment(ec))
-      if (it->is_regular_file(ec)) r.files[it->path().string()] = {it->last_write_time(ec), it->file_size(ec)};
+      if (it->is_regular_file(ec)) r.files[own_home_text(it->path())] = {it->last_write_time(ec), it->file_size(ec)};
   return r;
 }
 // What happened to it since (empty: nothing).
@@ -190,9 +196,9 @@ inline std::vector<std::string> touched(const RealPlace& was) {
   std::vector<std::string> out;
   if (was.path.empty()) return out;
   const RealPlace now = look(was.path, was.deep);
-  if (now.existed != was.existed) return {was.path.string() + (now.existed ? " was made" : " was removed")};
+  if (now.existed != was.existed) return {own_home_text(was.path) + (now.existed ? " was made" : " was removed")};
   if (!was.deep) {
-    if (now.existed && now.changed != was.changed) out.push_back(was.path.string() + " was changed");
+    if (now.existed && now.changed != was.changed) out.push_back(own_home_text(was.path) + " was changed");
     return out;
   }
   for (const auto& [f, t] : now.files) {
