@@ -100,7 +100,7 @@ bool is_key_hex(std::string* key) {
 
 namespace detail {
 
-bool read_release_home(const Json& j, const std::string& where, bool allow_file, ReleaseHome* out, std::string* why) {
+bool read_release_home(const Json& j, const std::string& where, bool allow_file, ReleaseHome* out, std::string* why, std::string* dropped) {
   Fields f{j, where, why};
   if (j.type != Json::kObject) return f.fail("not an entry");
   if (!f.text("key", &out->key) || !f.text("releases", &out->releases) || !f.number("order", &out->order)) return false;
@@ -108,7 +108,25 @@ bool read_release_home(const Json& j, const std::string& where, bool allow_file,
   bool ok = repo != std::string::npos && out->releases.find("{repo}", repo + 1) == std::string::npos;
   if (ok && allow_file && out->releases.rfind("file:///", 0) == 0) ok = out->releases.find("..") == std::string::npos;
   else if (ok) ok = https_address(&out->releases, true);
-  return ok || f.fail(out->releases + " is not https:// and a plain host with {repo} once");
+  if (!ok) return f.fail(out->releases + " is not https:// and a plain host with {repo} once");
+  if (const Json* d = j.at("downloads"); d && d->type != Json::kString) {
+    if (dropped) *dropped = where + ": downloads is not a text";
+    return true;
+  }
+  if (const Json* d = j.at("downloads")) out->downloads = d->s;
+  if (!out->downloads.empty()) {  // BT-97: {repo}, {tag} and {name} once each
+    bool once = allow_file && out->downloads.rfind("file:///", 0) == 0 ? out->downloads.find("..") == std::string::npos
+                                                                         : https_address(&out->downloads, true);
+    for (const char* mark : {"{repo}", "{tag}", "{name}"}) {
+      const size_t at = out->downloads.find(mark);
+      once = once && at != std::string::npos && out->downloads.find(mark, at + 1) == std::string::npos;
+    }
+    if (!once) {
+      if (dropped) *dropped = where + ": " + out->downloads + " is not https:// and a plain host with {repo}, {tag} and {name} once each";
+      out->downloads.clear();
+    }
+  }
+  return true;
 }
 
 }  // namespace detail

@@ -373,7 +373,7 @@ std::string host_of(const std::string& url) {
 
 std::string fetched_words(const Fetched& f, const std::string& name) {
   static const char* const kWhy[] = {"ok", "canceled", "no SHA256SUMS", "SHA256SUMS not fetched", "no SHA256SUMS line",
-                                     "stopped", "does not match its SHA256SUMS line", "SHA256SUMS not trusted"};
+                                     "stopped", "does not match its sum", "SHA256SUMS not trusted"};  // its sum: SHA256SUMS' or the signed catalog's (BT-97)
   std::printf("mw3: launcher: download of %s: %s%s%s\n", name.c_str(), kWhy[f.why], f.error.empty() ? "" : ": ", f.error.c_str());
   switch (f.why) {
     case Fetched::kCancelled: return "The download was canceled. Nothing was installed.";
@@ -429,6 +429,10 @@ Fetched download_checked(const upgrades::update::Release& r, const std::string& 
     Line& l = lines[k];
     if (l.asked) return l;
     l.asked = true;
+    if (const u::Asset* f = find(*homes[k], name); f && !f->sha256.empty()) {  // the signed catalog's sum (BT-97)
+      l.line = f->sha256;
+      return l;
+    }
     const u::Asset* sums = find(*homes[k], "SHA256SUMS");
     std::string list;
     if (!sums) l.why = Fetched::kNoSums;
@@ -501,7 +505,7 @@ Fetched download_checked(const upgrades::update::Release& r, const std::string& 
     if (got != want) {
       fs::remove(path, ec);
       f.why = Fetched::kMismatch, f.want = want, f.got = got;
-      fail(f, k, "it is " + got + ", SHA256SUMS says " + want);
+      fail(f, k, "it is " + got + (file->sha256.empty() ? ", SHA256SUMS says " : ", the signed catalog says ") + want);
       continue;
     }
     if (k > 0) std::printf("mw3: launcher: %s: %s downloaded from %s\n", log, name.c_str(), host_of(file->url).c_str());
@@ -1102,6 +1106,10 @@ std::vector<upgrades::update::Answer> ask_lists(const std::vector<ReleaseList>& 
 // MechWarrior 3's own repo after the split; each in every home (the catalog's homes, then GitHub; 2026-11-26);
 // the newest package on any of them wins. MW3_UPDATE_API: one list or two (release_lists), for checks.
 upgrades::update::Verdict check_for_updates(const std::string& current) {
+  if (upgrades::update::Verdict v; upgrades::update::judge_launcher_latest(current, upgrades::update::this_platform(), &v)) {
+    std::printf("mw3: launcher: update check: %s from the catalog, nothing asked\n", v.release.tag.c_str());  // BT-97
+    return v;
+  }
   const char* api = sdlfe::family::env("UPDATE_API");
   std::vector<upgrades::update::Answer> answers;
   if (api) {

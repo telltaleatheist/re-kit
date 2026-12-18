@@ -860,11 +860,25 @@ std::string program_version(const std::string& bin) {
   return out;
 }
 
+namespace {
+// Both homes (2026-11-22): git.owenmorgan.com, then GitHub; the newest on either (release_lists).
+std::vector<u::Answer> game_answers(u::Game g, const char* log) {
+  return ask_lists(release_lists(sdlfe::family::env("GAMES_API"), u::game_info(g).repo, sdlfe::settings::whole(sdlfe::settings::kReleasesCount)),
+                   sdlfe::settings::whole(sdlfe::settings::kReleasesSeconds), allow_file(), std::string(log) + u::game_info(g).key);
+}
+}  // namespace
+
 u::GameCheck check(u::Game g, const std::string& installed_tag) {
-  // Both homes (2026-11-22): git.owenmorgan.com, then GitHub; the newest on either (release_lists).
-  const std::vector<u::Answer> answers = ask_lists(release_lists(sdlfe::family::env("GAMES_API"), u::game_info(g).repo, sdlfe::settings::whole(sdlfe::settings::kReleasesCount)), sdlfe::settings::whole(sdlfe::settings::kReleasesSeconds), allow_file(),
-                                                   std::string("games: ") + u::game_info(g).key);
-  return u::judge_game(g, installed_tag, answers, u::this_platform());
+  // The signed catalog's newest release first (BT-97): nothing asked, unless it has none or lags the installed copy.
+  if (u::GameCheck c; u::judge_latest(g, installed_tag, u::this_platform(), &c)) {
+    std::printf("mw3: launcher: games: %s: %s from the catalog, nothing asked\n", u::game_info(g).key, c.release.tag.c_str());
+    return c;
+  }
+  return u::judge_game(g, installed_tag, game_answers(g, "games: "), u::this_platform());
+}
+
+std::vector<u::Notes> ask_notes(u::Game g) {
+  return u::judge_game(g, "", game_answers(g, "notes: "), u::this_platform()).notes;
 }
 
 Done install_release(const std::string& root, u::Game g, const u::Release& r, const Progress& progress, const Meter* meter, bool folder) {

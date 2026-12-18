@@ -193,8 +193,15 @@ std::string catalog_owner() {
 }
 
 Catalog merged_catalog(const Catalog& builtin, const Catalog& fetched, std::vector<std::string>* ignored) {
-  if (fetched.revision <= builtin.revision) return builtin;
+  if (fetched.revision < builtin.revision) return builtin;
   Catalog out = builtin;
+  out.launcher_latest = fetched.launcher_latest;  // the newest releases (BT-97): a fetched one's, the built-in has none
+  if (fetched.revision == builtin.revision) {  // the built-in is the live one less its latest entries (check_catalog.py)
+    for (CatalogGame& g : out.games)
+      for (const CatalogGame& f : fetched.games)
+        if (f.key == g.key && f.tag_prefix == g.tag_prefix && f.repo == g.repo) g.latest = f.latest;
+    return out;
+  }
   out.revision = fetched.revision;
   if (fetched.has_homes) out.has_homes = true, out.homes = fetched.homes;
   out.catalog_sources = fetched.catalog_sources, out.next_keys = fetched.next_keys, out.revoked_keys = fetched.revoked_keys;
@@ -425,6 +432,65 @@ GameCheck judge_game(Game g, const std::string& installed, const std::vector<Ans
     c.words = name + " " + game_version(installed) + " is the newest.";
   }
   return c;
+}
+
+Release latest_release(const Latest& l, const std::vector<CatalogHome>& homes, const std::string& repo) {
+  Release r;
+  bool any = false;
+  for (const CatalogHome& h : homes) {
+    if (h.downloads.empty()) continue;
+    std::vector<Asset> assets;
+    for (const Latest::File& f : l.files) {
+      std::string url = h.downloads;
+      for (const auto& [mark, value] : {std::pair<std::string, std::string>{"{repo}", repo}, {"{tag}", l.tag}, {"{name}", f.name}})
+        if (const size_t at = url.find(mark); at != std::string::npos) url.replace(at, mark.size(), value);
+      assets.push_back({f.name, url, f.size, f.sha256});
+    }
+    if (!any) r.assets = std::move(assets), r.first_home = &h == &homes.front(), any = true;
+    else r.other_homes.push_back(std::move(assets)), r.other_unsigned_sums.push_back(false);
+  }
+  if (any) r.tag = l.tag, r.notes = l.notes;
+  return r;
+}
+
+bool judge_latest(Game g, const std::string& installed, Platform p, GameCheck* out) {
+  const CatalogGame& e = catalog_game(g);
+  if (e.latest.tag.empty() || (!installed.empty() && compare_game(installed, e.latest.tag) > 0)) return false;
+  GameCheck c;
+  c.platform = p;
+  c.release = latest_release(e.latest, active_homes(), e.repo);
+  if (c.release.tag.empty() || !game_asset(g, c.release, p)) return false;
+  const std::string name = game_info(g).name;
+  c.notes.push_back({e.latest.tag, e.latest.notes});
+  c.from_catalog = true;
+  if (installed.empty() || compare_game(e.latest.tag, installed) > 0) {
+    c.kind = GameCheck::kNewer;
+    c.words = installed.empty() ? name + " " + game_version(e.latest.tag) + " can be installed."
+                                : name + " " + game_version(e.latest.tag) + " is out (installed: " + game_version(installed) + ").";
+  } else {
+    c.kind = GameCheck::kUpToDate;
+    c.words = name + " " + game_version(installed) + " is the newest.";
+  }
+  *out = std::move(c);
+  return true;
+}
+
+bool judge_launcher_latest(const std::string& current, Platform p, Verdict* out) {
+  const Latest& l = active_catalog().launcher_latest;
+  if (l.tag.empty() || sdlfe::family::get().self_repos.empty() || (release_version(current) && compare_versions(current, l.tag) > 0)) return false;
+  Verdict v;
+  v.release = latest_release(l, active_homes(), sdlfe::family::get().self_repos.front());
+  if (v.release.tag.empty() || !package_tag(v.release.tag) || !platform_asset(v.release, p)) return false;
+  v.notes.push_back({l.tag, l.notes});
+  if (!release_version(current) || compare_versions(l.tag, current) > 0) {
+    v.kind = Verdict::kNewer;
+    v.words = sdlfe::family::get().product + " " + plain_version(l.tag) + " is out (this is " + plain_version(current) + ").";
+  } else {
+    v.kind = Verdict::kUpToDate;
+    v.words = "This is the newest " + sdlfe::family::get().product + " (" + plain_version(current) + ").";
+  }
+  *out = std::move(v);
+  return true;
 }
 
 std::string game_version(const std::string& tag) {

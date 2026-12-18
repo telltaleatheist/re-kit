@@ -24,14 +24,16 @@ bool check_address(std::string* url, const CatalogChecks& checks) {
 }
 
 // The catalog's "homes" into `out`; the first thing wrong in `why` (and `out` left as it was).
-void read_homes(const Json& homes, Catalog* out, std::string* why, const CatalogChecks& checks) {
+void read_homes(const Json& homes, Catalog* out, std::string* why, std::vector<std::string>* dropped, const CatalogChecks& checks) {
   if (homes.type != Json::kArray) return void(*why = "homes is not a list");
   if (homes.items.size() > static_cast<size_t>(kMaxHomes)) return void(*why = "homes lists more than " + std::to_string(kMaxHomes));
   if (homes.items.empty()) return void(*why = "homes lists none (nothing could be asked)");
   std::vector<CatalogHome> list;
   for (size_t i = 0; i < homes.items.size(); ++i) {
     CatalogHome h;
-    if (!detail::read_release_home(homes.items[i], "homes[" + std::to_string(i) + "]", checks.file_addresses, &h, why)) return;
+    std::string bad_downloads;
+    if (!detail::read_release_home(homes.items[i], "homes[" + std::to_string(i) + "]", checks.file_addresses, &h, why, &bad_downloads)) return;
+    if (!bad_downloads.empty()) dropped->push_back(bad_downloads);
     for (const CatalogHome& o : list)
       if (o.key == h.key || o.releases == h.releases) return void(*why = "homes[" + std::to_string(i) + "]: the home " + h.releases + " twice");
     list.push_back(std::move(h));
@@ -162,6 +164,42 @@ void read_files(const Json& files, CatalogGame* g, std::string* bad) {
 
 // The catalog read; `ignored` null: the built-in's strict reading (any bad entry fails it all), else a fetched one's
 // (a bad entry left out, said there).
+// A "latest" (BT-97) into `out`: its tag `prefix` and a dotted version, its notes (at most kMaxLatestNotes), and its
+// files, each a plain name with a size and a sha256, none twice; the first thing wrong in `why` (and `out` left empty).
+void read_latest(const Json& v, const std::string& prefix, Latest* out, std::string* why) {
+  Fields f{v, "its latest", why};
+  if (v.type != Json::kObject) return void(f.fail("not an entry"));
+  Latest l;
+  if (!f.text("tag", &l.tag) || !f.text("notes", &l.notes, false)) return;
+  const std::string version = l.tag.rfind(prefix, 0) == 0 ? l.tag.substr(prefix.size()) : std::string();
+  const bool dotted = !version.empty() && version.size() <= 24 && std::isdigit(static_cast<unsigned char>(version.front())) &&
+                      std::isdigit(static_cast<unsigned char>(version.back())) && version.find("..") == std::string::npos &&
+                      version.find_first_not_of("0123456789.") == std::string::npos;
+  if (!dotted) return void(f.fail("its tag " + l.tag + " is not " + prefix + " and a dotted version"));
+  if (l.notes.size() > static_cast<size_t>(kMaxLatestNotes)) return void(f.fail("its notes are longer than " + std::to_string(kMaxLatestNotes)));
+  const Json* files = v.at("files");
+  if (!files || files->type != Json::kArray || files->items.empty() || files->items.size() > static_cast<size_t>(kMaxLatestFiles))
+    return void(f.fail("its files are not a list of 1 to " + std::to_string(kMaxLatestFiles)));
+  for (size_t i = 0; i < files->items.size(); ++i) {
+    const Json& j = files->items[i];
+    Fields e{j, "its latest files[" + std::to_string(i) + "]", why};
+    Latest::File file;
+    if (j.type != Json::kObject) return void(e.fail("not an entry"));
+    if (!e.text("name", &file.name) || !e.text("sha256", &file.sha256)) return;
+    if (!plain_file_name(file.name)) return void(e.fail("its name " + file.name + " is not a plain file name"));
+    if (!is_key_hex(&file.sha256)) return void(e.fail("its sha256 is not 64 hex digits"));
+    const Json* size = j.at("size");
+    if (!size || size->type != Json::kNumber || size->s.empty() || size->s.find_first_not_of("0123456789") != std::string::npos || size->s.size() > 12)
+      return void(e.fail("no size in bytes"));
+    file.size = std::strtoull(size->s.c_str(), nullptr, 10);
+    if (file.size == 0) return void(e.fail("no size in bytes"));
+    for (const Latest::File& o : l.files)
+      if (o.name == file.name) return void(e.fail("the file " + file.name + " twice"));
+    l.files.push_back(std::move(file));
+  }
+  *out = std::move(l);
+}
+
 bool read_catalog(const std::string& json, Catalog* out, std::string* why, std::vector<std::string>* ignored, CatalogChecks checks) {
   *out = {}, why->clear();
   detail::Reader r(json);
@@ -182,10 +220,14 @@ bool read_catalog(const std::string& json, Catalog* out, std::string* why, std::
   if (!games || games->type != Json::kArray) return top.fail("no games list");
   if (const Json* homes = root.at("homes")) {  // bad: the whole refused (strict) or the built-in's homes kept
     std::string bad_homes;
-    read_homes(*homes, out, &bad_homes, checks);
+    std::vector<std::string> bad_downloads;
+    read_homes(*homes, out, &bad_homes, &bad_downloads, checks);
     if (!bad_homes.empty()) {
       if (!ignored) return *why = bad_homes, false;
       ignored->push_back(bad_homes + " (the built-in homes kept)");
+    } else if (!bad_downloads.empty()) {  // BT-138: the field left out, the home kept
+      if (!ignored) return *why = bad_downloads.front(), false;
+      for (const std::string& b : bad_downloads) ignored->push_back(b + " (left out, the home kept)");
     }
   }
   // The catalog's own addresses and the keys it vouches for: a bad list refused whole (strict) or left out.
@@ -212,6 +254,13 @@ bool read_catalog(const std::string& json, Catalog* out, std::string* why, std::
     if (v->type == Json::kString && check_address(&s, checks)) out->counts = s;
     else if (!ignored) return *why = "counts: " + v->s + " is not an https:// address", false;
     else ignored->push_back("counts: " + v->s + " is not an https:// address (left out)");
+  }
+  if (const Json* v = ignored ? root.at("launcher") : nullptr) {  // BT-97, a fetched one's only: bad, left out
+    std::string bad_latest;
+    const Json* l = v->type == Json::kObject ? v->at("latest") : nullptr;
+    if (!l) bad_latest = "launcher has no latest";
+    else read_latest(*l, "v", &out->launcher_latest, &bad_latest);
+    if (!bad_latest.empty()) ignored->push_back("launcher: " + bad_latest + " (left out)");
   }
   if (const Json* v = root.at("featured")) {  // 2.5.0: bad, refused (strict) or left out
     std::string bad_featured;
@@ -300,6 +349,11 @@ bool read_catalog(const std::string& json, Catalog* out, std::string* why, std::
       if (const Json* b = j.at("panel_before_release")) {
         if (b->type != Json::kBool) return f.fail("panel_before_release is not true or false");
         g.panel_before_release = b->b;
+      }
+      if (const Json* l = ignored ? j.at("latest") : nullptr) {  // BT-97, a fetched one's only: bad, left out, the game kept
+        std::string bad_latest;
+        read_latest(*l, g.tag_prefix, &g.latest, &bad_latest);
+        if (!bad_latest.empty()) ignored->push_back(f.where + ": " + bad_latest + " (left out, the game kept)");
       }
       for (const char* key : {"original", "compact"})
         if (const Json* o = j.at(key)) {  // bad: the whole refused (strict) or the slot left out, the game kept

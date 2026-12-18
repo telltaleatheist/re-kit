@@ -15,6 +15,18 @@ struct CatalogFamily {
   std::string key, name;  // "mw3", "MechWarrior 3"
   int order = 0;
 };
+// "latest" (BT-97, docs/launcher.md, The newest release in the catalog): a release as publish_catalog.py found it,
+// its tag, its notes and every file but SHA256SUMS and its .sig with its size and sum (from the release's signed
+// SHA256SUMS), so a start asks no releases list and a download checks against the signed catalog. Empty tag: none.
+struct Latest {
+  std::string tag, notes;
+  struct File {
+    std::string name, sha256;  // the sha256 lower case
+    uint64_t size = 0;
+  };
+  std::vector<File> files;
+};
+constexpr int kMaxLatestFiles = 24, kMaxLatestNotes = 16000;
 struct CatalogGame {
   std::string key;          // "pm": its folder under the games folder, its record's game=, its page (game:<key>)
   std::string family;       // a CatalogFamily's key
@@ -73,6 +85,7 @@ struct CatalogGame {
   // docs/compact.md), read with the same checks, tried after every "original"; one with game_min only when the game's
   // own version is known and reaches it. Launchers before 1.9.0 never read the key.
   std::vector<Original> compact;
+  Latest latest;  // a fetched catalog's only (BT-97): the built-in one's never used
 };
 constexpr int kMaxOriginals = 4;
 // A home (2026-11-26, docs/launcher.md, Where the launcher looks): where a repo's releases list is asked, as an
@@ -107,6 +120,9 @@ struct Catalog {
     std::string key, until;
   };
   std::vector<Featured> featured;
+  // "launcher": {"latest": ...} (BT-97): the launcher's own newest release, as a game's. A fetched catalog's only: the
+  // built-in one is made before its launcher's release exists.
+  Latest launcher_latest;
 };
 // What a check may name besides https:// (a stand-in catalog or release): file:/// addresses for the catalog's homes,
 // catalog_sources and counts; file:/// downloads for its original and compact sources.

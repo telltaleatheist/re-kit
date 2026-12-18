@@ -28,6 +28,10 @@ struct NoteLine {
 };
 std::vector<NoteLine> whats_new_lines(const std::string& markdown);
 
+// `cache` with each of `more` put in (BT-97: the catalog's newest release's notes): one of the same tag replaced,
+// a new one placed newest first.
+std::vector<Notes> merge_notes(const std::vector<Notes>& cache, const std::vector<Notes>& more);
+
 // The cache of a game's notes (a releases list's JSON: tag_name and body), read back by parse_releases.
 std::string notes_cache(const std::vector<Notes>& notes);
 bool read_notes_cache(const std::string& json, std::vector<Notes>* out);

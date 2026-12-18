@@ -43,6 +43,9 @@ bool is_key_hex(std::string* key);  // 64 hex digits, lower-cased in place
 struct ReleaseHome {
   std::string key, releases;
   int order = 0;
+  // "downloads" (BT-97): a release file's address there, with {repo}, {tag} and {name} once each, for a release the
+  // catalog lists (`latest`) without asking the releases list; "" none (that home not used for one).
+  std::string downloads;
 };
 struct UpdateCatalog {
   std::vector<ReleaseHome> homes;  // by order
@@ -59,6 +62,7 @@ std::string releases_address(const ReleaseHome& home, const std::string& repo, i
 struct ReleaseFile {
   std::string name, url;  // assets[].name, assets[].browser_download_url
   uint64_t size = 0;
+  std::string sha256;     // known from the signed catalog (BT-97): checked against it, no SHA256SUMS fetched; "" ask
 };
 struct Release {
   std::string tag, notes, page;  // tag_name, body (Markdown), html_url

@@ -70,6 +70,22 @@ TEST(update_catalog_homes_and_counts) {
   EXPECT(!rekit::read_update_catalog("not json", false, &c, &why));
 }
 
+TEST(update_catalog_home_downloads) {  // BT-138 (BT-97)
+  const auto with = [](const std::string& downloads) {
+    return R"({"catalog": 1, "homes": [{"key": "github", "releases": "https://api.example/repos/o/{repo}/releases", "order": 1,
+                "downloads": ")" + downloads + R"("}, {"key": "mirror", "releases": "https://git.example/{repo}", "order": 2}], "games": []})";
+  };
+  rekit::UpdateCatalog c;
+  std::string why;
+  EXPECT(rekit::read_update_catalog(with("https://dl.example/o/{repo}/releases/download/{tag}/{name}"), false, &c, &why) && c.homes.size() == 2 &&
+         c.homes[0].downloads == "https://dl.example/o/{repo}/releases/download/{tag}/{name}" && c.homes[1].downloads.empty());
+  for (const char* bad : {"https://dl.example/{repo}/{tag}", "https://dl.example/{repo}/{tag}/{name}/{name}", "http://dl.example/{repo}/{tag}/{name}",
+                          "file:///tmp/{repo}/{tag}/{name}"}) {
+    EXPECT(rekit::read_update_catalog(with(bad), false, &c, &why) && c.homes.size() == 2 && c.homes[0].key == "github" && c.homes[0].downloads.empty());
+  }
+  EXPECT(rekit::read_update_catalog(with("file:///tmp/{repo}/{tag}/{name}"), true, &c, &why) && c.homes.size() == 2);
+}
+
 TEST(update_release_tags_and_names) {
   EXPECT(rekit::release_tag("v", "v1.2.3") && rekit::release_tag("pm-v", "pm-v1.10.0"));
   EXPECT(!rekit::release_tag("v", "pm-v1.2.3") && !rekit::release_tag("v", "v1.2.3-rc1") && !rekit::release_tag("v", "v1.2"));

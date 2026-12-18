@@ -745,7 +745,22 @@ class Launcher {
   std::map<std::string, std::string> seen_;
   std::string notes_dir() const { return (fs::path(o_.write_dir) / "whats-new").string(); }
   void read_notes_caches();
-  void keep_notes(int i, const std::vector<upgrades::update::Notes>& n);
+  void keep_notes(int i, const std::vector<upgrades::update::Notes>& n, bool merge = false);
+  // A page's WHAT'S NEW notes asked of the game's lists (BT-97): when the catalog judged it and an update waits,
+  // once a game a session, on the page's opening, never at a start.
+  struct NotesAsk {
+    std::thread th;
+    std::atomic<bool> done{false};
+    int game = -1;
+    std::vector<upgrades::update::Notes> notes;
+    ~NotesAsk() {
+      if (th.joinable()) th.join();
+    }
+  };
+  std::unique_ptr<NotesAsk> notes_ask_;
+  bool notes_asked_[upgrades::update::kMaxGames] = {};
+  void start_notes_ask(int i);
+  void take_notes_ask();
   std::string& seen(const std::string& key);
   void write_seen();
   std::vector<UiLine> page_notes_lines(int i);
@@ -1159,7 +1174,39 @@ void Launcher::open_game_page(int i) {
   page_notes_ = upgrades::update::land_on_whats_new(was, now);
   if (page_notes_) std::printf("mw3: launcher: page %s: WHAT'S NEW, updated from %s to %s\n", key.c_str(), was.c_str(), now.c_str());
   if (!now.empty() && was != now) was = now, write_seen();
+  start_notes_ask(i);
   layout();
+}
+
+void Launcher::start_notes_ask(int i) {
+  using GC = upgrades::update::GameCheck;
+  const GC& c = checks_[i];
+  if (!c.from_catalog || c.kind != GC::kNewer || tag_of(i).empty() || notes_asked_[i] || notes_ask_) return;
+  notes_asked_[i] = true;
+  std::printf("mw3: launcher: page %s: the notes since %s asked of its releases lists\n", upgrades::update::game_info(upgrades::update::game_at(i)).key, tag_of(i).c_str());
+  if (!o_.shot.empty()) {  // a shot is drawn once: its answer first
+    const std::vector<upgrades::update::Notes> n = sdlfe::games::ask_notes(upgrades::update::game_at(i));
+    keep_notes(i, n, true);
+    std::printf("mw3: launcher: page %s: %zu releases' notes\n", upgrades::update::game_info(upgrades::update::game_at(i)).key, n.size());
+    return;
+  }
+  notes_ask_ = std::make_unique<NotesAsk>();
+  NotesAsk* a = notes_ask_.get();
+  a->game = i;
+  a->th = std::thread([a] {
+    a->notes = sdlfe::games::ask_notes(upgrades::update::game_at(a->game));
+    a->done = true;
+  });
+}
+
+void Launcher::take_notes_ask() {
+  if (!notes_ask_ || !notes_ask_->done) return;
+  notes_ask_->th.join();
+  const int i = notes_ask_->game;
+  keep_notes(i, notes_ask_->notes, true);  // what the lists gave, over the cache (a list may be short)
+  std::printf("mw3: launcher: page %s: %zu releases' notes\n", upgrades::update::game_info(upgrades::update::game_at(i)).key, notes_ask_->notes.size());
+  notes_ask_.reset();
+  if (screen_ == kGamePage && page_game_ == i) layout();
 }
 
 // The notes of every game cached by an earlier start (offline, the page shows them).
@@ -1174,8 +1221,9 @@ void Launcher::read_notes_caches() {
 }
 
 // A check's notes in use, and cached when they changed.
-void Launcher::keep_notes(int i, const std::vector<upgrades::update::Notes>& n) {
-  if (n.empty()) return;
+void Launcher::keep_notes(int i, const std::vector<upgrades::update::Notes>& in, bool merge) {
+  if (in.empty()) return;
+  const std::vector<upgrades::update::Notes> n = merge ? upgrades::update::merge_notes(game_notes_[i], in) : in;  // the catalog's: one release's
   const auto same = [](const upgrades::update::Notes& a, const upgrades::update::Notes& b) { return a.tag == b.tag && a.text == b.text; };
   if (n.size() == game_notes_[i].size() && std::equal(n.begin(), n.end(), game_notes_[i].begin(), same)) return;
   game_notes_[i] = n;
@@ -1511,7 +1559,7 @@ void Launcher::start_games_check() {
   }
   if (!o_.shot.empty()) {  // a shot is drawn once: its answers first
     for (int i = 0; i < upgrades::update::game_count(); ++i)
-      if (!beside_[i] && !removed_away(i)) checks_[i] = sdlfe::games::check(upgrades::update::game_at(i), tag_of(i)), keep_notes(i, checks_[i].notes);
+      if (!beside_[i] && !removed_away(i)) checks_[i] = sdlfe::games::check(upgrades::update::game_at(i), tag_of(i)), keep_notes(i, checks_[i].notes, checks_[i].from_catalog);
     return;
   }
   games_check_ = std::make_unique<GamesCheck>();
@@ -1762,7 +1810,7 @@ void Launcher::take_games_check() {
     const GC& now = games_check_->result[i];
     if (now.kind == GC::kFailed && (checks_[i].kind == GC::kNewer || checks_[i].kind == GC::kUpToDate)) continue;  // asked again, not answered: as known
     checks_[i] = now;
-    keep_notes(i, now.notes);
+    keep_notes(i, now.notes, now.from_catalog);
     if ((now.kind == GC::kNewer || now.kind == GC::kUpToDate) && !now.release.tag.empty())  // installed or updated while it was asked
       checks_[i].kind = tag_of(i).empty() || upgrades::update::compare_game(now.release.tag, tag_of(i)) > 0 ? GC::kNewer : GC::kUpToDate;
     std::printf("mw3: launcher: games: %s: %s\n", upgrades::update::game_info(upgrades::update::game_at(i)).key, checks_[i].words.c_str());
@@ -5886,6 +5934,7 @@ LauncherChoice Launcher::run() {
     if (work_ && work_->done) finish_work();
     take_games_check();
     take_self_check();
+    take_notes_ask();
     take_catalog();
     job_tick();
     for (int i = 0; i < upgrades::update::kMaxGames && !work_; ++i)  // an UPDATE that waited for its game's end
@@ -5966,7 +6015,7 @@ LauncherChoice Launcher::run() {
       return h.find(std::string(",") + what + ",") != std::string::npos;
     };
     const bool holding = (holds("checks") && (self_check_ || games_check_ || work_ || job_)) || (holds("running") && any_running());
-    if (quit_after_ > 0 && frames_ >= quit_after_ && !any_checking() && !pressing && !holding) done_ = true;
+    if (quit_after_ > 0 && frames_ >= quit_after_ && !any_checking() && !notes_ask_ && !pressing && !holding) done_ = true;
     // No vsync: the rest of a frame at the settings' rate (60 a second), to the nanosecond. With it, never faster than a little over the display:
     // macOS does not hold a present back for a window not on screen (behind a fullscreen game), and at some 950 frames a
     // second its drawables piled up to tens of gigabytes (2026-11-25, docs/launcher.md, Pacing).

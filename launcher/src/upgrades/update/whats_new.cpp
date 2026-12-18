@@ -33,6 +33,20 @@ std::vector<Notes> notes_to_show(const std::vector<Notes>& all, const std::strin
   return out;
 }
 
+std::vector<Notes> merge_notes(const std::vector<Notes>& cache, const std::vector<Notes>& more) {
+  std::vector<Notes> out = cache;
+  for (const Notes& n : more) {
+    auto same = std::find_if(out.begin(), out.end(), [&](const Notes& o) { return o.tag == n.tag; });
+    if (same != out.end()) {
+      same->text = n.text;
+      continue;
+    }
+    auto at = std::find_if(out.begin(), out.end(), [&](const Notes& o) { return compare_game(n.tag, o.tag) > 0; });
+    out.insert(at, n);
+  }
+  return out;
+}
+
 namespace {
 
 std::string lower(std::string s) {

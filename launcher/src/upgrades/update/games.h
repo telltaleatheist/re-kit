@@ -3,6 +3,7 @@
 // docs/launcher.md, Games on demand). Each card asks its game's repo for the newest release; nothing is installed
 // until the player presses INSTALL or UPDATE. This part is the logic only (which repo, tag and file, the record of
 // an installed game, a card's verdict); the fetching and unpacking are the front end's (frontend/sdl/sdl_games.h).
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -25,6 +26,9 @@ using rekit::kMaxHomes;
 using rekit::kMaxNextKeys;
 using rekit::kMaxOriginals;
 using rekit::kMaxRevokedKeys;
+using rekit::Latest;
+using rekit::kMaxLatestFiles;
+using rekit::kMaxLatestNotes;
 // The key `featured` names on `today` (YYYY-MM-DD) among the games `shown`; "" none.
 std::string featured_key(const std::vector<Catalog::Featured>& featured, const std::string& today,
                          const std::vector<std::string>& shown);
@@ -126,11 +130,25 @@ struct GameCheck {
   Platform platform = this_platform();
   std::string words;  // for the log and the status line
   std::vector<Notes> notes;  // every release's notes the homes gave, newest first (2.2.0, WHAT'S NEW)
+  bool from_catalog = false;  // judged from the catalog's latest (BT-97): `notes` the newest release's only
 };
 // Over every home's answer for its repo (2026-11-22: git.owenmorgan.com and GitHub): the newest release on
 // either; failed only when no answer reads, saying the first one's reason. `release` carries the other home's copy
 // (other_homes) for the download to fall back on.
 GameCheck judge_game(Game g, const std::string& installed, const std::vector<Answer>& answers, Platform p);
+
+// The release a catalog's `latest` names (BT-97), its files at each home with a "downloads" address (in the homes'
+// order: the first such home's as `assets`, the rest as other_homes), each with its size and sum. No home with one:
+// an empty tag.
+Release latest_release(const Latest& l, const std::vector<CatalogHome>& homes, const std::string& repo);
+// A game's check from the catalog in use (BT-97), asking nothing: true with `out` set when its entry has a latest
+// with a file for `p` that a home can serve and `installed` is not newer than it (the catalog lagging); false when
+// the releases lists must be asked.
+bool judge_latest(Game g, const std::string& installed, Platform p, GameCheck* out);
+
+// The launcher's own check from the catalog in use (BT-97), as judge_latest: true with `out` set when the catalog
+// names the launcher's newest release with a package for `p` a home can serve and `current` is not newer.
+bool judge_launcher_latest(const std::string& current, Platform p, Verdict* out);
 
 // A tag as a player reads it: "1.2.3" from "pm-v1.2.3", "1.0.7" from "mw1-v1.0.7".
 std::string game_version(const std::string& tag);

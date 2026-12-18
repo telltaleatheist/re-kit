@@ -32,6 +32,7 @@ struct Fields {
 
 // A home of the catalog's "homes" (`where` for the words): a key, its releases address with {repo} once (https://
 // and a plain host, or file:/// with `allow_file`) and an order. False with `why` (the first thing wrong).
-bool read_release_home(const Json& j, const std::string& where, bool allow_file, ReleaseHome* out, std::string* why);
+// A bad "downloads" (BT-138) leaves only that field out, the home kept, said in `dropped` when given.
+bool read_release_home(const Json& j, const std::string& where, bool allow_file, ReleaseHome* out, std::string* why, std::string* dropped = nullptr);
 
 }  // namespace rekit::detail

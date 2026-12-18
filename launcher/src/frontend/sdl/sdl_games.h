@@ -77,6 +77,9 @@ std::string program_version(const std::string& bin);
 // The game's repo's releases (MW3_GAMES_API: a URL with {repo} in it, file:// allowed, for checks), judged against
 // the installed tag.
 u::GameCheck check(u::Game g, const std::string& installed_tag);
+// Every release's notes from the game's releases lists (BT-97: a page's WHAT'S NEW, when the catalog judged the game
+// and an update waits): asked in both homes, newest first; empty when none answered.
+std::vector<u::Notes> ask_notes(u::Game g);
 
 using Progress = std::function<bool(double, const std::string&)>;  // the fraction, the words; false cancels
 // A zip unpacked into `into`, its shared top folder left out, `into` made and marked as being filled (an earlier one
