@@ -81,11 +81,8 @@ bool read_original(const std::string& catalog_json, const std::string& key, bool
                    std::string* why, const std::string& game_tag) {
   out->clear(), why->clear();
   const std::string game_version = version_number(game_tag);
-  Reader r{catalog_json};
   Json root;
-  if (!r.value(&root, 0) || root.type != Json::kObject) return *why = "the catalog is not JSON", false;
-  r.ws();
-  if (r.i != catalog_json.size()) return *why = "the catalog is not JSON", false;
+  if (!detail::parse_json(catalog_json, &root) || root.type != Json::kObject) return *why = "the catalog is not JSON", false;
   const Json* games = root.at("games");
   if (!games || games->type != Json::kArray) return *why = "the catalog has no games list", false;
   const Json* entry = nullptr;
@@ -145,9 +142,9 @@ bool read_original(const std::string& catalog_json, const std::string& key, bool
 }
 
 std::string catalog_report(const std::string& catalog_json, const std::string& key) {
-  Reader r{catalog_json};
+  Reader r(catalog_json);
   Json root;
-  if (!r.value(&root, 0) || root.type != Json::kObject) return "";
+  if (!r.value(&root) || root.type != Json::kObject) return "";
   const Json* games = root.at("games");
   if (!games || games->type != Json::kArray) return "";
   for (const Json& g : games->items)

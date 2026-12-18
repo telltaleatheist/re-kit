@@ -49,7 +49,7 @@ they are).
 
 | Piece | From mw3-re | Notes |
 |---|---|---|
-| Catalog | `sdl_catalog`, `upgrades/update/games`, `sources` | Fetch from the addresses, the `.sig` against the family's keys, `next_keys` and `revoked_keys`, the cache, merging over the built-in one, keeping an installed game's entry. One reader for both sides: the kit's `read_update_catalog` grows to the whole format. |
+| Catalog | `sdl_catalog`, `upgrades/update/games`, `sources` | Fetch from the addresses, the `.sig` against the family's keys, `next_keys` and `revoked_keys`, the cache, merging over the built-in one, keeping an installed game's entry. One reader for both sides (BT-95): the kit's `read_catalog` (`rekit/catalog.h`, its own object, so a game that never calls it doesn't link it) reads the whole format; `read_update_catalog` reads homes with the same home reader and stays tolerant (a bad home left out). |
 | Releases and downloads | `sdl_update`, `sdl_games` | The kit's `parse_releases`, `judge_update`, `sums_line` and `swap_in` replace the launcher's copies. `download_checked` (signed sums from any home, unsigned from GitHub's list only) moves as is. |
 | The contract's client | `sdl_games` (`kit_status`, `kit_setup`, `LaterAsk`) | Asking a status, running a served verb with its JSON lines and cancel, the verb-by-status rule, a status read among other text. |
 | One bar for a press | `launcher_job` | Unchanged. |
@@ -241,7 +241,13 @@ The order, each step a release on its own:
    `--launcher-shot` screen byte for byte (66 shots), and the launcher's tests pass from mw3-re against the module.
    Players see nothing.
 2. **One copy of the update logic.** The launcher's catalog, releases and swap code is replaced by the kit's. Check:
-   the launcher's update, catalog and games tests, and the kit's.
+   the launcher's update, catalog and games tests, and the kit's. (BT-95: the catalog reader, the releases list,
+   versions, the JSON reader, `sums_line` and `swap_in` are one copy. The judges are not: the launcher's self-update
+   `judge` (bare vX.Y.Z tags, two names per platform, the portable zip, two repos, unsigned GitHub sums by
+   `unsigned_sums`, every release's notes) and `judge_game` (the catalog's names, files then assets, every home's copy)
+   stay launcher-side, built only on the kit's primitives. Step 4 inherits merging them into `judge_update`. The
+   launcher's version compare stays too: the kit's reads after a tag's last "v", the launcher's from its first digit
+   ("v1.2.0-dev"). `catalog_file_pattern` keeps its stricter name check for games' own updates.)
 3. **The faster start**: the asks together (5, slow spots 1 and 3), then the release index in the catalog (1, 2, 5),
    then the Mac's zipped app (4).
 4. **Games do their own updates**: `"update": 2` in the kit, Revenge's next release, then the launcher hands its

@@ -23,7 +23,7 @@
 #include <sys/time.h>
 #endif
 
-#include "json.h"
+#include "catalog_fields.h"
 #include "rekit/archive.h"
 #include "rekit/files.h"
 #include "narrow.h"
@@ -52,26 +52,66 @@ uint64_t number_of(const Json* j) {
   return std::strtoull(j->s.c_str(), nullptr, 10);
 }
 
+// A host as an https:// address may name one: letters, digits, '-', '.', a dot, no port or user.
+bool plain_host(const std::string& h) {
+  if (h.empty() || h.size() > 253 || h.find('.') == std::string::npos || h.find("..") != std::string::npos || h.front() == '.' ||
+      h.back() == '.' || h.front() == '-')
+    return false;
+  for (char c : h)
+    if (!std::isalnum(static_cast<unsigned char>(c)) && c != '-' && c != '.') return false;
+  return true;
+}
+
 // An https:// address with a plain host and a printable path (file:/// too with allow_file), as the catalog's others.
 bool good_address(const std::string& url, bool allow_file) {
-  const bool file = allow_file && url.rfind("file:///", 0) == 0;
-  if (!file && url.rfind("https://", 0) != 0) return false;
-  const size_t from = file ? 7 : 8, slash = url.find('/', from);
-  if (!file) {
-    const std::string host = url.substr(from, slash == std::string::npos ? std::string::npos : slash - from);
-    if (host.empty() || host.find('.') == std::string::npos || host.find("..") != std::string::npos || host.front() == '.' ||
-        host.back() == '.' || host.front() == '-')
-      return false;
-    for (char c : host)
-      if (!std::isalnum(static_cast<unsigned char>(c)) && c != '-' && c != '.') return false;
+  if (!(allow_file && url.rfind("file:///", 0) == 0)) {
+    std::string u = url;
+    return https_address(&u, true);
   }
   if (url.find("..") != std::string::npos) return false;
-  for (size_t k = from; k < url.size(); ++k)
+  for (size_t k = 7; k < url.size(); ++k)
     if (url[k] <= ' ' || url[k] > '~' || url[k] == '\\') return false;
   return true;
 }
 
 }  // namespace
+
+bool https_address(std::string* url, bool path) {
+  const std::string kScheme = "https://";
+  if (url->compare(0, kScheme.size(), kScheme) != 0) return false;
+  const size_t slash = url->find('/', kScheme.size());
+  if (!plain_host(url->substr(kScheme.size(), slash == std::string::npos ? std::string::npos : slash - kScheme.size()))) return false;
+  if (slash == std::string::npos) return true;
+  if (!path) return slash + 1 == url->size() ? (url->pop_back(), true) : false;
+  if (url->find("..", slash) != std::string::npos) return false;
+  for (size_t i = slash; i < url->size(); ++i)
+    if ((*url)[i] <= ' ' || (*url)[i] > '~' || (*url)[i] == '\\') return false;
+  return true;
+}
+
+bool is_key_hex(std::string* key) {
+  if (key->size() != 64) return false;
+  for (char& c : *key) {
+    if (!std::isxdigit(static_cast<unsigned char>(c))) return false;
+    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  }
+  return true;
+}
+
+namespace detail {
+
+bool read_release_home(const Json& j, const std::string& where, bool allow_file, ReleaseHome* out, std::string* why) {
+  Fields f{j, where, why};
+  if (j.type != Json::kObject) return f.fail("not an entry");
+  if (!f.text("key", &out->key) || !f.text("releases", &out->releases) || !f.number("order", &out->order)) return false;
+  const size_t repo = out->releases.find("{repo}");
+  bool ok = repo != std::string::npos && out->releases.find("{repo}", repo + 1) == std::string::npos;
+  if (ok && allow_file && out->releases.rfind("file:///", 0) == 0) ok = out->releases.find("..") == std::string::npos;
+  else if (ok) ok = https_address(&out->releases, true);
+  return ok || f.fail(out->releases + " is not https:// and a plain host with {repo} once");
+}
+
+}  // namespace detail
 
 const char* install_kind_name(InstallKind k) {
   switch (k) {
@@ -91,13 +131,13 @@ bool read_update_catalog(const std::string& catalog_json, bool allow_file, Updat
   if (!detail::parse_json(catalog_json, &root) || root.type != Json::kObject) return *why = "not a catalog (not JSON)", false;
   const Json* homes = root.at("homes");
   if (!homes || homes->type != Json::kArray) return *why = "the catalog lists no homes", false;
-  for (const Json& h : homes->items) {
+  for (size_t i = 0; i < homes->items.size(); ++i) {  // a bad home left out, the rest kept
     ReleaseHome home;
-    home.key = text_of(h.at("key")), home.releases = text_of(h.at("releases"));
-    home.order = static_cast<int>(number_of(h.at("order")));
-    const std::string probe = releases_address(home, "repo", 10);
-    if (home.key.empty() || home.releases.find("{repo}") == std::string::npos || !good_address(probe, allow_file)) continue;
-    if (static_cast<int>(out->homes.size()) < kMaxReleaseHomes) out->homes.push_back(home);
+    std::string bad;
+    if (!detail::read_release_home(homes->items[i], "homes[" + std::to_string(i) + "]", allow_file, &home, &bad)) continue;
+    bool twice = false;
+    for (const ReleaseHome& o : out->homes) twice = twice || o.key == home.key || o.releases == home.releases;
+    if (!twice && static_cast<int>(out->homes.size()) < kMaxReleaseHomes) out->homes.push_back(home);
   }
   std::stable_sort(out->homes.begin(), out->homes.end(), [](const ReleaseHome& a, const ReleaseHome& b) { return a.order < b.order; });
   const std::string counts = text_of(root.at("counts"));
@@ -122,7 +162,8 @@ const ReleaseFile* Release::file(const std::string& name) const {
 bool parse_releases(const std::string& json, std::vector<Release>* out, std::string* why) {
   out->clear(), why->clear();
   Json root;
-  if (!detail::parse_json(json, &root)) return *why = "the releases list is not JSON", false;
+  std::string where;
+  if (!detail::parse_json(json, &root, &where)) return *why = "the releases list is not JSON (" + where + ")", false;
   if (root.type != Json::kArray) return *why = "the releases list is not a list", false;
   for (const Json& r : root.items) {
     if (r.type != Json::kObject) continue;
@@ -379,7 +420,7 @@ bool swap_in(const std::string& fresh, const std::string& target, const std::str
     const fs::file_status st = fs::symlink_status(left, ec);
     if (!fs::exists(st)) continue;
     const bool ours = fs::is_regular_file(st) || (fs::is_directory(st) && !marker.empty() && fs::exists(left / marker, ec));
-    if (!ours) return *error = left.string() + " is in the way and is not this game's: move it and try again", false;
+    if (!ours) return *error = left.string() + " is in the way and is not this program's: move it and try again", false;
     fs::remove_all(left, ec);
   }
   fs::copy(fresh, staged, fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec);

@@ -116,7 +116,7 @@ KitSettings read_kit_settings(const std::string& text, const KitSettings& base,
     if (note) note(l);
   };
   detail::Json j;
-  if (!detail::parse_json(text, &j) || j.type != detail::Json::kObject) {
+  if (!detail::parse_json(text, &j, nullptr, true) || j.type != detail::Json::kObject) {  // lenient: one bad value costs only itself
     say("not a JSON object: every value kept");
     return s;
   }

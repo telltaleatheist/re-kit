@@ -12,19 +12,28 @@
 #include <cstring>
 #include <utility>
 
-#if defined(__APPLE__)
-#include <stdio.h>     // renamex_np
-#include <sys/time.h>  // utimes
-#endif
 
 namespace upgrades::update {
 namespace {
 
 using detail::Json;
-using detail::Reader;
 
-std::string text_of(const Json* j) { return j && j->type == Json::kString ? j->s : std::string(); }
-bool bool_of(const Json* j) { return j && j->type == Json::kBool && j->b; }
+
+
+}  // namespace
+
+bool parse_releases(const std::string& json, std::vector<Release>* out, std::string* error) {
+  out->clear();
+  std::vector<rekit::Release> read;
+  if (!rekit::parse_releases(json, &read, error)) return false;
+  for (rekit::Release& r : read) {
+    Release rel;
+    rel.tag = std::move(r.tag), rel.notes = std::move(r.notes), rel.draft = r.draft, rel.prerelease = r.prerelease;
+    rel.assets = std::move(r.files);
+    out->push_back(std::move(rel));
+  }
+  return true;
+}
 
 // The numbers of a version: "v1.0.5-264-gHASH" gives 1, 0, 5 (what follows the first '-' is not a part).
 std::vector<long> numbers(const std::string& v) {
@@ -45,39 +54,7 @@ std::vector<long> numbers(const std::string& v) {
   return out;
 }
 
-}  // namespace
-
-bool parse_releases(const std::string& json, std::vector<Release>* out, std::string* error) {
-  out->clear();
-  Reader r(json);
-  Json root;
-  if (!r.value(&root) || !r.end()) return *error = r.error, false;
-  if (root.type != Json::kArray) return *error = "not a list of releases", false;
-  for (const Json& j : root.items) {
-    if (j.type != Json::kObject) continue;
-    Release rel;
-    rel.tag = text_of(j.at("tag_name"));
-    rel.notes = text_of(j.at("body"));
-    rel.draft = bool_of(j.at("draft"));
-    rel.prerelease = bool_of(j.at("prerelease"));
-    if (const Json* assets = j.at("assets"); assets && assets->type == Json::kArray)
-      for (const Json& a : assets->items)
-        if (a.type == Json::kObject) {
-          const Json* size = a.at("size");
-          rel.assets.push_back({text_of(a.at("name")), text_of(a.at("browser_download_url")),
-                                size && size->type == Json::kNumber ? std::strtoull(size->s.c_str(), nullptr, 10) : 0});
-        }
-    if (!rel.tag.empty()) out->push_back(std::move(rel));
-  }
-  return true;
-}
-
-bool package_tag(const std::string& tag) {
-  if (tag.size() < 6 || tag[0] != 'v') return false;
-  const std::string rest = tag.substr(1);
-  if (rest.find_first_not_of("0123456789.") != std::string::npos) return false;
-  return numbers(tag).size() == 3 && rest.front() != '.' && rest.back() != '.' && rest.find("..") == std::string::npos;
-}
+bool package_tag(const std::string& tag) { return rekit::release_tag("v", tag); }
 
 const Release* newest_package(const std::vector<Release>& releases, Platform p) {
   const Release* best = nullptr;
@@ -187,73 +164,9 @@ const char* platform_package_words(Platform p) {
   return p == Platform::kWindows ? "the Windows Setup" : p == Platform::kMac ? "the Mac app (.dmg)" : "the Linux AppImage";
 }
 
-std::string sums_line(const std::string& sums, const std::string& name) {
-  size_t at = 0;
-  while (at < sums.size()) {
-    const size_t nl = sums.find('\n', at);
-    std::string line = sums.substr(at, nl == std::string::npos ? std::string::npos : nl - at);
-    at = nl == std::string::npos ? sums.size() : nl + 1;
-    if (!line.empty() && line.back() == '\r') line.pop_back();
-    if (line.size() < 66) continue;
-    std::string hash = line.substr(0, 64);
-    for (char& ch : hash) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-    if (hash.find_first_not_of("0123456789abcdef") != std::string::npos || line[64] != ' ') continue;
-    std::string file = line.substr(65);
-    if (!file.empty() && (file[0] == ' ' || file[0] == '*')) file.erase(0, 1);  // "  name" (text) or " *name" (binary)
-    if (file == name) return hash;
-  }
-  return {};
-}
 
 bool swap_in(const std::string& fresh, const std::string& target, std::string* error) {
-  namespace fs = std::filesystem;
-  std::error_code ec;
-  const fs::path to(target), staged(target + ".new"), old(target + ".old");
-  if (!fs::exists(fresh, ec)) return *error = "the new copy is not there: " + fresh, false;
-  if (!fs::exists(to, ec)) return *error = "the program to replace is not there: " + target, false;
-  // Leftovers of an earlier try cleared first, only when they are ours: a file, or a folder holding our launcher as
-  // the Mac app does; anything else in the way is the player's and stops the update.
-  for (const fs::path& left : {staged, old}) {
-    if (!fs::exists(fs::symlink_status(left, ec))) continue;
-    const bool ours = fs::is_regular_file(fs::symlink_status(left, ec)) ||
-                      (fs::is_directory(fs::symlink_status(left, ec)) && fs::is_regular_file(left / "Contents" / "MacOS" / sdlfe::family::get().program, ec));
-    if (!ours) return *error = left.string() + " is in the way and is not ours: move it and try again", false;
-    fs::remove_all(left, ec);
-  }
-  fs::copy(fresh, staged, fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec);
-  if (ec) {
-    const std::string why = ec.message();
-    fs::remove_all(staged, ec);
-    return *error = "the new copy could not be written beside the old one (" + why + ")", false;
-  }
-  fs::permissions(staged, fs::status(fresh, ec).permissions(), ec);  // an AppImage's execute bit
-#if defined(__APPLE__)
-  // A Mac app keeps its own folder and takes the new one's Contents, the two exchanged in one step: the Dock follows
-  // the folder it was shown, so one renamed to X.app.old became a plain folder there (docs/launcher.md). Where the
-  // disk can't exchange (or it may not), the whole folder is moved as before.
-  if (fs::is_directory(staged, ec) && fs::is_directory(staged / "Contents", ec) && fs::is_directory(to / "Contents", ec) &&
-      renamex_np((staged / "Contents").c_str(), (to / "Contents").c_str(), RENAME_SWAP) == 0) {
-    utimes(to.c_str(), nullptr);  // the Finder and the Dock read the new icon and name
-    fs::remove_all(staged, ec);   // the old Contents; a failure leaves a stale .new, cleared by the next update
-    return true;
-  }
-#endif
-  fs::rename(to, old, ec);
-  if (ec) {
-    const std::string why = ec.message();
-    fs::remove_all(staged, ec);
-    return *error = "the old copy could not be moved aside (" + why + ")", false;
-  }
-  fs::rename(staged, to, ec);
-  if (ec) {
-    const std::string why = ec.message();
-    std::error_code back;
-    fs::rename(old, to, back);  // the old one back in its place
-    fs::remove_all(staged, back);
-    return *error = "the new copy could not be put in place (" + why + "); the old one is kept", false;
-  }
-  fs::remove_all(old, ec);  // a failure here leaves only a stale .old, cleared by the next update
-  return true;
+  return rekit::swap_in(fresh, target, "Contents/MacOS/" + sdlfe::family::get().program, error);
 }
 
 std::string plain_version(const std::string& tag) {
@@ -309,7 +222,7 @@ Verdict judge(const std::string& current, const std::vector<Answer>& answers, Pl
   const Homes h = read_homes(answers);
   if (h.read == 0) {
     if (!h.failed) v.words = "Could not check for updates.";
-    else if (!h.parse_error.empty()) v.words = "Could not check for updates: the releases list could not be read (" + h.parse_error + ").";
+    else if (!h.parse_error.empty()) v.words = "Could not check for updates: " + h.parse_error + ".";
     else
       v.words = "Could not check for updates" + (h.failed->fetch_error.empty() ? std::string(".") : ": " + h.failed->fetch_error + ".") +
                 " Is this computer online?";
