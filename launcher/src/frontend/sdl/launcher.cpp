@@ -1443,6 +1443,13 @@ std::string Launcher::own_files(int i) {
   return {};
 }
 
+// How long a game's handed-over update or removal is waited for (G3: 10 minutes); MW3_LAUNCHER_UPDATE_WAIT (checks): shorter.
+int update_wait_seconds() {
+  const char* e = sdlfe::family::sdl_env("LAUNCHER_UPDATE_WAIT");
+  const int s = e && *e ? std::atoi(e) : 0;
+  return s > 0 && s < 600 ? s : 600;
+}
+
 // UNINSTALL: the launcher's copy (only its marked folder) or the linked one (removal_of), and, when asked and allowed
 // (own_files), its game files.
 void Launcher::uninstall_go(bool files) {
@@ -1458,11 +1465,21 @@ void Launcher::uninstall_go(bool files) {
   work_->kind = Work::kUninstall;
   const std::string prog = remove_linked_ ? linked_[i] : std::string();
   const sdlfe::games::Removal how = removal_[i];
-  work_->start(title, [root, g, fdir, name, prog, how](const own::ProgressFn& f) {
+  // The launcher's copy of a game that removes itself (BT-99, "uninstall": 1): asked, its saves kept.
+  const bool asks = !remove_linked_ && source_[i] == kOwnCopy && kit_known_[i] && kit_status_[i].uninstall >= rekit::kServedUninstall;
+  const std::string bin = asks ? game_bin(i) : std::string();
+  const std::vector<std::string> more = asks ? status_args(i) : std::vector<std::string>();
+  if (asks) std::printf("mw3: launcher: games: %s: the launcher's copy removes itself (its status serves --uninstall)\n", upgrades::update::game_info(g).key);
+  work_->start(title, [root, g, fdir, name, prog, how, asks, bin, more, wait = update_wait_seconds()](const own::ProgressFn& f) {
     own::Result res;
     std::string error;
     f(own::Progress{how.how == sdlfe::games::Removal::kSetup && !prog.empty() ? "Its uninstaller is running" : "Removing the game", 0.2, ""});
-    if (!prog.empty() ? !sdlfe::games::remove_linked(prog, g, how, &error) : !sdlfe::games::uninstall(root, g, &error)) return res.summary = "Nothing was removed: " + error + ".", res;
+    if (asks) {
+      const sdlfe::games::Done d = sdlfe::games::ask_uninstall(bin, g, more, [&](double x, const std::string& w) { return f(own::Progress{w, x, ""}); }, wait);
+      if (!d.ok) return res.cancelled = d.cancelled, res.summary = "Nothing was removed: " + d.words, res;
+      sdlfe::games::drop_folder_if_bare(root);
+    } else if (!prog.empty() ? !sdlfe::games::remove_linked(prog, g, how, &error) : !sdlfe::games::uninstall(root, g, &error))
+      return res.summary = "Nothing was removed: " + error + ".", res;
     if (!fdir.empty()) {
       f(own::Progress{"Removing the game files", 0.5, ""});
       std::error_code ec;
@@ -2152,13 +2169,6 @@ void Launcher::ask_place(int i) {
   }
 }
 
-// How long a game's handed-over update is waited for (G3: 10 minutes); MW3_LAUNCHER_UPDATE_WAIT (checks): shorter.
-int update_wait_seconds() {
-  const char* e = sdlfe::family::sdl_env("LAUNCHER_UPDATE_WAIT");
-  const int s = e && *e ? std::atoi(e) : 0;
-  return s > 0 && s < 600 ? s : 600;
-}
-
 void Launcher::install_game_now(int i) {
   using namespace upgrades::update;
   if (i < 0 || i >= upgrades::update::game_count() || work_ || checks_[i].kind != GameCheck::kNewer) return;
@@ -2173,7 +2183,10 @@ void Launcher::install_game_now(int i) {
   // A linked copy (its Setup's, one the player unpacked) whose status says it answers --update (re-setup-kit G3,
   // 2026-11-28): updated in place by the game itself, which checks the tag and counts it; else, as before, the
   // release goes into the launcher's folder and takes over from it.
-  const bool asks = update && source_[i] == kLinked && kit_known_[i] && kit_status_[i].update >= rekit::kServedUpdate;
+  // Its own copy too when the game takes those (BT-99, "update": 2): the game rewrites the launcher's record.
+  const bool asks = update && kit_known_[i] &&
+                    (source_[i] == kLinked ? kit_status_[i].update >= rekit::kServedUpdate
+                                           : source_[i] == kOwnCopy && kit_status_[i].update >= rekit::kServedUpdateLauncherCopy);
   asked_update_ = asks;
   work_ = std::make_unique<Work>();
   work_->kind = Work::kGameInstall;
@@ -2211,7 +2224,8 @@ void Launcher::install_game_now(int i) {
   Work* w = work_.get();
   const std::string bin = asks ? game_bin(i) : std::string();
   const std::vector<std::string> more = asks ? status_args(i) : std::vector<std::string>();
-  if (asks) std::printf("mw3: launcher: games: %s: the linked copy updates itself (its status serves --update)\n", game_info(g).key);
+  if (asks) std::printf("mw3: launcher: games: %s: the %s copy updates itself (its status serves --update)\n", game_info(g).key,
+                       source_[i] == kLinked ? "linked" : "launcher's");
   work_->start(title, [done, g, r, root, w, asks, bin, more, folder, older, point = repoint(i)](const own::ProgressFn& f) {
     const sdlfe::games::Meter m = w->meter();
     const auto progress = [&](double x, const std::string& words) { return f(own::Progress{words, x, ""}); };

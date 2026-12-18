@@ -185,6 +185,7 @@ std::string status_json(const Status& s) {
   if (s.notes_once > 0 && !s.notes.empty()) o += ", \"notes_once\": " + std::to_string(std::min<size_t>(static_cast<size_t>(s.notes_once), s.notes.size()));
   if (s.update) o += ", \"update\": " + std::to_string(s.update);
   if (!s.update_failed.empty()) o += ", \"update_failed\": " + quoted(s.update_failed);
+  if (s.uninstall) o += ", \"uninstall\": " + std::to_string(s.uninstall);
   return o + "}";
 }
 
@@ -300,6 +301,7 @@ bool parse_status(const std::string& json, Status* out, std::string* error) {
   // Within the notes there are: a game's larger number, or a negative one, read as the notes it has, or none.
   s.notes_once = std::max(0, std::min(std::atoi(get("notes_once").c_str()), static_cast<int>(s.notes.size())));
   s.update = std::max(0, std::atoi(get("update").c_str())), s.update_failed = get("update_failed");
+  s.uninstall = std::max(0, std::atoi(get("uninstall").c_str()));
   *out = s;
   return true;
 }

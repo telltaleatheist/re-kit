@@ -202,7 +202,12 @@ Each game program answers:
   or one the player unpacked) updated at the launcher's asking. A game that
   answers it says `"update": 1` in its status (`kServedUpdate`, from
   `served_update(src)`). The launcher keeps its own swap for copies it
-  installed; those are refused here ("update it from the launcher").
+  installed; those are refused here ("update it from the launcher"), unless the
+  game sets `UpdateSource::updates_launchers_copy` (BT-99): it then says
+  `"update": 2` (`kServedUpdateLauncherCopy`), updates such a copy too and
+  rewrites the launcher's record (`rebuild-game.txt`: `tag`, `file`, `sha256`;
+  its other lines kept, so an older launcher reads it as its own). The in-game
+  UPDATE NOW still refuses a launcher's copy.
   - The game trusts only `<tag>`: its own check (the signed catalog's homes, a
     SHA256SUMS signed with the game's keys) must find that tag as the newest
     release and newer than itself, or it refuses with the reason. Then UPDATE
@@ -232,6 +237,23 @@ Each game program answers:
   - Counted once, by the game's next start, with `launcher=launcher` and
     `via=launcher` (the note's `agent`); the launcher sends no count of its
     own (`docs/counts.md`).
+- `game --uninstall [--remove-saves]` (BT-99; `rekit/sdl/uninstall_serve.h`):
+  `"uninstall": 1` (`kServedUninstall`). A copy the launcher installed goes: a
+  folder copy's files its manifest (`rebuild-files.sha256`) names and the
+  manifest, or its .app or AppImage; then the record, and the folder when
+  nothing else is left (the player's files in it stay). A Windows Setup copy
+  goes through its uninstaller (`unins000.exe /VERYSILENT`). Anything else is
+  refused with the reason, nothing touched. The saves and settings stay unless
+  `--remove-saves` is given, so running it by hand never loses them; the
+  launcher passes nothing extra. Lines, exits and the cancel as `--update`; on
+  Windows the removal is the helper's once the game has ended (`pending`
+  `"folder"` or `"setup"`, `helper` named), and the launcher waits for the
+  helper's script, then looks for the program. The launcher never removes the
+  copy itself after a refusal.
+  The kit starts its helpers (`--update`'s and `--uninstall`'s) out of any job
+  the game is in (`CREATE_BREAKAWAY_FROM_JOB`, else in it), so a job that kills
+  its processes when it closes (an ssh session's, a terminal's) doesn't end a
+  helper the launcher has stopped waiting for.
 
 Settings stay each game's own (its write folder and config); the kit reads
 and writes only through the recipe's callbacks.

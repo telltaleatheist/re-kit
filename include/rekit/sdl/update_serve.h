@@ -1,7 +1,8 @@
 #pragma once
 // A game updated at the launcher's asking (DESIGN.md, The launcher contract, `--update`; 2026-11-28, G3), for a copy the
-// launcher must not write over: one the game's own Setup installed, or one the player unpacked. The launcher keeps
-// its own swap for copies it installed (those are refused here).
+// launcher must not write over: one the game's own Setup installed, or one the player unpacked. A copy the launcher
+// installed is refused unless the game takes those (UpdateSource::updates_launchers_copy, "update": 2, BT-99): then
+// the launcher's record (rebuild-game.txt) is rewritten for the new release.
 //
 //   game --update --to <tag>
 //
@@ -24,7 +25,8 @@ namespace rekit::sdl {
 // `args`: the program's arguments after its name. True when they start with --update.
 bool serves_update(const std::vector<std::string>& args);
 
-// What the game's --status says in `update`: kServedUpdate when it has an update source, else 0.
+// What the game's --status says in `update`: kServedUpdate when it has an update source, kServedUpdateLauncherCopy
+// when it also takes the launcher's copies (UpdateSource::updates_launchers_copy), else 0.
 int served_update(const UpdateSource& src);
 
 // Answers it. `args`: what follows --update ("--to <tag>"). `kind`: this copy's install kind; `user_folder`: the

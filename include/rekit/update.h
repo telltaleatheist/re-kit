@@ -238,6 +238,12 @@ std::string windows_folder_script(const std::string& fresh, const std::string& t
 
 // Elsewhere: /bin/sh's arguments that wait for process `pid` to end (at most two minutes), then start `restart` (a
 // program and its arguments, each passed as one word, never read by the shell).
+// --uninstall on Windows (BT-99): once `pid` has ended, each of `remove` deleted (a folder whole), then `folder` when
+// nothing is left in it; or, `setup` given, that uninstaller run silently, its failure noted beside the script
+// (kUpdateFailedName). Empty when a path has a character the script can't carry.
+std::string windows_uninstall_script(const std::vector<std::string>& remove, const std::string& folder, const std::string& setup,
+                                     unsigned long pid);
+
 std::vector<std::string> posix_restart_command(unsigned long pid, const std::vector<std::string>& restart);
 
 // The finished update's note (plan section 3, the counts): left in the user folder before the game quits for it, and

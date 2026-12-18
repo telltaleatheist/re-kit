@@ -82,6 +82,28 @@ fs::path installed_mark(const std::string& program) {
 
 bool launchers_own(const std::string& program) { return !installed_mark(program).empty(); }
 
+std::string launchers_mark(const std::string& program) { return installed_mark(program).string(); }
+
+std::string launchers_mark_for(const std::string& mark_text, const std::string& tag, const std::string& file, const std::string& sha256) {
+  std::string out;
+  bool said_tag = false, said_file = false, said_sum = false;
+  size_t at = 0;
+  while (at < mark_text.size()) {
+    const size_t nl = mark_text.find('\n', at);
+    std::string line = mark_text.substr(at, nl == std::string::npos ? std::string::npos : nl - at);
+    at = nl == std::string::npos ? mark_text.size() : nl + 1;
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    if (line.rfind("tag=", 0) == 0) line = "tag=" + tag, said_tag = true;
+    else if (line.rfind("file=", 0) == 0) line = "file=" + file, said_file = true;
+    else if (line.rfind("sha256=", 0) == 0) line = "sha256=" + sha256, said_sum = true;
+    out += line + "\n";
+  }
+  if (!said_tag) out += "tag=" + tag + "\n";
+  if (!said_file) out += "file=" + file + "\n";
+  if (!said_sum) out += "sha256=" + sha256 + "\n";
+  return out;
+}
+
 std::string launchers_tag(const std::string& program) {
   const fs::path mark = installed_mark(program);
   return mark.empty() ? std::string() : value(read_text(mark), "tag");

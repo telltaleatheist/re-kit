@@ -20,6 +20,10 @@ bool launchers_own(const std::string& program);
 // The tag that mark names (its "tag=" line: the release the launcher installed or updated it to last), "" when no mark
 // is above `program` or it names none. The counts (docs/counts.md): the launcher counted its own install and update.
 std::string launchers_tag(const std::string& program);
+// That mark's path, "" when none (a game updating the launcher's copy rewrites it, BT-99).
+std::string launchers_mark(const std::string& program);
+// `mark_text` (the launcher's record) with its tag=, file= and sha256= lines set to these; other lines as they were.
+std::string launchers_mark_for(const std::string& mark_text, const std::string& tag, const std::string& file, const std::string& sha256);
 
 // The record for game `key` at `version`, written into `user_folder` when it changed. A caller writes it for a
 // released build only: a development one never links itself. Nothing is written for a launcher's own copy, or when

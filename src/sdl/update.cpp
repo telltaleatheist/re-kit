@@ -17,6 +17,7 @@
 #include "rekit/family_root.h"
 #include "rekit/game_location.h"
 #include "rekit/hash.h"
+#include "rekit/manifest.h"
 #include "rekit/original.h"
 #include "rekit/program_record.h"
 #include "rekit/sdl/setup_original.h"
@@ -90,8 +91,12 @@ bool start_detached(const std::vector<std::string>& args, const std::string& in 
   STARTUPINFOW si{};
   si.cb = sizeof si;
   PROCESS_INFORMATION pi{};
-  if (!CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, nullptr,
-                      folder.empty() ? nullptr : folder.c_str(), &si, &pi))
+  // Out of any job this program is in (BT-99): one that kills its processes when it closes (an ssh session's, a
+  // store's or a terminal's) would end the helper with the game. A job that allows no breakaway: started in it.
+  const DWORD flags = CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT;
+  const wchar_t* at = folder.empty() ? nullptr : folder.c_str();
+  if (!CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, flags | CREATE_BREAKAWAY_FROM_JOB, nullptr, at, &si, &pi) &&
+      !CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, flags, nullptr, at, &si, &pi))
     return false;
   CloseHandle(pi.hThread);
   CloseHandle(pi.hProcess);
@@ -280,6 +285,13 @@ bool writable(const fs::path& dir) {
   fs::remove(probe, ec);
   return true;
 }
+// The program the update replaces, for the launcher's mark above it: this one, or the recipe's target (its program,
+// `marker`, inside it when the target is a folder).
+std::string copy_program(const UpdateSource& src, const std::string& self) {
+  if (src.target.empty()) return self;
+  std::error_code ec;
+  return !src.marker.empty() && fs::is_directory(src.target, ec) ? (fs::path(src.target) / src.marker).string() : src.target;
+}
 }  // namespace
 
 std::string update_blocked(const UpdateSource& src, InstallKind kind) {
@@ -287,7 +299,8 @@ std::string update_blocked(const UpdateSource& src, InstallKind kind) {
     return "This copy can't update itself: get the new version from its release page.";
   const std::string self = self_path();
   if (self.empty()) return kMoveWords;  // a Mac app run translocated
-  if (launchers_own(self)) return "The launcher installed this copy: update it from the launcher.";
+  if (!src.launchers_copy && launchers_own(copy_program(src, self)))
+    return "The launcher installed this copy: update it from the launcher.";
   if (kind == InstallKind::kWindowsSetupUser || kind == InstallKind::kWindowsSetupMachine) return {};  // the Setup finds it
   std::string marker;
   const fs::path target = update_target(src, kind, self, &marker);
@@ -403,6 +416,88 @@ std::string disk_image_app(const std::string& mount, std::string* why) {
   return apps[0].string();
 }
 
+UninstallPlan uninstall_plan(const UpdateSource& src, InstallKind kind) {
+  UninstallPlan p;
+  std::error_code ec;
+  const std::string self = self_path();
+  if (self.empty() && src.target.empty()) return p.why = kMoveWords, p;
+  std::string marker;
+  const fs::path target = update_target(src, kind, self, &marker);
+  const fs::path mark = launchers_mark(copy_program(src, self));
+  if (mark.empty()) {
+#if defined(_WIN32)
+    if (kind == InstallKind::kWindowsSetupUser || kind == InstallKind::kWindowsSetupMachine) {
+      const fs::path unins = fs::path(self).parent_path() / "unins000.exe";
+      if (fs::is_regular_file(unins, ec)) return p.setup = unins.string(), p;
+      return p.why = "Its Setup's uninstaller is missing: remove it from Windows' Settings, Apps.", p;
+    }
+#endif
+    return p.why = "This copy wasn't installed by the launcher or a Setup: remove it yourself.", p;
+  }
+  const fs::path folder = mark.parent_path();
+  if (target.empty()) return p.why = "This copy's files could not be found.", p;
+  if (fs::weakly_canonical(target, ec) == fs::weakly_canonical(folder, ec)) {  // the folder is the copy: its manifest's files
+    std::vector<ManifestEntry> files;
+    if (!parse_manifest(read_text(folder / kFilesManifest), &files) || files.empty())
+      return p.why = "This copy has no record of its files (" + std::string(kFilesManifest) + "), so its folder can't be told from yours: remove it yourself.", p;
+    for (const ManifestEntry& e : files) {
+      const fs::path f = (folder / fs::u8path(e.path)).make_preferred();  // "data/a.txt" as Windows' del takes it
+      if (fs::exists(fs::symlink_status(f, ec))) p.remove.push_back(f.string());
+    }
+    p.remove.push_back((folder / kFilesManifest).string());
+  } else {
+    p.remove.push_back(target.string());
+  }
+  p.remove.push_back(mark.string());
+  p.folder = folder.string();
+  return p;
+}
+
+bool uninstall_copy(const UpdateSource& src, InstallKind kind, const std::string& user_folder, bool remove_saves, std::string* helper,
+                    std::string* why) {
+  std::error_code ec;
+  const UninstallPlan p = uninstall_plan(src, kind);
+  if (!p.why.empty()) return *why = p.why, false;
+  if (!user_folder.empty()) {
+    const ProgramRecord rec = read_program_record(user_folder);
+    const std::string self = self_path();
+    if (!rec.program.empty() && rec.program == self) fs::remove(fs::path(user_folder) / kProgramRecord, ec);
+    if (remove_saves)
+      for (const std::string& k : src.keep_now ? src.keep_now() : src.keep) fs::remove_all(k, ec);
+  }
+#if defined(_WIN32)
+  std::string dir;
+  {
+    std::string error;
+    dir = update_dir(src.temp, src.recipe.key, &error);
+    if (dir.empty()) return *why = "The uninstall can't start: " + error, false;
+  }
+  std::vector<std::string> remove;
+  for (const std::string& r : p.remove) remove.push_back(u8(fs::path(r)));
+  const std::string script = windows_uninstall_script(remove, p.folder.empty() ? "" : u8(fs::path(p.folder)), p.setup.empty() ? "" : u8(fs::path(p.setup)), own_pid());
+  if (script.empty()) return *why = "This copy's path has a character the uninstaller can't carry (% or \").", false;
+  const fs::path cmd_file = fs::path(dir) / kUpdateScriptName;
+  fs::remove(fs::path(dir) / kUpdateFailedName, ec);
+  std::ofstream(cmd_file, std::ios::binary | std::ios::trunc) << script;
+  const char* root = SDL_getenv("SystemRoot");
+  const std::string cmd = std::string(root && *root ? root : "C:\\Windows") + "\\System32\\cmd.exe";
+  if (!start_detached({cmd, "/d", "/c", u8(cmd_file)}, dir)) return *why = "The uninstaller could not be started.", false;
+  *helper = u8(cmd_file);
+  return true;
+#else
+  for (const std::string& r : p.remove) {
+    const fs::path f(r);
+    fs::remove_all(f, ec);
+    if (ec || fs::exists(fs::symlink_status(f, ec))) return *why = r + " could not be removed: close the game and try again.", false;
+    for (fs::path up = f.parent_path(); !p.folder.empty() && up.string().size() > p.folder.size() && fs::is_empty(up, ec); up = up.parent_path())
+      fs::remove(up, ec);  // a folder its files left empty
+  }
+  if (!p.folder.empty() && fs::is_empty(p.folder, ec)) fs::remove(p.folder, ec);
+  helper->clear();
+  return true;
+#endif
+}
+
 UpdateInstall install_update(const UpdateSource& src, InstallKind kind, const std::string& user_folder, const std::string& file,
                              bool github, const std::string& to, const std::string& counts) {
   UpdateInstall r;
@@ -411,6 +506,20 @@ UpdateInstall install_update(const UpdateSource& src, InstallKind kind, const st
   if (const std::string why = update_blocked(src, kind); !why.empty()) return r.words = why, r;
   std::string marker;
   const fs::path target = update_target(src, kind, self, &marker);
+  // A copy the launcher installed (BT-99, only when it asked): its record names the new release once the swap is in.
+  // Inside the swapped folder it goes into the new copy before the swap, else beside it after.
+  const fs::path mark = src.launchers_copy ? fs::path(launchers_mark(copy_program(src, self))) : fs::path();
+  const std::string new_mark =
+      mark.empty() ? std::string() : launchers_mark_for(read_text(mark), to, fs::path(file).filename().string(), sha256_path_hex(file));
+  const bool mark_inside = !mark.empty() && fs::weakly_canonical(mark.parent_path(), ec) == fs::weakly_canonical(target, ec);
+  const auto mark_into = [&](const fs::path& folder) {
+    std::ofstream f(folder / mark.filename(), std::ios::binary | std::ios::trunc);
+    f << new_mark;
+    return static_cast<bool>(f);
+  };
+  const auto mark_after = [&]() {
+    if (!mark.empty() && !mark_inside && !mark_into(mark.parent_path())) std::printf("rekit: update: %s could not be rewritten\n", mark.string().c_str());
+  };
   if (kind == InstallKind::kFolder)  // an earlier try stopped part way: its stayed entries back before its leftovers go
     for (const std::string& line : mend_stay(target.string(), src.stay, marker)) std::printf("rekit: update: %s\n", line.c_str());
   if (kind == InstallKind::kFolder) {  // a stale .old: the game's removed; anyone else's stops the update, said plainly
@@ -450,7 +559,7 @@ UpdateInstall install_update(const UpdateSource& src, InstallKind kind, const st
             fs::remove_all(fresh, ec);
             return r.words = "The update holds " + n + ", which stays with this copy (no release ships it): nothing was changed.", r;
           }
-        if (!carry_portable_mark(target.string(), fresh.string(), &why)) {
+        if (!carry_portable_mark(target.string(), fresh.string(), &why) || (mark_inside && !mark_into(fresh) && (why = "its record could not be written", true))) {
           fs::remove_all(fresh, ec);
           return r.words = "The update could not be put in place: " + why, r;
         }
@@ -485,6 +594,7 @@ UpdateInstall install_update(const UpdateSource& src, InstallKind kind, const st
       std::string why;
       if (!swap_in(file, target.string(), "", &why)) return r.words = "The update could not be put in place: " + why, r;
       fs::remove(file, ec);
+      mark_after();
       restart = {target.string()};
       break;
     }
@@ -497,9 +607,12 @@ UpdateInstall install_update(const UpdateSource& src, InstallKind kind, const st
       if (appimage ? !extract_appimage(file, fresh.string(), marker, kAppImageSeconds, &why) : !unpack_release(file, fresh.string(), &why))
         return r.words = "The update could not be unpacked: " + why, r;
       fs::remove(file, ec);
-      const bool ok = carry_portable_mark(target.string(), fresh.string(), &why) && swap_in(fresh.string(), target.string(), marker, &why, src.stay);
+      const bool ok = carry_portable_mark(target.string(), fresh.string(), &why) &&
+                      (!mark_inside || mark_into(fresh) || (why = "its record could not be written", false)) &&
+                      swap_in(fresh.string(), target.string(), marker, &why, src.stay);
       fs::remove_all(fresh, ec);
       if (!ok) return r.words = "The update could not be put in place: " + why, r;
+      mark_after();
       // The new program must run before the restart asks it to (2026-11-28: one without its execute bit did nothing).
       fs::permissions(self, fs::perms::owner_exec | fs::perms::group_exec | fs::perms::others_exec, fs::perm_options::add, ec);
       if (access(self.c_str(), X_OK) != 0) return r.words = "The update is in place, but " + self + " cannot be run: start it yourself after chmod +x.", r;
@@ -526,6 +639,7 @@ UpdateInstall install_update(const UpdateSource& src, InstallKind kind, const st
       fs::remove(mount, ec);
       if (!ok) return r.words = "The update could not be put in place: " + why, r;
       fs::remove(file, ec);
+      mark_after();
       restart = {"/usr/bin/open", "-n", target.string()};
       if (!src.restart_args.empty()) restart.push_back("--args");
       break;

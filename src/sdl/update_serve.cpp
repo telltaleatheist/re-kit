@@ -27,7 +27,7 @@ void step(const std::string& name, const std::string& words, double fraction = 0
 
 bool serves_update(const std::vector<std::string>& args) { return !args.empty() && args[0] == "--update"; }
 
-int served_update(const UpdateSource& src) { return src.usable() ? kServedUpdate : 0; }
+int served_update(const UpdateSource& src) { return !src.usable() ? 0 : src.updates_launchers_copy ? kServedUpdateLauncherCopy : kServedUpdate; }
 
 int serve_update(const UpdateSource& given, InstallKind kind, const std::string& user_folder, const std::vector<std::string>& args) {
   UpdateMessage last;
@@ -49,6 +49,7 @@ int serve_update(const UpdateSource& given, InstallKind kind, const std::string&
   UpdateSource src = given;
   src.no_restart = true;  // the launcher starts the game
   src.count_agent = kCountAgentLauncher;
+  src.launchers_copy = src.updates_launchers_copy;  // the launcher asked: its own copy too, its record rewritten (BT-99)
   log("--update: " + version_number(tag) + " (" + install_kind_name(kind) + "), this copy " + version_number(src.recipe.tag), true);
   std::error_code ec;
   std::string error;

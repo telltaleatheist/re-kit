@@ -101,7 +101,7 @@ dev2/served-shared. New fields only add; `kStatusVersion` stays 1.
 | Verb | Field | What it does |
 |---|---|---|
 | `--update --to <tag>` on a copy the launcher installed | `"update": 2` | Today a launcher copy is refused ("update it from the launcher"). At 2, the game updates its own copy, the launcher's record (`rebuild-game.txt`) included, and the launcher's swap is not used. |
-| `--uninstall [--keep-saves]` | `"uninstall": 1` | Removes the game's folder and records. Saves and settings are kept unless asked. JSON lines as `--update`. Today the launcher removes its copies itself. |
+| `--uninstall [--remove-saves]` | `"uninstall": 1` | Removes the game's copy and the launcher's record. Saves and settings are kept unless `--remove-saves` is given (BT-99: leaving out a flag never loses saves). JSON lines as `--update`. Today the launcher removes its copies itself. |
 | `--setup --configure` | `"configure": 1` | Opens the game's own settings window (its in-game menu's SETTINGS) without starting the game. That is the owner's "configure them" without a second settings screen in the launcher. |
 
 **Progress, errors, cancel.** Setup and update already send JSON lines with `done`, `step`, `fraction`, `words` and

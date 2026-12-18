@@ -54,6 +54,12 @@ struct UpdateSource {
   std::string temp;          // the downloads' folder's parent; "": the system's temp folder
   bool allow_file = false;   // file:/// catalogs, homes and files
   bool no_restart = false;   // swap, but start nothing
+  // A game that updates a copy the launcher installed when the launcher asks (BT-99, "update": 2; one game at a time,
+  // docs/plan-family-launcher.md section 3). Off: such a copy is refused, as before.
+  bool updates_launchers_copy = false;
+  // --- Set by serve_update when the game takes it (updates_launchers_copy): a copy the launcher installed is updated
+  // too, its record rewritten.
+  bool launchers_copy = false;
   std::function<int64_t()> now_s;  // the clock for the once-a-day check; null: the system's
   bool usable() const { return !recipe.repo.empty() && !catalogs.empty() && !keys.empty(); }
 };
@@ -96,6 +102,23 @@ bool download_update(const UpdateSource& src, const UpdateCheck& check, const st
 // (it updates it), a Mac app run translocated, or a folder this user can't change (where the swap writes beside the
 // program: a Mac app in an admin's Applications). The UPDATES page then offers the release page instead.
 std::string update_blocked(const UpdateSource& src, InstallKind kind);
+
+// --uninstall (BT-99, rekit/sdl/uninstall_serve.h): what removing this copy takes. A copy the launcher installed (its
+// record above the program): its folder's files its manifest names, the manifest and the record, or its .app or
+// AppImage and the record; then the folder when nothing else is left (the player's files beside it stay). A Windows
+// Setup copy: its uninstaller. Anything else: `why`, nothing removed.
+struct UninstallPlan {
+  std::vector<std::string> remove;  // absolute, removed in order
+  std::string folder;               // removed after, only when empty
+  std::string setup;                // the Setup's uninstaller to run instead
+  std::string why;                  // refused
+};
+UninstallPlan uninstall_plan(const UpdateSource& src, InstallKind kind);
+// It done, the user folder's program record with it, and (`remove_saves`) the player's files (`keep`). Windows: handed
+// to a helper that runs once this process has ended (`helper` its script; nothing in use can be removed before).
+// False with `why`.
+bool uninstall_copy(const UpdateSource& src, InstallKind kind, const std::string& user_folder, bool remove_saves, std::string* helper,
+                    std::string* why);
 
 // The update's helper (the swap script, a restart) started on its own and not waited for, in `in` ("" this program's
 // folder). On Windows it gets none of this program's handles: a file the game has open (a portable copy's log in its

@@ -32,8 +32,11 @@
 #include <vector>
 
 #include "check.h"
+#include "rekit/hash.h"
 #include "rekit/manifest.h"
+#include "rekit/program_record.h"
 #include "rekit/sdl/update.h"
+#include "rekit/sdl/uninstall_serve.h"
 #include "rekit/sdl/update_serve.h"
 #include "rekit/status.h"
 #include "update_world.h"
@@ -482,6 +485,9 @@ TEST(update_serve_installs_the_asked_tag_only) {
   w.src.no_restart = false;  // --update itself stops the restart
   EXPECT(rekit::sdl::serves_update({"--update", "--to", "v1.4.0"}) && !rekit::sdl::serves_update({"--setup"}));
   EXPECT(rekit::sdl::served_update(w.src) == rekit::kServedUpdate && rekit::sdl::served_update(UpdateSource{}) == 0);
+  UpdateSource takes = w.src;
+  takes.updates_launchers_copy = true;
+  EXPECT(rekit::sdl::served_update(takes) == rekit::kServedUpdateLauncherCopy);
   // Refused: no tag, a tag that is not the newest, a development build. Nothing changes.
   Asked a = ask_update(w.src, rekit::InstallKind::kAppImage, user, {"--to"});
   EXPECT(a.exit == 2 && a.last.done && !a.last.ok && !a.last.why.empty() && a.other == 0);
@@ -710,4 +716,149 @@ TEST(update_sdl_user_data_stays_by_default) {
   bool no_manifest = false, unseen = false;
   EXPECT(rekit::foreign_files(dir.string(), src.stay, 10, &no_manifest, &unseen).empty() && !no_manifest && !unseen);
   fs::remove_all(dir, ec);
+}
+
+// BT-99: a copy the launcher installed (its record above the program) is updated only when the launcher asks
+// (--update, "update": 2); the record then names the new release, its file and that file's sum, its other lines kept.
+// The in-game path still refuses it (the launcher offers its own copies' updates).
+TEST(update_serve_updates_the_launchers_copy_and_its_record) {
+  Env env;
+  env.set("RE_KIT_TEST", nullptr);
+  World w("serve-launcher", "Demo-{tag}.AppImage", "the new program");
+  const fs::path user = w.root / "user", folder = w.root / "games" / "demo", app = folder / "Demo.AppImage";
+  const std::string record = "# Installed by the launcher.\ngame=demo\ntag=v1.2.0\nfile=Demo-v1.2.0.AppImage\nsha256=00\nfrom=github\n";
+  put(app, "the old program"), put(folder / rekit::kInstalledMark, record);
+  w.src.target = app.string();
+  EXPECT(rekit::launchers_own(app.string()) && rekit::launchers_tag(app.string()) == "v1.2.0");
+  EXPECT(rekit::sdl::update_blocked(w.src, rekit::InstallKind::kAppImage).find("from the launcher") != std::string::npos);
+  // A game that doesn't take the launcher's copies refuses even when asked, nothing changed.
+  Asked a = ask_update(w.src, rekit::InstallKind::kAppImage, user, {"--to", "v1.4.0"});
+  EXPECT(a.exit == 2 && a.last.why.find("from the launcher") != std::string::npos && read(app) == "the old program");
+  w.src.updates_launchers_copy = true;
+#if !defined(_WIN32)
+  a = ask_update(w.src, rekit::InstallKind::kAppImage, user, {"--to", "v1.4.0"});
+  EXPECT(a.exit == 0 && a.last.ok && a.last.version == "1.4.0" && read(app) == "the new program");
+  const std::string now = read(folder / rekit::kInstalledMark);
+  std::printf("  %s", now.c_str());
+  EXPECT(now.find("game=demo\ntag=v1.4.0\nfile=Demo-v1.4.0.AppImage\nsha256=") != std::string::npos &&
+         now.find("\nfrom=github\n") != std::string::npos && now.rfind("# Installed by the launcher.", 0) == 0);
+  EXPECT(now.find("sha256=" + rekit::sha256_hex(reinterpret_cast<const uint8_t*>("the new program"), 15)) != std::string::npos);
+  EXPECT(rekit::launchers_tag(app.string()) == "v1.4.0");
+#endif
+}
+
+#if REKIT_HAVE_LIBARCHIVE && !defined(_WIN32)
+// The same for a folder copy whose record sits in the folder swapped whole: the new copy carries the new record.
+TEST(update_serve_folder_copy_carries_the_new_record) {
+  Env env;
+  env.set("RE_KIT_TEST", nullptr);
+  World w("serve-launcher-folder", "Demo-{tag}-linux.zip", write_archive("zip", {{"Demo-v1.4.0/demo", "new"}}));
+  const fs::path user = w.root / "user", game = w.root / "games" / "demo";
+  put(game / "demo", "old"), put(game / "install" / "data.bin", "game files");
+  std::string werr;
+  EXPECT(rekit::write_manifest(game.string(), {}, nullptr, &werr));
+  put(game / rekit::kInstalledMark, "game=demo\ntag=v1.2.0\nfile=Demo-v1.2.0-linux.zip\nsha256=00\nfrom=github\n");
+  w.src.target = game.string(), w.src.marker = "demo", w.src.updates_launchers_copy = true;
+  const Asked a = ask_update(w.src, rekit::InstallKind::kFolder, user, {"--to", "v1.4.0"});
+  EXPECT(a.exit == 0 && a.last.ok && read(game / "demo") == "new" && read(game / "install" / "data.bin") == "game files");
+  EXPECT(read(game / rekit::kInstalledMark).find("tag=v1.4.0\nfile=Demo-v1.4.0-linux.zip\n") != std::string::npos);
+}
+#endif
+
+namespace {
+// serve_uninstall with stdout in a file, its lines read back (as ask_update).
+Asked ask_uninstall(const UpdateSource& src, rekit::InstallKind kind, const fs::path& user, const std::vector<std::string>& args) {
+  Asked a;
+  const fs::path out = fs::path(src.temp).parent_path() / "uninstall-out.txt";
+  fs::create_directories(out.parent_path());
+  std::fflush(stdout);
+  const int keep = UPD_DUP(UPD_FILENO(stdout));
+  std::FILE* f = std::fopen(out.string().c_str(), "wb");
+  UPD_DUP2(UPD_FILENO(f), UPD_FILENO(stdout));
+  a.exit = rekit::sdl::serve_uninstall(src, kind, user.string(), args);
+  std::fflush(stdout);
+  UPD_DUP2(keep, UPD_FILENO(stdout));
+  UPD_CLOSE(keep), std::fclose(f);
+  std::ifstream in(out);
+  for (std::string line; std::getline(in, line);) {
+    rekit::UpdateMessage m;
+    if (!rekit::parse_update_message(line, &m)) ++a.other;
+    else if (m.done) a.last = m;
+    else a.steps.push_back(m);
+  }
+  return a;
+}
+}  // namespace
+
+// BT-99: `game --uninstall [--remove-saves]`. A copy the launcher installed goes, the player's files beside it and the
+// saves stay (unless --remove-saves); its folder goes only when nothing else is left. A copy neither the launcher nor a
+// Setup installed is refused, nothing touched.
+TEST(uninstall_serve_removes_the_launchers_copy_and_keeps_the_saves) {
+  Env env;
+  env.set("RE_KIT_TEST", nullptr);
+  World w("uninstall", "Demo-{tag}.AppImage", "unused");
+  const fs::path user = w.root / "user", folder = w.root / "games" / "demo", app = folder / "Demo.AppImage";
+  put(app, "the program"), put(folder / rekit::kInstalledMark, "game=demo\ntag=v1.2.0\n"), put(folder / "notes.txt", "the player's");
+  put(user / "saves" / "one.sav", "progress");
+  w.src.target = app.string(), w.src.keep = {(user / "saves").string()};
+  EXPECT(rekit::sdl::serves_uninstall({"--uninstall"}) && !rekit::sdl::serves_uninstall({"--update"}));
+  EXPECT(rekit::sdl::served_uninstall() == rekit::kServedUninstall);
+  // Not the launcher's and not a Setup's: refused.
+  UpdateSource loose = w.src;
+  loose.target = (w.root / "elsewhere" / "Demo.AppImage").string();
+  put(loose.target, "a copy the player keeps");
+  Asked a = ask_uninstall(loose, rekit::InstallKind::kAppImage, user, {});
+  EXPECT(a.exit == 2 && !a.last.ok && a.last.why.find("remove it yourself") != std::string::npos && read(loose.target) == "a copy the player keeps");
+#if !defined(_WIN32)  // on Windows a helper removes it once the game has ended (uninstall_script_...)
+  a = ask_uninstall(w.src, rekit::InstallKind::kAppImage, user, {});
+  EXPECT(a.exit == 0 && a.last.ok && a.last.pending.empty() && has_step(a, "remove") && a.other == 0);
+  EXPECT(!fs::exists(app) && !fs::exists(folder / rekit::kInstalledMark) && read(folder / "notes.txt") == "the player's");
+  EXPECT(read(user / "saves" / "one.sav") == "progress");
+  // Again with nothing of the player's beside it, and --remove-saves: the folder and the saves go too.
+  put(app, "the program"), put(folder / rekit::kInstalledMark, "game=demo\n");
+  fs::remove(folder / "notes.txt");
+  a = ask_uninstall(w.src, rekit::InstallKind::kAppImage, user, {"--remove-saves"});
+  EXPECT(a.exit == 0 && a.last.ok && !fs::exists(folder) && !fs::exists(user / "saves"));
+#endif
+}
+
+// A folder copy: what its manifest names goes (and folders left empty), the player's files in it stay.
+TEST(uninstall_serve_folder_copy_by_its_manifest) {
+  Env env;
+  env.set("RE_KIT_TEST", nullptr);
+  World w("uninstall-folder", "Demo-{tag}.zip", "unused");
+  const fs::path user = w.root / "user", game = w.root / "games" / "demo";
+  put(game / "demo", "program"), put(game / "data" / "a.txt", "a");
+  std::string werr;
+  EXPECT(rekit::write_manifest(game.string(), {}, nullptr, &werr));
+  put(game / rekit::kInstalledMark, "game=demo\n"), put(game / "install" / "data.bin", "game files");
+  w.src.target = game.string(), w.src.marker = "demo";
+  const rekit::sdl::UninstallPlan p = rekit::sdl::uninstall_plan(w.src, rekit::InstallKind::kFolder);
+  std::printf("  plan: %zu to remove, folder %s%s%s\n", p.remove.size(), p.folder.c_str(), p.why.empty() ? "" : "; refused: ", p.why.c_str());
+  for (const std::string& r : p.remove) std::printf("    %s\n", r.c_str());
+  EXPECT(p.why.empty() && p.remove.size() == 4 && fs::path(p.folder) == game);  // demo, data/a.txt, the manifest, the record
+  // Without a manifest its files can't be told from the player's: refused.
+  UpdateSource bare = w.src;
+  const fs::path other = w.root / "games" / "other";
+  put(other / "demo", "program"), put(other / rekit::kInstalledMark, "game=demo\n");
+  bare.target = other.string();
+  EXPECT(rekit::sdl::uninstall_plan(bare, rekit::InstallKind::kFolder).why.find(rekit::kFilesManifest) != std::string::npos);
+#if !defined(_WIN32)
+  const Asked a = ask_uninstall(w.src, rekit::InstallKind::kFolder, user, {});
+  EXPECT(a.exit == 0 && a.last.ok && !fs::exists(game / "demo") && !fs::exists(game / "data") && !fs::exists(game / rekit::kFilesManifest));
+  EXPECT(!fs::exists(game / rekit::kInstalledMark) && read(game / "install" / "data.bin") == "game files");
+#endif
+}
+
+// The Windows helper's script (written on every system, run only there): each path removed after the game has gone,
+// then the folder when empty; or the Setup's uninstaller, its failure noted.
+TEST(uninstall_script_removes_after_the_game_ends) {
+  const std::string s = rekit::windows_uninstall_script({"C:\\G\\demo\\demo.exe", "C:\\G\\demo\\data"}, "C:\\G\\demo", "", 42);
+  EXPECT(s.find("PID eq 42") != std::string::npos && s.find("rd /s /q \"C:\\G\\demo\\data\"") != std::string::npos);
+  EXPECT(s.find("del /f /q \"C:\\G\\demo\\demo.exe\"") != std::string::npos && s.find("rd \"C:\\G\\demo\" 2>nul") != std::string::npos);
+  EXPECT(s.find("PID eq 42") < s.find("demo.exe"));
+  const std::string u = rekit::windows_uninstall_script({}, "", "C:\\P\\Demo\\unins000.exe", 7);
+  EXPECT(u.find("/wait \"C:\\P\\Demo\\unins000.exe\" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART") != std::string::npos);
+  EXPECT(u.find(rekit::kUpdateFailedName) != std::string::npos);
+  EXPECT(rekit::windows_uninstall_script({"C:\\100%"}, "", "", 1).empty());
 }

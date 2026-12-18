@@ -705,6 +705,23 @@ std::string windows_folder_script(const std::string& fresh, const std::string& t
          "\"\r\n:keep\r\n" + finish(restart) + move_routine();
 }
 
+std::string windows_uninstall_script(const std::vector<std::string>& remove, const std::string& folder, const std::string& setup,
+                                     unsigned long pid) {
+  if (!script_safe(folder) || !script_safe(setup)) return {};
+  std::string s = wait_for(pid);
+  if (!setup.empty()) {
+    s += "start \"\" /wait \"" + setup + "\" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART\r\nif not \"%errorlevel%\"==\"0\" echo uninstall %errorlevel%> \"%~dp0" +
+         kUpdateFailedName + "\"\r\n";
+  } else {
+    for (const std::string& p : remove) {
+      if (!script_safe(p)) return {};
+      s += "rd /s /q \"" + p + "\" 2>nul\r\ndel /f /q \"" + p + "\" 2>nul\r\n";  // a folder, else a file
+    }
+    if (!folder.empty()) s += "rd \"" + folder + "\" 2>nul\r\n";  // only when empty
+  }
+  return s + "(goto) 2>nul & del \"%~f0\"\r\n";
+}
+
 std::vector<std::string> posix_restart_command(unsigned long pid, const std::vector<std::string>& restart) {
   std::vector<std::string> args = {"/bin/sh", "-c",
                                    "n=0; while kill -0 " + std::to_string(pid) +

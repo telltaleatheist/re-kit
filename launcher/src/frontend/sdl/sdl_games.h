@@ -156,6 +156,10 @@ bool kit_setup(const std::string& bin, const std::vector<std::string>& args, int
 // as kit_setup is; the game checks the tag itself and counts the update itself (the launcher counts nothing). Handed
 // over (Windows): waited for, the helper's script up to `wait_seconds`, then its --status. ok: `program` is the game
 // at the tag's version. Not ok: `words` for the player (theirs, or "The update did not finish.").
+// A game whose status says it answers `--uninstall` (rekit/sdl/uninstall_serve.h, BT-99): `bin --uninstall <more>`
+// (its saves kept: nothing extra passed), followed as ask_update is. Handed over (Windows): its helper's script waited
+// for up to `wait_seconds`. ok: `bin` is gone. Not ok: `words` for the player (theirs, or "The game was not removed.").
+Done ask_uninstall(const std::string& bin, u::Game g, const std::vector<std::string>& more, const Progress& progress, int wait_seconds);
 Done ask_update(const std::string& bin, u::Game g, const std::string& tag, const std::vector<std::string>& more, const Progress& progress,
                 int wait_seconds = 600);
 
