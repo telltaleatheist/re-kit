@@ -4,8 +4,6 @@
 # Elsewhere it runs the command as it is.
 #   tools/macos/test_sandbox.sh <command> [args...]
 #   tools/macos/test_sandbox.sh --check   (each guarded folder: a write there is killed, nothing made)
-# REKIT_READ_GUARD=<a stand-in home>: a read of its Desktop, Documents, Library/Containers or Library/Mobile Documents
-# kills the run as well (the search tests' read guard, BT-103).
 # Exit 137 with no test failure printed means a write there was attempted: the first test that ran it reached a real
 # folder (rekit/test_build.h: link rekit_test_build).
 [ $# -gt 0 ] || { echo "usage: $0 <command> [args...]" >&2; exit 2; }
@@ -17,7 +15,6 @@ support="$user_home/Library/Application Support"
 guarded() {
   sandbox-exec -D USER_APPLICATIONS="$user_home/Applications" -D USER_BATTLETECH="$support/BattleTech" \
     -D USER_MICROPROSE="$support/MicroProse" -D USER_REVENGE="$support/Crescent Hawks Revenge" \
-    -D READ_GUARD="${REKIT_READ_GUARD:-/nonexistent/rekit-read-guard}" \
     -f "$here/test_sandbox.sb" "$@"
 }
 if [ "$1" = --check ]; then

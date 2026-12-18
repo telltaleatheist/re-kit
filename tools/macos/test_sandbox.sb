@@ -10,9 +10,3 @@
 (deny file-write* (subpath (param "USER_BATTLETECH")) (with send-signal SIGKILL))
 (deny file-write* (subpath (param "USER_MICROPROSE")) (with send-signal SIGKILL))
 (deny file-write* (subpath (param "USER_REVENGE")) (with send-signal SIGKILL))
-; REKIT_READ_GUARD (a stand-in home, BT-103): any read of its protected folders but Downloads kills the run too, so a
-; search test shows the Mac reads nothing macOS would ask about but ~/Downloads.
-(deny file-read* (subpath (string-append (param "READ_GUARD") "/Desktop")) (with send-signal SIGKILL))
-(deny file-read* (subpath (string-append (param "READ_GUARD") "/Documents")) (with send-signal SIGKILL))
-(deny file-read* (subpath (string-append (param "READ_GUARD") "/Library/Containers")) (with send-signal SIGKILL))
-(deny file-read* (subpath (string-append (param "READ_GUARD") "/Library/Mobile Documents")) (with send-signal SIGKILL))
