@@ -183,13 +183,13 @@ Windows: measured on the PC (section 5.1): the same chain, faster asks, a 1.8 s 
 3. **The catalog's three addresses are asked one after another, every start**, even when the first answers signed
    with the newest revision. That's 1.4 s. Installs and the original files' fetch wait for it (BT-63). Asked together,
    or stopping at the first signed answer whose revision is the cache's or higher, it takes about 0.5 s.
-4. **The Mac install mounts a disk image.** 4.5 s of the 10.4 s install is `hdiutil` attaching the image, copying the
-   app out and detaching it. A zip of the app (`<Name>-v<version>-mac-app.zip`, beside the image, which players who
-   download by hand still get) unpacks in a fraction of that. It's a new asset name, so it's added to the catalog's
-   `files` (older launchers keep taking the image). The app is notarized and stapled before it is zipped (the staple
-   travels inside the bundle, as in the image), and the zip goes through the gather, `SHA256SUMS` and its signature
-   like any other asset. The old-name rule for Mac images doesn't reach it: the zip is new, and only launchers that
-   read the new key take it.
+4. **The Mac install mounts a disk image.** Measured again (BT-98, 2026-12-17): the cost is not the mount but `hdiutil`
+   checking the image's own checksums on a file it has not seen, 2 to 4 s for Revenge's 62 MB image, every install
+   and update (each download is a new file). With `-noverify` the attach takes about 0.3 s and the copy 0.2 s; a
+   zipped app unpacked with `ditto` took 0.22 s, so a new release asset per game would save only about 0.3 s more.
+   The launcher (2.5.4) and the kit's own update pass `-noverify` for a file whose SHA-256 matched signed sums or the
+   signed catalog; a disk image the player picks keeps hdiutil's check. Through the launcher, from "Installing" to
+   installed: about 5.0 s before, 2.5 s after, for an install and an update alike.
 5. **2.3 s before an install's first byte**: the release's `SHA256SUMS` and its `.sig` are fetched one after another
    after the releases list, and a fresh releases list is asked again first. With the release index (1), the sums come
    with the catalog's answer and the download starts at once.
@@ -249,7 +249,7 @@ The order, each step a release on its own:
    launcher's version compare stays too: the kit's reads after a tag's last "v", the launcher's from its first digit
    ("v1.2.0-dev"). `catalog_file_pattern` keeps its stricter name check for games' own updates.)
 3. **The faster start**: the asks together (5, slow spots 1 and 3), then the release index in the catalog (1, 2, 5),
-   then the Mac's zipped app (4).
+   then the Mac's disk image attached without hdiutil's own check (4).
 4. **Games do their own updates**: `"update": 2` in the kit, Revenge's next release, then the launcher hands its
    UPDATE over. One game at a time after Revenge's two updates have worked.
 5. **Opens counted** (section 4), with the site's side and the notes.
@@ -265,7 +265,7 @@ The order, each step a release on its own:
 | BT-95 | The launcher uses the kit's catalog, releases and swap code: one copy (step 2) | BT-94 |
 | BT-96 | The launcher asks the catalog's addresses and the games' releases together (step 3, slow spots 1 and 3) | BT-94 |
 | BT-97 | The signed catalog lists each game's newest release; a start asks GitHub nothing (step 3, slow spots 1, 2 and 5) | BT-96 |
-| BT-98 | Mac: games also ship a zipped app, which the launcher installs without mounting the image (step 3, slow spot 4) | none |
+| BT-98 | Mac: a checked download's disk image attached without hdiutil's own check (step 3, slow spot 4) | none |
 | BT-99 | A game updates the copy the launcher installed (`"update": 2`), and uninstalls (`"uninstall": 1`); Revenge first (step 4) | BT-95 |
 | BT-100 | Opens counted: each game's and the launcher's (section 4, step 5) | BT-94 |
 | BT-84, BT-85, BT-86 | A family's name, folders and look from its settings | BT-90 |

@@ -1221,7 +1221,9 @@ A Mac disk image (2026-11-28) holds the game's folder `<Game>/` with the app ins
 takes only an .app at the image's root, so the old-name copies stay flat (the app at the root): a separate image of
 the same signed app, never a byte copy of the new one. The update (`disk_image_app`) takes the root .app, else the one
 .app in the one folder; files, other links and dot names are not counted; an .app that is a link, two apps or two
-folders are refused, the detail in the update log.
+folders are refused, the detail in the update log. The image is attached with `-noverify` (BT-98,
+`disk_image_attach_args`): on a file it has not seen, hdiutil first checks the image's own checksums, 2 to 4 s for a
+62 MB image, and the update's file has already matched its line in the signed `SHA256SUMS`.
 
 ## Settings (2026-11-28)
 

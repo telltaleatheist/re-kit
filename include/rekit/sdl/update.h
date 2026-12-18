@@ -147,6 +147,9 @@ UpdateInstall install_update(const UpdateSource& src, InstallKind kind, const st
 // (.background, .DS_Store, .fseventsd) are not counted. "" with `why` (for the log) when it holds none, an .app that is
 // a link, two apps, or two folders. Any system: it reads folders only (install_update mounts the image).
 std::string disk_image_app(const std::string& mount, std::string* why);
+// hdiutil attach's arguments for the update's disk image: read-only, unseen, and -noverify, its SHA-256 having matched
+// the signed sums in download_update (DESIGN.md, A Mac disk image).
+std::vector<std::string> disk_image_attach_args(const std::string& mount, const std::string& file);
 
 // A start: the update note an earlier UPDATE NOW left, taken, and its count sent when this program is the version it
 // installed and src.counts_on allows (blocking, capped at count_seconds, `go_on` false stops it; nothing in a test
