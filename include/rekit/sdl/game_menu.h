@@ -104,7 +104,7 @@ struct MenuHooks {
   // window (relaunch_for_setup does the second half). Null: no CHANGE.
   std::function<void()> restart_for_setup;
   // Without restart_for_setup: a sentence under the files in use saying where to change them ("To use other game
-  // files, change them in the BattleTech launcher."); "" for none. Not shown when CHANGE is.
+  // files, change them in the <family().launcher>."); "" for none. Not shown when CHANGE is.
   std::string files_note;
   // One-time words the game has at its start ("" none): an earlier folder cleared or left (rekit/old_install.h,
   // old_install_note), a mode turned off. Shown once in the corner, after an update notice and before the SETUP hint,

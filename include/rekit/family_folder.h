@@ -2,17 +2,20 @@
 #include <string>
 #include <vector>
 
-// The family's user folders (Owen, 2026-11-22): every game's pilots, saves and settings under
-// "BattleTech" (SDL_GetPrefPath("BattleTech", "<Game>")), no longer "MicroProse", since the games come from
-// different studios. A player's folder from before is taken across once, renamed on the same drive: nothing
-// is copied and nothing is merged.
+#include "rekit/family.h"
+
+// The family's user folders (Owen, 2026-11-22): every game's pilots, saves and settings under the family's folder
+// (SDL_GetPrefPath(family().folder, "<Game>")), no longer its old one, since the games come from different studios.
+// A player's folder from before is taken across once, renamed on the same drive: nothing is copied and nothing is
+// merged.
 namespace rekit {
 
-constexpr const char* kFamilyOrg = "BattleTech";
-constexpr const char* kOldOrg = "MicroProse";
+// The BattleTech family's names, for the games that name them until they read family() (BT-86).
+constexpr const char* kFamilyOrg = kBattleTechFamily.folder;
+constexpr const char* kOldOrg = kBattleTechFamily.old_folder;
 
-// The same game's folder under the old name: <base>/MicroProse/<Game> for <base>/BattleTech/<Game>; "" when
-// `folder` is not under BattleTech.
+// The same game's folder under the family's old name: <base>/<old_folder>/<Game> for <base>/<folder>/<Game>; ""
+// when `folder` is not under the family's folder, or the family has no old name.
 std::string old_org_folder(const std::string& folder);
 
 struct FolderMove {

@@ -12,7 +12,7 @@ namespace rekit {
 
 struct SearchHints {
   // Under HKLM\SOFTWARE (32- and 64-bit views) and the user's VirtualStore
-  // copy: "<key>" "<value>", e.g. {"MicroProse\\MechWarrior 3\\1.0", "Program"}.
+  // copy: "<key>" "<value>", e.g. {"<Studio>\\<Game>\\1.0", "Program"}.
   struct RegistryValue {
     std::string key, value;
   };
@@ -20,7 +20,7 @@ struct SearchHints {
   // App Paths entries (the program's file name, "mech3.exe"): their "Path" and default values.
   std::vector<std::string> app_paths;
   // The installer's default folders, '/'-separated, under Program Files (and a prefix's), and the
-  // system drive's top: "MicroProse/MechWarrior 3".
+  // system drive's top: "<Studio>/<Game>".
   std::vector<std::string> installer_folders;
   // Hand-picked places, under the system drive's top (a prefix's drive_c) and the home folder:
   // "Games/MechWarrior 3", "MW3".

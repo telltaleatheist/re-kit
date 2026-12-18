@@ -1,4 +1,5 @@
 #include "rekit/program_record.h"
+#include "rekit/family.h"
 #include "narrow.h"
 
 #include <algorithm>
@@ -113,7 +114,7 @@ bool record_program(const std::string& user_folder, const std::string& key, cons
   if (user_folder.empty() || key.empty()) return false;
   const std::string self = self_path();
   if (self.empty() || launchers_own(self)) return false;
-  const std::string text = std::string("# Where this game is, for the BattleTech launcher (it links a copy installed without it).\n") +
+  const std::string text = std::string("# Where this game is, for the ") + family().launcher + " (it links a copy installed without it).\n" +
                            "game=" + key + "\nprogram=" + self + "\nversion=" + version + "\n";
   const fs::path p = fs::path(user_folder) / kProgramRecord;
   if (read_text(p) == text) return true;

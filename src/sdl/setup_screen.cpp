@@ -1,4 +1,5 @@
 #include "rekit/sdl/setup_screen.h"
+#include "rekit/family.h"
 #include "rekit/settings.h"
 
 #include <algorithm>
@@ -1422,12 +1423,12 @@ void Screen::preview(const std::string& what) {
   if (what.rfind("needs", 0) == 0 && !g_.needs.empty()) {  // needs-ask, needs-get, needs: made-up rows
     needs_on_ = true;
     rows_.assign(g_.needs.size(), NeedRow{});
-    result_.install_dir = (fs::path("C:/Games/BattleTech") / (g_.needed_by.empty() ? g_.title : g_.needed_by) / "install").make_preferred().string();
+    result_.install_dir = (fs::path(family().example_root) / (g_.needed_by.empty() ? g_.title : g_.needed_by) / "install").make_preferred().string();
     OriginalSource b = o;
     b.size = 323000000;
     for (size_t i = 0; i < rows_.size(); ++i) rows_[i].sources = {i == 0 ? o : b};
     if (what == "needs") {
-      rows_[0].where = (fs::path("C:/Games/BattleTech") / g_.needs[0].folder_name / "install").make_preferred().string();
+      rows_[0].where = (fs::path(family().example_root) / g_.needs[0].folder_name / "install").make_preferred().string();
       for (size_t i = 1; i < rows_.size(); ++i) rows_[i].tried = true, rows_[i].why = "the download failed: the file arrived damaged";
       return to_needs("", true);
     }

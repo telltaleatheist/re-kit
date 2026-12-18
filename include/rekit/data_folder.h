@@ -94,7 +94,7 @@ std::string moved_path(const std::string& path, const std::string& from, const s
 // second. A missing file is left missing.
 void retarget_config(const std::string& cfg, const std::vector<std::pair<std::string, std::string>>& moved);
 
-// The family folder (family_folder.h): `usual` is <base>/BattleTech/<Game>; a player's <base>/MicroProse/<Game> from
+// The family folder (family_folder.h): `usual` is <base>/<family().folder>/<Game>; a player's <base>/<family().old_folder>/<Game> from
 // before is renamed to it once (move_once), a pointer left in the old place so an earlier version of any of the games
 // still finds the same data, and the saved paths in every family folder's settings files (`game.configs`) that named a
 // moved folder made to name it where it is now. Returns the folder to use: `usual`, or the old one while it cannot be

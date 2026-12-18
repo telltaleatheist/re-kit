@@ -22,6 +22,7 @@ add_library(rekit_objs OBJECT
   src/catalog.cpp
   src/code_page.cpp
   src/data_folder.cpp
+  src/family.cpp
   src/family_folder.cpp
   src/family_root.cpp
   src/files.cpp

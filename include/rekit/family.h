@@ -1,0 +1,21 @@
+#pragma once
+
+// A family of games (BT-84, DESIGN.md, A family of games): the names its folders, its root record and its words take.
+// One process serves one family, set once at the start before any folder lookup; BattleTech unless a game sets another.
+namespace rekit {
+
+struct Family {
+  const char* folder;        // <user data>/<folder>/<Game>, and the default roots' last folder
+  const char* old_folder;    // an earlier name a player's <user data>/<old_folder>/<Game> is moved from; nullptr: none
+  const char* root_record;   // the root record's file name, in the family's settings folder
+  const char* launcher;      // the launcher in text: "for the <launcher>", "in the <launcher>"
+  const char* example_root;  // the made-up root of the setup screen's example rows
+};
+
+inline constexpr Family kBattleTechFamily{"BattleTech", "MicroProse", "battletech-root.txt", "BattleTech launcher",
+                                          "C:/Games/BattleTech"};
+
+const Family& family();
+void use_family(const Family& f);  // `f` must outlive every lookup (a constant)
+
+}  // namespace rekit
