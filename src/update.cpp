@@ -549,8 +549,18 @@ std::string count_url(const std::string& base, const std::string& kind, const st
   // An install's from= is empty (nothing was there before); any other empty value is "unknown", as ever.
   return base + (base.find('?') == std::string::npos ? "?" : "&") + "kind=" + query_part(kind) + "&game=" + query_part(game) +
          "&from=" + (kind == "install" ? std::string() : query_part(from)) + "&to=" + query_part(to) + "&launcher=" + query_part(agent) +
-         "&via=" + query_part(via) + "&src=" + query_part(src);
+         "&via=" + query_part(via) + "&src=" + query_part(src) + (own_traffic() ? "&own=1" : "");
 }
+
+bool own_traffic() {
+  const char* v = std::getenv("REKIT_OWN_TRAFFIC");
+  return v && std::string(v) == "1";
+}
+
+#ifndef REKIT_KIT_VERSION
+#define REKIT_KIT_VERSION "unknown"
+#endif
+std::string kit_user_agent() { return std::string("re-setup-kit/") + REKIT_KIT_VERSION + (own_traffic() ? " own" : ""); }
 
 std::string update_count_url(const std::string& base, const std::string& game, const std::string& from, const std::string& to,
                              bool github, const std::string& agent) {

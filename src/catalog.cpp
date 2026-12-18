@@ -255,6 +255,12 @@ bool read_catalog(const std::string& json, Catalog* out, std::string* why, std::
     else if (!ignored) return *why = "counts: " + v->s + " is not an https:// address", false;
     else ignored->push_back("counts: " + v->s + " is not an https:// address (left out)");
   }
+  if (const Json* v = root.at("report")) {  // BT-100: where the launcher's report goes (docs/launcher.md, The report)
+    std::string s = v->s;
+    if (v->type == Json::kString && check_address(&s, checks)) out->report = s;
+    else if (!ignored) return *why = "report: " + v->s + " is not an https:// address", false;
+    else ignored->push_back("report: " + v->s + " is not an https:// address (left out)");
+  }
   if (const Json* v = ignored ? root.at("launcher") : nullptr) {  // BT-97, a fetched one's only: bad, left out
     std::string bad_latest;
     const Json* l = v->type == Json::kObject ? v->at("latest") : nullptr;

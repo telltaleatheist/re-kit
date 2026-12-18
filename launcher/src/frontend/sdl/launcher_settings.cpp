@@ -58,7 +58,7 @@ const std::vector<Key> kKeys = {
     {kFramesWithoutVsync, "frames_without_vsync", 60, 30, 240, true, false, "a second", "frames a second when vsync is off"},
     {kHiddenWakeMs, "hidden_wake_ms", 100, 50, 500, true, false, "milliseconds", "while covered, minimized or behind a game, the launcher wakes this often"},
     {kSendUpdateCounts, "send_update_counts", 1, 0, 1, true, false, "1 on, 0 off (or true, false)",
-     "after an install or update, tell {counts} which game and versions (counts only, nothing about you)"},
+     "tell {counts} which games and versions you have, play and update (counts only, nothing about you; 0 sends nothing)"},
     {kAutoUpdateLauncher, "update_launcher_automatically", 1, 0, 1, true, false, "1 on, 0 off (or true, false)",
      "a newer launcher downloaded in the background and put in place at the next start"},
     {kAutoUpdateGames, "update_games_automatically", 1, 0, 1, true, false, "1 on, 0 off (or true, false)",

@@ -19,7 +19,8 @@ add_library(rekit_launcher_update STATIC
   src/upgrades/update/games.cpp
   src/upgrades/update/whats_new.cpp
   src/upgrades/update/sources.cpp
-  src/frontend/sdl/family.cpp)
+  src/frontend/sdl/family.cpp
+  src/frontend/sdl/sdl_report.cpp)
 target_include_directories(rekit_launcher_update PUBLIC src)
 target_link_libraries(rekit_launcher_update PUBLIC rekit SDL3::SDL3)  # the kit's update logic (BT-95); family.cpp's SDL_getenv
 set_target_properties(rekit_launcher_update PROPERTIES CXX_STANDARD 17)

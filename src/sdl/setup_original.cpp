@@ -1,5 +1,6 @@
 #include "rekit/sdl/setup_original.h"
 #include "rekit/files.h"
+#include "rekit/update.h"  // kit_user_agent
 #include "rekit/sdl/child.h"
 #include "../narrow.h"
 
@@ -79,7 +80,7 @@ bool fetch_url(const std::string& url, const std::string& to, uint64_t size, int
     std::vector<std::string> args = {curl, "--silent", "--show-error", "--fail", "--location", "--connect-timeout", std::to_string(kit_settings().download_connect_seconds),
                                      "--speed-limit", std::to_string(kit_settings().download_slow_bytes_per_second),
                                      "--speed-time", std::to_string(kit_settings().download_slow_seconds), "--proto", file ? "=file" : local ? "=http" : "=https",
-                                     "--proto-redir", "=https", "--user-agent", "re-setup-kit", "--output", part};
+                                     "--proto-redir", "=https", "--user-agent", kit_user_agent(), "--output", part};
     if (seconds > 0) args.insert(args.end(), {"--max-time", std::to_string(seconds)});
     if (fresh) args.insert(args.end(), {"--header", "Cache-Control: no-cache", "--header", "Pragma: no-cache"});
     if (resume) args.insert(args.end(), {"--continue-at", "-"});

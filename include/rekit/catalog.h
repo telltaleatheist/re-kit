@@ -112,6 +112,9 @@ struct Catalog {
   // from and to which version, the launcher's version, which home it came from); "" sends nothing. A newer fetched
   // catalog's own wins over the built-in's, none included, so the site can switch it off.
   std::string counts;
+  // "report" (BT-100, docs/launcher.md, The report): the https address the launcher's anonymous report goes to; apart
+  // from counts. Launchers before 2.5.4 ignore it.
+  std::string report;
   // "featured" (2.5.0, 2026-12-17): the game the main screen's banner opens on, [{"key": "mcg", "until": "2027-01-17"},
   // {"key": "mw3"}]: the first entry whose until (a YYYY-MM-DD, the last day it is featured; none, always) has not
   // passed and whose game is shown (featured_key). A newer fetched catalog's list wins over the built-in's, none

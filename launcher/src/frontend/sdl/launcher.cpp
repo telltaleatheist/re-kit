@@ -33,6 +33,7 @@
 #include "frontend/sdl/launcher_own.h"
 #include "rekit/portable.h"
 #include "frontend/sdl/sdl_update.h"
+#include "frontend/sdl/sdl_report.h"
 #include "frontend/sdl/sdl_catalog.h"
 #include "frontend/sdl/launcher_job.h"
 #include "frontend/sdl/sdl_games.h"
@@ -369,6 +370,14 @@ class Launcher {
     std::string kind = "self", from, to, src = "github", via = "launcher";
   };
   std::vector<SelfCount> self_count_;  // the launcher's own install or update, until the catalog is known
+  // BT-100 (docs/launcher.md, The report): the start's report, sent once the catalog in use names its address (or
+  // the start's fetch ends without one); a game's report at each PLAY.
+  bool report_start_pending_ = true;
+  void report_start_try(bool final);
+  void report_play(int i);
+  std::string report_base(const char* what);
+  std::string report_version(int i) const;
+  void send_report(const std::string& url, const std::string& subject);
   void self_count_try(bool final);       // sent once the catalog in use names counts; dropped at `final` when it never does
   job::Part game_part(int i, const char* words) const;
   void add_original_parts(int i, std::vector<job::Part>* parts) const;
@@ -1726,7 +1735,7 @@ void Launcher::take_catalog() {
   }
   if (!catalog_asking_ && !catalog_pending_) catalog_start_wait_ = false;
   if (!catalog_asking_ && catalog_next_ms_ && SDL_GetTicks() >= catalog_next_ms_) start_catalog_fetch("every few hours");
-  if (!catalog_asking_ && !catalog_pending_) self_count_try(true);  // the fetched catalog nothing newer: the one in use
+  if (!catalog_asking_ && !catalog_pending_) self_count_try(true), report_start_try(true);  // the fetched catalog nothing newer: the one in use
   if (!catalog_pending_) return;
   if (const char* w = catalog_waits_for()) {
     if (catalog_waiting_ != w) catalog_waiting_ = w, std::printf("mw3: launcher: catalog: a newer one waits: %s\n", w);
@@ -1736,6 +1745,7 @@ void Launcher::take_catalog() {
   const int before = upgrades::update::game_count();
   const bool applied = catalog::apply_newer(here_);
   self_count_try(true);
+  report_start_try(true);
   if (!applied) return;
   for (int i = before; i < upgrades::update::game_count(); ++i) {  // the new games looked up as at the start
     if (!o_.write_dir.empty())
@@ -1775,6 +1785,62 @@ void Launcher::self_count_try(bool final) {
   if (self_count_.empty()) return;
   if (upgrades::update::active_catalog().counts.empty() && !final) return;  // the fetched catalog may name it
   for (const SelfCount& c : std::exchange(self_count_, {})) count_update(c.kind, "launcher", c.from, c.to, c.src, c.via);
+}
+
+// The report's address, or "" with the reason logged: the switch (send_update_counts, one switch for all that is
+// sent), MW3_REPORT_TO (checks: a stand-in server), the catalog's "report", and a check run never reporting to the site.
+std::string Launcher::report_base(const char* what) {
+  if (!settings::on(settings::kSendUpdateCounts)) return std::printf("mw3: launcher: report: %s not sent (send_update_counts is off)\n", what), "";
+  if (const char* to = sdlfe::family::sdl_env("REPORT_TO"); to && *to) return to;
+  const std::string base = upgrades::update::active_catalog().report;
+  if (base.empty()) return std::printf("mw3: launcher: report: %s not sent (the catalog names no report address)\n", what), "";
+  if (check_run_) return std::printf("mw3: launcher: report: %s not sent (a check run)\n", what), "";
+  return base;
+}
+
+// A game's version as the report names it: its tag without the catalog's prefix ("pm-v1.4.0" is 1.4.0).
+std::string Launcher::report_version(int i) const {
+  const std::string tag = tag_of(i);
+  const std::string& pre = upgrades::update::catalog_game(upgrades::update::game_at(i)).tag_prefix;
+  return !pre.empty() && tag.rfind(pre, 0) == 0 ? tag.substr(pre.size()) : upgrades::update::plain_version(tag);
+}
+
+// Sent on its own thread, 5 s at most, never retried or kept for later; the subject's date kept only when it went.
+void Launcher::send_report(const std::string& url, const std::string& subject) {
+  counts_th_.emplace_back([url, subject, dir = o_.write_dir, today = sdlfe::report::utc_today()] {
+    std::string body, error;
+    if (sdlfe::curl_get(url, 5, &body, &error, false)) {
+      sdlfe::report::mark_sent(dir, subject, today);
+      std::printf("mw3: launcher: report: sent %s\n", url.c_str());
+    } else {
+      std::printf("mw3: launcher: report: not sent (%s): %s\n", error.c_str(), url.c_str());
+    }
+  });
+}
+
+void Launcher::report_start_try(bool final) {
+  if (!report_start_pending_) return;
+  if (upgrades::update::active_catalog().report.empty() && !sdlfe::family::sdl_env("REPORT_TO") && !final) return;  // the fetched one may name it
+  report_start_pending_ = false;
+  const std::string base = report_base("the start's");
+  if (base.empty()) return;
+  std::vector<sdlfe::report::Game> games;
+  for (int i = 0; i < upgrades::update::game_count(); ++i)
+    if (!tag_of(i).empty()) games.push_back({upgrades::update::game_info(upgrades::update::game_at(i)).key, report_version(i)});
+  const std::string flags = sdlfe::report::flags(sdlfe::report::last_sent(o_.write_dir, "launcher"), sdlfe::report::utc_today());
+  const std::string url = sdlfe::report::start_url(base, sdlfe::own_version(), flags, games, rekit::own_traffic());
+  if (url.empty()) return (void)std::printf("mw3: launcher: report: the start's not sent (this version, %s, is not a report value)\n", sdlfe::own_version().c_str());
+  send_report(url, "launcher");
+}
+
+void Launcher::report_play(int i) {
+  const std::string key = upgrades::update::game_info(upgrades::update::game_at(i)).key, what = key + "'s play";
+  const std::string base = report_base(what.c_str());
+  if (base.empty()) return;
+  const std::string flags = sdlfe::report::flags(sdlfe::report::last_sent(o_.write_dir, "game." + key), sdlfe::report::utc_today());
+  const std::string url = sdlfe::report::play_url(base, sdlfe::own_version(), flags, {key, report_version(i)}, rekit::own_traffic());
+  if (url.empty()) return (void)std::printf("mw3: launcher: report: %s not sent (its key or version is not a report value)\n", what.c_str());
+  send_report(url, "game." + key);
 }
 
 // A game's release as a part of the bar: the file for this computer, its size from the releases list.
@@ -2797,6 +2863,7 @@ void Launcher::run_mw1_remake() {
   }
   std::printf("mw3: launcher: MechWarrior 1 started\n");
   track(2, p, "MechWarrior 1", true);  // its status read again when it exits: what it did to its files (b5)
+  report_play(2);
 }
 
 // An older Remake (no served setup) with no MechWarrior (1989) kept: only the launcher's finder gave it one, and that
@@ -3077,6 +3144,7 @@ void Launcher::run_kit(int i, bool set_up) {
   }
   std::printf("mw3: launcher: %s started%s\n", name.c_str(), captured ? (", its output to " + out).c_str() : "");
   track(i, p, name, true);  // its status read again when it exits
+  report_play(i);
   if (captured) runs_[i].out = out;
   layout();
 }
@@ -3379,6 +3447,7 @@ void Launcher::start_game(bool pm) {
   std::printf("%s: started %s%s\n", sdlfe::family::get().program.c_str(), line.c_str(), front ? " (it may take the foreground)" : "");
   status_ = "Starting " + run.name + "...", status_good_ = true;
   runs_[gi] = std::move(run);
+  report_play(gi);
   layout();  // its PLAY says RUNNING
 }
 
@@ -5782,6 +5851,7 @@ LauncherChoice Launcher::run() {
     else catalog_next_ms_ = SDL_GetTicks() + catalog_every_ms();
   }
   self_count_try(!catalog_asking_);  // the catalog in use names counts now, or no fetch will come
+  report_start_try(!catalog_asking_);
   std::printf("mw3: launcher: art %.0f ms, font %.0f ms, the statuses and the install search %.0f ms\n", ms(t0, t_art),
               ms(t_art, t_font), ms(t_font, t_install));
   // The first start's notes (no install= in mw3.cfg yet: PLAY saves one),

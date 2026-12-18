@@ -168,6 +168,12 @@ bool start_check_due(const UpdatePrefs& prefs, int64_t now);
 std::string count_url(const std::string& base, const std::string& kind, const std::string& game, const std::string& from,
                       const std::string& to, const std::string& agent, const std::string& via, const std::string& src);
 
+// BT-143: a run of ours (REKIT_OWN_TRAFFIC=1 in the environment): its counts and reports carry own=1, its fetches of
+// the catalog a user agent ending in " own", so the site counts them apart (docs/counts.md).
+bool own_traffic();
+// The kit's user agent: re-setup-kit/<the kit's commit>, " own" added for a run of ours.
+std::string kit_user_agent();
+
 // What a start counts besides an update note (docs/counts.md), from the version the last start ran (`last`, "" none),
 // this program's `version`, whether a fresh setup of this user folder ended ready since (take_first_setup), and the
 // launcher's mark over this copy (`launchers_tag`: rebuild-game.txt's tag, "" when the launcher did not install it):

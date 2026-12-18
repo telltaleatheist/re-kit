@@ -4,6 +4,7 @@
 #include "frontend/sdl/sdl_games.h"  // detach_soon
 
 #include "rekit/hash.h"
+#include "rekit/update.h"  // own_traffic
 #include "rekit/sign.h"
 #include "rekit/portable.h"
 #include "rekit/sdl/child.h"
@@ -1141,7 +1142,10 @@ upgrades::update::Verdict check_for_updates(const std::string& current) {
 #define REKIT_LAUNCHER_VERSION ""
 #endif
 std::string own_version() { return upgrades::update::plain_version(REKIT_LAUNCHER_VERSION); }
-std::string user_agent() { return own_version().empty() ? sdlfe::family::get().user_agent : sdlfe::family::get().user_agent + "/" + own_version(); }
+std::string user_agent() {
+  const std::string a = own_version().empty() ? sdlfe::family::get().user_agent : sdlfe::family::get().user_agent + "/" + own_version();
+  return rekit::own_traffic() ? a + " own" : a;  // BT-143
+}
 
 namespace {
 // A value as the site takes it, [A-Za-z0-9._-]{1,40} (anything else is counted as rejected): another letter becomes _.
@@ -1156,7 +1160,7 @@ std::string count_url(const std::string& base, const std::string& kind, const st
                       const std::string& to, const std::string& via, const std::string& src) {
   return base + (base.find('?') == std::string::npos ? "?" : "&") + "kind=" + query_part(kind) + "&game=" + query_part(game) +
          "&from=" + (kind == "install" ? std::string() : query_part(from)) + "&to=" + query_part(to) + "&launcher=" +
-         query_part(own_version()) + "&via=" + query_part(via) + "&src=" + query_part(src);
+         query_part(own_version()) + "&via=" + query_part(via) + "&src=" + query_part(src) + (rekit::own_traffic() ? "&own=1" : "");
 }
 
 LauncherStart launcher_start(const std::string& dir, bool seen, bool noted, const std::string& version, std::string* last) {

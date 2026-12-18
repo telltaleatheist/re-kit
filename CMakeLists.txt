@@ -50,6 +50,13 @@ add_library(rekit_objs OBJECT
 add_library(rekit_disc_objs OBJECT src/cue.cpp src/disc.cpp src/disc_source.cpp src/nrg.cpp)
 add_library(rekit_cdaudio_objs OBJECT src/cue_audio.cpp)
 add_library(rekit_cabinets_objs OBJECT src/installshield.cpp)
+# BT-143: the kit's user agent names its commit (re-setup-kit/<commit>); "unknown" outside a git checkout.
+execute_process(COMMAND git -C "${CMAKE_CURRENT_SOURCE_DIR}" rev-parse --short=7 HEAD OUTPUT_VARIABLE REKIT_COMMIT
+                OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+if(NOT REKIT_COMMIT)
+  set(REKIT_COMMIT unknown)
+endif()
+set_property(SOURCE src/update.cpp APPEND PROPERTY COMPILE_DEFINITIONS REKIT_KIT_VERSION="${REKIT_COMMIT}")
 foreach(o rekit_objs rekit_disc_objs rekit_cdaudio_objs rekit_cabinets_objs)
   target_link_libraries(${o} PUBLIC rekit_usage)
   # Position-independent: a game may link the kit into a shared library (mech3-pm-re's libpmprobe.so; GNU ld refuses
