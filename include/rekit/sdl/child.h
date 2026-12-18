@@ -17,11 +17,15 @@ namespace rekit::sdl {
 // is first cleared on every handle the program holds; the pipes and redirects SDL makes for the child are made inside
 // the start, so the child still gets those and nothing else. A start that takes SDL's default stdio still writes to
 // the program's own (its log too): SDL hands the child fresh copies of the std handles, also made inside the start.
-// Starts are one at a time. Elsewhere: SDL's start as is.
+// Starts are one at a time. Elsewhere (BT-131): every descriptor the program has open is first marked close-on-exec.
+// SDL's POSIX start lists each one open without it and has the child close it, and on macOS one that another thread
+// closes before the spawn fails the whole start (EBADF); marked, they are not listed. The child still gets what SDL
+// hands it on stdin, stdout and stderr (dup2 clears the mark on its copy).
 SDL_Process* create_process(SDL_PropertiesID props);
 
 // On Windows: clears the inherit flag on every handle this program holds; how many were cleared (-1: the handles
-// could not be listed). create_process does this before each start. Elsewhere 0.
+// could not be listed). Elsewhere: marks every descriptor above stderr close-on-exec (from /dev/fd, /proc/self/fd on
+// Linux); how many were not. create_process does this before each start.
 int stop_inheriting();
 
 SDL_Process* start_child(const char* const* args);
