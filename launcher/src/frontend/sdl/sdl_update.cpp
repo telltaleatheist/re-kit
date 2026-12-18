@@ -1,0 +1,1144 @@
+#include "frontend/sdl/sdl_update.h"
+#include "frontend/sdl/family.h"
+#include "frontend/sdl/launcher_settings.h"
+#include "frontend/sdl/sdl_games.h"  // detach_soon
+
+#include "rekit/hash.h"
+#include "rekit/sign.h"
+#include "rekit/portable.h"
+#include "rekit/sdl/child.h"
+#include "upgrades/update/sources.h"
+
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+#include <SDL3/SDL.h>
+
+#include <cstdio>
+#include <cctype>
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <mutex>
+#include <thread>
+#include <cstring>
+#include <vector>
+
+namespace fs = std::filesystem;
+
+namespace sdlfe {
+namespace {
+
+// A child's output read at least SDL's 1024-byte read-ahead at a time. A smaller read on Windows goes through it, and
+// SDL 3.4.20 (SDL_iostream.c, windows_file_read's FIXME) drops what the read-ahead still held when the pipe then has
+// nothing more: Revenge's 334-byte status came back as its first 256, unreadable (2026-11-28, docs/launcher.md).
+constexpr size_t kPipeRead = 4096;
+
+// A name part no other run of ours picks: the clock's nanoseconds and a count (SDL's ticks are 0 before its init).
+std::string unique_part() {
+  static std::atomic<int> n{0};  // asked from several threads at once: two once had one name, and each other's answer
+  return std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-" + std::to_string(++n);
+}
+
+// The system's curl: Windows' own in System32 (never one a folder on PATH puts first), the usual places elsewhere.
+std::string curl_path() {
+#if defined(_WIN32)
+  if (const char* root = std::getenv("SystemRoot")) {
+    const fs::path p = fs::path(root) / "System32" / "curl.exe";
+    std::error_code ec;
+    if (fs::is_regular_file(p, ec)) return p.string();
+  }
+  return {};
+#else
+  for (const char* p : {"/usr/bin/curl", "/bin/curl", "/usr/local/bin/curl"}) {
+    std::error_code ec;
+    if (fs::is_regular_file(p, ec)) return p;
+  }
+  return {};
+#endif
+}
+
+}  // namespace
+
+namespace {
+std::atomic<bool> g_stop_asking{false};  // stop_asking(): the launcher closing
+}
+
+void stop_asking(bool stop) { g_stop_asking = stop; }
+
+namespace {
+#if defined(_WIN32)
+const char* const kExitHandle = "mw3.exit_handle";  // start_quiet's own handle on the process
+void SDLCALL close_exit_handle(void*, void* h) { CloseHandle(static_cast<HANDLE>(h)); }
+#endif
+}  // namespace
+
+namespace {
+std::mutex g_starting;  // create_process: one start at a time
+}  // namespace
+
+SDL_Process* create_process(SDL_PropertiesID props) {
+  for (int tries = 1;; ++tries) {
+    SDL_Process* p = nullptr;
+    {
+      std::lock_guard<std::mutex> one(g_starting);
+      p = rekit::sdl::create_process(props);  // on Windows the child inherits none of the launcher's files
+    }
+#if defined(_WIN32)
+    return p;
+#else
+    if (p || tries == 4 || std::strncmp(SDL_GetError(), "posix_spawn() failed", 20) != 0) return p;
+    std::printf("mw3: launcher: a program did not start (%s): tried again\n", SDL_GetError());
+    SDL_Delay(static_cast<Uint32>(10 * tries));
+#endif
+  }
+}
+
+SDL_Process* start_quiet(SDL_PropertiesID props) {
+#if defined(_WIN32)
+  SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, true);  // CREATE_NO_WINDOW
+#endif
+  SDL_Process* p = create_process(props);
+#if defined(_WIN32)
+  if (p) {
+    const SDL_PropertiesID pp = SDL_GetProcessProperties(p);
+    const DWORD pid = static_cast<DWORD>(SDL_GetNumberProperty(pp, SDL_PROP_PROCESS_PID_NUMBER, 0));
+    if (HANDLE h = pid ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) : nullptr)
+      SDL_SetPointerPropertyWithCleanup(pp, kExitHandle, h, close_exit_handle, nullptr);
+  }
+#endif
+  return p;
+}
+
+bool wait_quiet(SDL_Process* p, bool block, int* code) {
+  int c = -1;
+  if (!SDL_WaitProcess(p, block, &c)) return false;
+#if defined(_WIN32)
+  DWORD rc = 0;
+  const HANDLE h = static_cast<HANDLE>(SDL_GetPointerProperty(SDL_GetProcessProperties(p), kExitHandle, nullptr));
+  c = h && GetExitCodeProcess(h, &rc) ? static_cast<int>(rc) : -1;
+#endif
+  if (code) *code = c;
+  return true;
+}
+
+bool live_check() {
+  const char* v = sdlfe::family::env("LIVE_CHECK");
+  return v && std::string(v) == "1";
+}
+
+bool curl_get(const std::string& url, int seconds, std::string* out, std::string* error, bool allow_file, bool fresh,
+              const std::atomic<bool>* stop) {
+  out->clear();
+  if (g_stop_asking) return *error = "not asked: the launcher is closing", false;
+  if (stop && *stop) return *error = "not waited for", false;
+  const std::string curl = curl_path();
+  if (curl.empty()) return *error = "this computer has no curl to ask for releases with", false;
+  const bool file = url.rfind("file://", 0) == 0;
+  if (file && !allow_file) return *error = "not an https address", false;
+  // MW3_DOWNLOAD_LOCAL_HTTP (checks): plain http to this computer only, a stand-in server (curl_download's rule).
+  const bool local = sdlfe::family::sdl_env("DOWNLOAD_LOCAL_HTTP") && url.rfind("http://127.0.0.1:", 0) == 0;
+  std::error_code ec;
+  const fs::path body = fs::temp_directory_path(ec) / ("mw3-update-" + unique_part() + ".json");
+  const std::string limit = std::to_string(seconds);
+  std::vector<std::string> args = {curl, "--silent", "--show-error", "--fail", "--location", "--max-time", limit,
+                                   "--proto", file ? "=file" : local ? "=http" : "=https", "--proto-redir", "=https",
+                                   "--header", "Accept: application/vnd.github+json", "--user-agent", user_agent()};
+  if (fresh) args.insert(args.end(), {"--header", "Cache-Control: no-cache", "--header", "Pragma: no-cache"});
+  args.insert(args.end(), {"--output", body.string(), url});
+  if (const char* to = sdlfe::family::env("CURL_ARGS_TO"))  // checks: the arguments written, a line each
+    if (std::ofstream f(to, std::ios::app); f)
+      for (const std::string& a : args) f << a << "\n";
+  std::vector<const char*> argv;
+  for (const std::string& a : args) argv.push_back(a.c_str());
+  argv.push_back(nullptr);
+  const SDL_PropertiesID props = SDL_CreateProperties();
+  SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, argv.data());
+  SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_NULL);
+  SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
+  SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_TO_STDOUT_BOOLEAN, true);  // curl's reason
+  SDL_Process* p = start_quiet(props);
+  SDL_DestroyProperties(props);
+  if (!p) return *error = std::string("curl could not be started (") + SDL_GetError() + ")", false;
+  // Its few lines read as they come (a full pipe would stall it), until it ends or our own limit passes.
+  std::string said;
+  int code = -1;
+  bool ended = false;
+  const Uint64 until = SDL_GetTicks() + static_cast<Uint64>(seconds + 5) * 1000;
+  SDL_IOStream* io = SDL_GetProcessOutput(p);
+  while (!(ended = wait_quiet(p, false, &code)) && SDL_GetTicks() < until && !g_stop_asking && !(stop && *stop)) {
+    char buf[kPipeRead];
+    if (io) {
+      const size_t n = SDL_ReadIO(io, buf, sizeof buf);
+      said.append(buf, n);
+      if (n == 0) SDL_Delay(20);
+    } else {
+      SDL_Delay(20);
+    }
+  }
+  if (!ended) {  // past our limit, or the launcher closing: curl stopped, never waited out
+    SDL_KillProcess(p, true);
+    wait_quiet(p, true, &code);
+    SDL_DestroyProcess(p);
+    fs::remove(body, ec);
+    return *error = g_stop_asking ? "stopped: the launcher is closing" : stop && *stop ? "not waited for" : "the server did not answer in time", false;
+  }
+  if (io)
+    for (char buf[kPipeRead]; const size_t n = SDL_ReadIO(io, buf, sizeof buf);) said.append(buf, n);
+  SDL_DestroyProcess(p);
+  {
+    std::ifstream f(body, std::ios::binary);
+    out->assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+  }
+  fs::remove(body, ec);
+  if (code != 0) {
+    while (!said.empty() && (said.back() == '\n' || said.back() == '\r')) said.pop_back();
+    if (said.rfind("curl: ", 0) == 0) said.erase(0, 6);
+    if (const size_t paren = said.find(") "); said.rfind("(", 0) == 0 && paren != std::string::npos) said.erase(0, paren + 2);
+    out->clear();
+    return *error = said.empty() ? "curl stopped (" + std::to_string(code) + ")" : said, false;
+  }
+  return true;
+}
+
+bool curl_download(const std::string& url, const std::string& to, uint64_t size, const DownloadFn& progress,
+                   std::string* error, bool* cancelled, bool allow_file) {
+  *cancelled = false;
+  const std::string curl = curl_path();
+  if (curl.empty()) return *error = "this computer has no curl to download with", false;
+  const bool file = url.rfind("file://", 0) == 0;
+  if (file && !allow_file) return *error = "not an https address", false;
+  // MW3_DOWNLOAD_LOCAL_HTTP (checks): plain http to this computer only, a stand-in server that drops the connection.
+  const bool local = sdlfe::family::sdl_env("DOWNLOAD_LOCAL_HTTP") && url.rfind("http://127.0.0.1:", 0) == 0;
+  std::error_code ec;
+  const std::string part = to + ".part";
+  fs::remove(part, ec);
+  const auto got_bytes = [&]() { return fs::exists(part, ec) ? static_cast<uint64_t>(fs::file_size(part, ec)) : uint64_t{0}; };
+  const auto stop = [&]() {  // a cancel, or the launcher closing
+    return g_stop_asking || (progress && !progress(size ? std::min(1.0, static_cast<double>(got_bytes()) / static_cast<double>(size)) : 0.0, got_bytes(), false));
+  };
+  // One curl run, from the part's end when `resume` (curl's --continue-at -): its exit code, -2 for a cancel.
+  const auto attempt = [&](bool resume, std::string* said) {
+    std::vector<std::string> args = {curl, "--silent", "--show-error", "--fail", "--location", "--connect-timeout",
+                                     std::to_string(settings::whole(settings::kConnectSeconds)), "--speed-limit",
+                                     std::to_string(settings::whole(settings::kSlowBytesPerSecond)), "--speed-time",
+                                     std::to_string(settings::whole(settings::kSlowSeconds)), "--proto", file ? "=file" : local ? "=http" : "=https",
+                                     "--proto-redir", "=https", "--user-agent", sdlfe::family::get().user_agent, "--output", part};
+    if (resume) args.push_back("--continue-at"), args.push_back("-");
+    args.push_back(url);
+    std::vector<const char*> argv;
+    for (const std::string& a : args) argv.push_back(a.c_str());
+    argv.push_back(nullptr);
+    const SDL_PropertiesID props = SDL_CreateProperties();
+    SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, argv.data());
+    SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_NULL);
+    SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
+    SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_TO_STDOUT_BOOLEAN, true);
+    SDL_Process* p = start_quiet(props);
+    SDL_DestroyProperties(props);
+    if (!p) return *said = std::string("curl could not be started (") + SDL_GetError() + ")", -1;
+    int code = -1;
+    SDL_IOStream* io = SDL_GetProcessOutput(p);
+    for (;;) {  // the bar (and a cancel) asked before each wait, so even a quick copy can be stopped
+      if (stop()) {
+        SDL_KillProcess(p, true);
+        wait_quiet(p, true, &code);
+        SDL_DestroyProcess(p);
+        return -2;
+      }
+      if (wait_quiet(p, false, &code)) break;
+      char buf[kPipeRead];
+      const size_t n = io ? SDL_ReadIO(io, buf, sizeof buf) : 0;
+      said->append(buf, n);
+      if (n == 0) SDL_Delay(50);
+    }
+    if (io)
+      for (char buf[kPipeRead]; const size_t n = SDL_ReadIO(io, buf, sizeof buf);) said->append(buf, n);
+    SDL_DestroyProcess(p);
+    return code;
+  };
+  // A dropped connection (2026-11-27): tried again after 5 s from where the part ends, while each try gets further
+  // (at most 5, the first retry always); a server that will not resume (curl 33, or HTTP 416) starts it over once.
+  // Whatever arrives is still checked whole by the caller (size, SHA-256), so a resume never installs a bad file.
+  std::string said;
+  int code = -1;
+  bool resume = false, restarted = false;
+  uint64_t before = 0;
+  for (int tries = 1;; ++tries) {
+    said.clear();
+    code = attempt(resume, &said);
+    if (code == -2) return fs::remove(part, ec), *cancelled = true, *error = "canceled", false;
+    const bool came_short = code == 0 && size > 0 && got_bytes() < size;  // whatever curl said: as its partial file
+    if (code == 0 && !came_short) break;
+    if (code == -1 || file) break;
+    if (came_short) code = 18;
+    const bool no_resume = code == 33 || (code == 22 && said.find("416") != std::string::npos);
+    const bool dropped = code == 6 || code == 7 || code == 18 || code == 28 || code == 35 || code == 52 || code == 55 || code == 56;
+    if (resume && no_resume && !restarted) {  // the server will not continue it: once more from the start
+      restarted = true, resume = false, fs::remove(part, ec);
+      std::printf("mw3: launcher: download: %s will not resume; starting it over\n", url.c_str());
+      continue;
+    }
+    const uint64_t now = got_bytes();
+    if (!dropped || tries >= 5 || (tries > 1 && now <= before)) {
+      if (came_short) code = 0;  // kept: the caller says how short (its size check)
+      break;
+    }
+    before = now, resume = now > 0;
+    std::printf("mw3: launcher: download: %s stopped at %llu bytes (curl %d); trying again in 5 s\n", url.c_str(),
+                static_cast<unsigned long long>(now), code);
+    for (int w = 0; w < 50; ++w) {  // 5 s, a cancel still heard
+      if (stop()) return fs::remove(part, ec), *cancelled = true, *error = "canceled", false;
+      SDL_Delay(100);
+    }
+  }
+  if (code != 0) {
+    fs::remove(part, ec);
+    while (!said.empty() && (said.back() == '\n' || said.back() == '\r')) said.pop_back();
+    if (said.rfind("curl: ", 0) == 0) said.erase(0, 6);
+    if (const size_t paren = said.find(") "); said.rfind("(", 0) == 0 && paren != std::string::npos) said.erase(0, paren + 2);
+    return *error = said.empty() ? "curl stopped (" + std::to_string(code) + ")" : said, false;
+  }
+  fs::remove(to, ec);
+  fs::rename(part, to, ec);
+  if (ec) {
+    fs::remove(part, ec);
+    return *error = "the download could not be kept: " + ec.message(), false;
+  }
+  return true;
+}
+
+namespace {
+// An address's host for the log: "github.com" from "https://github.com/...", "file" for a fixture.
+std::string host_of(const std::string& url) {
+  if (url.rfind("file://", 0) == 0) return "file";
+  const size_t at = url.find("://");
+  if (at == std::string::npos) return url;
+  const size_t end = url.find('/', at + 3);
+  return url.substr(at + 3, end == std::string::npos ? std::string::npos : end - at - 3);
+}
+}  // namespace
+
+std::string fetched_words(const Fetched& f, const std::string& name) {
+  static const char* const kWhy[] = {"ok", "canceled", "no SHA256SUMS", "SHA256SUMS not fetched", "no SHA256SUMS line",
+                                     "stopped", "does not match its SHA256SUMS line", "SHA256SUMS not trusted"};
+  std::printf("mw3: launcher: download of %s: %s%s%s\n", name.c_str(), kWhy[f.why], f.error.empty() ? "" : ": ", f.error.c_str());
+  switch (f.why) {
+    case Fetched::kCancelled: return "The download was canceled. Nothing was installed.";
+    case Fetched::kMismatch: return "The download arrived damaged, so nothing was installed. Try again.";
+    case Fetched::kSumsFailed: return "It can't be downloaded right now (check the internet connection). Nothing was installed.";
+    case Fetched::kStopped: return failure_words(f.error) + ". Nothing was installed.";
+    default: return "This release can't be checked, so nothing was downloaded. Try again later.";
+  }
+}
+
+std::string failure_words(const std::string& detail) {
+  std::string d;
+  for (char c : detail) d += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  auto has = [&](const char* w) { return d.find(w) != std::string::npos; };
+  if (has("sha") || has("match") || has("bytes, not") || has("damaged") || has("checksum")) return "The file arrived damaged";
+  if (has("space") || has("disk full") || has("enospc")) return "There is no room for it on the disk";
+  if (has("permission") || has("denied") || has("read-only")) return "Its folder can't be written";
+  if (has("cancel")) return "It was canceled";
+  return "It can't be downloaded right now (check the internet connection)";
+}
+
+std::string exit_words(int code) {
+  if (code > 0 && code < 256) return "closed with an error";  // its own exit(N): what it said is in its log
+  switch (static_cast<unsigned>(code)) {
+    case 0xC0000135u:  // a DLL not found
+    case 0xC000007Bu:  // not a program for this computer (a 32-bit DLL)
+      return "is missing a file it needs; reinstalling it may help";
+    default:  // 0xC0000005 (a crash), 0xC0000409, 0xC00000FD, a signal: the same to a player
+      return "stopped unexpectedly";
+  }
+}
+
+Fetched download_checked(const upgrades::update::Release& r, const std::string& name, const std::string& path,
+                         const DownloadFn& progress, bool allow_file, const char* log) {
+  namespace u = upgrades::update;
+  std::vector<const std::vector<u::Asset>*> homes = {&r.assets};
+  std::vector<bool> unsigned_ok = {r.unsigned_sums};
+  for (size_t i = 0; i < r.other_homes.size(); ++i)
+    homes.push_back(&r.other_homes[i]), unsigned_ok.push_back(i < r.other_unsigned_sums.size() && r.other_unsigned_sums[i]);
+  const auto find = [](const std::vector<u::Asset>& assets, const std::string& n) -> const u::Asset* {
+    for (const u::Asset& a : assets)
+      if (a.name == n && !a.url.empty()) return &a;
+    return nullptr;
+  };
+  // Each home's SHA256SUMS line for `name`, asked once and only when needed (why: what stopped it).
+  struct Line {
+    bool asked = false;
+    Fetched::Why why = Fetched::kOk;
+    std::string line, error;
+  };
+  std::vector<Line> lines(homes.size());
+  const auto line_of = [&](size_t k) -> Line& {
+    Line& l = lines[k];
+    if (l.asked) return l;
+    l.asked = true;
+    const u::Asset* sums = find(*homes[k], "SHA256SUMS");
+    std::string list;
+    if (!sums) l.why = Fetched::kNoSums;
+    else if (!curl_get(sums->url, sdlfe::settings::whole(sdlfe::settings::kSumsSeconds), &list, &l.error, allow_file)) l.why = Fetched::kSumsFailed;
+    else if ((l.line = u::sums_line(list, name)).empty()) l.why = Fetched::kNoLine;
+    if (!l.line.empty()) {  // signed (SHA256SUMS.sig, any home), or unsigned from a home sources.json allows that of
+      const u::Asset* sig = find(*homes[k], "SHA256SUMS.sig");
+      std::string sig_text, sig_error;
+      const bool signed_ok = sig && curl_get(sig->url, sdlfe::settings::whole(sdlfe::settings::kSumsSigSeconds), &sig_text, &sig_error, allow_file) && !rekit::signed_by(list, sig_text, u::signing_keys()).empty();
+      if (!signed_ok && !unsigned_ok[k]) {
+        l.why = Fetched::kUnsigned, l.line.clear();
+        l.error = sig ? "its SHA256SUMS.sig does not check against the launcher's keys" : "its SHA256SUMS is not signed";
+        std::printf("mw3: launcher: %s: %s from %s: %s\n", log, name.c_str(), host_of(sums->url).c_str(), l.error.c_str());
+      } else if (!signed_ok) {
+        std::printf("mw3: launcher: %s: %s's SHA256SUMS from %s: unsigned, taken (a home sources.json allows that of)\n", log, name.c_str(), host_of(sums->url).c_str());
+      }
+    }
+    return l;
+  };
+  std::error_code ec;
+  Fetched first;
+  bool failed_once = false;
+  const auto fail = [&](const Fetched& f, size_t k, const std::string& what) {
+    std::printf("mw3: launcher: %s: %s from %s: %s%s\n", log, name.c_str(), host_of(find(*homes[k], name)->url).c_str(), what.c_str(),
+                k + 1 < homes.size() ? "; trying the next home" : "");
+    if (!failed_once) first = f, failed_once = true;
+  };
+  for (size_t k = 0; k < homes.size(); ++k) {
+    const u::Asset* file = find(*homes[k], name);
+    if (!file) continue;
+    // This home's line, else the others' when every one that has one agrees.
+    Fetched f;
+    std::string want = line_of(k).line;
+    if (want.empty()) {
+      f.why = lines[k].why, f.error = lines[k].error;
+      std::string agreed;
+      bool clash = false;
+      for (size_t j = 0; j < homes.size(); ++j) {
+        if (j == k) continue;
+        const std::string& o = line_of(j).line;
+        if (o.empty()) continue;
+        if (!agreed.empty() && o != agreed) clash = true;
+        agreed = o;
+      }
+      if (agreed.empty() || clash) {
+        fail(f, k, clash ? "the other homes' SHA256SUMS disagree" : "no SHA256SUMS line for it");
+        continue;
+      }
+      want = agreed;
+    }
+    std::string error;
+    bool cancelled = false;
+    if (!curl_download(file->url, path, file->size, progress, &error, &cancelled, allow_file)) {
+      if (cancelled) {
+        Fetched c;
+        c.why = Fetched::kCancelled;
+        return c;
+      }
+      f.why = Fetched::kStopped, f.error = error;
+      fail(f, k, "the download stopped: " + error);
+      continue;
+    }
+    if (progress && !progress(1.0, file->size, true)) {  // its bytes in: checked next (a cancel here keeps nothing)
+      fs::remove(path, ec);
+      Fetched c;
+      c.why = Fetched::kCancelled;
+      return c;
+    }
+    const std::string got = rekit::sha256_path_hex(fs::path(path));  // made by path.string(): back the same way, as curl wrote it
+    if (got != want) {
+      fs::remove(path, ec);
+      f.why = Fetched::kMismatch, f.want = want, f.got = got;
+      fail(f, k, "it is " + got + ", SHA256SUMS says " + want);
+      continue;
+    }
+    if (k > 0) std::printf("mw3: launcher: %s: %s downloaded from %s\n", log, name.c_str(), host_of(file->url).c_str());
+    Fetched ok;
+    ok.why = Fetched::kOk, ok.sha256 = got, ok.github = k == 0 && r.first_home;
+    return ok;
+  }
+  fs::remove(path, ec);
+  return first;
+}
+
+Downloaded download_update(const upgrades::update::Release& r, const std::string& dir, const DownloadFn& progress) {
+  namespace u = upgrades::update;
+  Downloaded d;
+  const bool allow_file = sdlfe::family::env("UPDATE_API") != nullptr;  // checks: a fixture's file:// assets
+  const u::Platform platform = u::this_platform();
+  const u::Asset* package = self_asset(r);  // a portable copy's zip, else the platform's own
+  if (!package)
+    return d.words = std::string("This release has no ") + (portable_copy() ? "Windows zip" : u::platform_package_words(platform)) + " to download.", d;
+  std::error_code ec;
+  fs::create_directories(dir, ec);
+  const std::string path = (fs::path(dir) / package->name).string();
+  const Fetched f = download_checked(r, package->name, path, progress, allow_file, "update download");
+  switch (f.why) {
+    case Fetched::kOk:
+      d.ok = true, d.path = path, d.github = f.github;
+      d.words = "Downloaded and checked: " + package->name + ".";
+      break;
+    case Fetched::kCancelled: d.cancelled = true, d.words = "The download was canceled. Nothing was installed."; break;
+    case Fetched::kMismatch:
+      d.words = "The download arrived damaged, so nothing was installed. Try again; if it happens again, download it from the release's page.";
+      break;
+    default: d.words = fetched_words(f, package->name), d.detail = f.error; break;
+  }
+  return d;
+}
+
+namespace {
+// A tool run to its end with its arguments as an array (hdiutil): its exit code, its output in `said`.
+int run_tool(const std::vector<std::string>& args, int seconds, std::string* said, Ran* ran = nullptr, bool quits = false) {
+  std::vector<const char*> argv;
+  for (const std::string& a : args) argv.push_back(a.c_str());
+  argv.push_back(nullptr);
+  const SDL_PropertiesID props = SDL_CreateProperties();
+  SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, argv.data());
+  SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_NULL);
+  SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
+  SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_TO_STDOUT_BOOLEAN, true);
+  SDL_Process* p = nullptr;
+  {
+    const ChildEnv own(props, args.empty() ? std::string() : args.front());
+    p = start_quiet(props);
+  }
+  SDL_DestroyProperties(props);
+  if (ran) *ran = p ? Ran::kEnded : Ran::kNotStarted;
+  if (!p) return -1;
+  int code = -1;
+  bool ended = false;
+  SDL_IOStream* io = SDL_GetProcessOutput(p);
+  const Uint64 until = SDL_GetTicks() + static_cast<Uint64>(seconds) * 1000;
+  while (!(ended = wait_quiet(p, false, &code)) && SDL_GetTicks() < until && !(quits && g_stop_asking)) {
+    char buf[kPipeRead];
+    const size_t n = io ? SDL_ReadIO(io, buf, sizeof buf) : 0;
+    said->append(buf, n);
+    if (n == 0) SDL_Delay(20);
+  }
+  if (!ended) SDL_KillProcess(p, true), wait_quiet(p, true, &code), code = -1;
+  if (!ended && ran) *ran = Ran::kTimedOut;
+  if (io)
+    for (char buf[kPipeRead]; const size_t n = SDL_ReadIO(io, buf, sizeof buf);) said->append(buf, n);
+  SDL_DestroyProcess(p);
+  return code;
+}
+
+// Our running program's package: the Mac app holding this executable, Linux's $APPIMAGE; empty when not one.
+std::string running_package() {
+  if (const char* t = sdlfe::family::env("UPDATE_TARGET")) return t;  // checks
+#if defined(__APPLE__)
+  char buf[4096];
+  uint32_t n = sizeof buf;
+  if (_NSGetExecutablePath(buf, &n) != 0) return {};
+  std::error_code ec;
+  const fs::path exe = fs::weakly_canonical(fs::path(buf), ec);
+  const fs::path app = exe.parent_path().parent_path().parent_path();  // X.app/Contents/MacOS/mw3launcher
+  return app.extension() == ".app" ? app.string() : std::string();
+#elif defined(_WIN32)
+  return {};
+#else
+  const char* a = std::getenv("APPIMAGE");
+  return a ? a : std::string();
+#endif
+}
+
+bool is_our_app(const fs::path& app) {
+  std::error_code ec;
+  return app.extension() == ".app" && fs::is_regular_file(app / "Contents" / "MacOS" / sdlfe::family::get().program, ec);
+}
+}  // namespace
+
+namespace {
+std::vector<std::pair<std::string, std::string>> g_appimage_vars;  // what keep_appimage_from_children took out
+}  // namespace
+
+std::string keep_appimage_from_children() {
+  std::string names;
+#if !defined(_WIN32)
+  SDL_Environment* env = SDL_GetEnvironment();
+  const char* d = SDL_GetEnvironmentVariable(env, "APPDIR");
+  const std::string dir = d && *d ? d : "";
+  char** all = SDL_GetEnvironmentVariables(env);
+  for (char** v = all; v && *v; ++v) {
+    const std::string kv = *v;
+    const size_t eq = kv.find('=');
+    if (eq == std::string::npos || eq == 0) continue;
+    const std::string name = kv.substr(0, eq), value = kv.substr(eq + 1);
+    const bool runtime = name == "APPIMAGE" || name == "APPDIR" || name == "ARGV0" || name == "OWD";
+    if (!runtime && (dir.empty() || value.find(dir) == std::string::npos)) continue;
+    std::string kept;  // a list's entries outside the mount (a value that is one path: a list of one)
+    if (!runtime) {
+      size_t at = 0;
+      for (;;) {
+        const size_t colon = value.find(':', at);
+        const std::string e = value.substr(at, colon == std::string::npos ? std::string::npos : colon - at);
+        if (!e.empty() && e != dir && e.rfind(dir + "/", 0) != 0) kept += (kept.empty() ? "" : ":") + e;
+        if (colon == std::string::npos) break;
+        at = colon + 1;
+      }
+      if (kept == value) continue;  // only a longer name that starts like the mount's
+    }
+    g_appimage_vars.emplace_back(name, value);
+    if (kept.empty()) SDL_UnsetEnvironmentVariable(env, name.c_str());
+    else SDL_SetEnvironmentVariable(env, name.c_str(), kept.c_str(), true);
+    names += (names.empty() ? "" : ", ") + name;
+  }
+  SDL_free(all);
+#endif
+  return names;
+}
+
+ChildEnv::ChildEnv(SDL_PropertiesID props, const std::string& bin, const std::string& update_tag) {
+  const char* dir = std::getenv("APPDIR");  // this process's own, kept
+  const bool own_mount = !g_appimage_vars.empty() && dir && *dir && bin.rfind(std::string(dir) + "/", 0) == 0;
+  if (!own_mount && update_tag.empty()) return;
+  env = SDL_CreateEnvironment(false);
+  char** all = SDL_GetEnvironmentVariables(SDL_GetEnvironment());  // as the others get it (MW3_LAUNCHER_WATCHES too)
+  for (char** v = all; env && v && *v; ++v) {
+    const std::string kv = *v;
+    const size_t eq = kv.find('=');
+    if (eq != std::string::npos) SDL_SetEnvironmentVariable(env, kv.substr(0, eq).c_str(), kv.c_str() + eq + 1, true);
+  }
+  SDL_free(all);
+  if (own_mount)
+    for (const auto& [name, value] : g_appimage_vars) SDL_SetEnvironmentVariable(env, name.c_str(), value.c_str(), true);
+  if (env && !update_tag.empty()) SDL_SetEnvironmentVariable(env, kUpdateAvailableEnv, update_tag.c_str(), true);
+  if (env) SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ENVIRONMENT_POINTER, env);
+}
+
+ChildEnv::~ChildEnv() {
+  if (env) SDL_DestroyEnvironment(env);
+}
+
+int run_program(const std::vector<std::string>& args, int seconds, std::string* said, Ran* ran, bool quits) {
+  return run_tool(args, seconds, said, ran, quits);
+}
+
+bool start_detached(const std::string& program, const std::vector<std::string>& args) {
+  std::vector<const char*> argv = {program.c_str()};
+  for (const std::string& a : args) argv.push_back(a.c_str());
+  argv.push_back(nullptr);
+  const SDL_PropertiesID props = SDL_CreateProperties();
+  SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, const_cast<char**>(argv.data()));
+  SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_NULL);
+  SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_NULL);
+  SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_NULL);
+  SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, true);
+  SDL_Process* p = create_process(props);
+  SDL_DestroyProperties(props);
+  if (!p) return false;
+  SDL_DestroyProcess(p);
+  return true;
+}
+
+namespace {
+constexpr const char* kAside = ".update-old";             // a portable copy's file replaced, until it can go
+constexpr const char* kPortableStaging = ".launcher-update";  // the zip unpacked inside the copy (sdl_games marks it)
+constexpr const char* kAsideList = ".launcher-update-old.txt";  // the asides still held, removed at the next start
+#if defined(_WIN32)
+const std::string kLauncherExe = sdlfe::family::get().program + ".exe";
+#else
+const std::string kLauncherExe = sdlfe::family::get().program;
+#endif
+
+std::string portable_dir() {
+  if (const char* d = sdlfe::family::env("UPDATE_PORTABLE"); d && *d) return d;
+  const char* base = SDL_GetBasePath();  // the folder of the running program
+  return base ? base : "";
+}
+
+bool ends_with_lower(std::string s, const std::string& end) {
+  for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  return s.size() >= end.size() && s.compare(s.size() - end.size(), end.size(), end) == 0;
+}
+
+// The asides an update could not remove (a running program's own file), one path per line relative to the copy.
+std::vector<std::string> read_aside_list(const fs::path& base) {
+  std::vector<std::string> out;
+  std::ifstream in(base / kAsideList, std::ios::binary);
+  for (std::string line; std::getline(in, line);) {
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    if (!line.empty()) out.push_back(line);
+  }
+  return out;
+}
+void write_aside_list(const fs::path& base, const std::vector<std::string>& list) {
+  std::error_code ec;
+  if (list.empty()) return void(fs::remove(base / kAsideList, ec));
+  std::ofstream out(base / kAsideList, std::ios::binary | std::ios::trunc);
+  for (const std::string& l : list) out << l << '\n';
+}
+}  // namespace
+
+bool portable_copy_in(const std::string& dir) {
+#if defined(_WIN32)
+  if (dir.empty()) return false;
+  std::error_code ec;
+  for (const fs::directory_entry& e : fs::directory_iterator(fs::u8path(dir), ec)) {
+    std::string n = e.path().filename().u8string();
+    for (char& c : n) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (n.rfind("unins", 0) == 0 && ends_with_lower(n, ".exe")) return false;  // a Setup's install (Inno's uninstaller)
+  }
+  return true;
+#else
+  (void)dir;
+  return false;
+#endif
+}
+
+bool portable_copy() {
+  if (const char* d = sdlfe::family::env("UPDATE_PORTABLE"); d && *d) return true;
+  return portable_copy_in(portable_dir());
+}
+
+const upgrades::update::Asset* self_asset_in(const upgrades::update::Release& r, const std::string& dir) {
+  namespace u = upgrades::update;
+  return portable_copy_in(dir) ? u::portable_zip(r) : u::platform_asset(r, u::this_platform());
+}
+
+const upgrades::update::Asset* self_asset(const upgrades::update::Release& r) {
+  namespace u = upgrades::update;
+  return portable_copy() ? u::portable_zip(r) : u::platform_asset(r, u::this_platform());
+}
+
+namespace {
+// A file Windows holds for a moment: a scanner reading what was just unzipped (2026-12-01, release gate case 19:
+// "being used by another process"). Sharing or lock violation, or access denied; nothing elsewhere.
+bool held_for_now(const std::error_code& ec) {
+#if defined(_WIN32)
+  if (ec.category() == std::system_category()) return ec.value() == ERROR_ACCESS_DENIED || ec.value() == ERROR_SHARING_VIOLATION || ec.value() == ERROR_LOCK_VIOLATION;
+  return ec == std::errc::permission_denied || ec == std::errc::device_or_resource_busy;
+#else
+  (void)ec;
+  return false;
+#endif
+}
+// fs::rename, tried again while the file is held: waits of 0.1, 0.25, 0.5 s, then 1 s, about 10 s in all, each one
+// logged (a slow scanner shows in the launcher's log). Anything else fails at once, as before.
+void rename_waiting(const fs::path& from, const fs::path& to, std::error_code& ec) {
+  static constexpr int kWaitMs[] = {100, 250, 500, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000};
+  for (size_t i = 0;; ++i) {
+    fs::rename(from, to, ec);
+    if (!ec || !held_for_now(ec) || i == std::size(kWaitMs)) return;
+    std::printf("mw3: launcher: update: %s is held (%s): try %zu failed, waiting %d ms\n", from.filename().u8string().c_str(),
+                ec.message().c_str(), i + 1, kWaitMs[i]);
+    std::fflush(stdout);
+    std::this_thread::sleep_for(std::chrono::milliseconds(kWaitMs[i]));
+  }
+}
+}  // namespace
+
+Installed install_portable(const std::string& zip, const std::string& dir) {
+  Installed in;
+  std::error_code ec;
+  const fs::path base = fs::u8path(dir), staged = base / kPortableStaging;
+  std::string error;
+  std::printf("mw3: launcher: update: a portable copy at %s, replaced from %s\n", dir.c_str(), fs::path(zip).filename().string().c_str());
+  if (!games::unzip_staged(zip, staged.string(), &error)) {
+    games::clear_staged(staged.string());
+    return in.words = "The update could not be unpacked (" + error + "): nothing was changed.", in;
+  }
+  // unzip takes off the zip's one top folder (BattleTech; MW3-Rebuild-<v>-win64 before).
+  if (!fs::is_regular_file(staged / kLauncherExe, ec)) {
+    games::clear_staged(staged.string());
+    return in.words = std::string("The downloaded zip holds no ") + kLauncherExe + ": nothing was changed.", in;
+  }
+  std::vector<fs::path> files;
+  for (fs::recursive_directory_iterator it(staged, ec), end; !ec && it != end; it.increment(ec))
+    if (it->is_regular_file(ec) && it->path().filename() != ".rebuild-staging")  // sdl_games' mark, not the package's
+      files.push_back(it->path().lexically_relative(staged));
+  // The zip's portable.txt (every Windows zip ships it) is never put in place: the copy stays as it was, portable with
+  // its own mark or not without one, as a game's update keeps what its folder had (sdl_games; rekit/portable.h).
+  files.erase(std::remove(files.begin(), files.end(), fs::path(rekit::kPortableMark)), files.end());
+  // In name order, the launcher itself last: a failure leaves the running program untouched as long as it can.
+  std::sort(files.begin(), files.end(), [](const fs::path& a, const fs::path& b) {
+    const bool ae = a == kLauncherExe, be = b == kLauncherExe;
+    return ae != be ? be : a < b;
+  });
+  struct Step {
+    fs::path target, aside;
+    bool had = false;
+  };
+  std::vector<Step> done;
+  auto undo = [&](const std::string& why) {
+    for (auto s = done.rbegin(); s != done.rend(); ++s) {
+      std::error_code e;
+      rename_waiting(s->target, staged / s->target.lexically_relative(base), e);
+      if (s->had) rename_waiting(s->aside, s->target, e);
+    }
+    games::clear_staged(staged.string());
+    std::printf("mw3: launcher: update: undone: %s\n", why.c_str());
+    return in.words = "The update could not be put in place (" + why + "): this copy is as it was.", in;
+  };
+  for (const fs::path& rel : files) {
+    Step s;
+    s.target = base / rel;
+    s.had = fs::exists(fs::symlink_status(s.target, ec));
+    if (s.had) {
+      s.aside = s.target;
+      s.aside += kAside;
+      for (int n = 1; fs::exists(fs::symlink_status(s.aside, ec)); ++n) {  // a leftover still held: another name
+        fs::remove(s.aside, ec);
+        if (!fs::exists(fs::symlink_status(s.aside, ec))) break;
+        s.aside = s.target, s.aside += kAside + std::to_string(n);
+      }
+      rename_waiting(s.target, s.aside, ec);
+      if (ec) return undo(rel.u8string() + " could not be moved aside: " + ec.message());
+    } else {
+      fs::create_directories(s.target.parent_path(), ec);
+    }
+    rename_waiting(staged / rel, s.target, ec);
+    if (ec) {
+      std::error_code e;
+      if (s.had) rename_waiting(s.aside, s.target, e);
+      return undo(rel.u8string() + " could not be put in place: " + ec.message());
+    }
+    done.push_back(s);
+  }
+  // Only what this update set aside is removed, now or at the next start (the list): the launcher may sit at the family
+  // folder's root, beside the games' folders, and nothing else there is its to remove.
+  std::vector<std::string> held = read_aside_list(base);
+  for (const Step& s : done)
+    if (s.had && (fs::remove(s.aside, ec), fs::exists(fs::symlink_status(s.aside, ec))))
+      held.push_back(s.aside.lexically_relative(base).generic_u8string());
+  const size_t left = held.size();
+  write_aside_list(base, held);
+  games::clear_staged(staged.string());
+  std::printf("mw3: launcher: update: %zu files put in place, %zu old ones left for the next start\n", done.size(), left);
+  in.ok = true;
+  in.words = "Updated in place: the " + sdlfe::family::get().launcher + " starts again now.";
+  in.restart = (base / kLauncherExe).u8string();
+  return in;
+}
+
+// A download folder of ours in the temp folder (2026-11-28, no clutter): a file in it an hour old is done with (a Setup
+// run from it, a download a crash or a failed install left), one still being written stays; then the folder, when
+// nothing but its mark (if it has one) is left. Its subfolders are never walked.
+static void clear_old_downloads(const fs::path& dl, const char* mark) {
+  std::error_code ec;
+  if (mark && fs::is_directory(dl, ec) && !fs::is_regular_file(dl / mark, ec)) return;  // not the launcher's
+  const auto hour_ago = fs::file_time_type::clock::now() - std::chrono::hours(1);
+  size_t left = 0;
+  for (const auto& e : fs::directory_iterator(dl, ec)) {
+    if (mark && e.path().filename() == mark) continue;
+    if (e.is_regular_file(ec) && e.last_write_time(ec) < hour_ago && fs::remove(e.path(), ec))
+      std::printf("mw3: launcher: the old download %s removed\n", e.path().string().c_str());
+    else ++left;
+  }
+  if (left == 0 && fs::is_directory(dl, ec)) {
+    if (mark) fs::remove(dl / mark, ec);
+    fs::remove(dl, ec);  // only when empty
+  }
+}
+
+// At the start of a portable copy: what an update left (a running program's old file, an unpacking stopped short).
+void clear_update_leftovers() {
+  std::error_code ec;
+  const fs::path tmp = fs::temp_directory_path(ec);
+  clear_old_downloads(tmp / (sdlfe::family::get().temp_stem + "update"), nullptr);  // the launcher's own update
+  clear_old_downloads(tmp / (sdlfe::family::get().temp_stem + "games"), nullptr);   // games' packages (games::install)
+  clear_old_downloads(fs::u8path(games::originals_dir()), games::kOriginalMark);  // original game files (games::get_original)
+#if !defined(_WIN32)
+  // An app's or AppImage's swap that could not remove its old copy (swap_in's .old, .new): only ours, as swap_in tells.
+  if (const std::string target = running_package(); !target.empty())
+    for (const char* end : {".old", ".new"}) {
+      const fs::path left = target + end;
+      const bool ours = fs::is_regular_file(fs::symlink_status(left, ec)) ? fs::path(target).extension() == ".AppImage"
+                                                                           : fs::is_regular_file(left / "Contents" / "MacOS" / sdlfe::family::get().program, ec);
+      if (ours && fs::remove_all(left, ec) > 0) std::printf("mw3: launcher: update: the old copy %s removed\n", left.string().c_str());
+    }
+#endif
+  if (!portable_copy()) return;
+  const fs::path base = fs::u8path(portable_dir());
+  // Only the files the last update listed (never a walk of the folder: the games' folders may be beside it), each a
+  // path inside the copy whose name is an aside's.
+  size_t removed = 0;
+  std::vector<std::string> still;
+  for (const std::string& line : read_aside_list(base)) {
+    const fs::path rel = fs::u8path(line).lexically_normal();
+    const bool ours = !rel.empty() && rel.is_relative() && *rel.begin() != ".." && rel.filename().u8string().find(kAside) != std::string::npos;
+    if (!ours || !fs::is_regular_file(fs::symlink_status(base / rel, ec))) continue;
+    if (fs::remove(base / rel, ec)) ++removed;
+    else still.push_back(line);  // still held: tried again at the next start
+  }
+  write_aside_list(base, still);
+  games::clear_staged((base / kPortableStaging).string());
+  if (removed) std::printf("mw3: launcher: update: %zu files the last update replaced, removed\n", removed);
+}
+
+#if defined(_WIN32)
+namespace {
+// The launcher's own Setup registration (tools/windows/installer.iss, LauncherAppId). MW3_LAUNCHER_APP_ID (checks: a
+// twin built with a stand-in AppId) names another.
+std::string launcher_uninstall_key() {
+  const char* id = sdlfe::family::env("LAUNCHER_APP_ID");
+  const std::string guid = id && *id ? id : sdlfe::family::get().setup_app_id;
+  return "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{" + guid + "}_is1";
+}
+bool same_dir(const fs::path& a, const fs::path& b) {
+  std::error_code ec;
+  if (fs::exists(a, ec) && fs::exists(b, ec)) return fs::equivalent(a, b, ec);
+  return a.lexically_normal() == b.lexically_normal();
+}
+
+// The running program's folder, without a trailing separator (no \" at a quote's end).
+std::string own_folder() {
+  std::string dir = portable_dir();
+  while (dir.size() > 3 && (dir.back() == '\\' || dir.back() == '/')) dir.pop_back();
+  return dir;
+}
+
+bool silent_setup_args(std::vector<std::string>* args) {
+  const std::string dir = own_folder();
+  if (dir.empty()) return false;
+  const char* scope = registered_scope();
+  if (!scope) {
+    std::printf("mw3: launcher: update: this copy (%s) is not a Setup's registered install: the Setup shows its pages\n", dir.c_str());
+    return false;
+  }
+  // /SILENT: its progress window only (so an all-users copy's administrator prompt has a window behind it).
+  *args = {"/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", scope, "/DIR=" + dir, "/RELAUNCH"};
+  std::printf("mw3: launcher: update: the Setup runs without its pages (%s, into %s), then this launcher opens again\n", scope, dir.c_str());
+  return true;
+}
+}  // namespace
+
+const char* registered_scope() {
+  const std::string dir = own_folder();
+  if (dir.empty() || rekit::portable().on) return nullptr;  // a portable copy reads no registry (rekit/portable.h)
+  // Which registration is this copy's: an all-users one (HKLM) and an only-for-me one (HKCU) may both be there
+  // (6e1840e62 leaves the all-users copy), so the scope is the one whose folder this is.
+  const std::string key = launcher_uninstall_key();
+  for (HKEY hive : {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE}) {
+    for (DWORD view : {static_cast<DWORD>(KEY_WOW64_64KEY), static_cast<DWORD>(KEY_WOW64_32KEY)}) {
+      wchar_t buf[2048];
+      DWORD size = sizeof buf;
+      if (RegGetValueW(hive, fs::u8path(key).wstring().c_str(), L"InstallLocation", RRF_RT_REG_SZ | view, nullptr, buf, &size) != ERROR_SUCCESS) continue;
+      if (same_dir(fs::path(buf), fs::u8path(dir))) return hive == HKEY_CURRENT_USER ? "/CURRENTUSER" : "/ALLUSERS";
+    }
+  }
+  return nullptr;
+}
+#else
+const char* registered_scope() { return nullptr; }
+#endif
+
+Installed install_update(const std::string& download) {
+  Installed in;
+  std::error_code ec;
+  if (!fs::is_regular_file(download, ec)) return in.words = "The downloaded file is gone: nothing was installed.", in;
+  // A portable copy's zip (self_asset): its own files replaced in place, no Setup.
+  if (ends_with_lower(download, ".zip")) return install_portable(download, portable_dir());
+#if defined(_WIN32)
+  // The new Setup, as a player would run it (Inno Setup, the same AppId: an upgrade in place); the launcher quits.
+  // MW3_UPDATE_SETUP_ARGS (checks: setup_cases.ps1's window cases): the Setup's arguments, one per line, so a check
+  // runs it silent into its scratch folders; a player's Setup gets none and shows its pages.
+  std::vector<std::string> setup_args;
+  if (const char* a = sdlfe::family::env("UPDATE_SETUP_ARGS"); a && *a) {
+    const std::string all = a;
+    for (size_t at = 0; at < all.size();) {
+      const size_t nl = std::min(all.find('\n', at), all.size());
+      if (nl > at) setup_args.push_back(all.substr(at, nl - at));
+      at = nl + 1;
+    }
+    std::printf("mw3: launcher: update: the Setup started with %zu arguments (MW3_UPDATE_SETUP_ARGS)\n", setup_args.size());
+  }
+  // A player's update (2026-11-29): the Setup without its pages, into this copy's own folder and scope, and the
+  // launcher opened again by the Setup's own [Run] entry (installer.iss, /RELAUNCH). A copy not found in either
+  // hive's registration gets the pages, as before.
+  const bool silent = setup_args.empty() && silent_setup_args(&setup_args);
+  if (!start_detached(download, setup_args)) return in.words = "The new Setup could not be started: run it yourself from " + download + ".", in;
+  in.ok = true;
+  in.words = silent ? "The update is installing: the " + sdlfe::family::get().launcher + " opens again when it is done."
+                    : "The new Setup is running: follow it, and the " + sdlfe::family::get().launcher + " opens again at its end (its last page's Launch box).";
+  return in;
+#else
+  const std::string target = running_package();
+#if defined(__APPLE__)
+  if (target.empty() || !is_our_app(target))
+    return in.words = "This copy is not running from the " + sdlfe::family::get().app + " app, so it cannot replace itself: open the downloaded " +
+                      fs::path(download).filename().string() + " and drag the app over the old one.", in;
+  // An app opened where it was downloaded runs from a read-only copy macOS makes (App Translocation).
+  if (target.find("/AppTranslocation/") != std::string::npos)
+    return in.words = "This copy runs from a read-only copy macOS made of the download, so it cannot replace itself: drag the app into Applications first, or open the downloaded " +
+                      fs::path(download).filename().string() + " and drag the app into Applications.", in;
+  const fs::path mnt = fs::temp_directory_path(ec) / (sdlfe::family::get().temp_stem + "update-mount-" + unique_part());
+  fs::create_directories(mnt, ec);
+  std::string said;
+  if (run_tool({"/usr/bin/hdiutil", "attach", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", mnt.string(), download}, sdlfe::settings::whole(sdlfe::settings::kDmgMountSeconds), &said) != 0) {
+    fs::remove(mnt, ec);
+    return in.words = "The downloaded disk image could not be opened, so nothing was installed.", in;
+  }
+  fs::path fresh;
+  for (const auto& e : fs::directory_iterator(mnt, ec))
+    if (is_our_app(e.path())) fresh = e.path();
+  std::string error;
+  const bool swapped = !fresh.empty() && upgrades::update::swap_in(fresh.string(), target, &error);
+  sdlfe::games::detach_soon(mnt.string());  // swapped in: the restart does not wait for the detach (2.0.1)
+  if (fresh.empty()) return in.words = "The downloaded disk image holds no " + sdlfe::family::get().app + " app, so nothing was installed.", in;
+  if (!swapped) return in.words = "The new app could not be put in place: " + error + ".", in;
+  in.restart = (fs::path(target) / "Contents" / "MacOS" / sdlfe::family::get().program).string();
+#else
+  if (target.empty() || fs::path(target).extension() != ".AppImage" || !fs::is_regular_file(target, ec))
+    return in.words = "This copy is not running as an AppImage, so it cannot replace itself: use the downloaded " + download + " instead.", in;
+  fs::permissions(download, fs::perms::owner_exec | fs::perms::group_exec | fs::perms::others_exec, fs::perm_options::add, ec);
+  std::string error;
+  if (!upgrades::update::swap_in(download, target, &error)) return in.words = "The new AppImage could not be put in place: " + error + ".", in;
+  in.restart = target;
+#endif
+  fs::remove(download, ec);
+  in.ok = true;
+  in.words = "Installed. The " + sdlfe::family::get().launcher + " starts again now.";
+  return in;
+#endif
+}
+
+std::vector<ReleaseList> release_lists(const char* env, const std::string& repo, int github_per_page) {
+  std::vector<ReleaseList> out;
+  const auto with_repo = [&](std::string url) {
+    if (const size_t at = url.find("{repo}"); at != std::string::npos) url.replace(at, 6, repo);
+    return url;
+  };
+  if (env) {
+    const std::string s = env;
+    const size_t bar = s.find('|');
+    // Checks: one list, taken as a trusted first home; "UNTRUSTED|TRUSTED", the second downloaded from first.
+    if (bar == std::string::npos) return {{with_repo(s), true, true}};
+    return {{with_repo(s.substr(0, bar)), false, false}, {with_repo(s.substr(bar + 1)), true, true}};
+  }
+  return home_lists(upgrades::update::active_homes(), repo, github_per_page);
+}
+
+std::vector<ReleaseList> home_lists(const std::vector<upgrades::update::CatalogHome>& homes, const std::string& repo, int count) {
+  std::vector<ReleaseList> out;
+  for (const upgrades::update::CatalogHome& h : homes) {
+    std::string url = h.releases;
+    for (const auto& [mark, value] : {std::pair<std::string, std::string>{"{repo}", repo}, {"{count}", std::to_string(count)}})
+      for (size_t at; (at = url.find(mark)) != std::string::npos;) url.replace(at, mark.size(), value);
+    const bool first = out.empty();
+    out.push_back({url, first, upgrades::update::takes_unsigned_sums(url)});
+  }
+  return out;
+}
+
+std::vector<upgrades::update::Answer> ask_lists(const std::vector<ReleaseList>& lists, int seconds, bool allow_file, const std::string& log) {
+  std::vector<upgrades::update::Answer> answers(lists.size());
+  std::vector<std::thread> asks;  // all at once (BT-96): as long as the slowest, not the sum
+  for (size_t i = 0; i < lists.size(); ++i) {
+    answers[i].download_first = lists[i].download_first, answers[i].unsigned_sums = lists[i].unsigned_sums;
+    asks.emplace_back([&, i] { curl_get(lists[i].url, seconds, &answers[i].json, &answers[i].fetch_error, allow_file); });
+  }
+  for (std::thread& t : asks) t.join();
+  for (size_t i = 0; i < lists.size(); ++i)  // said in the lists' order
+    std::printf("mw3: launcher: %s at %s: %s\n", log.c_str(), lists[i].url.c_str(), answers[i].json.empty() ? answers[i].fetch_error.c_str() : "answered");
+  return answers;
+}
+
+// Both repos of the package (2026-11-21): the hub mw3-re, where every copy up to 1.2.1 looks, and mech3-re,
+// MechWarrior 3's own repo after the split; each in every home (the catalog's homes, then GitHub; 2026-11-26);
+// the newest package on any of them wins. MW3_UPDATE_API: one list or two (release_lists), for checks.
+upgrades::update::Verdict check_for_updates(const std::string& current) {
+  const char* api = sdlfe::family::env("UPDATE_API");
+  std::vector<upgrades::update::Answer> answers;
+  if (api) {
+    answers = ask_lists(release_lists(api, "", sdlfe::settings::whole(sdlfe::settings::kUpdateCount)), sdlfe::settings::whole(sdlfe::settings::kUpdateSeconds), true, "update check");
+  } else {
+    std::vector<ReleaseList> lists;  // both repos' lists asked together (BT-96)
+    for (const std::string& repo : sdlfe::family::get().self_repos)
+      for (ReleaseList& l : release_lists(nullptr, repo, sdlfe::settings::whole(sdlfe::settings::kUpdateCount))) lists.push_back(std::move(l));
+    answers = ask_lists(lists, sdlfe::settings::whole(sdlfe::settings::kUpdateSeconds), false, "update check");
+  }
+  return upgrades::update::judge(current, answers);
+}
+
+#ifndef REKIT_LAUNCHER_VERSION
+#define REKIT_LAUNCHER_VERSION ""
+#endif
+std::string own_version() { return upgrades::update::plain_version(REKIT_LAUNCHER_VERSION); }
+std::string user_agent() { return own_version().empty() ? sdlfe::family::get().user_agent : sdlfe::family::get().user_agent + "/" + own_version(); }
+
+namespace {
+// A value as the site takes it, [A-Za-z0-9._-]{1,40} (anything else is counted as rejected): another letter becomes _.
+std::string query_part(const std::string& s) {
+  std::string out;
+  for (unsigned char c : s.substr(0, 40)) out += std::isalnum(c) || c == '-' || c == '.' || c == '_' ? static_cast<char>(c) : '_';
+  return out.empty() ? std::string("unknown") : out;
+}
+}  // namespace
+
+std::string count_url(const std::string& base, const std::string& kind, const std::string& game, const std::string& from,
+                      const std::string& to, const std::string& via, const std::string& src) {
+  return base + (base.find('?') == std::string::npos ? "?" : "&") + "kind=" + query_part(kind) + "&game=" + query_part(game) +
+         "&from=" + (kind == "install" ? std::string() : query_part(from)) + "&to=" + query_part(to) + "&launcher=" +
+         query_part(own_version()) + "&via=" + query_part(via) + "&src=" + query_part(src);
+}
+
+LauncherStart launcher_start(const std::string& dir, bool seen, bool noted, const std::string& version, std::string* last) {
+  last->clear();
+  if (dir.empty() || version.empty()) return LauncherStart::kNone;
+  const fs::path p = fs::path(dir) / kVersionRecord;
+  {
+    std::ifstream f(p, std::ios::binary);
+    for (std::string line; std::getline(f, line);) {
+      if (!line.empty() && line.back() == '\r') line.pop_back();
+      if (line.rfind("version=", 0) == 0) *last = line.substr(8);
+    }
+  }
+  LauncherStart c = LauncherStart::kNone;
+  if (noted) c = LauncherStart::kNone;  // the self-update's own count
+  else if (last->empty()) c = seen ? LauncherStart::kNone : LauncherStart::kInstall;  // seen: a launcher before the record
+  else if (upgrades::update::compare_game(*last, version) < 0) c = LauncherStart::kHand;
+  if (last->empty() || upgrades::update::compare_game(*last, version) < 0) {  // the highest kept: an older launcher started in turn records nothing
+    std::ofstream f(p, std::ios::binary | std::ios::trunc);
+    f << "# The highest launcher version started here (docs/launcher.md, Counts)\nversion=" << version << "\n";
+  }
+  return c;
+}
+
+void send_count(const std::string& url) {
+  std::string body, error;
+  if (curl_get(url, 3, &body, &error, false)) std::printf("mw3: launcher: counts: sent %s\n", url.c_str());
+  else std::printf("mw3: launcher: counts: not sent (%s): %s\n", error.c_str(), url.c_str());
+}
+
+void write_update_note(const std::string& dir, const std::string& from, const std::string& to, bool github) {
+  if (dir.empty()) return;
+  std::ofstream f(fs::path(dir) / kUpdateNote, std::ios::binary | std::ios::trunc);
+  f << "# The launcher's own update, reported once by the new launcher (docs/launcher.md, Counts)\nfrom=" << from << "\nto=" << to
+    << "\nsrc=" << (github ? "github" : "mirror") << "\n";
+}
+
+bool take_update_note(const std::string& dir, std::string* from, std::string* to, bool* github) {
+  if (dir.empty()) return false;
+  const fs::path p = fs::path(dir) / kUpdateNote;
+  std::ifstream f(p, std::ios::binary);
+  if (!f) return false;
+  from->clear(), to->clear(), *github = false;
+  for (std::string line; std::getline(f, line);) {
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    if (line.rfind("from=", 0) == 0) *from = line.substr(5);
+    else if (line.rfind("to=", 0) == 0) *to = line.substr(3);
+    else if (line == "src=github") *github = true;
+  }
+  f.close();
+  std::error_code ec;
+  fs::remove(p, ec);  // taken: never reported twice, whatever comes of it
+  return !to->empty();
+}
+
+}  // namespace sdlfe

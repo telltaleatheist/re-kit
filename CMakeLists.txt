@@ -192,3 +192,13 @@ if(REKIT_UPDATE_DEMO AND TARGET rekit_sdl)
     endif()
   endforeach()
 endif()
+
+# A family's launcher (launcher/CMakeLists.txt, docs/plan-family-launcher.md): rekit_launcher and rekit_add_launcher,
+# for a family's repo that builds its launcher. Games never build it.
+option(REKIT_LAUNCHER "build the launcher module (a family's launcher)" OFF)
+if(REKIT_LAUNCHER)
+  if(NOT TARGET rekit_sdl)
+    message(FATAL_ERROR "REKIT_LAUNCHER needs SDL3 (rekit_sdl)")
+  endif()
+  add_subdirectory(launcher)
+endif()
