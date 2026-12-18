@@ -85,4 +85,11 @@ void reset();
 // The shipped file's text: every key at its default, its range and unit beside it.
 std::string shipped_text();
 
+// BT-152: one value set from the launcher (its settings switches): fitted as `apply` fits it, in use at once, and
+// written to the player's file in `data_dir` with that file's other keys, notes and order kept (a key written true or
+// false stays so). A player's file that does not read is kept as launcher-settings.json.bad and a new one started. The
+// file is written beside itself and moved over. False when it could not be written (the value is in use anyway);
+// `lines` says what was done.
+bool save(Id id, double value, const std::string& data_dir, std::vector<std::string>* lines);
+
 }  // namespace sdlfe::settings

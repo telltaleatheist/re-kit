@@ -78,6 +78,57 @@ std::string num(double v) {
   std::snprintf(b, sizeof b, "%.10g", v);  // whole numbers in full (10485760, not 1.04858e+07)
   return b;
 }
+
+const Key* key_of(Id id) {
+  for (const Key& k : kKeys)
+    if (k.id == id) return &k;
+  return nullptr;
+}
+
+// A value as `apply` takes it: rounded when whole, then clamped (0 kept where it means off).
+double fit(const Key& k, double x) {
+  double use = std::isfinite(x) ? x : k.def;
+  if (k.whole) use = std::round(use);
+  if (!(k.off_zero && use == 0)) use = use < k.min ? k.min : use > k.max ? k.max : use;
+  return use;
+}
+
+// JSON text again (save's): strings escaped, numbers as they were written, objects and arrays below the top on one line.
+std::string json_quote(const std::string& s) {
+  std::string o = "\"";
+  for (const unsigned char c : s) {
+    if (c == '"' || c == '\\') o += '\\', o += static_cast<char>(c);
+    else if (c == '\n') o += "\\n";
+    else if (c == '\r') o += "\\r";
+    else if (c == '\t') o += "\\t";
+    else if (c < 0x20) {
+      char b[8];
+      std::snprintf(b, sizeof b, "\\u%04x", c);
+      o += b;
+    } else o += static_cast<char>(c);
+  }
+  return o + "\"";
+}
+
+std::string text_of(const Json& v) {
+  switch (v.type) {
+    case Json::kNull: return "null";
+    case Json::kBool: return v.b ? "true" : "false";
+    case Json::kNumber: return v.s;
+    case Json::kString: return json_quote(v.s);
+    case Json::kArray: {
+      std::string o = "[";
+      for (size_t i = 0; i < v.items.size(); ++i) o += (i ? ", " : "") + text_of(v.items[i]);
+      return o + "]";
+    }
+    case Json::kObject: {
+      std::string o = "{";
+      for (size_t i = 0; i < v.fields.size(); ++i) o += (i ? ", " : "") + json_quote(v.fields[i].first) + ": " + text_of(v.fields[i].second);
+      return o + "}";
+    }
+  }
+  return "null";
+}
 }  // namespace
 
 const std::vector<Key>& keys() { return kKeys; }
@@ -166,6 +217,68 @@ std::string shipped_text() {
          k.unit + ": " + what + "\"" + (i + 1 < kKeys.size() ? ",\n" : "\n");
   }
   return s + "}\n";
+}
+
+bool save(Id id, double value, const std::string& data_dir, std::vector<std::string>* lines) {
+  if (!g_set) defaults();
+  const Key* k = key_of(id);
+  if (!k) return false;
+  const double use = fit(*k, value);
+  g_values[id] = use;
+  if (data_dir.empty()) {
+    lines->push_back("settings: " + std::string(k->name) + " " + num(use) + ": no data folder, not saved");
+    return false;
+  }
+  const fs::path file = fs::path(data_dir) / kFileName;
+  std::error_code ec;
+  Json root;
+  root.type = Json::kObject;
+  if (std::ifstream f{file, std::ios::binary}) {
+    const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    f.close();
+    Json read;
+    upgrades::update::detail::Reader r(text);
+    if (text.size() <= (1 << 20) && r.value(&read) && r.end() && read.type == Json::kObject) {
+      root = std::move(read);
+    } else {
+      const fs::path bad = file.string() + ".bad";
+      fs::remove(bad, ec);
+      fs::rename(file, bad, ec);
+      lines->push_back("settings: " + file.string() + " does not read: kept as " + bad.filename().string() + ", a new one started");
+    }
+  }
+  if (root.fields.empty()) {
+    Json v;
+    v.type = Json::kNumber, v.s = std::to_string(kFormatVersion);
+    root.fields.emplace_back("version", v);
+  }
+  Json* at = nullptr;
+  for (auto& [name, v] : root.fields)
+    if (name == k->name) at = &v;
+  if (!at) at = &root.fields.emplace_back(k->name, Json()).second;
+  const bool as_bool = at->type == Json::kBool && k->min == 0 && k->max == 1 && k->whole;
+  *at = Json();
+  if (as_bool) at->type = Json::kBool, at->b = use != 0, at->s = use != 0 ? "true" : "false";
+  else at->type = Json::kNumber, at->s = num(use);
+  std::string text = "{\n";
+  for (size_t i = 0; i < root.fields.size(); ++i)
+    text += "  " + json_quote(root.fields[i].first) + ": " + text_of(root.fields[i].second) + (i + 1 < root.fields.size() ? ",\n" : "\n");
+  text += "}\n";
+  fs::create_directories(data_dir, ec);
+  const fs::path part = file.string() + ".part";
+  bool wrote = false;
+  {
+    std::ofstream o(part, std::ios::binary | std::ios::trunc);
+    wrote = static_cast<bool>(o << text) && static_cast<bool>(o.flush());
+  }
+  if (wrote) fs::rename(part, file, ec);
+  if (!wrote || ec) {
+    fs::remove(part, ec);
+    lines->push_back("settings: " + std::string(k->name) + " " + num(use) + ": " + file.string() + " could not be written");
+    return false;
+  }
+  lines->push_back("settings: " + std::string(k->name) + " " + num(use) + " saved to " + file.string());
+  return true;
 }
 
 }  // namespace sdlfe::settings

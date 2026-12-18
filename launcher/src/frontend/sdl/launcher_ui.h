@@ -82,6 +82,7 @@ struct UiModel {
   std::vector<UiPanel> panels;
   UiPanel banner;     // the main screen's picked game (2.5.0): its buttons are the group "banner", every cover the group "covers"
   std::string empty;  // said in the list's place when there is no panel ("": nothing)
+  std::string drop;   // "settings": the launcher's settings dropped down from the top bar's gear (BT-152), "" none
   std::vector<UiPanel> rows;              // a game's page: its copies
   std::vector<UiPanel> files;             // a game's page: its GAME FILES rows (BT-112: title, tag ready/missing, desc)
   std::vector<UiLine> page_notes;         // its WHAT'S NEW (2.2.0): kind version, heading, item, text or blank
@@ -113,6 +114,7 @@ class LauncherUi {
   void mouse_wheel(float notches);
   void mouse_leave();
   int over() const;              // the button under the mouse, -1 none
+  bool over_any(const std::string& selector) const;  // the mouse on an element `selector` matches, or inside one
   void into_view(int button);    // its panel scrolled into the list
   void scroll_list(float y);     // the panels' list, in dp (checks)
   // Checks: each element `selector` matches, as "<its class> x,y,w,h" in the renderer's pixels (BT-107), a <fit>'s

@@ -5,6 +5,7 @@
 #include "frontend/sdl/launcher.h"
 #include "frontend/sdl/launcher_ui.h"
 #include "frontend/sdl/launcher_settings.h"
+#include "frontend/sdl/settings_list.h"
 #include "frontend/sdl/log_start.h"
 #include "frontend/sdl/sdl_focus.h"
 #include "frontend/sdl/launcher_folder.h"
@@ -223,6 +224,8 @@ enum Id {
   kData = 40, kDataPick, kDataUsual, kMoveGo, kRemoveOld, kKeepOld,
   kUpdates = 49,
   kSelfUpdate = 50,  // the update's notes and question (a shot's; UPDATE ALL's box replaced its press, 2026-11-30)
+  kSettings = 60,     // the top bar's gear: the launcher's settings dropped down over the games, or put away (BT-152)
+  kSettingsRow = 61,  // + the row: a switch (settings_list.h), flipped and saved
   kUpdateLauncher = 78, kUpdateAll,  // UPDATE ALL's box (2026-11-30): UPDATE LAUNCHER after a failure; UPDATE ALL
   kUpdateGo = 80, kUpdateNotNow,  // the UPDATE screen: UPDATE and BACK (2026-11-23: no paging arrows)
   kUpdateCancel = 82, kUpdateClose,  // UPDATE ALL's box: CANCEL (asking: closed; at work: the download stopped), CLOSE
@@ -524,6 +527,8 @@ class Launcher {
   std::vector<UpdateRow> upd_rows_;
   int upd_at_ = -1;              // the row at work
   int upd_focus_ = -1;           // the button focused after the next layout (a row just ticked)
+  bool settings_open_ = false;   // the top bar's gear's panel (BT-152, Owen's layout B): the launcher's switches
+  int settings_focus_ = -1;      // the button focused after the next layout (a row just flipped, the gear once shut)
   bool upd_launcher_go_ = false;  // UPDATE LAUNCHER pressed after a failure
   bool upd_open_after_check_ = false, upd_hooked_ = false;  // a shot's box; the checks' presses, once
   int update_count() const;  // UPDATE ALL (N)'s N: the games with an update, and the launcher
@@ -3655,6 +3660,7 @@ void Launcher::layout() {
   if (screen_ == kMain || screen_ == kGamePage) kit_files_ = -1;
   if (screen_ == kMain) files_page_ = -1;
   else if (upd_box_ != kRunBox) upd_box_ = kNoBox;  // asking or done: another screen closes the box
+  if (screen_ != kMain || upd_box_ != kNoBox) settings_open_ = false;  // another screen or UPDATE ALL's box puts it away
   buttons_.clear();
   ui_stale_ = true;
   auto add = [&](int id, const char* group, std::string label, std::string sub = {}, bool on = true) -> Button& {
@@ -3976,6 +3982,10 @@ void Launcher::layout() {
       // DOWNLOADED FILE are on a game's page (2026-11-24).
       // Every update on that button (2026-11-30, the owner: UPDATE ALL (N), pulsing while any waits; launcher_ui.h,
       // updates_button). It opens the box that asks which; the cards keep their own UPDATE.
+      // The launcher's settings (BT-152, Owen's layout B): a gear left of it in the top bar's flat style, unlike a game's.
+      Button& gear = add(kSettings, "row", "");
+      gear.kind = settings_open_ ? "gear top open" : "gear top", gear.name = "LAUNCHER SETTINGS";
+      gear.tip = "The launcher's settings: its updates and the usage counts.";
       const UpdatesButton ub = updates_button(rechecking_, update_count(), work_ != nullptr || upd_box_ != kNoBox);
       add(kUpdates, "row", ub.label, "", ub.on).kind = ub.kind;  // logged and focused by its label
       add(kQuit, "row", "QUIT").kind = "flat";
@@ -4008,6 +4018,17 @@ void Launcher::layout() {
           if (buttons_[b].id == upd_focus_) first_focus = static_cast<int>(b);
         upd_focus_ = -1;
       }
+      if (settings_open_) {  // over the games, which wait; the gear puts it away
+        for (Button& b : buttons_) b.enabled = b.id == kSettings;
+        for (const UiButton& u : settings_list::buttons(kSettingsRow, true)) {
+          Button& b = add(u.i, "settings", u.label, u.sub);
+          b.kind = u.kind, b.name = u.label + (u.right == "ON" ? " [on]" : " [off]");
+          if (first_focus < 0) first_focus = static_cast<int>(buttons_.size()) - 1;
+        }
+      }
+      for (size_t b = 0; b < buttons_.size() && settings_focus_ >= 0; ++b)
+        if (buttons_[b].id == settings_focus_) first_focus = static_cast<int>(b);
+      settings_focus_ = -1;
       break;
     }
     case kSetupScreen: {
@@ -4382,6 +4403,7 @@ UiModel Launcher::model() {
   switch (screen_) {
     case kMain:
       m.package = package_words();  // the package's own version (the games' are on their panels)
+      if (settings_open_) m.drop = "settings";
       if (upd_box_ == kAskBox) {
         m.variant = "updates", m.title = "UPDATE ALL?", m.text = "Untick any you want to leave for now.";
       } else if (upd_box_ != kNoBox) {  // each at work or done, in columns (2026-11-29: flush left), and the press's one bar
@@ -5403,6 +5425,15 @@ void Launcher::activate(int id) {
     if (!get_original(g)) screen_ = kMain, layout();
     return;
   }
+  if (id >= kSettingsRow && id < kSettingsRow + static_cast<int>(settings_list::rows().size()) && settings_open_) {  // a switch (BT-152)
+    std::vector<std::string> lines;
+    const settings_list::Row& r = settings_list::rows()[static_cast<size_t>(id - kSettingsRow)];
+    const bool saved = settings_list::flip(static_cast<size_t>(id - kSettingsRow), o_.write_dir, &lines);
+    std::printf("mw3: launcher: setting %s: %s%s\n", r.name, settings::on(r.id) ? "on" : "off", saved ? ", saved" : ", not saved");
+    for (const std::string& l : lines) std::printf("mw3: launcher: settings: %s\n", l.c_str());
+    settings_focus_ = id;
+    return layout();
+  }
   if (id >= kUpdateTick && id < kUpdateTick + static_cast<int>(upd_rows_.size()) && upd_box_ == kAskBox) {  // a row ticked or not
     UpdateRow& r = upd_rows_[id - kUpdateTick];
     if (r.running) return;
@@ -5538,6 +5569,13 @@ void Launcher::activate(int id) {
       if (!self_update_ || work_) break;
       update_ = self_update_;
       show_update();
+      break;
+    case kSettings:  // the gear (BT-152): its panel dropped down, or put away (a click outside, Escape, B)
+      if (upd_box_ != kNoBox) break;
+      settings_open_ = !settings_open_;
+      std::printf("mw3: launcher: settings %s\n", settings_open_ ? "open" : "closed");
+      if (!settings_open_) settings_focus_ = kSettings;
+      layout();
       break;
     case kUpdates:
       if (work_ || upd_box_ != kNoBox) break;
@@ -5770,7 +5808,7 @@ void Launcher::nav(int action) {
   } else if (action == 2 && at >= 0 && at < n && buttons_[at].enabled) {
     activate(buttons_[at].id);
   } else if (action == 3) {
-    activate(screen_ != kMain ? kBack : upd_box_ == kEndBox ? kUpdateClose : upd_box_ != kNoBox ? kUpdateCancel : kQuit);
+    activate(screen_ != kMain ? kBack : upd_box_ == kEndBox ? kUpdateClose : upd_box_ != kNoBox ? kUpdateCancel : settings_open_ ? kSettings : kQuit);
   }
 }
 
@@ -5906,6 +5944,7 @@ LauncherChoice Launcher::run() {
       update_ = std::make_shared<upgrades::update::Verdict>(check_for_updates(REKIT_LAUNCHER_VERSION));
       if (update_->kind == upgrades::update::Verdict::kNewer) show_update();
     }
+    if (o_.screen == "settings") settings_open_ = true;  // the top bar's gear's panel (BT-152)
     if (o_.screen == "updatebox") upd_open_after_check_ = true, recheck();  // CHECK FOR UPDATES, then UPDATE ALL (N) pressed (MW3_UPDATE_API)
     if (o_.screen == "disc") status_ = "No disc in a drive. Pick its image (.cue .iso), a download (.zip) or any file of the disc.";
     if (o_.screen.rfind("game:", 0) == 0)  // a game's page (its gear): "game:" and its key
@@ -5955,6 +5994,10 @@ LauncherChoice Launcher::run() {
     if (sdlfe::family::sdl_env("LAUNCHER_SHOT_GAME"))  // checks: where the banner's lines and buttons are drawn (BT-107)
       for (const char* s : {"#banner fit.title", "#banner .ver", "#banner btn", "#banner btn.gear img", "#banner btn fit.label", "btn.cover",
                             "btn.cover .name", "btn.cover .foot", "btn.cover fit.series", "#banner .desc", ".gamepage .tabs", ".gamepage .tabs btn"})
+        for (const std::string& b : ui_.boxes(s)) std::printf("mw3: launcher: box %s: %s\n", s, b.c_str());
+    if (settings_open_)  // checks: where the gear and its panel's rows are drawn (BT-152)
+      for (const char* s : {"#row btn", "#row btn.gear img", "#drop .box", "#drop btn.switch", "#drop btn.switch fit.label", "#drop btn.switch fit.sub",
+                            "#drop btn.switch .toggle"})
         for (const std::string& b : ui_.boxes(s)) std::printf("mw3: launcher: box %s: %s\n", s, b.c_str());
     if (hot_ >= 0)
       std::printf("mw3: launcher: hover %s:%s\n", buttons_[hot_].log_name().c_str(), buttons_[hot_].enabled ? " edge" : "");
@@ -6077,6 +6120,11 @@ LauncherChoice Launcher::run() {
       } else if (e.type == SDL_EVENT_MOUSE_BUTTON_UP && e.button.button == SDL_BUTTON_LEFT) {
         if (ui_stale_) sync_ui();
         ui_.mouse_button(false);
+        // The settings' panel (BT-152): a click outside it puts it away (on the gear: the gear's own press does).
+        if (settings_open_ && !ui_.over_any("#drop .box") && !(hot_ >= 0 && buttons_[hot_].id == kSettings)) {
+          activate(kSettings);
+          continue;
+        }
         // A press, never a scrollbar drag's end over a button.
         if (!follow_ && hot_ >= 0 && buttons_[hot_].enabled) {
           const int id = buttons_[hot_].id;

@@ -243,13 +243,17 @@ Rml::String markup(const UiButton& b) {
     return "<btn i=\"" + std::to_string(b.i) + "\" class=\"" + b.kind + (b.on ? "" : " off") + "\"><div class=\"mark\"><img src=\"check.png?13\"/></div>" +
            "<fit class=\"label\" least=\"11\" keep=\"3\" text=\"" + enc(b.label) + "\"/><fit class=\"ver\" least=\"11\" text=\"" + enc(b.sub) +
            "\"/><fit class=\"state\" least=\"10\" text=\"" + enc(b.right) + "\"/></btn>";
+  if (b.kind.rfind("switch", 0) == 0)  // a setting's row (BT-152, settings_list.h): its name, the line under it, ON and OFF (set: ON lit)
+    return "<btn i=\"" + std::to_string(b.i) + "\" class=\"" + b.kind + (b.on ? "" : " off") + "\"><div class=\"words\">" +
+           "<fit class=\"label\" least=\"11\" keep=\"3\" text=\"" + enc(b.label) + "\"/><fit class=\"sub\" least=\"10\" text=\"" + enc(b.sub) +
+           "\"/></div><div class=\"toggle\"><div class=\"yes\">ON</div><div class=\"no\">OFF</div></div></btn>";
   if (b.kind.rfind("cover", 0) == 0)  // a game's cover (2.5.0): its shot (its tag over it), its name, its series (BT-110: no action word)
     return "<btn i=\"" + std::to_string(b.i) + "\" class=\"" + b.kind + (b.on ? "" : " off") + "\"><div class=\"pic\">" +
            (b.img.empty() ? std::string() : "<img src=\"" + enc(b.img) + "\"/>") +
            (b.tag.empty() ? std::string() : "<div class=\"ftag\">" + enc(b.tag) + "</div>") + "</div><div class=\"name\">" + enc(b.label) +
            "</div><div class=\"foot\"><fit class=\"series\" least=\"7\" text=\"" + enc(b.sub) + "\"/></div></btn>";
   std::string s = "<btn i=\"" + std::to_string(b.i) + "\" class=\"" + b.kind + (b.on ? "" : " off") + (b.sub.empty() ? "" : " two") + "\">";
-  if (b.kind == "gear") return s + "<img src=\"cog.png?21\"/></btn>";
+  if (b.kind.rfind("gear", 0) == 0) return s + "<img src=\"cog.png?21\"/></btn>";  // a panel's; "gear top", the top bar's (BT-152)
   if (b.kind == "seg") return s + "<div class=\"divider\"/><img src=\"download.png?17\"/><div class=\"word\">UPDATE</div></btn>";
   s += "<fit class=\"label\" least=\"" + std::string(b.kind == "plate" ? "13" : "11") + "\" keep=\"3\" text=\"" + enc(b.label) + "\"/>";
   if (!b.sub.empty()) s += "<fit class=\"sub\" least=\"10\" keep=\"" + std::to_string(b.keep) + "\" text=\"" + enc(b.sub) + "\"/>";
@@ -330,7 +334,7 @@ struct LauncherUi::Impl {
     c.Bind("notes_gap", &m.notes_gap), c.Bind("notes_line", &m.notes_line);
     c.Bind("lines", &m.lines), c.Bind("items", &m.items), c.Bind("notes", &m.notes), c.Bind("panels", &m.panels), c.Bind("rows", &m.rows), c.Bind("files", &m.files);
     c.Bind("page_notes", &m.page_notes);
-    c.Bind("empty", &m.empty);
+    c.Bind("empty", &m.empty), c.Bind("drop", &m.drop);
     model = c.GetModelHandle();
     return true;
   }
@@ -595,6 +599,10 @@ int LauncherUi::over() const {
   for (; e; e = e->GetParentNode())
     if (e->GetTagName() == "btn") return e->GetAttribute<int>("i", -1);
   return -1;
+}
+bool LauncherUi::over_any(const std::string& selector) const {
+  Rml::Element* e = p_->context ? p_->context->GetHoverElement() : nullptr;
+  return e && (e->Matches(selector) || e->Closest(selector));
 }
 void LauncherUi::into_view(int b) {
   update();
