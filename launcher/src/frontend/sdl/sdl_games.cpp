@@ -1246,6 +1246,49 @@ Done ask_update(const std::string& bin, u::Game g, const std::string& tag, const
   return d.words = said && !s.update_failed.empty() ? s.update_failed : "The update did not finish.", d;
 }
 
+Done ask_uninstall(const std::string& bin, u::Game g, const std::vector<std::string>& more, const Progress& progress, int wait_seconds) {
+  Done d;
+  d.game = g;
+  const std::string name = u::game_info(g).name;
+  std::vector<std::string> args{"--uninstall"};
+  args.insert(args.end(), more.begin(), more.end());
+  rekit::UpdateMessage step, last;
+  bool answered = false;
+  Followed f;
+  std::printf("mw3: launcher: games: %s --uninstall\n", bin.c_str());
+  const bool started = follow(bin, args, 0, [&](const std::string& line) {
+    rekit::UpdateMessage m;
+    if (!rekit::parse_update_message(line, &m)) return;
+    if (m.done) last = m, answered = true;
+    else step = m;
+  }, [&] { return !progress || progress(0.2, step.words.empty() ? "Removing the game" : step.words); }, &f);
+  if (!started) return d.words = name + " did not start, so it was not removed.", d;
+  if (!answered) {
+    d.cancelled = f.stopping;
+    std::printf("mw3: launcher: games: %s --uninstall ended without an answer, exit %d (0x%08x)\n", bin.c_str(), f.code, static_cast<unsigned>(f.code));
+    return d.words = f.stopping ? "Canceled." : "The game was not removed; see " + sdlfe::family::get().program + ".log.", d;
+  }
+  if (last.cancelled) return d.cancelled = true, d.words = "Canceled.", d;
+  if (!last.ok) return d.words = last.why.empty() ? "The game was not removed." : last.why, d;
+  std::error_code ec;
+  if (!last.pending.empty()) {  // Windows: its helper removes it once the game has ended; the script goes last
+    std::printf("mw3: launcher: games: %s handed its removal to its %s; waiting for %s\n", name.c_str(), last.pending.c_str(), last.helper.c_str());
+    const fs::path helper = fs::u8path(last.helper);
+    const Uint64 until = SDL_GetTicks() + static_cast<Uint64>(wait_seconds) * 1000;
+    while (!last.helper.empty() && fs::exists(helper, ec)) {
+      if (progress && !progress(1, "Finishing the removal")) return d.cancelled = true, d.words = "The removal goes on by itself; look again in a moment.", d;
+      if (SDL_GetTicks() >= until) return d.words = "The game was not removed.", d;
+      SDL_Delay(100);
+    }
+  }
+  if (fs::exists(fs::u8path(bin), ec)) {
+    std::printf("mw3: launcher: games: %s is still there after its --uninstall\n", bin.c_str());
+    return d.words = "The game was not removed.", d;
+  }
+  std::printf("mw3: launcher: games: %s removed itself\n", name.c_str());
+  return d.ok = true, d.words = name + " was uninstalled.", d;
+}
+
 std::string originals_dir() {
   std::error_code ec;
   return (fs::temp_directory_path(ec) / (sdlfe::family::get().temp_stem + "originals")).string();

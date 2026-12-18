@@ -40,6 +40,9 @@ struct Status {
   // (unknown, never failed), and an older launcher ignores both.
   int update = 0;
   std::string update_failed;
+  // Optional (BT-99): kServedUninstall when the program answers `--uninstall [--remove-saves]` (rekit/sdl/
+  // uninstall_serve.h). Left out when 0.
+  int uninstall = 0;
 };
 constexpr int kServedSetup = 1;
 // A game that also answers `--setup --shared` (its recipe lists Game::source_files; 2026-11-28) says 2: a launcher
@@ -54,6 +57,10 @@ constexpr int kPlayOptions = 1;
 inline constexpr std::array<const char*, 6> kPlayOptionNames = {"--windowed", "--window",    "--nosound",
                                                                 "--hidden",   "--write-dir", "--ready-file"};
 constexpr int kServedUpdate = 1;
+// A game that also updates a copy the launcher installed (BT-99): its launcher's record rewritten for the new release.
+// A launcher hands its own copies' UPDATE only to 2; >= kServedUpdate still means the rest.
+constexpr int kServedUpdateLauncherCopy = 2;
+constexpr int kServedUninstall = 1;
 
 std::string state_name(Status::State s);  // "missing", "ready", "incomplete"
 
