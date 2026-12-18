@@ -1401,77 +1401,48 @@ bool stage_update(const std::string& dir, const upgrades::update::Release& r, co
   return *words = r.tag + " staged (" + s.way + "): put in place at the next " + (way == AutoWay::kSetup ? "exit" : "start"), true;
 }
 
-namespace {
 #if defined(_WIN32)
-// The window a start shows while the Setup its last exit started runs (no font: SDL's own debug text).
-void finishing_window(const std::string& setup) {
-  SDL_Window* w = SDL_CreateWindow(("Finishing the update - " + sdlfe::family::get().launcher).c_str(), 420, 72, 0);
-  SDL_Renderer* r = w ? SDL_CreateRenderer(w, nullptr) : nullptr;
-  const Uint64 until = SDL_GetTicks() + 10 * 60 * 1000;
-  while (program_running(setup) && SDL_GetTicks() < until) {
-    for (SDL_Event e; SDL_PollEvent(&e);) {}
-    if (r) {
-      SDL_SetRenderDrawColor(r, 16, 16, 16, 255);
-      SDL_RenderClear(r);
-      SDL_SetRenderDrawColor(r, 230, 230, 230, 255);
-      SDL_RenderDebugText(r, 24, 32, "Finishing the update...");
-      SDL_RenderPresent(r);
-    }
-    SDL_Delay(100);
-  }
-  if (r) SDL_DestroyRenderer(r);
-  if (w) SDL_DestroyWindow(w);
-}
-#endif
+namespace {
+// BT-136 (12-18): a start while the Setup its last exit started runs leaves this note and quits; the Setup opens the
+// launcher at its end when the note is there (installer.iss, /REOPENIF). No copy of the launcher runs from %TEMP%:
+// Defender's model took that for a dropper (Trojan:Win32/Bearfoos!ml, docs/launcher.md, Updating itself at exit).
+fs::path reopen_note(const std::string& dir) { return fs::u8path(dir) / "launcher-reopen.txt"; }
 }  // namespace
 
-bool apply_stage_at_start(const std::string& dir, int argc, char** argv) {
-#if defined(_WIN32)
-  {  // a waiting copy an earlier start left in the temp folder (not this program's own folder)
-    std::error_code ec;
-    const std::string stem = sdlfe::family::get().temp_stem + "finishing-";
-    const fs::path mine = fs::u8path(portable_dir()).lexically_normal();
-    for (const auto& e : fs::directory_iterator(fs::temp_directory_path(ec), ec))
-      if (e.path().filename().u8string().rfind(stem, 0) == 0 && e.path().lexically_normal() != mine && fs::path(e.path() / "").lexically_normal() != mine)
-        fs::remove_all(e.path(), ec);
-  }
+void hold_running_mutex() {
+  const char* id = sdlfe::family::env("LAUNCHER_APP_ID");
+  const std::string name = "Local\\" + std::string(id && *id ? id : sdlfe::family::get().setup_app_id) + "-running";
+  static HANDLE held = CreateMutexW(nullptr, FALSE, fs::u8path(name).wstring().c_str());  // released when the process ends
+  (void)held;
+}
+#else
+void hold_running_mutex() {}
 #endif
+
+bool apply_stage_at_start(const std::string& dir, int argc, char** argv) {
+  (void)argc, (void)argv;
   Stage s;
   if (!read_stage(dir, &s)) return false;
   settings::load("", dir);  // the player's update_launcher_automatically (run_launcher reads them all again, logged)
   std::string why;
   const AutoWay way = auto_way(&why);
 #if defined(_WIN32)
-  if (s.way == "setup" && s.started) {  // its Setup ran at the last exit: waited for, then the new copy started
-    wchar_t self[4096];
-    const DWORD n = GetModuleFileNameW(nullptr, self, 4096);
-    const fs::path me = n > 0 && n < 4096 ? fs::path(std::wstring(self, n)) : fs::path();
-    const fs::path installed = fs::u8path(s.target) / kLauncherExe;
-    std::vector<std::string> args(argv + 1, argv + argc);
+  if (s.way == "setup" && s.started) {  // its Setup was started at the last exit
     std::error_code ec;
     if (program_running(s.staged)) {
-      if (!me.empty() && same_file(me.u8string(), installed.u8string())) {
-        // This program is a file the Setup replaces: never left running beside it. A copy of it (and its DLLs) in the
-        // temp folder waits instead, and this one quits at once.
-        const fs::path wait = fs::temp_directory_path(ec) / (sdlfe::family::get().temp_stem + "finishing-" + unique_part());
-        fs::create_directories(wait, ec);
-        bool copied = !ec;
-        for (const auto& e : fs::directory_iterator(me.parent_path(), ec))
-          if (e.path() == me || e.path().extension() == ".dll") copied = fs::copy_file(e.path(), wait / e.path().filename(), ec) && copied;
-        std::printf("mw3: launcher: update: the Setup the last exit started is still running: a copy in %s waits for it\n", wait.u8string().c_str());
-        if (copied && start_detached((wait / me.filename()).u8string(), args)) return true;
-        std::printf("mw3: launcher: update: that copy could not be started: this one waits\n");
-      }
-      finishing_window(s.staged);
+      wchar_t self[4096];
+      const DWORD n = GetModuleFileNameW(nullptr, self, 4096);
+      const fs::path me = n > 0 && n < 4096 ? fs::path(std::wstring(self, n)) : fs::path();
+      if (me.empty() || !same_file(me.u8string(), (fs::u8path(s.target) / kLauncherExe).u8string())) return false;  // another copy: not the Setup's
+      // This program is a file the Setup replaces: it quits at once, and the Setup opens the new one at its end.
+      std::ofstream(reopen_note(dir), std::ios::binary) << "reopen\n";
+      std::printf("mw3: launcher: update: the Setup the last exit started is still running: it opens the launcher when it ends\n");
+      return true;
     }
+    fs::remove(reopen_note(dir), ec);
     fs::remove(stage_note(dir), ec);
     fs::remove_all(setup_stage_dir(dir), ec);
-    if (!me.empty() && !same_file(me.u8string(), installed.u8string())) {  // the waiting copy: the installed one started
-      const bool started = start_detached(installed.u8string(), args);
-      std::printf("mw3: launcher: update: the Setup ended: %s %s\n", installed.u8string().c_str(), started ? "started" : "could not be started");
-      return started;
-    }
-    return false;  // this copy is the installed one: the new version, or the old one if the Setup failed
+    return false;  // the new version, or the old one if the Setup failed
   }
 #endif
   if (way == AutoWay::kNoWay) return drop_stage(dir, "this copy no longer updates on its own (" + why + ")"), false;
@@ -1563,6 +1534,12 @@ void apply_stage_at_exit(const std::string& dir) {
   } else {
     args = {"/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/DIR=" + own_folder()};
   }
+  // The Setup waits for this process to end (installer.iss, the running mutex), and opens the launcher at its end
+  // if a start came while it ran.
+  std::error_code ec;
+  fs::remove(reopen_note(dir), ec);
+  args.push_back("/AFTEREXIT");
+  args.push_back("/REOPENIF=" + reopen_note(dir).u8string());
   if (!start_detached(s.staged, args)) return drop_stage(dir, "its Setup could not be started");
   s.started = true;
   write_stage(dir, s);

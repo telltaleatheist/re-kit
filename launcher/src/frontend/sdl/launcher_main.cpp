@@ -206,6 +206,7 @@ int main(int argc, char** argv) {
     SDL_Quit();
     return 0;
   }
+  sdlfe::hold_running_mutex();  // BT-136: a Setup a launcher started waits for this process to end
   // Windowed always (2026-11-20): on the Mac a fullscreen launcher is a fullscreen game to macOS (the bundle's
   // games category), so Game Mode slowed the file picker to 7-12 s (docs/launcher.md). The games keep fullscreen.
   o.fullscreen = false;

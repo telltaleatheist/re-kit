@@ -216,10 +216,14 @@ void drop_stage(const std::string& dir, const std::string& why);
 // false with `words` when anything fails (nothing left staged). `go_on` false stops it.
 bool stage_update(const std::string& dir, const upgrades::update::Release& r, const std::function<bool()>& go_on, std::string* words);
 // main, before the screen: a stage of a newer release for this copy put in place and started (true: the caller quits),
-// or thrown away with a log line. Windows' Setup: waits, with a small window, while the one started at exit runs.
+// or thrown away with a log line. Windows' Setup: while the one started at exit runs, the installed copy leaves a note
+// for it to open the launcher at its end and quits (true).
 bool apply_stage_at_start(const std::string& dir, int argc, char** argv);
-// main, after the window closed: Windows' staged per-user Setup started silently.
+// main, after the window closed: Windows' staged per-user Setup started silently (/AFTEREXIT /REOPENIF=<note>).
 void apply_stage_at_exit(const std::string& dir);
+// main, once this start goes on: Windows' "Local\<launcher AppId>-running" mutex held until the process ends, which a
+// Setup started by a launcher waits on (installer.iss, PrepareToInstall). Elsewhere nothing.
+void hold_running_mutex();
 // A program of this user's running from `path` (BT-136: a game's update waits for it; the Mac's proc_pidpath, Linux's
 // /proc, Windows' process snapshot).
 bool program_running(const std::string& path);
