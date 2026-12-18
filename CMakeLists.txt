@@ -19,6 +19,7 @@ target_include_directories(rekit_usage INTERFACE include third_party)  # third_p
 add_library(rekit_objs OBJECT
   src/archive.cpp
   src/backup.cpp
+  src/catalog.cpp
   src/code_page.cpp
   src/data_folder.cpp
   src/family_folder.cpp

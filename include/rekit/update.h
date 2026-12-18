@@ -35,6 +35,11 @@ struct UpdateRecipe {
 
 // A catalog's update fields: "homes" ([{"key", "releases", "order"}], "releases" an https address with {repo} and
 // optionally {count}) and "counts" (an https address; "" none). The catalog is checked as signed before (sign.h).
+// "https://" and a plain host (letters, digits, '-', '.', a dot, no port or user), then (`path`) a path of printable
+// characters without spaces, '\\' or ".."; without `path`, nothing after the host but one '/' (taken off).
+bool https_address(std::string* url, bool path);
+bool is_key_hex(std::string* key);  // 64 hex digits, lower-cased in place
+
 struct ReleaseHome {
   std::string key, releases;
   int order = 0;

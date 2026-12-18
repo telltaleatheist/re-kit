@@ -117,3 +117,20 @@ TEST(kit_settings_layers_shipped_live_player) {
          b.download_switch_max_seconds == 600 && a.download_switch_max_seconds == 1200);
   EXPECT(!due_now && due_later && c.hint_seconds == 7 && c.report_url == "https://example.com/live" && c2.hint_seconds == 7);
 }
+
+// A player's file with one bad bare value (BT-95): that field refused, every other kept, the file on disk unchanged.
+TEST(kit_settings_bare_word_costs_only_its_field) {
+  const std::string prog = dir_in_tmp("settings-nan-prog"), user = dir_in_tmp("settings-nan-user");
+  const std::string mine = "{\"hint_seconds\": NaN, \"check_listed\": 6, \"report_url\": \"https://example.com/mine\"}\n";
+  write(user + "/setup-kit-settings.json", mine);
+  std::vector<std::string> log;
+  rekit::reset_kit_settings();
+  rekit::load_kit_settings(prog, user, [&](const std::string& l) { log.push_back(l); });
+  const rekit::KitSettings s = rekit::kit_settings();
+  rekit::reset_kit_settings();
+  std::ifstream in(user + "/setup-kit-settings.json", std::ios::binary);
+  const std::string after((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  for (const std::string& l : log) std::printf("  %s\n", l.c_str());
+  EXPECT(s.check_listed == 6 && s.report_url == "https://example.com/mine" && s.hint_seconds == rekit::KitSettings{}.hint_seconds);
+  EXPECT(after == mine);
+}

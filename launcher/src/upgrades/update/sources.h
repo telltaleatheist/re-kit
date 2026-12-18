@@ -8,6 +8,8 @@
 #include <string>
 #include <vector>
 
+#include "rekit/update.h"
+
 namespace upgrades::update {
 
 struct Sources {
@@ -40,9 +42,8 @@ void forget_keys();  // learned and revoked both cleared (tests)
 // A releases list (its address) whose unsigned SHA256SUMS is taken.
 bool takes_unsigned_sums(const std::string& list_url);
 
-// "https://" and a plain host (letters, digits, '-', '.', a dot, no port or user), then (`path`) a path of printable
-// characters without spaces, '\\' or ".."; without `path`, nothing after the host but one '/' (taken off).
-bool https_address(std::string* url, bool path);
-bool is_key_hex(std::string* key);  // 64 hex digits, lower-cased in place
+// The kit's (rekit/update.h, BT-95).
+using rekit::https_address;
+using rekit::is_key_hex;
 
 }  // namespace upgrades::update

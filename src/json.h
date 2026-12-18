@@ -1,6 +1,7 @@
 #pragma once
-// The kit's small JSON reader (internal): a tree of objects (fields in order), arrays, strings (\\u escapes as UTF-8),
-// numbers as written, true/false/null. Catalogs and releases lists are read with it.
+// The kit's small JSON reader (internal; the launcher's too, BT-95): a tree of objects (fields in order), arrays, strings
+// (\\u escapes as UTF-8), numbers as written, true/false/null. Catalogs, releases lists and settings are read with it.
+// Strict (the launcher's reader, 2026-11-26): exact literals, numbers from digits, a reason with the byte it stopped at.
 #include <cctype>
 #include <cstdint>
 #include <cstring>
@@ -10,10 +11,11 @@
 
 namespace rekit::detail {
 
-// A small JSON tree (objects in order, arrays, strings, numbers as written, true/false/null).
+// A JSON value.
 struct Json {
   enum Type { kNull, kBool, kNumber, kString, kArray, kObject } type = kNull;
-  std::string s;  // a string's text, a number's as written
+  bool b = false;
+  std::string s;  // a string, a number's text as written, or "true"/"false"
   std::vector<Json> items;
   std::vector<std::pair<std::string, Json>> fields;
   const Json* at(const char* key) const {
@@ -23,116 +25,164 @@ struct Json {
   }
 };
 
-struct Reader {
-  const std::string& t;
-  size_t i = 0;
-  void ws() {
-    while (i < t.size() && std::isspace(static_cast<unsigned char>(t[i]))) ++i;
-  }
-  // The four hex digits after "\\u" (i on the 'u'), i left on the last; false when they are not.
-  bool hex4(uint32_t* cp) {
-    if (i + 4 >= t.size()) return false;
-    *cp = 0;
-    for (int k = 1; k <= 4; ++k) {
-      const char h = t[i + k];
-      const int d = h >= '0' && h <= '9' ? h - '0' : h >= 'a' && h <= 'f' ? h - 'a' + 10 : h >= 'A' && h <= 'F' ? h - 'A' + 10 : -1;
-      if (d < 0) return false;
-      *cp = *cp * 16 + static_cast<uint32_t>(d);
+class Reader {
+ public:
+  // `lenient` (a settings file players edit by hand, BT-95): any bare word ("NaN", "Infinity", "0x10") is read as a
+  // number's text, so the reader of that field refuses it and the rest of the file stands.
+  explicit Reader(const std::string& t, bool lenient = false) : t_(t), lenient_(lenient) {}
+  bool value(Json* out, int depth = 0) {
+    if (depth > 64) return fail("nested too deep");
+    space();
+    if (i_ >= t_.size()) return fail("ends early");
+    const char c = t_[i_];
+    if (c == '{') return object(out, depth);
+    if (c == '[') return array(out, depth);
+    if (c == '"') return out->type = Json::kString, string(&out->s);
+    if (lenient_ && (std::isalnum(static_cast<unsigned char>(c)) || std::strchr("+-.", c))) {
+      const size_t from = i_;
+      while (i_ < t_.size() && (std::isalnum(static_cast<unsigned char>(t_[i_])) || std::strchr("+-.", t_[i_]))) ++i_;
+      out->s = t_.substr(from, i_ - from);
+      out->type = out->s == "true" || out->s == "false" ? Json::kBool : out->s == "null" ? Json::kNull : Json::kNumber;
+      out->b = out->s == "true";
+      return true;
     }
-    i += 4;
+    if (word("true")) return out->type = Json::kBool, out->b = true, out->s = "true", true;
+    if (word("false")) return out->type = Json::kBool, out->b = false, out->s = "false", true;
+    if (word("null")) return out->type = Json::kNull, true;
+    if (c == '-' || std::isdigit(static_cast<unsigned char>(c))) {
+      const size_t from = i_;
+      while (i_ < t_.size() && (std::isdigit(static_cast<unsigned char>(t_[i_])) || std::strchr("+-.eE", t_[i_]))) ++i_;
+      out->type = Json::kNumber, out->s = t_.substr(from, i_ - from);
+      return true;
+    }
+    return fail("not JSON");
+  }
+  bool end() {
+    space();
+    return i_ == t_.size() || fail("text after the value");
+  }
+  std::string error;
+
+ private:
+  bool fail(const char* why) {
+    if (error.empty()) error = std::string(why) + " at byte " + std::to_string(i_);
+    return false;
+  }
+  void space() {
+    while (i_ < t_.size() && std::isspace(static_cast<unsigned char>(t_[i_]))) ++i_;
+  }
+  bool word(const char* w) {
+    const size_t n = std::strlen(w);
+    if (t_.compare(i_, n, w) != 0) return false;
+    i_ += n;
     return true;
   }
-  static void utf8(uint32_t cp, std::string* o) {
-    if (cp < 0x80) {
-      *o += static_cast<char>(cp);
-    } else if (cp < 0x800) {
-      *o += static_cast<char>(0xC0 | (cp >> 6)), *o += static_cast<char>(0x80 | (cp & 0x3F));
-    } else if (cp < 0x10000) {
-      *o += static_cast<char>(0xE0 | (cp >> 12)), *o += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
-      *o += static_cast<char>(0x80 | (cp & 0x3F));
+  bool object(Json* out, int depth) {
+    out->type = Json::kObject;
+    ++i_;
+    space();
+    if (i_ < t_.size() && t_[i_] == '}') return ++i_, true;
+    for (;;) {
+      space();
+      std::string key;
+      if (i_ >= t_.size() || t_[i_] != '"' || !string(&key)) return fail("a key expected");
+      space();
+      if (i_ >= t_.size() || t_[i_] != ':') return fail("':' expected");
+      ++i_;
+      Json v;
+      if (!value(&v, depth + 1)) return false;
+      out->fields.emplace_back(std::move(key), std::move(v));
+      space();
+      if (i_ < t_.size() && t_[i_] == ',') { ++i_; continue; }
+      if (i_ < t_.size() && t_[i_] == '}') return ++i_, true;
+      return fail("',' or '}' expected");
+    }
+  }
+  bool array(Json* out, int depth) {
+    out->type = Json::kArray;
+    ++i_;
+    space();
+    if (i_ < t_.size() && t_[i_] == ']') return ++i_, true;
+    for (;;) {
+      Json v;
+      if (!value(&v, depth + 1)) return false;
+      out->items.push_back(std::move(v));
+      space();
+      if (i_ < t_.size() && t_[i_] == ',') { ++i_; continue; }
+      if (i_ < t_.size() && t_[i_] == ']') return ++i_, true;
+      return fail("',' or ']' expected");
+    }
+  }
+  static void utf8(uint32_t c, std::string* out) {
+    if (c < 0x80) {
+      *out += static_cast<char>(c);
+    } else if (c < 0x800) {
+      *out += static_cast<char>(0xc0 | (c >> 6)), *out += static_cast<char>(0x80 | (c & 0x3f));
+    } else if (c < 0x10000) {
+      *out += static_cast<char>(0xe0 | (c >> 12)), *out += static_cast<char>(0x80 | ((c >> 6) & 0x3f));
+      *out += static_cast<char>(0x80 | (c & 0x3f));
     } else {
-      *o += static_cast<char>(0xF0 | (cp >> 18)), *o += static_cast<char>(0x80 | ((cp >> 12) & 0x3F));
-      *o += static_cast<char>(0x80 | ((cp >> 6) & 0x3F)), *o += static_cast<char>(0x80 | (cp & 0x3F));
+      *out += static_cast<char>(0xf0 | (c >> 18)), *out += static_cast<char>(0x80 | ((c >> 12) & 0x3f));
+      *out += static_cast<char>(0x80 | ((c >> 6) & 0x3f)), *out += static_cast<char>(0x80 | (c & 0x3f));
     }
   }
-  bool str(std::string* o) {
-    if (i >= t.size() || t[i] != '"') return false;
-    for (++i; i < t.size() && t[i] != '"'; ++i) {
-      if (t[i] != '\\') {
-        *o += t[i];
-        continue;
-      }
-      if (++i >= t.size()) return false;
-      const char c = t[i];
-      if (c == 'u') {  // \uXXXX as UTF-8, a surrogate pair as one character (a release's notes need them)
-        uint32_t cp = 0;
-        if (!hex4(&cp)) return false;
-        if (cp >= 0xD800 && cp < 0xDC00 && i + 2 < t.size() && t[i + 1] == '\\' && t[i + 2] == 'u') {
-          const size_t keep = i;
-          uint32_t lo = 0;
-          i += 2;
-          if (hex4(&lo) && lo >= 0xDC00 && lo < 0xE000) cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
-          else i = keep;
-        }
-        if (cp >= 0xD800 && cp < 0xE000) cp = 0xFFFD;  // a lone surrogate
-        utf8(cp, o);
-      } else {
-        *o += c == 'n' ? '\n' : c == 't' ? '\t' : c == 'r' ? '\r' : c == 'b' ? '\b' : c == 'f' ? '\f' : c;
-      }
+  bool hex4(uint32_t* out) {
+    if (i_ + 4 > t_.size()) return fail("a short \\u");
+    *out = 0;
+    for (int k = 0; k < 4; ++k) {
+      const char h = t_[i_++];
+      *out <<= 4;
+      if (h >= '0' && h <= '9') *out |= h - '0';
+      else if (h >= 'a' && h <= 'f') *out |= h - 'a' + 10;
+      else if (h >= 'A' && h <= 'F') *out |= h - 'A' + 10;
+      else return fail("a bad \\u");
     }
-    return i < t.size() && (++i, true);
-  }
-  bool value(Json* v, int depth) {
-    if (depth > 32) return false;
-    ws();
-    if (i >= t.size()) return false;
-    const char c = t[i];
-    if (c == '{') {
-      v->type = Json::kObject, ++i, ws();
-      if (i < t.size() && t[i] == '}') return ++i, true;
-      for (;;) {
-        ws();
-        std::string k;
-        if (!str(&k)) return false;
-        ws();
-        if (i >= t.size() || t[i] != ':') return false;
-        ++i;
-        Json f;
-        if (!value(&f, depth + 1)) return false;
-        v->fields.emplace_back(std::move(k), std::move(f));
-        ws();
-        if (i < t.size() && t[i] == ',') { ++i; continue; }
-        return i < t.size() && t[i] == '}' && (++i, true);
-      }
-    }
-    if (c == '[') {
-      v->type = Json::kArray, ++i, ws();
-      if (i < t.size() && t[i] == ']') return ++i, true;
-      for (;;) {
-        Json e;
-        if (!value(&e, depth + 1)) return false;
-        v->items.push_back(std::move(e));
-        ws();
-        if (i < t.size() && t[i] == ',') { ++i; continue; }
-        return i < t.size() && t[i] == ']' && (++i, true);
-      }
-    }
-    if (c == '"') return v->type = Json::kString, str(&v->s);
-    const size_t from = i;
-    while (i < t.size() && (std::isalnum(static_cast<unsigned char>(t[i])) || std::strchr("+-.", t[i]))) ++i;
-    if (i == from) return false;
-    v->s = t.substr(from, i - from);
-    v->type = v->s == "true" || v->s == "false" ? Json::kBool : v->s == "null" ? Json::kNull : Json::kNumber;
     return true;
   }
+  bool string(std::string* out) {
+    ++i_;
+    out->clear();
+    while (i_ < t_.size()) {
+      const char c = t_[i_++];
+      if (c == '"') return true;
+      if (c != '\\') { *out += c; continue; }
+      if (i_ >= t_.size()) break;
+      const char e = t_[i_++];
+      switch (e) {
+        case 'n': *out += '\n'; break;
+        case 't': *out += '\t'; break;
+        case 'r': *out += '\r'; break;
+        case 'b': *out += '\b'; break;
+        case 'f': *out += '\f'; break;
+        case 'u': {
+          uint32_t c1 = 0;
+          if (!hex4(&c1)) return false;
+          if (c1 >= 0xd800 && c1 < 0xdc00 && t_.compare(i_, 2, "\\u") == 0) {  // a surrogate pair
+            i_ += 2;
+            uint32_t c2 = 0;
+            if (!hex4(&c2)) return false;
+            c1 = 0x10000 + ((c1 - 0xd800) << 10) + (c2 - 0xdc00);
+          }
+          utf8(c1, out);
+          break;
+        }
+        default: *out += e; break;  // \" \\ \/
+      }
+    }
+    return fail("a string not closed");
+  }
+  const std::string& t_;
+  bool lenient_ = false;
+  size_t i_ = 0;
 };
 
-// `text` read whole into `out`: false when it is not one JSON value (with only spaces after it).
-inline bool parse_json(const std::string& text, Json* out) {
-  Reader r{text};
-  if (!r.value(out, 0)) return false;
-  r.ws();
-  return r.i == text.size();
+// `text` read whole into `out`: false when it is not one JSON value (with only spaces after it), `why` saying where.
+// `lenient`: bare words taken as numbers' text (Reader).
+inline bool parse_json(const std::string& text, Json* out, std::string* why = nullptr, bool lenient = false) {
+  Reader r(text, lenient);
+  if (r.value(out) && r.end()) return true;
+  if (why) *why = r.error;
+  return false;
 }
 
 }  // namespace rekit::detail

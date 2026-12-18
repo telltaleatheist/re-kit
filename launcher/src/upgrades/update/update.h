@@ -7,12 +7,11 @@
 #include <string>
 #include <vector>
 
+#include "rekit/update.h"
+
 namespace upgrades::update {
 
-struct Asset {
-  std::string name, url;  // assets[].name, assets[].browser_download_url
-  uint64_t size = 0;      // assets[].size
-};
+using Asset = rekit::ReleaseFile;  // assets[]: name, browser_download_url, size (the kit's, BT-95)
 struct Release {
   std::string tag;    // tag_name: "v1.2.0"
   std::string notes;  // body: the release's notes (markdown)
@@ -34,10 +33,11 @@ struct Notes {
   std::string text;  // its release's body (Markdown)
 };
 
-// GitHub's JSON for the releases list (an array of releases): false with `error` when it is not one.
+// GitHub's JSON for the releases list (an array of releases), read by the kit's rekit::parse_releases (BT-95): false
+// with `error` when it is not one.
 bool parse_releases(const std::string& json, std::vector<Release>* out, std::string* error);
 
-// A package release's tag: a bare vX.Y.Z (pm-v*, v1.2.0-rc1 and the like are not).
+// A package release's tag: a bare vX.Y.Z (pm-v*, v1.2.0-rc1 and the like are not); the kit's release_tag("v", tag).
 bool package_tag(const std::string& tag);
 
 // The newest package release: not a draft or a prerelease, the highest package_tag, holding the platform's bundle
@@ -48,6 +48,7 @@ const Release* newest_package(const std::vector<Release>& releases, Platform p);
 
 // Two versions by their numbers part by part ("v1.2.0" < "v1.10.0"); a build between releases
 // ("v1.0.5-264-gHASH-dirty") counts as the release it follows. <0, 0, >0; a version without numbers is lowest.
+// Not the kit's compare_versions (BT-95): that reads after a tag's last "v" ("v1.2.0-dev" has none after it).
 int compare_versions(const std::string& a, const std::string& b);
 
 // The check's verdict, in words for the launcher's status line.
@@ -103,13 +104,11 @@ const Asset* platform_asset(const Release& r, Platform p);
 const Asset* portable_zip(const Release& r);
 const char* platform_package_words(Platform p);  // "the Windows Setup", for the words when it is missing
 
-// The SHA-256 SHA256SUMS gives `name` ("<64 hex>  <name>" or "<hex> *<name>"), lower case; empty when none.
-std::string sums_line(const std::string& sums, const std::string& name);
+// The kit's (rekit/update.h, BT-95): the SHA-256 SHA256SUMS gives a file.
+using rekit::sums_line;
 
-// Sitting 4: `fresh` (a file, or a folder such as a Mac app) put in `target`'s place, `target`'s folder only: copied
-// beside it as <target>.new, the old moved aside as <target>.old, the new renamed in, the old removed last. Any
-// failure puts the old back and removes what was copied, so the program that runs is never half replaced. False with
-// `error`. Nothing outside `target` and its two siblings is touched (never a settings folder).
+// The kit's rekit::swap_in (BT-95), a leftover .new or .old folder counted ours when it holds the family's Mac app
+// program (Contents/MacOS/<program>).
 bool swap_in(const std::string& fresh, const std::string& target, std::string* error);
 
 // The version as a player reads it: "1.2.0" from "v1.2.0".

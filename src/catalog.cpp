@@ -1,0 +1,330 @@
+// The games catalog read whole (rekit/catalog.h): the launcher's reader, moved here in BT-95.
+#include "rekit/catalog.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cstdlib>
+#include <cstring>
+#include <tuple>
+
+#include "catalog_fields.h"
+
+namespace rekit {
+
+namespace {
+
+using detail::Fields;
+using detail::Json;
+
+
+// file:/// only in checks (CatalogChecks::file_addresses).
+bool check_address(std::string* url, const CatalogChecks& checks) {
+  if (checks.file_addresses && url->rfind("file:///", 0) == 0) return url->find("..") == std::string::npos;
+  return https_address(url, true);
+}
+
+// The catalog's "homes" into `out`; the first thing wrong in `why` (and `out` left as it was).
+void read_homes(const Json& homes, Catalog* out, std::string* why, const CatalogChecks& checks) {
+  if (homes.type != Json::kArray) return void(*why = "homes is not a list");
+  if (homes.items.size() > static_cast<size_t>(kMaxHomes)) return void(*why = "homes lists more than " + std::to_string(kMaxHomes));
+  if (homes.items.empty()) return void(*why = "homes lists none (nothing could be asked)");
+  std::vector<CatalogHome> list;
+  for (size_t i = 0; i < homes.items.size(); ++i) {
+    CatalogHome h;
+    if (!detail::read_release_home(homes.items[i], "homes[" + std::to_string(i) + "]", checks.file_addresses, &h, why)) return;
+    for (const CatalogHome& o : list)
+      if (o.key == h.key || o.releases == h.releases) return void(*why = "homes[" + std::to_string(i) + "]: the home " + h.releases + " twice");
+    list.push_back(std::move(h));
+  }
+  std::stable_sort(list.begin(), list.end(), [](const CatalogHome& a, const CatalogHome& b) { return a.order < b.order; });
+  out->has_homes = true, out->homes = std::move(list);
+}
+
+// A file name a download is saved as: letters, digits, spaces and "-_.()',", not starting with a dot or a space.
+bool plain_file_name(const std::string& n) {
+  if (n.empty() || n.size() > 120 || n.front() == '.' || n.front() == ' ' || n.find("..") != std::string::npos) return false;
+  for (char c : n)
+    if (!std::isalnum(static_cast<unsigned char>(c)) && !std::strchr(" -_.()',", c)) return false;
+  return true;
+}
+
+// A game's "original" or "compact" (`key`, a list of sources) into `out`; the first thing wrong in `why` (and `out`
+// left empty).
+void read_original(const Json& o, const std::string& key, std::vector<CatalogGame::Original>* out, std::string* why, const CatalogChecks& checks) {
+  if (o.type != Json::kArray || o.items.empty()) return void(*why = "its " + key + " is not a list of sources");
+  if (o.items.size() > static_cast<size_t>(kMaxOriginals)) return void(*why = "its " + key + " lists more than " + std::to_string(kMaxOriginals));
+  std::vector<CatalogGame::Original> list;
+  for (size_t i = 0; i < o.items.size(); ++i) {
+    const Json& j = o.items[i];
+    Fields f{j, "its " + key + "[" + std::to_string(i) + "]", why};
+    CatalogGame::Original s;
+    if (j.type != Json::kObject) return void(f.fail("not an entry"));
+    if (!f.text("url", &s.url) || !f.text("sha256", &s.sha256) || !f.text("name", &s.name) || !f.text("note", &s.note, false)) return;
+    if (key == "compact") {
+      if (!f.text("game_min", &s.game_min, false)) return;
+      bool dotted = !s.game_min.empty() && s.game_min.size() <= 24 && s.game_min.front() != '.' && s.game_min.back() != '.' &&
+                    s.game_min.find("..") == std::string::npos && s.game_min.find_first_not_of("0123456789.") == std::string::npos;
+      if (j.at("game_min") && !dotted) return void(f.fail("its game_min " + s.game_min + " is not a dotted version (\"1.7.0\")"));
+    }
+    const Json* size = j.at("size");
+    if (!size || size->type != Json::kNumber || size->s.empty() || size->s.find_first_not_of("0123456789") != std::string::npos || size->s.size() > 12)
+      return void(f.fail("no size in bytes"));
+    s.size = std::strtoull(size->s.c_str(), nullptr, 10);
+    if (s.size == 0) return void(f.fail("no size in bytes"));
+    // file:// only in checks (CatalogChecks::file_downloads), as the games' downloads take it.
+    const bool check_file = checks.file_downloads && s.url.rfind("file:///", 0) == 0 && s.url.find("..") == std::string::npos;
+    if (!check_file && !https_address(&s.url, true)) return void(f.fail(s.url + " is not an https:// address"));
+    bool hex = s.sha256.size() == 64;
+    for (char& c : s.sha256) hex = hex && std::isxdigit(static_cast<unsigned char>(c)), c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (!hex) return void(f.fail("its sha256 is not 64 hex digits"));
+    if (!plain_file_name(s.name)) return void(f.fail("its name " + s.name + " is not a plain file name"));
+    list.push_back(std::move(s));
+  }
+  *out = std::move(list);
+}
+
+}  // namespace
+
+bool catalog_date(const std::string& d) {
+  if (d.size() != 10 || d[4] != '-' || d[7] != '-') return false;
+  for (size_t i : {0, 1, 2, 3, 5, 6, 8, 9})
+    if (!std::isdigit(static_cast<unsigned char>(d[i]))) return false;
+  const int m = std::atoi(d.c_str() + 5), day = std::atoi(d.c_str() + 8);
+  return m >= 1 && m <= 12 && day >= 1 && day <= 31;
+}
+
+namespace {
+
+// The catalog's "featured" into `out`; the first thing wrong in `why` (and `out` left empty).
+void read_featured(const Json& v, std::vector<Catalog::Featured>* out, std::string* why) {
+  constexpr size_t kMost = 8;
+  if (v.type != Json::kArray || v.items.size() > kMost) return void(*why = "featured is not a list of at most " + std::to_string(kMost));
+  std::vector<Catalog::Featured> list;
+  for (size_t i = 0; i < v.items.size(); ++i) {
+    Fields f{v.items[i], "featured[" + std::to_string(i) + "]", why};
+    Catalog::Featured e;
+    if (v.items[i].type != Json::kObject) return void(f.fail("not an entry"));
+    if (!f.text("key", &e.key) || !f.text("until", &e.until, false)) return;
+    if (v.items[i].at("until") && !catalog_date(e.until)) return void(f.fail("its until " + e.until + " is not a YYYY-MM-DD date"));
+    list.push_back(std::move(e));
+  }
+  *out = std::move(list);
+}
+
+// A game's "screenshots" into `out`: each a plain .png or .jpg name and its sha256; the first thing wrong in `why`.
+void read_screenshots(const Json& v, std::vector<CatalogGame::Shot>* out, std::string* why) {
+  constexpr size_t kMost = 16;
+  if (v.type != Json::kArray || v.items.size() > kMost) return void(*why = "screenshots is not a list of at most " + std::to_string(kMost));
+  std::vector<CatalogGame::Shot> list;
+  for (size_t i = 0; i < v.items.size(); ++i) {
+    Fields f{v.items[i], "screenshots[" + std::to_string(i) + "]", why};
+    CatalogGame::Shot s;
+    if (v.items[i].type != Json::kObject) return void(f.fail("not an entry"));
+    if (!f.text("file", &s.file) || !f.text("sha256", &s.sha256)) return;
+    const bool ext = s.file.size() > 4 && (s.file.compare(s.file.size() - 4, 4, ".png") == 0 || s.file.compare(s.file.size() - 4, 4, ".jpg") == 0);
+    bool plain = ext && s.file.size() <= 64 && s.file.find("..") == std::string::npos;
+    for (char c : s.file) plain = plain && (std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-' || c == '.');
+    if (!plain) return void(f.fail("its file " + s.file + " is not a plain .png or .jpg name"));
+    if (!is_key_hex(&s.sha256)) return void(f.fail("its sha256 is not 64 hex digits"));
+    list.push_back(std::move(s));
+  }
+  *out = std::move(list);
+}
+
+
+// A game's "files": windows, mac and linux, windows_setup if there, each a plain file name holding {version} or
+// {tag}. Any wrong: none taken, `bad` says why.
+void read_files(const Json& files, CatalogGame* g, std::string* bad) {
+  const auto plain = [](const std::string& n) {
+    if (n.empty() || n.size() > 128 || n.find("..") != std::string::npos) return false;
+    if (n.find("{version}") == std::string::npos && n.find("{tag}") == std::string::npos) return false;
+    for (char c : n)
+      if (c == '/' || c == '\\' || c == ':' || static_cast<unsigned char>(c) < ' ') return false;
+    return true;
+  };
+  if (files.type != Json::kObject) return void(*bad = "files is not an object");
+  std::string got[4];
+  const char* const kKeys[] = {"windows", "mac", "linux", "windows_setup"};  // Platform's order, then the Setup
+  for (int k = 0; k < 4; ++k) {
+    const Json* v = files.at(kKeys[k]);
+    if (!v) {
+      if (k < 3) return void(*bad = std::string("files has no ") + kKeys[k]);
+      continue;
+    }
+    if (v->type != Json::kString || !plain(v->s)) return void(*bad = std::string("files ") + kKeys[k] + " is not a file name with {version} or {tag}");
+    got[k] = v->s;
+  }
+  for (int k = 0; k < 3; ++k) g->file[k] = got[k];
+  g->windows_setup = got[3];
+}
+
+}  // namespace
+
+// The catalog read; `ignored` null: the built-in's strict reading (any bad entry fails it all), else a fetched one's
+// (a bad entry left out, said there).
+bool read_catalog(const std::string& json, Catalog* out, std::string* why, std::vector<std::string>* ignored, CatalogChecks checks) {
+  *out = {}, why->clear();
+  detail::Reader r(json);
+  Json root;
+  if (!r.value(&root) || !r.end()) return *why = r.error, false;
+  if (root.type != Json::kObject) return *why = "not a catalog (an object)", false;
+  Fields top{root, "the catalog", why};
+  if (!top.number("catalog", &out->version)) return false;
+  if (out->version < 1) return top.fail("catalog is not a version");
+  if (out->version > 1) return top.fail("a newer catalog format (" + std::to_string(out->version) + ") than this launcher reads (1)");
+  if (const Json* rev = root.at("revision")) {
+    if (rev->type != Json::kNumber) return top.fail("revision is not a number");
+    out->revision = std::atoi(rev->s.c_str());
+  }
+  const Json* families = root.at("families");
+  const Json* games = root.at("games");
+  if (!families || families->type != Json::kArray) return top.fail("no families list");
+  if (!games || games->type != Json::kArray) return top.fail("no games list");
+  if (const Json* homes = root.at("homes")) {  // bad: the whole refused (strict) or the built-in's homes kept
+    std::string bad_homes;
+    read_homes(*homes, out, &bad_homes, checks);
+    if (!bad_homes.empty()) {
+      if (!ignored) return *why = bad_homes, false;
+      ignored->push_back(bad_homes + " (the built-in homes kept)");
+    }
+  }
+  // The catalog's own addresses and the keys it vouches for: a bad list refused whole (strict) or left out.
+  for (const auto& [key, list, most, address] : {std::tuple<const char*, std::vector<std::string>*, int, bool>{"catalog_sources", &out->catalog_sources, kMaxCatalogSources, true},
+                                                 {"next_keys", &out->next_keys, kMaxNextKeys, false},
+                                                 {"revoked_keys", &out->revoked_keys, kMaxRevokedKeys, false}}) {
+    const Json* v = root.at(key);
+    if (!v) continue;
+    std::string bad;
+    std::vector<std::string> got;
+    if (v->type != Json::kArray || v->items.size() > static_cast<size_t>(most)) bad = std::string(key) + " is not a list of at most " + std::to_string(most);
+    for (size_t i = 0; bad.empty() && i < v->items.size(); ++i) {
+      std::string s = v->items[i].s;
+      if (v->items[i].type != Json::kString || !(address ? check_address(&s, checks) : is_key_hex(&s)) || std::find(got.begin(), got.end(), s) != got.end())
+        bad = std::string(key) + "[" + std::to_string(i) + "]: " + v->items[i].s + (address ? " is not an https:// address" : " is not a key (64 hex digits)") + " or is there twice";
+      got.push_back(s);
+    }
+    if (bad.empty()) *list = std::move(got);
+    else if (!ignored) return *why = bad, false;
+    else ignored->push_back(bad + " (left out)");
+  }
+  if (const Json* v = root.at("counts")) {  // where finished updates are counted (2.1.0): bad, refused (strict) or left out
+    std::string s = v->s;
+    if (v->type == Json::kString && check_address(&s, checks)) out->counts = s;
+    else if (!ignored) return *why = "counts: " + v->s + " is not an https:// address", false;
+    else ignored->push_back("counts: " + v->s + " is not an https:// address (left out)");
+  }
+  if (const Json* v = root.at("featured")) {  // 2.5.0: bad, refused (strict) or left out
+    std::string bad_featured;
+    read_featured(*v, &out->featured, &bad_featured);
+    if (!bad_featured.empty()) {
+      if (!ignored) return *why = bad_featured, false;
+      ignored->push_back(bad_featured + " (left out)");
+    }
+  }
+  // A bad entry: the whole refused (strict) or the entry left out.
+  auto bad = [&]() {
+    if (!ignored) return false;
+    ignored->push_back(*why), why->clear();
+    return true;
+  };
+  for (size_t i = 0; i < families->items.size(); ++i) {
+    const Json& j = families->items[i];
+    Fields f{j, "families[" + std::to_string(i) + "]", why};
+    CatalogFamily fam;
+    bool ok = j.type == Json::kObject ? f.text("key", &fam.key) && f.text("name", &fam.name) && f.number("order", &fam.order) : f.fail("not an entry");
+    for (const CatalogFamily& o : out->families)
+      if (ok && o.key == fam.key) ok = f.fail("the family " + fam.key + " twice");
+    if (ok) out->families.push_back(std::move(fam));
+    else if (!bad()) return false;
+  }
+  for (size_t i = 0; i < games->items.size(); ++i) {
+    const Json& j = games->items[i];
+    Fields f{j, "games[" + std::to_string(i) + "]", why};
+    CatalogGame g;
+    const bool ok = [&] {
+      if (j.type != Json::kObject) return f.fail("not an entry");
+      if (!f.text("key", &g.key)) return false;
+      f.where += " (" + g.key + ")";
+      std::string state;
+      if (!f.text("family", &g.family) || !f.number("order", &g.order) || !f.text("state", &state) || !f.text("name", &g.name) ||
+          !f.text("title", &g.title) || !f.text("heading", &g.heading) || !f.text("button", &g.button) ||
+          !f.text("description", &g.description) || !f.text("repo", &g.repo) || !f.text("tag_prefix", &g.tag_prefix) ||
+          !f.text("program", &g.program) || !f.text("badge", &g.badge) || !f.text("heading_badge", &g.heading_badge, false) ||
+          !f.text("card", &g.card, false) || !f.text("min_launcher", &g.min_launcher) || !f.text("badge_sha256", &g.badge_sha256, false) ||
+          !f.text("heading_badge_sha256", &g.heading_badge_sha256, false) || !f.text("card_sha256", &g.card_sha256, false) || !f.text("section", &g.section, false) || !f.text("series", &g.series, false) ||
+          !f.text("cover", &g.cover, false) || !f.text("cover_sha256", &g.cover_sha256, false) || !f.text("banner", &g.banner, false) ||
+          !f.text("banner_sha256", &g.banner_sha256, false) || !f.text("files_title", &g.files_title, false) ||
+          !f.text("credit", &g.credit, false) || !f.text("credit_url", &g.credit_url, false))
+        return false;
+      if (!g.credit_url.empty() && !https_address(&g.credit_url, true)) return f.fail("credit_url " + g.credit_url + " is not an https:// address");
+      if (state == "coming_soon") g.state = CatalogGame::kComingSoon;
+      else if (state == "released") g.state = CatalogGame::kReleased;
+      else if (state == "removed") g.state = CatalogGame::kRemoved;
+      else return f.fail("state " + state + " is none of coming_soon, released, removed");
+      bool known = false;
+      for (const CatalogFamily& fam : out->families) known = known || fam.key == g.family;
+      if (!known && !ignored) return f.fail("its family " + g.family + " is not listed");  // a fetched one's: at the merge (the built-in's families count)
+      for (const CatalogGame& o : out->games)
+        if (o.key == g.key) return f.fail("the key twice");
+      const Json* assets = j.at("assets");
+      if (!assets || assets->type != Json::kObject) return f.fail("no assets");
+      Fields a{*assets, f.where + " assets", why};
+      const char* const kPlatforms[] = {"windows", "mac", "linux"};  // Platform's order
+      for (int p = 0; p < 3; ++p) {
+        if (!a.text(kPlatforms[p], &g.asset[p])) return false;
+        if (g.asset[p].find("{tag}") == std::string::npos) return a.fail(std::string(kPlatforms[p]) + " has no {tag}");
+      }
+      if (const Json* files = j.at("files")) {  // bad: the whole refused (strict) or the names left out, the game kept
+        std::string bad_files;
+        read_files(*files, &g, &bad_files);
+        if (!bad_files.empty()) {
+          if (!ignored) return f.fail(bad_files);
+          ignored->push_back(f.where + ": " + bad_files + " (left out, the game kept)");
+        }
+      }
+      if (const Json* needs = j.at("needs")) {
+        if (needs->type != Json::kArray) return f.fail("needs is not a list");
+        for (const Json& n : needs->items) {
+          if (n.type != Json::kString || n.s.empty()) return f.fail("needs holds a non-key");
+          g.needs.push_back(n.s);
+        }
+      }
+      if (const Json* s = j.at("screenshots")) {  // 2.5.0: bad, refused (strict) or the list left out, the game kept
+        std::string bad_shots;
+        read_screenshots(*s, &g.screenshots, &bad_shots);
+        if (!bad_shots.empty()) {
+          if (!ignored) return f.fail(bad_shots);
+          ignored->push_back(f.where + ": " + bad_shots + " (left out, the game kept)");
+        }
+      }
+      if (const Json* b = j.at("panel_before_release")) {
+        if (b->type != Json::kBool) return f.fail("panel_before_release is not true or false");
+        g.panel_before_release = b->b;
+      }
+      for (const char* key : {"original", "compact"})
+        if (const Json* o = j.at(key)) {  // bad: the whole refused (strict) or the slot left out, the game kept
+          std::string bad_original;
+          read_original(*o, key, std::string(key) == "original" ? &g.original : &g.compact, &bad_original, checks);
+          if (!bad_original.empty()) {
+            if (!ignored) return f.fail(bad_original);
+            ignored->push_back(f.where + ": " + bad_original + " (left out, the game kept)");
+          }
+        }
+      return true;
+    }();
+    if (ok) out->games.push_back(std::move(g));
+    else if (!bad()) return false;
+  }
+  if (!ignored)  // a fetched one's needs may name the built-in's games: checked on the merged catalog's use
+    for (const CatalogGame& g : out->games)
+      for (const std::string& n : g.needs) {
+        bool listed = false;
+        for (const CatalogGame& o : out->games) listed = listed || o.key == n;
+        if (!listed) return *why = "games (" + g.key + "): it needs " + n + ", which is not listed", false;
+      }
+  std::stable_sort(out->games.begin(), out->games.end(), [](const CatalogGame& a, const CatalogGame& b) { return a.order < b.order; });
+  std::stable_sort(out->families.begin(), out->families.end(), [](const CatalogFamily& a, const CatalogFamily& b) { return a.order < b.order; });
+  return true;
+}
+
+}  // namespace rekit

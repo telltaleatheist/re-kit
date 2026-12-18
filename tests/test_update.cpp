@@ -135,7 +135,7 @@ TEST(update_swap_in) {
   EXPECT(rekit::swap_in((dir / "fresh").string(), (dir / "Game").string(), "demo.exe", &error));
   EXPECT(read(dir / "Game" / "demo.exe") == "new" && fs::exists(dir / "Game" / "data" / "b.txt") && !fs::exists(dir / "Game" / "data" / "a.txt"));
   put(dir / "Game.old" / "photo.jpg", "the player's");
-  EXPECT(!rekit::swap_in((dir / "fresh").string(), (dir / "Game").string(), "demo.exe", &error) && error.find("is not this game's") != std::string::npos);
+  EXPECT(!rekit::swap_in((dir / "fresh").string(), (dir / "Game").string(), "demo.exe", &error) && error.find("is not this program's") != std::string::npos);
   EXPECT(read(dir / "Game.old" / "photo.jpg") == "the player's" && read(dir / "Game" / "demo.exe") == "new");
   EXPECT(!rekit::swap_in((dir / "gone").string(), (dir / "Game").string(), "demo.exe", &error));
 }

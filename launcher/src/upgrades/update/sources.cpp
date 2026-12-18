@@ -22,15 +22,6 @@ std::mutex g_mutex;
 Sources* g_active = nullptr;
 std::vector<std::string> g_learned, g_revoked;
 
-bool plain_host(const std::string& h) {
-  if (h.empty() || h.size() > 253 || h.find('.') == std::string::npos || h.find("..") != std::string::npos || h.front() == '.' ||
-      h.back() == '.' || h.front() == '-')
-    return false;
-  for (char c : h)
-    if (!std::isalnum(static_cast<unsigned char>(c)) && c != '-' && c != '.') return false;
-  return true;
-}
-
 // A list of strings at `key`, each checked by `ok`; absent: `needed` says. The first thing wrong in `why`.
 bool strings(const Json& root, const char* key, bool needed, size_t most, const std::function<bool(std::string*)>& ok,
              std::vector<std::string>* out, std::string* why) {
@@ -49,28 +40,6 @@ bool strings(const Json& root, const char* key, bool needed, size_t most, const 
 }
 
 }  // namespace
-
-bool https_address(std::string* url, bool path) {
-  const std::string kScheme = "https://";
-  if (url->compare(0, kScheme.size(), kScheme) != 0) return false;
-  const size_t slash = url->find('/', kScheme.size());
-  if (!plain_host(url->substr(kScheme.size(), slash == std::string::npos ? std::string::npos : slash - kScheme.size()))) return false;
-  if (slash == std::string::npos) return true;
-  if (!path) return slash + 1 == url->size() ? (url->pop_back(), true) : false;
-  if (url->find("..", slash) != std::string::npos) return false;
-  for (size_t i = slash; i < url->size(); ++i)
-    if ((*url)[i] <= ' ' || (*url)[i] > '~' || (*url)[i] == '\\') return false;
-  return true;
-}
-
-bool is_key_hex(std::string* key) {
-  if (key->size() != 64) return false;
-  for (char& c : *key) {
-    if (!std::isxdigit(static_cast<unsigned char>(c))) return false;
-    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-  }
-  return true;
-}
 
 bool read_sources(const std::string& json, bool allow_file, Sources* out, std::string* why) {
   *out = {}, why->clear();
