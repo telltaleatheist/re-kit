@@ -97,6 +97,38 @@ TEST(update_sdl_download_needs_signed_sums) {
   EXPECT(!fs::exists(fs::path(dir) / "Demo-v1.4.0.AppImage"));
 }
 
+// BT-151: the launcher's download taken in place of a download, only when its name, size and SHA-256 match the first
+// home's signed SHA256SUMS line; refused otherwise, nothing downloaded instead; the given file left as it was.
+TEST(update_sdl_takes_a_given_file_only_when_its_signed_sum_matches) {
+  Env env;
+  env.set("RE_KIT_TEST", nullptr);
+  World w("given", "Demo-{tag}.AppImage", "the new program", 2, 1);  // the mirror's sums signed by a stranger
+  std::string counts, error, file;
+  const UpdateCheck c = rekit::sdl::check_update(w.src, &counts, nullptr);
+  const std::string dir = rekit::sdl::update_dir(w.src.temp, "demo", &error);
+  const fs::path given = w.root / "launcher" / "Demo-v1.4.0.AppImage";
+  put(given, "the new program");
+  bool cancelled = false;
+  EXPECT(rekit::sdl::take_update_file(w.src, c, dir, given.string(), nullptr, &file, &error, &cancelled));
+  EXPECT(fs::path(file) == fs::path(dir) / "Demo-v1.4.0.AppImage" && read(file) == "the new program" && read(given) == "the new program");
+  EXPECT(!fs::exists(fs::path(dir) / "SHA256SUMS") && !fs::exists(fs::path(dir) / "SHA256SUMS.sig"));
+  fs::remove(file);
+  put(given, "a different pgm");  // the size, not the sum
+  EXPECT(!rekit::sdl::take_update_file(w.src, c, dir, given.string(), nullptr, &file, &error, &cancelled));
+  EXPECT(error.find("does not match its signed checksum") != std::string::npos && file.empty());
+  EXPECT(!fs::exists(fs::path(dir) / "Demo-v1.4.0.AppImage"));
+  put(given, "a short one");
+  EXPECT(!rekit::sdl::take_update_file(w.src, c, dir, given.string(), nullptr, &file, &error, &cancelled) &&
+         error.find("size") != std::string::npos);
+  const fs::path renamed = w.root / "launcher" / "Other.AppImage";
+  put(renamed, "the new program");
+  EXPECT(!rekit::sdl::take_update_file(w.src, c, dir, renamed.string(), nullptr, &file, &error, &cancelled) &&
+         error.find("is not Demo-v1.4.0.AppImage") != std::string::npos);
+  EXPECT(!rekit::sdl::take_update_file(w.src, c, dir, (w.root / "launcher" / "gone").string(), nullptr, &file, &error, &cancelled) &&
+         error.find("not there") != std::string::npos);
+  EXPECT(!fs::exists(fs::path(dir) / "Demo-v1.4.0.AppImage"));
+}
+
 #if !defined(_WIN32)
 // An AppImage swapped in place with its execute bit, the player's files backed up first, the note left for the next
 // start; that start sends the count once (the address curl was given), and not for a version the update did not reach.
@@ -529,6 +561,34 @@ TEST(update_serve_installs_the_asked_tag_only) {
   EXPECT(read(args).find("kind=update&game=demo&from=1.2.0&to=1.4.0&launcher=launcher&via=launcher&src=mirror") != std::string::npos);
 #endif
 }
+
+#if !defined(_WIN32)
+// BT-151: --update --from <file>: the launcher's download installed with no download step, counted with the source it
+// names; a file that is not the release's is refused and nothing changes; --from with no file is as if not given.
+TEST(update_serve_takes_the_launchers_download) {
+  Env env;
+  env.set("RE_KIT_TEST", nullptr);
+  World w("serve-from", "Demo-{tag}.AppImage", "the new program");
+  const fs::path user = w.root / "user", app = w.root / "apps" / "Demo.AppImage", given = w.root / "launcher" / "Demo-v1.4.0.AppImage";
+  put(app, "the old program"), put(given, "a different pgm");
+  w.src.target = app.string();
+  Asked a = ask_update(w.src, rekit::InstallKind::kAppImage, user, {"--to", "v1.4.0", "--from", given.string()});
+  EXPECT(a.exit == 2 && !a.last.ok && a.last.why.find("does not match") != std::string::npos && read(app) == "the old program");
+  EXPECT(has_step(a, "check-file") && !has_step(a, "download"));
+  EXPECT(read(user / rekit::kUpdateLogName).find("the launcher's download refused") != std::string::npos);
+  put(given, "the new program");
+  a = ask_update(w.src, rekit::InstallKind::kAppImage, user, {"--to", "v1.4.0", "--from", given.string(), "--from-github"});
+  EXPECT(a.exit == 0 && a.last.ok && a.last.version == "1.4.0" && read(app) == "the new program" && read(given) == "the new program");
+  EXPECT(has_step(a, "check-file") && !has_step(a, "download") && has_step(a, "install"));
+  EXPECT(read(user / rekit::kUpdateLogName).find("took the launcher's download Demo-v1.4.0.AppImage (from github)") != std::string::npos);
+  const fs::path args = w.root / "curl-args.txt";
+  env.set("REKIT_CURL_ARGS_TO", args.string().c_str());
+  UpdateSource after = w.src;
+  after.recipe.tag = "v1.4.0";
+  rekit::sdl::report_finished_update(after, user.string());
+  EXPECT(read(args).find("&src=github") != std::string::npos);
+}
+#endif
 
 // What a failure note says, in a player's words (the code stays in the log): the launcher shows these from --status.
 TEST(update_failed_words_for_each_note) {

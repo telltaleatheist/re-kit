@@ -42,15 +42,20 @@ int serve_update(const UpdateSource& given, InstallKind kind, const std::string&
     send(last);
     return 2;
   };
-  std::string tag;
-  for (size_t i = 0; i + 1 < args.size(); ++i)
-    if (args[i] == "--to") tag = args[i + 1];
+  std::string tag, from_file;
+  bool from_github = false;
+  for (size_t i = 0; i < args.size(); ++i) {
+    if (i + 1 < args.size() && args[i] == "--to") tag = args[i + 1];
+    if (i + 1 < args.size() && args[i] == "--from") from_file = args[i + 1];  // BT-151
+    if (args[i] == "--from-github") from_github = true;
+  }
   if (tag.empty()) return fail("The launcher asked for an update without naming one.");
   UpdateSource src = given;
   src.no_restart = true;  // the launcher starts the game
   src.count_agent = kCountAgentLauncher;
   src.launchers_copy = src.updates_launchers_copy;  // the launcher asked: its own copy too, its record rewritten (BT-99)
-  log("--update: " + version_number(tag) + " (" + install_kind_name(kind) + "), this copy " + version_number(src.recipe.tag), true);
+  log("--update: " + version_number(tag) + " (" + install_kind_name(kind) + "), this copy " + version_number(src.recipe.tag) +
+          (from_file.empty() ? "" : "; the launcher's download given"), true);
   std::error_code ec;
   std::string error;
   const std::string dir = update_dir(src.temp, src.recipe.key, &error);
@@ -83,13 +88,24 @@ int serve_update(const UpdateSource& given, InstallKind kind, const std::string&
     step("download", "Downloading the update", p.fraction, static_cast<uint64_t>(p.fraction * static_cast<double>(size)));
     return !stop->load();
   };
-  if (!download_update(src, check, dir, bar, &file, &github, &error, &stopped)) {
+  if (!from_file.empty()) {
+    step("check-file", "Checking the downloaded update");
+    if (!take_update_file(src, check, dir, from_file, nullptr, &file, &error, &stopped)) {
+      if (stopped || stop->load()) return cancelled();
+      log("the launcher's download refused: " + error);
+      return fail("The downloaded update does not match this release's signed checksum, so it was not installed.");
+    }
+    github = from_github;
+    log("took the launcher's download " + fs::path(file).filename().string() + " (from " + (github ? "github" : "the mirror") +
+        "); SHA256SUMS signed with the game's key, its checksum matches");
+  } else if (!download_update(src, check, dir, bar, &file, &github, &error, &stopped)) {
     if (stopped || stop->load()) return cancelled();
     log("download failed: " + error);
     return fail("The update can't be downloaded right now (check the internet connection).");
+  } else {
+    log("downloaded " + fs::path(file).filename().string() + " from " + (github ? "github" : "the mirror") +
+        "; SHA256SUMS signed with the game's key, its checksum matches");
   }
-  log("downloaded " + fs::path(file).filename().string() + " from " + (github ? "github" : "the mirror") +
-      "; SHA256SUMS signed with the game's key, its checksum matches");
   if (stop->load()) return fs::remove(file, ec), cancelled();
   step("backup", "Backing up your files");
   step("install", "Installing the update");

@@ -4,12 +4,14 @@
 // installed is refused unless the game takes those (UpdateSource::updates_launchers_copy, "update": 2, BT-99): then
 // the launcher's record (rebuild-game.txt) is rewritten for the new release.
 //
-//   game --update --to <tag>
+//   game --update --to <tag> [--from <file> [--from-github]]
 //
 // No window. UpdateMessage lines (rekit/status.h) on stdout, `done` on the last; a "cancel" line on stdin stops it
 // until the hand-over. The game trusts nothing from the launcher but <tag>: its own check (the signed catalog's homes,
 // a SHA256SUMS signed with the game's keys) must find <tag> as the newest release, newer than this program, or it
-// refuses. Then the steps UPDATE NOW takes (the backup, update.log, the update note, the swap by install kind), with
+// refuses. --from (BT-151): the release's file the launcher already downloaded, taken only when its name, size and
+// SHA-256 match the release's signed SHA256SUMS (take_update_file), refused otherwise; --from-github says it came from
+// GitHub (the count's source). A game before BT-151 passes over both and downloads. Then the steps UPDATE NOW takes (the backup, update.log, the update note, the swap by install kind), with
 // no restart: the launcher starts the game. A Windows Setup copy (and a Windows folder copy) is finished by the kit's
 // helper once this process has ended: the last line says `pending`, and the launcher asks --status until the version
 // is the tag's or `update_failed` says why not. The count is the game's, at its next start (launcher=launcher).

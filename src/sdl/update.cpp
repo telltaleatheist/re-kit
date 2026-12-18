@@ -261,6 +261,46 @@ bool download_update(const UpdateSource& src, const UpdateCheck& check, const st
   return false;
 }
 
+bool take_update_file(const UpdateSource& src, const UpdateCheck& check, const std::string& dir, const std::string& given,
+                      const ProgressFn& progress, std::string* file, std::string* error, bool* cancelled) {
+  *cancelled = false, file->clear();
+  std::error_code ec;
+  if (!fs::is_regular_file(given, ec)) return *error = "the given file is not there: " + given, false;
+  std::string reasons;
+  for (const UpdateCheck::Source& s : check.sources) {
+    const auto bar = [&](double f) {
+      Progress p;
+      p.stage = "Checking the update", p.fraction = f, p.message = s.file.name;
+      return !progress || progress(p);
+    };
+    const fs::path sums = fs::path(dir) / "SHA256SUMS", sig = fs::path(dir) / "SHA256SUMS.sig", to = fs::path(dir) / s.file.name;
+    std::string why, want;
+    const bool fetched = fetch_url(s.sums.url, sums.string(), 0, kit_settings().sums_seconds, src.allow_file, bar, &why, cancelled, true) &&
+                         fetch_url(s.sig.url, sig.string(), 0, kit_settings().sums_seconds, src.allow_file, bar, &why, cancelled, true);
+    if (fetched && !rekit::signed_by(read_text(sums), read_text(sig), src.keys).empty()) want = sums_line(read_text(sums), s.file.name);
+    fs::remove(sums, ec), fs::remove(sig, ec);
+    if (*cancelled) return *error = "The check was canceled.", false;
+    if (want.empty()) {  // this home's list can't be had or trusted: the next one's
+      reasons += (reasons.empty() ? "" : "; ") + s.home + ": " + (fetched ? "no signed checksum for " + s.file.name : why);
+      continue;
+    }
+    if (fs::path(given).filename().string() != s.file.name) return *error = "the given file is not " + s.file.name, false;
+    if (s.file.size && fs::file_size(given, ec) != s.file.size) return *error = "the given file is not the release's size", false;
+    if (sha256_path_hex(given) != want) return *error = "the given file does not match its signed checksum", false;
+    fs::remove(to, ec);
+    if (fs::path(given) != to) {
+      ec.clear();
+      fs::create_hard_link(given, to, ec);
+      if (ec) fs::copy_file(given, to, fs::copy_options::overwrite_existing, ec);
+      if (ec || sha256_path_hex(to) != want) return fs::remove(to, ec), *error = "the given file could not be copied in", false;
+    }
+    *file = to.string();
+    return true;
+  }
+  *error = reasons.empty() ? "no signed checksums to check the given file against" : reasons;
+  return false;
+}
+
 namespace {
 // What an update replaces and the path inside it that marks it the game's; "" when not found.
 fs::path update_target(const UpdateSource& src, InstallKind kind, const std::string& self, std::string* marker) {

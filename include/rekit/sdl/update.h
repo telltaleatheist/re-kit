@@ -98,6 +98,13 @@ UpdateCheck check_update(const UpdateSource& src, std::string* counts, const std
 bool download_update(const UpdateSource& src, const UpdateCheck& check, const std::string& dir, const ProgressFn& progress,
                      std::string* file, bool* github, std::string* error, bool* cancelled);
 
+// BT-151: `given`, the newest release's file already downloaded (the launcher's), in place of download_update. The
+// first source whose SHA256SUMS and .sig fetch and check against src.keys decides: `given` must be named as its file,
+// be its size and match its line, or it is refused (`error` says why; nothing downloaded in its place). Taken: a copy
+// in `dir` (`file`), `given` left as it was.
+bool take_update_file(const UpdateSource& src, const UpdateCheck& check, const std::string& dir, const std::string& given,
+                      const ProgressFn& progress, std::string* file, std::string* error, bool* cancelled);
+
 // Why this copy can't update itself ("" when it can): an unknown or development install, a copy the launcher installed
 // (it updates it), a Mac app run translocated, or a folder this user can't change (where the swap writes beside the
 // program: a Mac app in an admin's Applications). The UPDATES page then offers the release page instead.
