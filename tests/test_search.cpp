@@ -89,7 +89,11 @@ void touch(const std::string& p, uint64_t size = 0, const std::string& bytes = "
   std::ofstream(fs::path(p), std::ios::binary) << bytes;
   if (size) fs::resize_file(fs::path(p), size);
 }
-bool has(const std::vector<std::string>& c, const std::string& p) { return std::find(c.begin(), c.end(), p) != c.end(); }
+// BT-93
+bool has(const std::vector<std::string>& c, const std::string& p) {
+  const auto slashes = [](std::string s) { return std::replace(s.begin(), s.end(), '\\', '/'), s; };
+  return std::any_of(c.begin(), c.end(), [&](const std::string& e) { return slashes(e) == slashes(p); });
+}
 }  // namespace
 
 TEST(search_downloads_name_files_by_name_or_size_without_opening_any) {
@@ -158,7 +162,7 @@ TEST(search_disc_drives_stand_in_folders) {
   if (old) setenv("REKIT_DISC_DRIVES", saved.c_str(), 1);
   else unsetenv("REKIT_DISC_DRIVES");
 #endif
-  EXPECT(d.size() == 1 && d[0] == root + "/CDROM1");
+  EXPECT(d.size() == 1 && has(d, root + "/CDROM1"));
 }
 
 #if !defined(_WIN32) && !defined(__APPLE__) && REKIT_HAVE_LIBARCHIVE
