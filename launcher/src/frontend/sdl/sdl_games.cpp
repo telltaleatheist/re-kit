@@ -1201,6 +1201,51 @@ bool kit_setup(const std::string& bin, const std::vector<std::string>& args, int
   return false;
 }
 
+std::vector<std::string> UpdateFile::args() const {
+  if (path.empty()) return {};
+  std::vector<std::string> a{"--from", path};
+  if (github) a.push_back("--from-github");
+  return a;
+}
+
+UpdateFile::~UpdateFile() {
+  if (path.empty()) return;
+  std::error_code ec;
+  const fs::path dir = fs::path(path).parent_path();
+  fs::remove(path, ec);
+  if (fs::is_empty(dir, ec)) fs::remove(dir, ec);
+}
+
+std::unique_ptr<UpdateFile> fetch_update_file(u::Game g, const u::Release& r, const Progress& progress) {
+  auto out = std::make_unique<UpdateFile>();
+  const u::Asset* file = u::game_asset(g, r, u::this_platform());
+  if (!file) {
+    out->words = "the release has no file for this computer";
+    return out;
+  }
+  std::error_code ec;
+  const fs::path dl_dir = fs::temp_directory_path(ec) / (sdlfe::family::get().temp_stem + "games");  // ours alone
+  fs::create_directories(dl_dir, ec);
+  const std::string path = (dl_dir / file->name).string();
+  const std::string name = u::game_info(g).name, version = u::game_version(r.tag);
+  const Fetched f = download_checked(r, file->name, path,
+                                     [&](double x, uint64_t, bool checking) {
+                                       return !progress || progress(x, checking ? std::string("Checking the download") : "Downloading " + name + " " + version);
+                                     },
+                                     allow_file(), "games update download");
+  if (f.why == Fetched::kOk) {
+    out->path = path, out->github = f.github;
+  } else {
+    fs::remove(path, ec);
+    if (fs::is_empty(dl_dir, ec)) fs::remove(dl_dir, ec);
+    out->cancelled = f.why == Fetched::kCancelled;
+    out->words = fetched_words(f, file->name);
+  }
+  std::printf("mw3: launcher: games: %s %s: %s\n", u::game_info(g).key, r.tag.c_str(),
+              out->path.empty() ? ("no download of the launcher's, the game downloads it: " + out->words).c_str() : "downloaded and checked for --update --from");
+  return out;
+}
+
 Done ask_update(const std::string& bin, u::Game g, const std::string& tag, const std::vector<std::string>& more, const Progress& progress,
                 int wait_seconds) {
   Done d;
@@ -1211,7 +1256,8 @@ Done ask_update(const std::string& bin, u::Game g, const std::string& tag, const
   rekit::UpdateMessage step, last;
   bool answered = false;
   Followed f;
-  std::printf("mw3: launcher: games: %s --update --to %s\n", bin.c_str(), tag.c_str());
+  std::printf("mw3: launcher: games: %s --update --to %s%s\n", bin.c_str(), tag.c_str(),
+              std::find(more.begin(), more.end(), "--from") != more.end() ? " --from (its download)" : "");
   const bool started = follow(bin, args, 0, [&](const std::string& line) {
     rekit::UpdateMessage m;
     if (!rekit::parse_update_message(line, &m)) return;  // a log line among them is passed over

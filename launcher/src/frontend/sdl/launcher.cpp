@@ -2374,9 +2374,12 @@ void Launcher::auto_update_games() {
     };
     p->th = std::thread([p, g, r, root, bin, more, wait, free_to_put] {
       const auto progress = [p](double, const std::string&) { return !p->stop; };
-      if (p->asks) {  // update 2 (BT-99): the game's own --update --to once it is closed
-        if (free_to_put()) p->result = sdlfe::games::ask_update(bin, g, r.tag, more, progress, wait);
-        else p->result.cancelled = true, p->result.words = "the launcher closed first";
+      if (p->asks) {  // update 2 (BT-99): the game's own --update --to once it is closed, from the launcher's download (BT-151)
+        const auto got = sdlfe::games::fetch_update_file(g, r, progress);
+        std::vector<std::string> with = more;
+        for (const std::string& a : got->args()) with.push_back(a);
+        if (got->cancelled || !free_to_put()) p->result.cancelled = true, p->result.words = "the launcher closed first";
+        else p->result = sdlfe::games::ask_update(bin, g, r.tag, with, progress, wait);
       } else {
         p->result = sdlfe::games::install_release(root, g, r, progress, nullptr, true, free_to_put);
       }
@@ -2472,8 +2475,15 @@ void Launcher::install_game_now(int i) {
   work_->start(title, [done, g, r, root, w, asks, bin, more, folder, older, point = repoint(i)](const own::ProgressFn& f) {
     const sdlfe::games::Meter m = w->meter();
     const auto progress = [&](double x, const std::string& words) { return f(own::Progress{words, x, ""}); };
-    *done = asks ? sdlfe::games::ask_update(bin, g, r.tag, more, progress, update_wait_seconds())
-                 : sdlfe::games::install_release(root, g, r, progress, &m, folder);
+    if (asks) {  // from the launcher's download (BT-151)
+      const auto got = sdlfe::games::fetch_update_file(g, r, [&](double x, const std::string& words) { return progress(x * 0.5, words); });
+      std::vector<std::string> with = more;
+      for (const std::string& a : got->args()) with.push_back(a);
+      if (got->cancelled) done->cancelled = true, done->words = "Canceled.";
+      else *done = sdlfe::games::ask_update(bin, g, r.tag, with, progress, update_wait_seconds());
+    } else {
+      *done = sdlfe::games::install_release(root, g, r, progress, &m, folder);
+    }
     if (done->ok && !older.empty()) done->moved = sdlfe::games::finish_move(root, g, older, point);
     own::Result res;
     res.ok = done->ok, res.cancelled = done->cancelled, res.summary = done->words;

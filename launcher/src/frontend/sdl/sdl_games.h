@@ -6,6 +6,7 @@
 // launcher's record (rebuild-game.txt), and the games folder only holds what the launcher put there.
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -167,6 +168,20 @@ bool kit_setup(const std::string& bin, const std::vector<std::string>& args, int
 Done ask_uninstall(const std::string& bin, u::Game g, const std::vector<std::string>& more, const Progress& progress, int wait_seconds);
 Done ask_update(const std::string& bin, u::Game g, const std::string& tag, const std::vector<std::string>& more, const Progress& progress,
                 int wait_seconds = 600);
+
+// BT-151: the release's file for this platform, downloaded into the launcher's own temp folder and checked against its
+// SHA256SUMS line as install_release's is, for the game's `--update --from` (its args()); removed when this goes. No
+// file (`path` ""): the game downloads it itself (a game before BT-151 does anyway), `words` why, for the log.
+struct UpdateFile {
+  std::string path, words;
+  bool github = false, cancelled = false;
+  std::vector<std::string> args() const;
+  UpdateFile() = default;
+  UpdateFile(const UpdateFile&) = delete;
+  UpdateFile& operator=(const UpdateFile&) = delete;
+  ~UpdateFile();
+};
+std::unique_ptr<UpdateFile> fetch_update_file(u::Game g, const u::Release& r, const Progress& progress);
 
 // Ours (2026-11-26, docs/launcher.md, Games on demand): a game's original files from its catalog entry's "original",
 // then its "compact" (u::original_sources, 2026-11-27), after its DOWNLOAD, when its status says they are missing. Each source in turn is downloaded into the launcher's own
