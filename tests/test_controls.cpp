@@ -41,6 +41,11 @@ std::string tap(Capture& c, const Input& in, uint64_t* now) {
   *now += 100;
   return c.release(in, *now);
 }
+// What a step took ("" none): a break that skips or refuses fails a check instead of throwing.
+std::string got(const Capture& c, const char* id) {
+  const auto t = c.taken().find(id);
+  return t == c.taken().end() ? "" : t->second;
+}
 std::string ids(const std::vector<CaptureStep>& s) {
   std::string out;
   for (const CaptureStep& x : s) out += (out.empty() ? "" : " ") + x.id + (x.stick ? "*" : "");
@@ -123,7 +128,7 @@ TEST(controls_capture_holds_to_skip) {
   EXPECT(cap.tick(now + 1500).empty());
   EXPECT(cap.hold(now + 1500) == 0);
   EXPECT(cap.release(key("X"), now + 1600).empty());
-  EXPECT(cap.at() == 1 && cap.taken().at("a") == "X");
+  EXPECT(cap.at() == 1 && got(cap, "a") == "X");
   now += 2000;
   // Held on ZL: half way, then skipped at the hold's time; its release takes nothing.
   cap.press(key("Q"), now);
@@ -134,7 +139,7 @@ TEST(controls_capture_holds_to_skip) {
   EXPECT(cap.at() == 2 && !cap.taken().count("zl"));
   now += 3000;
   EXPECT(tap(cap, key("Z"), &now).empty());
-  EXPECT(cap.done() && cap.taken().at("b") == "Z");
+  EXPECT(cap.done() && got(cap, "b") == "Z");
 }
 
 TEST(controls_capture_refuses_an_input_taken) {
@@ -148,11 +153,11 @@ TEST(controls_capture_refuses_an_input_taken) {
   for (const char* b : {"north", "west", "leftshoulder", "rightshoulder", "lefttrigger", "righttrigger", "start", "back",
                         "dpup", "dpdown", "dpleft", "dpright"})
     tap(cap, pad(b), &now);
-  EXPECT(cap.steps()[cap.at()].stick);
+  EXPECT(!cap.done() && cap.steps()[cap.at()].stick);
   EXPECT(tap(cap, pad("leftstick"), &now) == "MOVE A STICK");  // a button doesn't answer a stick
   EXPECT(tap(cap, pad("left"), &now).empty());
   EXPECT(tap(cap, pad("back"), &now).empty());  // the hotkey may share a button
-  EXPECT(cap.done() && cap.taken().at("hotkey") == "back" && cap.taken().at("circle_pad") == "left");
+  EXPECT(cap.done() && got(cap, "hotkey") == "back" && got(cap, "circle_pad") == "left");
 }
 
 TEST(controls_save_shared_and_device_tables) {
