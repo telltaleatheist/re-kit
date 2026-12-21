@@ -6,6 +6,7 @@
 
 #include "check.h"
 #include "rekit/controls.h"
+#include "rekit/status.h"
 
 using rekit::Capture;
 using rekit::CaptureStep;
@@ -269,4 +270,60 @@ TEST(controls_generic_mapping) {
   EXPECT(rekit::generic_mapping(cap, "03000000aabb", "Pad, Cheap") ==
          "03000000aabb,Pad  Cheap,dpup:h0.1,dpdown:h0.4,dpleft:h0.8,dpright:h0.2,start:b9,back:b8,a:b1,b:b2,x:b0,y:b3,"
          "leftshoulder:b4,rightshoulder:b5,lefttrigger:a2,leftstick:b10,rightstick:b11,leftx:a0,lefty:a1~,");
+}
+
+// BT-164: the launcher's question. ALBW's recipe written by --controls and read back by a launcher: every entry, its
+// kind, skip, on_pad and stick keys, the defaults and the file, a path with a quote and a backslash kept.
+TEST(controls_launcher_answer_round_trips) {
+  const Controls c = albw();
+  const std::string file = "C:\\Users\\a \"b\"/settings.toml";
+  const std::string json = rekit::controls_json(c, file);
+  Controls back;
+  std::string got_file, error;
+  EXPECT(rekit::parse_controls(json, &back, &got_file, &error));
+  EXPECT(error.empty());
+  EXPECT(got_file == file);
+  EXPECT(back.entries.size() == c.entries.size());
+  int same = 0;
+  for (size_t k = 0; k < back.entries.size() && k < c.entries.size(); ++k) {
+    const ControlEntry &a = c.entries[k], &b = back.entries[k];
+    same += a.id == b.id && a.label == b.label && a.kind == b.kind && a.skippable == b.skippable && a.on_pad == b.on_pad &&
+            (a.kind != ControlEntry::kStick || a.keys == b.keys);
+  }
+  EXPECT(same == static_cast<int>(c.entries.size()));
+  EXPECT(!back.keyboard_first);
+  EXPECT((back.hotkey_default == std::vector<std::string>{"guide", "back"}));
+  EXPECT(rekit::capture_steps(back, Input::kPad).size() == rekit::capture_steps(c, Input::kPad).size());
+  EXPECT(rekit::capture_steps(back, Input::kKeyboard).size() == rekit::capture_steps(c, Input::kKeyboard).size());
+}
+
+// What a launcher refuses (nothing taken), and what a game says in its status and where its file is.
+TEST(controls_launcher_answer_refusals_and_status) {
+  Controls out;
+  out.entries.push_back({"kept", "KEPT"});
+  std::string f = "kept", error;
+  const std::string good = rekit::controls_json(albw(), "/u/settings.toml");
+  std::string newer = good;
+  newer.replace(newer.find("\"kit\": 1"), 8, "\"kit\": 99");
+  std::string short_stick = good;
+  short_stick.replace(short_stick.find("\"cpad_right\""), 12, "");
+  short_stick.replace(short_stick.find("\"cpad_left\", "), 13, "\"cpad_left\"");
+  for (const std::string& bad : {newer, short_stick, std::string("{\"kit\": 1, \"error\": \"this game has no controller setup\"}"),
+                                 std::string("{\"kit\": 1, \"controls\": {\"file\": \"/u/s.toml\", \"entries\": []}}"),
+                                 std::string("not json")}) {
+    error.clear();
+    EXPECT(!rekit::parse_controls(bad, &out, &f, &error));
+    EXPECT(!error.empty());
+  }
+  EXPECT(out.entries.size() == 1 && f == "kept");
+  EXPECT(rekit::served_controls(albw()) == rekit::kServedControls && rekit::served_controls(Controls{}) == 0);
+  EXPECT(rekit::serves_controls({"--controls"}) && !rekit::serves_controls({"--status"}) && !rekit::serves_controls({}));
+  EXPECT(rekit::controls_file(albw(), "") == "");
+  EXPECT(rekit::controls_file(albw(), "/u/albw").find("settings.toml") != std::string::npos);
+  rekit::Status s;
+  s.game = "albw", s.controls = rekit::kServedControls;
+  rekit::Status r;
+  EXPECT(rekit::parse_status(rekit::status_json(s), &r) && r.controls == rekit::kServedControls);
+  s.controls = 0;
+  EXPECT(rekit::status_json(s).find("controls") == std::string::npos);
 }

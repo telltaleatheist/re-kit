@@ -3,6 +3,11 @@
 // MIT, Copyright (c) 2014 Alec Lofquist; third_party/emulationstation/LICENSE); the code is the kit's own.
 #include "rekit/controls.h"
 
+#include <cstdio>
+#include <filesystem>
+
+#include "rekit/status.h"
+
 #include <algorithm>
 #include <cctype>
 
@@ -466,6 +471,26 @@ std::string generic_mapping(const Capture& c, const std::string& guid, const std
     }
   }
   return out + ",";
+}
+
+bool serves_controls(const std::vector<std::string>& args) { return !args.empty() && args[0] == "--controls"; }
+
+int served_controls(const Controls& c) { return c.entries.empty() ? 0 : kServedControls; }
+
+std::string controls_file(const Controls& c, const std::string& user_folder) {
+  return user_folder.empty() ? std::string() : (std::filesystem::path(user_folder) / c.file).string();
+}
+
+int serve_controls(const Controls& c, const std::string& user_folder) {
+  if (c.entries.empty() || user_folder.empty()) {
+    std::printf("{\"kit\": %d, \"error\": \"%s\"}\n", kStatusVersion,
+                c.entries.empty() ? "this game has no controller setup" : "this game has no user folder");
+    std::fflush(stdout);
+    return 2;
+  }
+  std::printf("%s\n", controls_json(c, controls_file(c, user_folder)).c_str());
+  std::fflush(stdout);
+  return 0;
 }
 
 }  // namespace rekit

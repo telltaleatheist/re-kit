@@ -1,4 +1,5 @@
 #include "rekit/status.h"
+#include "rekit/controls.h"
 
 #include <algorithm>
 #include <cctype>
@@ -35,7 +36,8 @@ std::string list(const std::vector<std::string>& v) {
 
 // A small reader for the JSON status_json writes, and any equal JSON: objects,
 // arrays, strings, numbers, true/false/null. Values are kept as text (a
-// string's unescaped, anything else's as written); arrays of strings as lists.
+// string's unescaped, anything else's as written); arrays of strings as lists,
+// any other element under its index ("entries[2].id").
 struct Reader {
   explicit Reader(const std::string& text) : s(text) {}
   const std::string& s;
@@ -134,13 +136,13 @@ struct Reader {
       std::vector<std::string>& l = lists[path];
       ws();
       if (i < s.size() && s[i] == ']') return ++i, true;
-      for (;;) {
+      for (size_t n = 0;; ++n) {
         ws();
         if (i < s.size() && s[i] == '"') {
           std::string v;
           if (!str(&v)) return false;
           l.push_back(v);
-        } else if (!value(path + "[]", depth + 1)) {
+        } else if (!value(path + "[" + std::to_string(n) + "]", depth + 1)) {  // an object's: "entries[0].id"
           return false;
         }
         ws();
@@ -186,6 +188,7 @@ std::string status_json(const Status& s) {
   if (s.update) o += ", \"update\": " + std::to_string(s.update);
   if (!s.update_failed.empty()) o += ", \"update_failed\": " + quoted(s.update_failed);
   if (s.uninstall) o += ", \"uninstall\": " + std::to_string(s.uninstall);
+  if (s.controls) o += ", \"controls\": " + std::to_string(s.controls);
   return o + "}";
 }
 
@@ -302,7 +305,63 @@ bool parse_status(const std::string& json, Status* out, std::string* error) {
   s.notes_once = std::max(0, std::min(std::atoi(get("notes_once").c_str()), static_cast<int>(s.notes.size())));
   s.update = std::max(0, std::atoi(get("update").c_str())), s.update_failed = get("update_failed");
   s.uninstall = std::max(0, std::atoi(get("uninstall").c_str()));
+  s.controls = std::max(0, std::atoi(get("controls").c_str()));
   *out = s;
+  return true;
+}
+
+std::string controls_json(const Controls& c, const std::string& file_path) {
+  std::string o = "{\"kit\": " + std::to_string(kStatusVersion) + ", \"controls\": {\"file\": " + quoted(file_path) +
+                  ", \"keyboard_first\": " + (c.keyboard_first ? "true" : "false") + ", \"hotkey_default\": " +
+                  list(c.hotkey_default) + ", \"entries\": [";
+  for (size_t k = 0; k < c.entries.size(); ++k) {
+    const ControlEntry& e = c.entries[k];
+    o += std::string(k ? ", " : "") + "{\"id\": " + quoted(e.id) + ", \"label\": " + quoted(e.label) +
+         ", \"kind\": " + (e.kind == ControlEntry::kStick ? "\"stick\"" : "\"button\"") +
+         ", \"skippable\": " + (e.skippable ? "true" : "false") + ", \"on_pad\": " + (e.on_pad ? "true" : "false");
+    if (e.kind == ControlEntry::kStick) o += ", \"keys\": " + list({e.keys.begin(), e.keys.end()});
+    o += "}";
+  }
+  return o + "]}}";
+}
+
+bool parse_controls(const std::string& json, Controls* out, std::string* file_path, std::string* error) {
+  Reader r(json);
+  auto bad = [&](const std::string& why) {
+    if (error) *error = why;
+    return false;
+  };
+  r.ws();
+  if (r.i >= json.size() || json[r.i] != '{') return bad("not a JSON object");
+  if (!r.value("", 0)) return bad(r.error);
+  r.ws();
+  if (r.i != json.size()) return bad("more after the object");
+  const std::string kit = r.scalars["kit"];
+  if (kit.empty()) return bad("no \"kit\"");
+  if (std::atoi(kit.c_str()) > kStatusVersion) return bad("a newer kit (" + kit + ")");
+  if (!r.scalars.count("controls.file")) return bad("no \"controls\"");
+  Controls c;
+  c.keyboard_first = r.scalars["controls.keyboard_first"] != "false";
+  c.hotkey_default = r.lists["controls.hotkey_default"];
+  for (size_t k = 0;; ++k) {
+    const std::string at = "controls.entries[" + std::to_string(k) + "].";
+    if (!r.scalars.count(at + "id")) break;
+    ControlEntry e;
+    e.id = r.scalars[at + "id"], e.label = r.scalars[at + "label"];
+    if (e.id.empty()) return bad("an entry without an id");
+    e.kind = r.scalars[at + "kind"] == "stick" ? ControlEntry::kStick : ControlEntry::kButton;
+    e.skippable = r.scalars[at + "skippable"] == "true";
+    e.on_pad = r.scalars[at + "on_pad"] != "false";
+    if (e.kind == ControlEntry::kStick) {
+      const std::vector<std::string>& keys = r.lists[at + "keys"];
+      if (keys.size() != 4) return bad("the stick " + e.id + " without its four keys");
+      std::copy(keys.begin(), keys.end(), e.keys.begin());
+    }
+    c.entries.push_back(e);
+  }
+  if (c.entries.empty()) return bad("no entries");
+  *out = c;
+  if (file_path) *file_path = r.scalars["controls.file"];
   return true;
 }
 

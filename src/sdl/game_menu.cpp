@@ -862,7 +862,7 @@ struct GameMenu::Impl {
   } cap;
   bool capturing() const { return cap.c != nullptr; }
   std::string controls_path() const {
-    return h.user_folder.empty() ? std::string() : (fs::path(h.user_folder) / h.controls.file).string();
+    return rekit::controls_file(h.controls, h.user_folder);
   }
   void read_controls_file() {
     cfile.text.clear();

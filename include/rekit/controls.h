@@ -175,4 +175,20 @@ std::vector<CaptureStep> generic_capture_steps();
 // a<n>- maps plainly, a<n>+ inverted (a<n>~).
 std::string generic_mapping(const Capture& c, const std::string& guid, const std::string& name);
 
+// --- The launcher's question (BT-164; DESIGN.md, The launcher contract): `game --controls` prints one JSON line, the
+// recipe's controls and the settings file they are saved in, and exits 0; a game whose controls are off answers
+// {"kit": 1, "error": ...} and exits 2. A game says it answers in its --status: Status::controls = served_controls(c).
+//   {"kit": 1, "controls": {"file": "<absolute>", "keyboard_first": false, "hotkey_default": ["guide", "back"],
+//    "entries": [{"id": "a", "label": "A", "kind": "button", "skippable": false, "on_pad": true}, {"id": "circle_pad",
+//    ..., "kind": "stick", "keys": ["cpad_up", "cpad_down", "cpad_left", "cpad_right"]}, ...]}}
+// `reload` does not travel: a launcher saves only while the game is not running.
+bool serves_controls(const std::vector<std::string>& args);  // args after the program's name: first "--controls"
+int served_controls(const Controls& c);                      // kServedControls, or 0 when its entries are empty
+std::string controls_json(const Controls& c, const std::string& file_path);
+bool parse_controls(const std::string& json, Controls* out, std::string* file_path, std::string* error = nullptr);
+// The settings file under the game's user folder ("" without one): what the in-game page and --controls both use.
+std::string controls_file(const Controls& c, const std::string& user_folder);
+// Answers it on stdout: the file is controls_file's. Returns the exit (0, or 2 with no entries or no folder).
+int serve_controls(const Controls& c, const std::string& user_folder);
+
 }  // namespace rekit
