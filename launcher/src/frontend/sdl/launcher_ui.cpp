@@ -627,6 +627,11 @@ void LauncherUi::scroll_notes(float lines) {
   }
   update();
 }
+int LauncherUi::notes_top() {
+  update();
+  Rml::Element* n = p_->doc ? p_->doc->GetElementById("page_notes") : nullptr;
+  return n ? static_cast<int>(std::lround(n->GetScrollTop() / (18.0f * p_->renderer.scale))) : -1;
+}
 std::vector<std::string> LauncherUi::boxes(const std::string& selector) {
   std::vector<std::string> out;
   if (!p_->doc) return out;

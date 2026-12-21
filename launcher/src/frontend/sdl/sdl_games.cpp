@@ -1073,28 +1073,10 @@ bool claim_game_folder(const std::string& dir, u::Game g, std::string* error) {
   return true;
 }
 
-bool kit_status(const std::string& bin, rekit::Status* out, const std::vector<std::string>& more, int seconds, std::string* why) {
-  std::string said, error;
-  std::vector<std::string> args = {bin, "--status"};
-  args.insert(args.end(), more.begin(), more.end());
-  auto no = [&](const std::string& w) {
-    if (why) *why = w;
-    return false;
-  };
-  auto first_line = [&] {  // what it printed, for the log
-    std::string l = said.substr(0, said.find_first_of("\r\n"));
-    if (l.size() > 160) l = l.substr(0, 160) + "...";
-    return l.empty() ? std::string("nothing printed") : l;
-  };
-  if (bin.empty()) return no("no program");
-  Ran ran = Ran::kEnded;
-  const int code = run_program(args, seconds, &said, &ran, true);
-  if (ran == Ran::kNotStarted) return no(std::string("it did not start (") + SDL_GetError() + ")");
-  if (ran == Ran::kTimedOut) return no("no answer in " + std::to_string(seconds) + " s: stopped");
-  if (code != 0) return no("it exited " + std::to_string(code) + ": " + first_line());
-  // The object alone, whatever else came with it (2.1.1, mech1-remake-re #2: its errors share the stream, and a line
-  // holding a '{' before the status broke the first-'{' slice): from the writer's own start, rekit::status_json's
-  // {"kit":, the last one, to its matching '}' (strings skipped); else the first '{' to the last '}' as before.
+// The object alone, whatever else came with it (2.1.1, mech1-remake-re #2: its errors share the stream, and a line
+// holding a '{' before the status broke the first-'{' slice): from the writer's own start, rekit's {"kit":, the last
+// one, to its matching '}' (strings skipped); else the first '{' to the last '}' as before. "" none.
+static std::string kit_object(const std::string& said) {
   size_t a = said.rfind("{\"kit\":"), b = std::string::npos;
   if (a != std::string::npos) {
     int depth = 0;
@@ -1114,8 +1096,49 @@ bool kit_status(const std::string& bin, rekit::Status* out, const std::vector<st
     }
   }
   if (a == std::string::npos || b == std::string::npos) a = said.find('{'), b = said.rfind('}');
-  if (a == std::string::npos || b == std::string::npos || b <= a) return no("no status in its answer: " + first_line());
-  if (!rekit::parse_status(said.substr(a, b - a + 1), out, &error)) return no("its status could not be read (" + error + ")");
+  if (a == std::string::npos || b == std::string::npos || b <= a) return std::string();
+  return said.substr(a, b - a + 1);
+}
+
+bool kit_controls(const std::string& bin, rekit::Controls* out, std::string* file, int seconds, std::string* why) {
+  std::string said, error;
+  auto no = [&](const std::string& w) {
+    if (why) *why = w;
+    return false;
+  };
+  if (bin.empty()) return no("no program");
+  Ran ran = Ran::kEnded;
+  const int code = run_program({bin, "--controls"}, seconds, &said, &ran, true);
+  const std::string object = kit_object(said);
+  if (ran == Ran::kNotStarted) return no(std::string("it did not start (") + SDL_GetError() + ")");
+  if (ran == Ran::kTimedOut) return no("no answer in " + std::to_string(seconds) + " s: stopped");
+  if (object.empty()) return no(code ? "it exited " + std::to_string(code) : "no answer");
+  if (!rekit::parse_controls(object, out, file, &error)) return no(error);
+  return true;
+}
+
+bool kit_status(const std::string& bin, rekit::Status* out, const std::vector<std::string>& more, int seconds, std::string* why) {
+  std::string said, error;
+  std::vector<std::string> args = {bin, "--status"};
+  args.insert(args.end(), more.begin(), more.end());
+  auto no = [&](const std::string& w) {
+    if (why) *why = w;
+    return false;
+  };
+  auto first_line = [&] {  // what it printed, for the log
+    std::string l = said.substr(0, said.find_first_of("\r\n"));
+    if (l.size() > 160) l = l.substr(0, 160) + "...";
+    return l.empty() ? std::string("nothing printed") : l;
+  };
+  if (bin.empty()) return no("no program");
+  Ran ran = Ran::kEnded;
+  const int code = run_program(args, seconds, &said, &ran, true);
+  if (ran == Ran::kNotStarted) return no(std::string("it did not start (") + SDL_GetError() + ")");
+  if (ran == Ran::kTimedOut) return no("no answer in " + std::to_string(seconds) + " s: stopped");
+  if (code != 0) return no("it exited " + std::to_string(code) + ": " + first_line());
+  const std::string object = kit_object(said);
+  if (object.empty()) return no("no status in its answer: " + first_line());
+  if (!rekit::parse_status(object, out, &error)) return no("its status could not be read (" + error + ")");
   return true;
 }
 

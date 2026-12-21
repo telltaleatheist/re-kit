@@ -124,6 +124,7 @@ class LauncherUi {
   std::string text(const std::string& selector);  // checks: the first match's words
   std::vector<std::string> boxes(const std::string& selector);
   void scroll_notes(float lines);  // a game page's WHAT'S NEW, by lines (2.2.0: the keys and the d-pad)
+  int notes_top();  // WHAT'S NEW's scroll in lines (checks)
   bool reload();                 // the document and its styles read again
 
  private:

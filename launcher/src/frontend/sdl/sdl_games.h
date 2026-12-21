@@ -12,6 +12,7 @@
 
 #include "rekit/program_record.h"
 #include "rekit/slow_watch.h"
+#include "rekit/controls.h"
 #include "rekit/status.h"
 #include "upgrades/update/games.h"
 
@@ -146,6 +147,9 @@ bool claim_game_folder(const std::string& dir, u::Game g, std::string* error);
 // more: after --status. False with `why` (for the log: "no answer in 10 s", "exited 1: ...") when it gave none.
 bool kit_status(const std::string& bin, rekit::Status* out, const std::vector<std::string>& more = {}, int seconds = 10,
                 std::string* why = nullptr);
+// A kit game's controller setup (its status says `controls`; rekit/controls.h, BT-164): `bin --controls`, the
+// recipe and the settings file it is saved in. False with `why` (for the page: "this game has no controller setup").
+bool kit_controls(const std::string& bin, rekit::Controls* out, std::string* file, int seconds = 10, std::string* why = nullptr);
 // A game's id in its --status ("mech3", "mech3-pm", ...), "" when the launcher knows none (b5: --with names them).
 const char* kit_id(upgrades::update::Game g);
 

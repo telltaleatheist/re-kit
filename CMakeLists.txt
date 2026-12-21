@@ -159,7 +159,7 @@ if(TARGET SDL3::SDL3)
     endforeach()
   endif()
   # rekit_sdl over the whole kit (rekit), rekit_sdl_core over rekit_core: the same objects.
-  add_library(rekit_sdl_objs OBJECT src/sdl/child.cpp src/sdl/game_menu.cpp src/sdl/setup_ops.cpp src/sdl/setup_original.cpp src/sdl/setup_screen.cpp src/sdl/setup_serve.cpp src/sdl/setup_text.cpp src/sdl/theme.cpp src/sdl/update.cpp src/sdl/update_serve.cpp src/sdl/uninstall_serve.cpp "${REKIT_ASSETS_CPP}")
+  add_library(rekit_sdl_objs OBJECT src/sdl/child.cpp src/sdl/controls_input.cpp src/sdl/game_menu.cpp src/sdl/setup_ops.cpp src/sdl/setup_original.cpp src/sdl/setup_screen.cpp src/sdl/setup_serve.cpp src/sdl/setup_text.cpp src/sdl/theme.cpp src/sdl/update.cpp src/sdl/update_serve.cpp src/sdl/uninstall_serve.cpp "${REKIT_ASSETS_CPP}")
   target_include_directories(rekit_sdl_objs PRIVATE src/sdl)
   target_link_libraries(rekit_sdl_objs PUBLIC rekit_usage SDL3::SDL3)
   set_target_properties(rekit_sdl_objs PROPERTIES POSITION_INDEPENDENT_CODE ON)

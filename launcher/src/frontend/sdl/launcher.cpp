@@ -473,7 +473,8 @@ class Launcher {
   void nav(int action);  // 1 next, -1 previous, 2 press, 3 back (keys and a pad)
   // BT-164: the arrows, the d-pad and the left stick move to the nearest button that way (0 up, 1 down, 2 left,
   // 3 right), as drawn, within 45 degrees of it; none there: nav's next or previous.
-  void nav_dir(int dir, bool wrap = true);  // wrap false (a held pad's repeats): none that way, nothing
+  void nav_dir(int dir, bool wrap = true);
+  void pad_move(int dir, bool wrap);  // wrap false (a held pad's repeats): none that way, nothing
   int pad_dir_ = -1;             // the d-pad's or the stick's direction held (repeated), -1 none
   bool pad_stick_ = false;       // held by the stick
   Uint64 pad_next_ = 0;          // its next repeat (ms)
@@ -798,10 +799,9 @@ class Launcher {
   void write_seen();
   std::vector<UiLine> page_notes_lines(int i);
   // A key's or the d-pad's scroll of WHAT'S NEW in lines (a page 8, Home and End all the way); 0 none.
+  bool notes_shown() const { return screen_ == kGamePage && page_notes_ && !page_confirm_; }
   float notes_scroll(const SDL_Event& e) const {
-    if (screen_ != kGamePage || !page_notes_ || page_confirm_) return 0;
-    if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN)
-      return e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_UP ? -1.0f : e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_DOWN ? 1.0f : 0.0f;
+    if (!notes_shown() || e.type != SDL_EVENT_KEY_DOWN) return 0;
     switch (e.key.key) {
       case SDLK_UP: return -1;
       case SDLK_DOWN: return 1;
@@ -1228,6 +1228,7 @@ bool Launcher::gone(int i) {
 
 // A game's page, from its panel's gear (2026-11-24, docs/launcher.md, A game's page).
 void Launcher::open_game_page(int i) {
+  const bool keys = focus_ >= 0;  // the last input a key or a pad (the mouse clears the focus)
   page_game_ = i, page_confirm_ = false, files_page_ = -1, status_.clear(), screen_ = kGamePage;
   gone(i);  // removed outside the launcher since it last looked: the page shows what is here now
   // WHAT'S NEW once after an update (2.2.0): the version the page last knew installed against the one now.
@@ -1238,6 +1239,14 @@ void Launcher::open_game_page(int i) {
   if (!now.empty() && was != now) was = now, write_seen();
   start_notes_ask(i);
   layout();
+  // Keys or a pad (BT-164, lead review): the focus on the page's main button, the rebuild's DOWNLOAD when it is lit,
+  // else the open tab; so A at once does the obvious thing. The mouse: none, as before.
+  if (!keys) return;
+  for (size_t b = 0; b < buttons_.size(); ++b)
+    if (buttons_[b].kind == "flat tab current" && focus_ < 0) focus_ = static_cast<int>(b);
+  for (size_t b = 0; b < buttons_.size(); ++b)
+    if (buttons_[b].id == kGameInstall + i && buttons_[b].enabled) focus_ = static_cast<int>(b);
+  if (focus_ >= 0) std::printf("mw3: launcher: focus %s\n", buttons_[focus_].log_name().c_str());
 }
 
 void Launcher::start_notes_ask(int i) {
@@ -5860,13 +5869,19 @@ void Launcher::nav_dir(int dir, bool wrap) {
 
 void Launcher::pad_hold(int dir, bool stick) {
   pad_dir_ = dir, pad_stick_ = stick, pad_next_ = SDL_GetTicks() + kPadRepeatFirstMs;
-  nav_dir(dir);
+  pad_move(dir, true);
+}
+
+// WHAT'S NEW showing: up and down scroll the notes (held: on), left and right move along the buttons; else nav_dir.
+void Launcher::pad_move(int dir, bool wrap) {
+  if (dir < 2 && notes_shown()) return ui_.scroll_notes(dir ? 1.0f : -1.0f);
+  nav_dir(dir, wrap);
 }
 
 void Launcher::pad_tick() {
   if (pad_dir_ < 0 || SDL_GetTicks() < pad_next_) return;
   pad_next_ = SDL_GetTicks() + kPadRepeatMs;
-  nav_dir(pad_dir_, false);
+  pad_move(pad_dir_, false);
 }
 
 // A pad's d-pad held, its left stick and its shoulders (BT-164); its A, B, Start and Back as before (the run loop).
@@ -5925,7 +5940,8 @@ void Launcher::vpad_steps() {
   if (vpad_logged_ != vpad_at_ && vpad_at_ > 0) {  // the last step's focus, once
     vpad_logged_ = vpad_at_;
     const int f = focus_ >= 0 ? focus_ : hot_;
-    std::printf("mw3: launcher: pad focus %s\n", f >= 0 && f < static_cast<int>(buttons_.size()) ? buttons_[f].log_name().c_str() : "(none)");
+    std::printf("mw3: launcher: pad focus %s%s\n", f >= 0 && f < static_cast<int>(buttons_.size()) ? buttons_[f].log_name().c_str() : "(none)",
+                notes_shown() ? (" (notes at line " + std::to_string(ui_.notes_top()) + ")").c_str() : "");
   }
   if (vpad_at_ > all.size()) return;
   const size_t comma = std::min(all.find(',', vpad_at_), all.size());
@@ -6294,8 +6310,8 @@ LauncherChoice Launcher::run() {
         follow_ = screen_ == kMain;
       } else if (e.type == SDL_EVENT_GAMEPAD_ADDED) {
         SDL_OpenGamepad(e.gdevice.which);  // closed with the subsystem
-      } else if ((e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) && notes_scroll(e) != 0) {
-        ui_.scroll_notes(notes_scroll(e));  // WHAT'S NEW (2.2.0): up and down scroll the notes, left and right the buttons
+      } else if (notes_scroll(e) != 0) {
+        ui_.scroll_notes(notes_scroll(e));  // WHAT'S NEW (2.2.0): up and down scroll the notes, left and right the buttons (a pad: pad_move)
       } else if (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION || e.type == SDL_EVENT_GAMEPAD_BUTTON_UP) {
         pad_event(e);
       } else if (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {

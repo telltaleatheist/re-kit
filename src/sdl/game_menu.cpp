@@ -18,6 +18,7 @@
 
 #include "rekit/backup.h"
 #include "rekit/controls.h"
+#include "rekit/sdl/controls_input.h"
 #include "rekit/code_page.h"
 #include "rekit/manifest.h"
 #include "rekit/original.h"
@@ -837,17 +838,13 @@ struct GameMenu::Impl {
   // --- CONTROLLERS (BT-163; rekit/controls.h, docs/controls.md). The pads the kit opens, the hotkey watched on each
   // while the menu is closed, the page's capture, and the start hook.
   static constexpr int kCtlDevices = 20;               // the keyboard and 19 pads on the page
-  static constexpr Sint16 kAxisPress = 16000, kAxisLetGo = 8000;  // a stick or trigger pressed, and let go
   struct Pad {
     SDL_JoystickID id = 0;
     SDL_Gamepad* gp = nullptr;   // a pad SDL knows (its database, or a mapping saved by the generic pass)
     SDL_Joystick* js = nullptr;  // one it doesn't: only the generic pass reads it
     std::string guid, name;
     rekit::Hotkey hk;
-    bool stick_out[2] = {}, trigger_out[2] = {};
-    std::map<int, Sint16> rest;  // a raw axis's resting value
-    std::map<int, int> axis_dir; // a raw axis pressed: +1 or -1
-    std::map<int, std::string> hat_down;
+    InputReader rd;  // the capture's (rekit/sdl/controls_input.h)
   };
   bool controls_on = false, pads_inited = false, start_hook_done = false;
   rekit::Toml cfile;
@@ -864,64 +861,8 @@ struct GameMenu::Impl {
   std::string controls_path() const {
     return rekit::controls_file(h.controls, h.user_folder);
   }
-  void read_controls_file() {
-    cfile.text.clear();
-    const std::string p = controls_path();
-    if (p.empty()) return;
-    std::ifstream in(fs::path(p), std::ios::binary);
-    if (in) cfile.text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-  }
-  bool write_controls_file() {
-    const std::string p = controls_path();
-    if (p.empty()) return false;
-    std::error_code ec;
-    fs::create_directories(fs::path(p).parent_path(), ec);
-    const fs::path tmp = fs::path(p + ".new");
-    {
-      std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-      out << cfile.text;
-      if (!out.good()) return false;
-    }
-    fs::rename(tmp, fs::path(p), ec);
-    if (ec) fs::remove(tmp, ec);
-    return !ec;
-  }
-  static const char* pad_button_name(int b) {
-    switch (b) {
-      case SDL_GAMEPAD_BUTTON_SOUTH: return "south";
-      case SDL_GAMEPAD_BUTTON_EAST: return "east";
-      case SDL_GAMEPAD_BUTTON_WEST: return "west";
-      case SDL_GAMEPAD_BUTTON_NORTH: return "north";
-      case SDL_GAMEPAD_BUTTON_BACK: return "back";
-      case SDL_GAMEPAD_BUTTON_GUIDE: return "guide";
-      case SDL_GAMEPAD_BUTTON_START: return "start";
-      case SDL_GAMEPAD_BUTTON_LEFT_STICK: return "leftstick";
-      case SDL_GAMEPAD_BUTTON_RIGHT_STICK: return "rightstick";
-      case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: return "leftshoulder";
-      case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: return "rightshoulder";
-      case SDL_GAMEPAD_BUTTON_DPAD_UP: return "dpup";
-      case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return "dpdown";
-      case SDL_GAMEPAD_BUTTON_DPAD_LEFT: return "dpleft";
-      case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: return "dpright";
-      case SDL_GAMEPAD_BUTTON_MISC1: return "misc1";
-      case SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1: return "paddle1";
-      case SDL_GAMEPAD_BUTTON_LEFT_PADDLE1: return "paddle2";
-      case SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2: return "paddle3";
-      case SDL_GAMEPAD_BUTTON_LEFT_PADDLE2: return "paddle4";
-      case SDL_GAMEPAD_BUTTON_TOUCHPAD: return "touchpad";
-      default: return "";
-    }
-  }
-  static int pad_button(const std::string& name) {
-    for (int b = 0; b < SDL_GAMEPAD_BUTTON_COUNT; ++b)
-      if (name == pad_button_name(b)) return b;
-    return SDL_GAMEPAD_BUTTON_INVALID;
-  }
-  static std::string guid_of(SDL_JoystickID id) {
-    char g[64] = {};
-    SDL_GUIDToString(SDL_GetJoystickGUIDForID(id), g, sizeof g);
-    return g;
-  }
+  void read_controls_file() { cfile.text = read_controls_text(controls_path()); }
+  bool write_controls_file() { return write_controls_text(controls_path(), cfile.text); }
   void set_hotkey(Pad& p) {
     if (!p.gp) return p.hk.set({}, false);
     SDL_Gamepad* gp = p.gp;
@@ -932,26 +873,7 @@ struct GameMenu::Impl {
     p.hk.set(hk, static_cast<bool>(h.quit));
   }
   void add_mappings() {
-    std::vector<std::string> v;
-    std::string raw;
-    for (size_t at = 0;;) {  // every key of [gamepad_mapping]: <GUID> = "<mapping>"
-      const size_t hdr = cfile.text.find("[gamepad_mapping]", at);
-      if (hdr == std::string::npos) break;
-      size_t line = cfile.text.find('\n', hdr);
-      while (line != std::string::npos && line + 1 < cfile.text.size() && cfile.text[line + 1] != '[') {
-        const size_t next = cfile.text.find('\n', line + 1);
-        const std::string l = cfile.text.substr(line + 1, (next == std::string::npos ? cfile.text.size() : next) - line - 1);
-        const size_t eq = l.find('=');
-        if (eq != std::string::npos) {
-          std::string k = l.substr(0, eq);
-          k.erase(std::remove_if(k.begin(), k.end(), [](char c) { return c == ' ' || c == '\t' || c == '"'; }), k.end());
-          if (cfile.strings(rekit::kMappingTable, k, &v) && v.size() == 1 && v[0].rfind(k + ",", 0) == 0)
-            log(std::string("controls: mapping for ") + k + (SDL_AddGamepadMapping(v[0].c_str()) >= 0 ? " added" : " refused by SDL"));
-        }
-        line = next;
-      }
-      at = hdr + 1;
-    }
+    add_gamepad_mappings(cfile, [this](const std::string& s) { log(s); });
   }
   void start_controls() {
     controls_on = !h.controls.entries.empty();
@@ -972,7 +894,7 @@ struct GameMenu::Impl {
     if (it != pads.end() && it->second.gp) return;
     if (it == pads.end()) {
       Pad p;
-      p.id = id, p.guid = guid_of(id);
+      p.id = id, p.guid = joystick_guid(id);
       it = pads.emplace(id, std::move(p)).first;
       pad_order.push_back(id);
     }
@@ -984,11 +906,7 @@ struct GameMenu::Impl {
     } else if (!p.js) {
       p.js = SDL_OpenJoystick(id);
       if (const char* nm = SDL_GetJoystickNameForID(id)) p.name = nm;
-      for (int a = 0; p.js && a < SDL_GetNumJoystickAxes(p.js); ++a) {
-        Sint16 r = 0;
-        if (!SDL_GetJoystickAxisInitialState(p.js, a, &r)) r = SDL_GetJoystickAxis(p.js, a);
-        p.rest[a] = r;
-      }
+      p.rd.rest_from(p.js);
     }
     if (p.name.empty()) p.name = "Controller";
     set_hotkey(p);
@@ -1082,9 +1000,7 @@ struct GameMenu::Impl {
       if (device - 1 >= static_cast<int>(pad_order.size())) return;
       Pad& p = pads[pad_order[static_cast<size_t>(device - 1)]];
       cap.dev = p.id, cap.name = upper(p.name), cap.generic = !p.gp;
-      for (bool& o : p.stick_out) o = false;
-      for (bool& o : p.trigger_out) o = false;
-      p.axis_dir.clear(), p.hat_down.clear();
+      p.rd.reset();
       cap.c = cap.generic ? std::make_unique<rekit::Capture>(rekit::generic_capture_steps(), rekit::Input::kJoystick)
                           : std::make_unique<rekit::Capture>(rekit::capture_steps(h.controls, rekit::Input::kPad), rekit::Input::kPad);
     }
@@ -1126,47 +1042,9 @@ struct GameMenu::Impl {
     auto it = pads.find(cap.dev);
     if (it == pads.end()) return is_input(e.type);
     Pad& p = it->second;
-    if (!cap.generic) {
-      if ((e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_UP) && e.gbutton.which == p.id) {
-        track_menu(e);
-        in(rekit::Input::kPad, pad_button_name(e.gbutton.button), e.gbutton.down);
-      } else if (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && e.gaxis.which == p.id && p.gp) {
-        const int a = e.gaxis.axis;
-        if (a == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || a == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) {
-          const int t = a == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
-          if (!p.trigger_out[t] && e.gaxis.value > kAxisPress) p.trigger_out[t] = true, in(rekit::Input::kPad, t ? "righttrigger" : "lefttrigger", true);
-          else if (p.trigger_out[t] && e.gaxis.value < kAxisLetGo) p.trigger_out[t] = false, in(rekit::Input::kPad, t ? "righttrigger" : "lefttrigger", false);
-        } else {
-          const int s = a == SDL_GAMEPAD_AXIS_RIGHTX || a == SDL_GAMEPAD_AXIS_RIGHTY;
-          const SDL_GamepadAxis ax = s ? SDL_GAMEPAD_AXIS_RIGHTX : SDL_GAMEPAD_AXIS_LEFTX;
-          const SDL_GamepadAxis ay = s ? SDL_GAMEPAD_AXIS_RIGHTY : SDL_GAMEPAD_AXIS_LEFTY;
-          const int x = std::abs(static_cast<int>(a == ax ? e.gaxis.value : SDL_GetGamepadAxis(p.gp, ax)));
-          const int y = std::abs(static_cast<int>(a == ay ? e.gaxis.value : SDL_GetGamepadAxis(p.gp, ay)));
-          const int m = std::max(x, y);
-          if (!p.stick_out[s] && m > kAxisPress) p.stick_out[s] = true, in(rekit::Input::kPad, s ? "right" : "left", true);
-          else if (p.stick_out[s] && m < kAxisLetGo) p.stick_out[s] = false, in(rekit::Input::kPad, s ? "right" : "left", false);
-        }
-      }
-      return is_input(e.type);
-    }
-    // The generic pass: the raw joystick's buttons, hats and axes (EmulationStation's InputManager reads them so).
-    if ((e.type == SDL_EVENT_JOYSTICK_BUTTON_DOWN || e.type == SDL_EVENT_JOYSTICK_BUTTON_UP) && e.jbutton.which == p.id) {
-      in(rekit::Input::kJoystick, "b" + std::to_string(e.jbutton.button), e.jbutton.down);
-    } else if (e.type == SDL_EVENT_JOYSTICK_HAT_MOTION && e.jhat.which == p.id) {
-      std::string& was = p.hat_down[e.jhat.hat];
-      if (!was.empty()) in(rekit::Input::kJoystick, was, false), was.clear();
-      if (e.jhat.value != SDL_HAT_CENTERED) {
-        was = "h" + std::to_string(e.jhat.hat) + "." + std::to_string(e.jhat.value);
-        in(rekit::Input::kJoystick, was, true);
-      }
-    } else if (e.type == SDL_EVENT_JOYSTICK_AXIS_MOTION && e.jaxis.which == p.id) {
-      const int a = e.jaxis.axis;
-      const int d = static_cast<int>(e.jaxis.value) - p.rest[a];
-      int& dir = p.axis_dir[a];
-      const std::string base = "a" + std::to_string(a);
-      if (!dir && std::abs(d) > kAxisPress) dir = d > 0 ? 1 : -1, in(rekit::Input::kJoystick, base + (dir > 0 ? "+" : "-"), true);
-      else if (dir && std::abs(d) < kAxisLetGo) in(rekit::Input::kJoystick, base + (dir > 0 ? "+" : "-"), false), dir = 0;
-    }
+    if ((e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_UP) && e.gbutton.which == p.id && !cap.generic)
+      track_menu(e);
+    p.rd.pad(e, p.id, p.gp, cap.generic, in);
     return is_input(e.type);
   }
   // A capture finished: the generic pass's mapping added (then the game's pass on the pad it makes), or the bindings
