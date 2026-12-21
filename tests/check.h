@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdio>
 #include <functional>
+#include <string>
 #include <vector>
 
 // A minimal test runner, as mw3-re's: no dependencies.
@@ -11,6 +12,8 @@ struct Test {
 };
 std::vector<Test>& registry();
 extern int failures;
+// A test's body run so that a throw is a failed check, not an aborted run: false and *what set when it threw.
+bool guarded(const std::function<void()>& fn, std::string* what);
 struct Register {
   Register(const char* name, std::function<void()> fn) { registry().push_back({name, std::move(fn)}); }
 };

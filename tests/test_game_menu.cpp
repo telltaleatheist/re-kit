@@ -1713,9 +1713,9 @@ TEST(game_menu_controls_hotkey) {
   m.event(pad_button(vp.id, SDL_GAMEPAD_BUTTON_BACK, true));
   m.event(pad_button(vp.id, SDL_GAMEPAD_BUTTON_NORTH, true));
   EXPECT(m.is_open() && host.logged("controls: Hotkey + North: the menu"));
+  tap(m, SDLK_ESCAPE, SDL_SCANCODE_ESCAPE);  // closed with both still held: their releases are the menu's too
   m.event(pad_button(vp.id, SDL_GAMEPAD_BUTTON_NORTH, false));
   m.event(pad_button(vp.id, SDL_GAMEPAD_BUTTON_BACK, false));
-  tap(m, SDLK_ESCAPE, SDL_SCANCODE_ESCAPE);
   EXPECT(!m.is_open() && pad_got(host).empty());
   // A short Start: the game's Select+Start.
   m.event(pad_button(vp.id, SDL_GAMEPAD_BUTTON_BACK, true));

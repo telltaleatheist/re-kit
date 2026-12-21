@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <algorithm>
 #include <filesystem>
 #include <string>
@@ -23,6 +24,18 @@ std::vector<Test>& registry() {
   return tests;
 }
 int failures = 0;
+bool guarded(const std::function<void()>& fn, std::string* what) {
+  try {
+    fn();
+    return true;
+  } catch (const std::exception& e) {
+    *what = e.what();
+  } catch (...) {
+    *what = "an exception that is not a std::exception";
+  }
+  ++failures;
+  return false;
+}
 }  // namespace check
 
 const char* rekit_test_tmp() {
@@ -94,7 +107,7 @@ int main() {
   for (const check::Test& t : check::registry()) {
     if (!wanted(t.name)) continue;
     const int before = check::failures;
-    t.fn();
+    if (std::string what; !check::guarded(t.fn, &what)) std::printf("  FAILED %s threw: %s\n", t.name, what.c_str());
     ++ran;
     for (const std::string& what : rekit_test::changed(real)) {
       std::printf("  FAILED %s touched a real folder: %s\n", t.name, what.c_str());
