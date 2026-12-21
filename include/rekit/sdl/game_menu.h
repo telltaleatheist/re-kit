@@ -27,6 +27,7 @@
 #include <string>
 #include <vector>
 
+#include "rekit/controls.h"
 #include "rekit/files.h"
 #include "rekit/sdl/theme.h"
 #include "rekit/sdl/update.h"
@@ -124,6 +125,12 @@ struct MenuHooks {
   // DISPLAY (after GAME FILES): the game's display settings, at most 5, each a row of its choices. Empty: no DISPLAY
   // section, and the menu is as it was without one.
   std::vector<DisplaySetting> display;
+  // CONTROLLERS (BT-163; rekit/controls.h, docs/controls.md): the game's buttons, asked in turn on a pad or the keyboard
+  // and saved in its settings file. Empty entries: no page, no start hook, no pad hotkey, and no pads opened by the kit.
+  // On: the kit opens every pad (SDL's gamepad subsystem), adds the [gamepad_mapping]s saved, and watches a pad's
+  // hotkey with the menu closed (Hotkey + North opens the menu; Hotkey + Start held 1 s calls `quit`, only when the
+  // game gives one).
+  rekit::Controls controls;
   // Each log line ("menu: open"); null: printed on stdout after "rekit: ".
   std::function<void(const std::string&)> log;
   // --- For checks; each null: the real thing.

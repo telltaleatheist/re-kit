@@ -17,6 +17,7 @@
 #include <thread>
 
 #include "rekit/backup.h"
+#include "rekit/controls.h"
 #include "rekit/code_page.h"
 #include "rekit/manifest.h"
 #include "rekit/original.h"
@@ -60,12 +61,14 @@ double splash_scale() {
   return s / 5.0;
 }
 
-enum Page { kFiles, kUpdates, kReport, kCheck, kReset, kData, kDisplay };
-constexpr int kPages = 7;
+enum Page { kFiles, kUpdates, kReport, kCheck, kReset, kData, kDisplay, kControls };
+constexpr int kPages = 8;
 const char* const kPageNames[kPages] = {"GAME FILES",     "UPDATES",        "REPORT A PROBLEM",
-                                        "CHECK MY FILES", "RESET SETTINGS", "OPEN MY DATA FOLDER", "DISPLAY"};
-// The column's order: DISPLAY after GAME FILES, only when the game has display settings.
-const Page kPageOrder[kPages] = {kFiles, kDisplay, kUpdates, kReport, kCheck, kReset, kData};
+                                        "CHECK MY FILES", "RESET SETTINGS", "OPEN MY DATA FOLDER", "DISPLAY",
+                                        "CONTROLLERS"};
+// The column's order: DISPLAY after GAME FILES, only when the game has display settings; CONTROLLERS after it, only
+// when its recipe lists controls (BT-163).
+const Page kPageOrder[kPages] = {kFiles, kDisplay, kControls, kUpdates, kReport, kCheck, kReset, kData};
 constexpr int kDisplaySettings = 5, kDisplayChoices = 8;
 size_t listed() { return static_cast<size_t>(rekit::kit_settings().check_listed); }  // named, the rest counted
 
@@ -81,6 +84,8 @@ enum Id {
   kDisplayChoice = 60,  // + setting * kDisplayChoices + choice
   kNav = 100,    // + page
   kEntry = 200,  // + entry
+  kCtlCancel = 900,
+  kCtlSetUp = 901,  // + device (0 the keyboard, then the pads in the order they came)
 };
 
 struct Button {
@@ -384,6 +389,7 @@ struct GameMenu::Impl {
     for (SDL_AudioStream* a : audio)
       if (a) SDL_DestroyAudioStream(a);
     if (audio_held) SDL_QuitSubSystem(SDL_INIT_AUDIO);
+    close_pads();
     drop_picture();
   }
 
@@ -494,10 +500,11 @@ struct GameMenu::Impl {
 
   // --- Open and close.
   void show(int p) {
-    if (p == kDisplay && h.display.empty()) p = kFiles;
+    if ((p == kDisplay && h.display.empty()) || (p == kControls && !controls_on)) p = kFiles;
     start_live();  // the report page and the rest read live when the player opens the menu (at most every live_every_hours)
     if (open) return;
     release_game();
+    for (auto& [id, p] : pads) p.hk.reset();  // a hotkey held back as the menu opens is the menu's
     const bool held = splash_on && splash_paused;  // the splash's pause carries on as the menu's
     if (splash_on) splash_on = splash_paused = false, log("menu: the splash ends (the menu opens)");
     open = true, page = p, confirm_change = false, confirm_reset = false, confirm_update = false, status.clear(), pending_entry = -1,
@@ -532,6 +539,7 @@ struct GameMenu::Impl {
     if (prompt) log("menu: the update prompt: NOT NOW");
     open = false, prompt = false, confirm_update = false, dirty = true;
     unfinished.clear();
+    cancel_capture("the menu closed");
     if (checking && !checking->done) checking.reset();  // a check stops with the menu (the files are not read in play)
     if (work == kUpdating) work_stop = true;  // a download stops; an install already under way finishes
     eat_keys.insert(menu_keys.begin(), menu_keys.end()), eat_mouse.insert(menu_mouse.begin(), menu_mouse.end());
@@ -630,6 +638,7 @@ struct GameMenu::Impl {
       else show(kFiles);
       return true;
     }
+    if (controls_on && controls_event(e)) return true;
     if (open) {
       if (e.type == SDL_EVENT_WINDOW_RESIZED || e.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED ||
           e.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED)
@@ -669,7 +678,8 @@ struct GameMenu::Impl {
     if (id == hot) return;
     hot = id, dirty = true;
     if (id >= kNav && id < kNav + kPages && page != id - kNav)
-      page = id - kNav, confirm_change = false, confirm_reset = false, confirm_update = false, status.clear();
+      page = id - kNav, confirm_change = false, confirm_reset = false, confirm_update = false, status.clear(),
+      cancel_capture("another section");
     if (id != kNone) play(hover, static_cast<float>(rekit::kit_settings().hover_volume));
   }
   void step(int dir, bool across) {
@@ -792,6 +802,8 @@ struct GameMenu::Impl {
       return;
     }
     if (id >= kDisplayChoice && id < kDisplayChoice + kDisplaySettings * kDisplayChoices) return choose_display(id);
+    if (id == kCtlCancel) return cancel_capture("CANCEL");
+    if (id >= kCtlSetUp && id < kCtlSetUp + kCtlDevices) return start_capture(id - kCtlSetUp);
     switch (id) {
       case kReturn: return hide();
       case kChange: confirm_change = true, dirty = true, hot = kChangeKeep; return;
@@ -820,6 +832,453 @@ struct GameMenu::Impl {
       case kCopyData: return copy(h.user_folder);
       default: return press_update(id);
     }
+  }
+
+  // --- CONTROLLERS (BT-163; rekit/controls.h, docs/controls.md). The pads the kit opens, the hotkey watched on each
+  // while the menu is closed, the page's capture, and the start hook.
+  static constexpr int kCtlDevices = 20;               // the keyboard and 19 pads on the page
+  static constexpr Sint16 kAxisPress = 16000, kAxisLetGo = 8000;  // a stick or trigger pressed, and let go
+  struct Pad {
+    SDL_JoystickID id = 0;
+    SDL_Gamepad* gp = nullptr;   // a pad SDL knows (its database, or a mapping saved by the generic pass)
+    SDL_Joystick* js = nullptr;  // one it doesn't: only the generic pass reads it
+    std::string guid, name;
+    rekit::Hotkey hk;
+    bool stick_out[2] = {}, trigger_out[2] = {};
+    std::map<int, Sint16> rest;  // a raw axis's resting value
+    std::map<int, int> axis_dir; // a raw axis pressed: +1 or -1
+    std::map<int, std::string> hat_down;
+  };
+  bool controls_on = false, pads_inited = false, start_hook_done = false;
+  rekit::Toml cfile;
+  std::map<SDL_JoystickID, Pad> pads;
+  std::vector<SDL_JoystickID> pad_order;
+  struct Cap {
+    std::unique_ptr<rekit::Capture> c;
+    bool keyboard = false, generic = false;
+    SDL_JoystickID dev = 0;
+    std::string name, said;
+    bool said_bad = false;
+  } cap;
+  bool capturing() const { return cap.c != nullptr; }
+  std::string controls_path() const {
+    return h.user_folder.empty() ? std::string() : (fs::path(h.user_folder) / h.controls.file).string();
+  }
+  void read_controls_file() {
+    cfile.text.clear();
+    const std::string p = controls_path();
+    if (p.empty()) return;
+    std::ifstream in(fs::path(p), std::ios::binary);
+    if (in) cfile.text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  }
+  bool write_controls_file() {
+    const std::string p = controls_path();
+    if (p.empty()) return false;
+    std::error_code ec;
+    fs::create_directories(fs::path(p).parent_path(), ec);
+    const fs::path tmp = fs::path(p + ".new");
+    {
+      std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+      out << cfile.text;
+      if (!out.good()) return false;
+    }
+    fs::rename(tmp, fs::path(p), ec);
+    if (ec) fs::remove(tmp, ec);
+    return !ec;
+  }
+  static const char* pad_button_name(int b) {
+    switch (b) {
+      case SDL_GAMEPAD_BUTTON_SOUTH: return "south";
+      case SDL_GAMEPAD_BUTTON_EAST: return "east";
+      case SDL_GAMEPAD_BUTTON_WEST: return "west";
+      case SDL_GAMEPAD_BUTTON_NORTH: return "north";
+      case SDL_GAMEPAD_BUTTON_BACK: return "back";
+      case SDL_GAMEPAD_BUTTON_GUIDE: return "guide";
+      case SDL_GAMEPAD_BUTTON_START: return "start";
+      case SDL_GAMEPAD_BUTTON_LEFT_STICK: return "leftstick";
+      case SDL_GAMEPAD_BUTTON_RIGHT_STICK: return "rightstick";
+      case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: return "leftshoulder";
+      case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: return "rightshoulder";
+      case SDL_GAMEPAD_BUTTON_DPAD_UP: return "dpup";
+      case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return "dpdown";
+      case SDL_GAMEPAD_BUTTON_DPAD_LEFT: return "dpleft";
+      case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: return "dpright";
+      case SDL_GAMEPAD_BUTTON_MISC1: return "misc1";
+      case SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1: return "paddle1";
+      case SDL_GAMEPAD_BUTTON_LEFT_PADDLE1: return "paddle2";
+      case SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2: return "paddle3";
+      case SDL_GAMEPAD_BUTTON_LEFT_PADDLE2: return "paddle4";
+      case SDL_GAMEPAD_BUTTON_TOUCHPAD: return "touchpad";
+      default: return "";
+    }
+  }
+  static int pad_button(const std::string& name) {
+    for (int b = 0; b < SDL_GAMEPAD_BUTTON_COUNT; ++b)
+      if (name == pad_button_name(b)) return b;
+    return SDL_GAMEPAD_BUTTON_INVALID;
+  }
+  static std::string guid_of(SDL_JoystickID id) {
+    char g[64] = {};
+    SDL_GUIDToString(SDL_GetJoystickGUIDForID(id), g, sizeof g);
+    return g;
+  }
+  void set_hotkey(Pad& p) {
+    if (!p.gp) return p.hk.set({}, false);
+    SDL_Gamepad* gp = p.gp;
+    std::vector<std::string> hk = rekit::controls_hotkey(cfile, p.guid, h.controls.hotkey_default, [gp](const std::string& b) {
+      const int sb = pad_button(b);
+      return sb != SDL_GAMEPAD_BUTTON_INVALID && SDL_GamepadHasButton(gp, static_cast<SDL_GamepadButton>(sb));
+    });
+    p.hk.set(hk, static_cast<bool>(h.quit));
+  }
+  void add_mappings() {
+    std::vector<std::string> v;
+    std::string raw;
+    for (size_t at = 0;;) {  // every key of [gamepad_mapping]: <GUID> = "<mapping>"
+      const size_t hdr = cfile.text.find("[gamepad_mapping]", at);
+      if (hdr == std::string::npos) break;
+      size_t line = cfile.text.find('\n', hdr);
+      while (line != std::string::npos && line + 1 < cfile.text.size() && cfile.text[line + 1] != '[') {
+        const size_t next = cfile.text.find('\n', line + 1);
+        const std::string l = cfile.text.substr(line + 1, (next == std::string::npos ? cfile.text.size() : next) - line - 1);
+        const size_t eq = l.find('=');
+        if (eq != std::string::npos) {
+          std::string k = l.substr(0, eq);
+          k.erase(std::remove_if(k.begin(), k.end(), [](char c) { return c == ' ' || c == '\t' || c == '"'; }), k.end());
+          if (cfile.strings(rekit::kMappingTable, k, &v) && v.size() == 1 && v[0].rfind(k + ",", 0) == 0)
+            log(std::string("controls: mapping for ") + k + (SDL_AddGamepadMapping(v[0].c_str()) >= 0 ? " added" : " refused by SDL"));
+        }
+        line = next;
+      }
+      at = hdr + 1;
+    }
+  }
+  void start_controls() {
+    controls_on = !h.controls.entries.empty();
+    if (!controls_on) return;
+    read_controls_file();
+    pads_inited = SDL_InitSubSystem(SDL_INIT_GAMEPAD);
+    if (!pads_inited) return log(std::string("controls: no pads: ") + SDL_GetError());
+    add_mappings();
+    int n = 0;
+    if (SDL_JoystickID* ids = SDL_GetJoysticks(&n)) {
+      for (int i = 0; i < n; ++i) add_pad(ids[i]);
+      SDL_free(ids);
+    }
+    log("controls: on (" + std::to_string(pads.size()) + " pads)");
+  }
+  void add_pad(SDL_JoystickID id) {
+    auto it = pads.find(id);
+    if (it != pads.end() && it->second.gp) return;
+    if (it == pads.end()) {
+      Pad p;
+      p.id = id, p.guid = guid_of(id);
+      it = pads.emplace(id, std::move(p)).first;
+      pad_order.push_back(id);
+    }
+    Pad& p = it->second;
+    if (SDL_IsGamepad(id)) {
+      p.gp = SDL_OpenGamepad(id);
+      if (p.js) SDL_CloseJoystick(p.js), p.js = nullptr;
+      if (const char* nm = SDL_GetGamepadNameForID(id)) p.name = nm;
+    } else if (!p.js) {
+      p.js = SDL_OpenJoystick(id);
+      if (const char* nm = SDL_GetJoystickNameForID(id)) p.name = nm;
+      for (int a = 0; p.js && a < SDL_GetNumJoystickAxes(p.js); ++a) {
+        Sint16 r = 0;
+        if (!SDL_GetJoystickAxisInitialState(p.js, a, &r)) r = SDL_GetJoystickAxis(p.js, a);
+        p.rest[a] = r;
+      }
+    }
+    if (p.name.empty()) p.name = "Controller";
+    set_hotkey(p);
+    dirty = true;
+    log("controls: " + p.name + " connected (" + (p.gp ? "known" : "unknown: it can be set up") + ")");
+  }
+  void remove_pad(SDL_JoystickID id) {
+    auto it = pads.find(id);
+    if (it == pads.end()) return;
+    if (capturing() && !cap.keyboard && cap.dev == id) cancel_capture("the controller was unplugged");
+    log("controls: " + it->second.name + " unplugged");
+    if (it->second.gp) SDL_CloseGamepad(it->second.gp);
+    if (it->second.js) SDL_CloseJoystick(it->second.js);
+    pads.erase(it);
+    pad_order.erase(std::remove(pad_order.begin(), pad_order.end(), id), pad_order.end());
+    dirty = true;
+  }
+  void close_pads() {
+    for (auto& [id, p] : pads) {
+      if (p.gp) SDL_CloseGamepad(p.gp);
+      if (p.js) SDL_CloseJoystick(p.js);
+    }
+    pads.clear(), pad_order.clear();
+    if (pads_inited) SDL_QuitSubSystem(SDL_INIT_GAMEPAD), pads_inited = false;
+  }
+  // A pad button event for the game, as the hotkey hands it on (the original's fields, this button and its state).
+  void deliver_pad(const SDL_Event& e, const std::string& button, bool down) {
+    SDL_Event out = e;
+    out.type = down ? SDL_EVENT_GAMEPAD_BUTTON_DOWN : SDL_EVENT_GAMEPAD_BUTTON_UP;
+    out.gbutton.type = static_cast<SDL_EventType>(out.type);
+    out.gbutton.button = static_cast<Uint8>(pad_button(button));
+    out.gbutton.down = down;
+    track_game(out);
+    deliver(out);
+  }
+  void hotkey_outs(Pad& p, const SDL_Event& e, const std::vector<rekit::Hotkey::Out>& outs) {
+    for (const rekit::Hotkey::Out& o : outs) {
+      if (o.kind == rekit::Hotkey::kDeliver) {
+        deliver_pad(e, o.button, o.down);
+      } else if (o.kind == rekit::Hotkey::kMenu) {
+        log("controls: Hotkey + North: the menu");
+        // The combination's releases are the kit's: the menu eats them (and the hotkey starts again from nothing).
+        for (int b : {static_cast<int>(SDL_GAMEPAD_BUTTON_NORTH), pad_button(p.hk.held())})
+          if (b != SDL_GAMEPAD_BUTTON_INVALID) eat_pad.insert({p.id, static_cast<Uint8>(b)});
+        p.hk.reset();
+        if (prompt_waits) show_prompt();
+        else show(kFiles);
+      } else {
+        log("controls: Hotkey + Start held: the game quits");
+        hide();
+        h.quit();
+      }
+    }
+  }
+  // Each event first, with the controls on: true when the kit kept it.
+  bool controls_event(const SDL_Event& e) {
+    switch (e.type) {
+      case SDL_EVENT_JOYSTICK_ADDED: {
+        add_pad(e.jdevice.which);
+        const Pad& p = pads[e.jdevice.which];
+        if (!p.gp && !h.controls.keyboard_first && start_hook_done && !open && !kit_test()) {
+          log("controls: an unknown controller: CONTROLLERS opens");
+          show(kControls);
+        }
+        return false;
+      }
+      case SDL_EVENT_GAMEPAD_ADDED: add_pad(e.gdevice.which); return false;
+      case SDL_EVENT_JOYSTICK_REMOVED: remove_pad(e.jdevice.which); return false;
+      default: break;
+    }
+    if (open && capturing()) return capture_event(e);
+    if (!open && (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_UP)) {
+      auto it = pads.find(e.gbutton.which);
+      if (it == pads.end()) return false;
+      const std::string name = pad_button_name(e.gbutton.button);
+      if (name.empty()) return false;
+      Pad& p = it->second;
+      hotkey_outs(p, e, p.hk.button(name, e.gbutton.down, now()));
+      return true;
+    }
+    return false;
+  }
+  // --- The page's capture.
+  void start_capture(int device) {
+    cancel_capture("");
+    status.clear();
+    if (device == 0) {
+      cap.keyboard = true, cap.name = "KEYBOARD";
+      cap.c = std::make_unique<rekit::Capture>(rekit::capture_steps(h.controls, rekit::Input::kKeyboard), rekit::Input::kKeyboard);
+    } else {
+      if (device - 1 >= static_cast<int>(pad_order.size())) return;
+      Pad& p = pads[pad_order[static_cast<size_t>(device - 1)]];
+      cap.dev = p.id, cap.name = upper(p.name), cap.generic = !p.gp;
+      for (bool& o : p.stick_out) o = false;
+      for (bool& o : p.trigger_out) o = false;
+      p.axis_dir.clear(), p.hat_down.clear();
+      cap.c = cap.generic ? std::make_unique<rekit::Capture>(rekit::generic_capture_steps(), rekit::Input::kJoystick)
+                          : std::make_unique<rekit::Capture>(rekit::capture_steps(h.controls, rekit::Input::kPad), rekit::Input::kPad);
+    }
+    log("controls: set up " + cap.name + (cap.generic ? " (its layout first)" : ""));
+    hot = kCtlCancel, dirty = true;
+  }
+  void cancel_capture(const char* why) {
+    if (!capturing()) return;
+    if (*why) log("controls: setting up " + cap.name + " stopped (" + why + ")");
+    cap = Cap{};
+    hot = kNav + static_cast<int>(kControls), dirty = true;
+  }
+  void cap_said(const std::string& s) {
+    if (!s.empty()) cap.said = s, cap.said_bad = s != "SKIPPED", dirty = true;
+  }
+  bool capture_event(const SDL_Event& e) {
+    const uint64_t n = now();
+    auto in = [&](rekit::Input::Device d, const std::string& name, bool down) {
+      if (name.empty() || !capturing()) return;  // a capture ended by the event's first input takes no second
+      cap_said(down ? cap.c->press({d, name}, n) : cap.c->release({d, name}, n));
+      if (down) cap.said.clear();
+      dirty = true;
+      capture_step_done();
+    };
+    if (e.type == SDL_EVENT_MOUSE_MOTION || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP)
+      return false;  // CANCEL and the sections stay the mouse's
+    if (cap.keyboard) {
+      if ((e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) || e.type == SDL_EVENT_KEY_UP) {
+        track_menu(e);
+        in(rekit::Input::kKeyboard, SDL_GetKeyName(e.key.key), e.type == SDL_EVENT_KEY_DOWN);
+      }
+      return is_input(e.type);
+    }
+    if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_ESCAPE && !e.key.repeat) {
+      eat_keys.insert(e.key.scancode);
+      cancel_capture("Esc");
+      return true;
+    }
+    auto it = pads.find(cap.dev);
+    if (it == pads.end()) return is_input(e.type);
+    Pad& p = it->second;
+    if (!cap.generic) {
+      if ((e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_UP) && e.gbutton.which == p.id) {
+        track_menu(e);
+        in(rekit::Input::kPad, pad_button_name(e.gbutton.button), e.gbutton.down);
+      } else if (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && e.gaxis.which == p.id && p.gp) {
+        const int a = e.gaxis.axis;
+        if (a == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || a == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) {
+          const int t = a == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
+          if (!p.trigger_out[t] && e.gaxis.value > kAxisPress) p.trigger_out[t] = true, in(rekit::Input::kPad, t ? "righttrigger" : "lefttrigger", true);
+          else if (p.trigger_out[t] && e.gaxis.value < kAxisLetGo) p.trigger_out[t] = false, in(rekit::Input::kPad, t ? "righttrigger" : "lefttrigger", false);
+        } else {
+          const int s = a == SDL_GAMEPAD_AXIS_RIGHTX || a == SDL_GAMEPAD_AXIS_RIGHTY;
+          const SDL_GamepadAxis ax = s ? SDL_GAMEPAD_AXIS_RIGHTX : SDL_GAMEPAD_AXIS_LEFTX;
+          const SDL_GamepadAxis ay = s ? SDL_GAMEPAD_AXIS_RIGHTY : SDL_GAMEPAD_AXIS_LEFTY;
+          const int x = std::abs(static_cast<int>(a == ax ? e.gaxis.value : SDL_GetGamepadAxis(p.gp, ax)));
+          const int y = std::abs(static_cast<int>(a == ay ? e.gaxis.value : SDL_GetGamepadAxis(p.gp, ay)));
+          const int m = std::max(x, y);
+          if (!p.stick_out[s] && m > kAxisPress) p.stick_out[s] = true, in(rekit::Input::kPad, s ? "right" : "left", true);
+          else if (p.stick_out[s] && m < kAxisLetGo) p.stick_out[s] = false, in(rekit::Input::kPad, s ? "right" : "left", false);
+        }
+      }
+      return is_input(e.type);
+    }
+    // The generic pass: the raw joystick's buttons, hats and axes (EmulationStation's InputManager reads them so).
+    if ((e.type == SDL_EVENT_JOYSTICK_BUTTON_DOWN || e.type == SDL_EVENT_JOYSTICK_BUTTON_UP) && e.jbutton.which == p.id) {
+      in(rekit::Input::kJoystick, "b" + std::to_string(e.jbutton.button), e.jbutton.down);
+    } else if (e.type == SDL_EVENT_JOYSTICK_HAT_MOTION && e.jhat.which == p.id) {
+      std::string& was = p.hat_down[e.jhat.hat];
+      if (!was.empty()) in(rekit::Input::kJoystick, was, false), was.clear();
+      if (e.jhat.value != SDL_HAT_CENTERED) {
+        was = "h" + std::to_string(e.jhat.hat) + "." + std::to_string(e.jhat.value);
+        in(rekit::Input::kJoystick, was, true);
+      }
+    } else if (e.type == SDL_EVENT_JOYSTICK_AXIS_MOTION && e.jaxis.which == p.id) {
+      const int a = e.jaxis.axis;
+      const int d = static_cast<int>(e.jaxis.value) - p.rest[a];
+      int& dir = p.axis_dir[a];
+      const std::string base = "a" + std::to_string(a);
+      if (!dir && std::abs(d) > kAxisPress) dir = d > 0 ? 1 : -1, in(rekit::Input::kJoystick, base + (dir > 0 ? "+" : "-"), true);
+      else if (dir && std::abs(d) < kAxisLetGo) in(rekit::Input::kJoystick, base + (dir > 0 ? "+" : "-"), false), dir = 0;
+    }
+    return is_input(e.type);
+  }
+  // A capture finished: the generic pass's mapping added (then the game's pass on the pad it makes), or the bindings
+  // saved.
+  void capture_step_done() {
+    if (!capturing() || !cap.c->done()) return;
+    if (cap.generic) {
+      Pad& p = pads[cap.dev];
+      const std::string mapping = rekit::generic_mapping(*cap.c, p.guid, p.name);
+      cfile.set(rekit::kMappingTable, p.guid, rekit::toml_quote(mapping));
+      const bool added = SDL_AddGamepadMapping(mapping.c_str()) >= 0;
+      if (added && !write_controls_file()) log("controls: the layout not saved");  // kept if the game's pass stops
+      log("controls: " + p.name + "'s layout: " + (added ? "added" : std::string("refused by SDL: ") + SDL_GetError()));
+      if (added) add_pad(p.id);
+      if (!added || !p.gp) {
+        cancel_capture("");
+        return say("This controller could not be set up.", true);
+      }
+      const SDL_JoystickID id = p.id;
+      const int device = 1 + static_cast<int>(std::find(pad_order.begin(), pad_order.end(), id) - pad_order.begin());
+      start_capture(device);
+      cap.said = "LAYOUT SAVED", cap.said_bad = false;
+      return;
+    }
+    const bool kb = cap.keyboard;
+    const Pad* p = kb ? nullptr : &pads[cap.dev];
+    rekit::save_capture(&cfile, *cap.c, kb ? rekit::Input::kKeyboard : rekit::Input::kPad, kb ? "" : p->guid,
+                        kb ? "" : p->name);
+    const std::string who = cap.name, words_who = kb ? std::string("The keyboard") : p->name;
+    cap = Cap{};
+    hot = kNav + static_cast<int>(kControls);
+    if (!write_controls_file()) return say("Could not save " + controls_path() + ".", true), log("controls: not saved");
+    for (auto& [id, q] : pads) set_hotkey(q);
+    log("controls: " + who + " saved");
+    if (h.controls.reload) h.controls.reload();
+    say(words_who + " is set up.", false);
+  }
+  void controls_frame(uint64_t n) {
+    for (auto& [id, p] : pads) {
+      const std::vector<rekit::Hotkey::Out> outs = p.hk.tick(n);
+      if (!outs.empty()) {
+        SDL_Event e{};
+        e.gbutton.which = id;
+        hotkey_outs(p, e, outs);
+      }
+    }
+    if (capturing()) {
+      cap_said(cap.c->tick(n));
+      capture_step_done();
+      if (capturing() && cap.c->hold(n) > 0) dirty = true;  // the hold's bar
+    }
+    // The start hook: a game with no keyboard assumption opens CONTROLLERS when no set-up device is connected (an
+    // unknown pad, or no pad and a keyboard never set up). After the splash, once.
+    if (!start_hook_done && !splash_on) {
+      start_hook_done = true;
+      if (h.controls.keyboard_first || kit_test() || open) return;
+      bool known = false, unknown = false;
+      for (const auto& [id, p] : pads) (p.gp ? known : unknown) = true;
+      if (unknown || (!known && !cfile.has_table(rekit::kKeyboardTable))) {
+        log(std::string("controls: at start, ") + (unknown ? "an unknown controller" : "no controller and no keyboard set up") +
+            ": CONTROLLERS opens");
+        show(kControls);
+      }
+    }
+  }
+  void controls_page(float x, float top, float w) {
+    if (!capturing()) {
+      top += para(body, "Set up a controller or the keyboard for " + game_name() +
+                  ": press each button it asks for. Hold a button to skip one that can be skipped. "
+                  "With the menu closed, the controller's hotkey and its top button open this menu.",
+                  17, t.dim, x, top, w) + 14;
+      const int rows = std::min<int>(kCtlDevices, 1 + static_cast<int>(pad_order.size()));
+      for (int i = 0; i < rows; ++i) {
+        std::string name = "KEYBOARD", state = cfile.has_table(rekit::kKeyboardTable) ? "Set up" : "The game's keys";
+        if (i > 0) {
+          const Pad& p = pads[pad_order[static_cast<size_t>(i - 1)]];
+          name = upper(p.name);
+          state = !p.gp ? "Not set up: an unknown controller" : cfile.has_table(std::string(rekit::kDeviceTable) + "." + p.guid)
+                                                                  ? "Set up" : "Ready (the game's buttons)";
+        }
+        words(bold, body.fit(name, 18, static_cast<int>(w - 180)), 18, t.text, x, top + 14);
+        words(body, state, 15, t.dim, x, top + 36);
+        page_button(kCtlSetUp + i, "SET UP", x + w - 110, top + 2, false);
+        top += 56;
+      }
+      return;
+    }
+    const rekit::Capture& c = *cap.c;
+    const uint64_t n = now();
+    top += para(body, "Setting up " + cap.name + (cap.generic ? ": its layout first, then the game's buttons." : "."),
+                17, t.dim, x, top, w) + 10;
+    if (!c.done()) {
+      const rekit::CaptureStep& s = c.steps()[c.at()];
+      const std::string ask = s.stick ? "MOVE THE STICK FOR " + s.label : "PRESS " + s.label;
+      words(bold, ask, 30, t.text, x, top + 24);
+      top += 46;
+      words(body, "Step " + std::to_string(c.at() + 1) + " of " + std::to_string(c.steps().size()), 16, t.dim, x, top + 10);
+      top += 26;
+      if (s.skippable) {
+        words(body, cap.keyboard ? "Hold any key to skip this one." : "Hold any button to skip this one.", 16, t.dim, x, top + 10);
+        top += 22;
+        fill({x, top + 4, 240, 6}, t.well);
+        fill({x, top + 4, static_cast<float>(240 * c.hold(n)), 6}, t.accent);
+        top += 18;
+      }
+    }
+    if (!cap.said.empty()) words(bold, cap.said, 17, cap.said_bad ? t.bad : t.good, x, top + 12), top += 26;
+    top += 10;
+    page_button(kCtlCancel, "CANCEL", x, top);
+    top += 56;
+    para(body, cap.keyboard ? "Every key is the game's here: click CANCEL to stop." : "Esc on the keyboard stops it.", 15,
+         t.dim, x, top, w);
   }
 
   // --- UPDATES.
@@ -1235,7 +1694,7 @@ struct GameMenu::Impl {
     // The sections, then the game's own entries, then RETURN TO GAME (the header's button) in the keys' order.
     float y = py + 86;
     for (const Page p : kPageOrder) {
-      if (p == kDisplay && h.display.empty()) continue;
+      if ((p == kDisplay && h.display.empty()) || (p == kControls && !controls_on)) continue;
       add(kNav + p, {px + 1, y, 229, 44}, kPageNames[p], 0);
       y += 46;
     }
@@ -1266,6 +1725,7 @@ struct GameMenu::Impl {
       case kReset: reset_page(x, top, w); break;
       case kData: data_page(x, top, w); break;
       case kDisplay: display_page(x, top, w); break;
+      case kControls: controls_page(x, top, w); break;
     }
     if (!status.empty()) {  // at the panel's foot, as many lines as it takes
       const float hgt = static_cast<float>(body.wrap(status, 16, static_cast<int>(w)).size() * body.line_skip(16));
@@ -1760,6 +2220,7 @@ struct GameMenu::Impl {
       if (h.draw) h.draw({surf->pixels, surf->w, surf->h, surf->pitch, serial});
       return;
     }
+    if (controls_on) controls_frame(n);
     if (hint_on && !hint_started) hint_started = true, hint_from = n;
     if (hint_on && n >= hint_end()) end_corner();
     if (hint_on && hint_alpha_at(n) != hint_alpha) hint_alpha = hint_alpha_at(n), dirty = true;  // a new picture only while fading
@@ -1808,6 +2269,7 @@ GameMenu::GameMenu(MenuHooks hooks, const Theme& theme) : impl_(std::make_unique
     m.prefs = read_update_prefs(m.h.user_folder);
     m.update_check = std::make_unique<StartUpdateCheck>(m.h.update, m.h.user_folder);
   }
+  m.start_controls();
   m.start_splash();  // the splash first; the corner's things start after it
   m.take_launcher_update();  // first: the corner's order puts its notice before the start note and the hint
   m.show_hint_at_start();

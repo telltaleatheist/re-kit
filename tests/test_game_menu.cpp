@@ -8,10 +8,12 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "check.h"
+#include "rekit/controls.h"
 #include "rekit/family.h"
 #include "rekit/manifest.h"
 #include "rekit/original.h"
@@ -1417,4 +1419,320 @@ TEST(game_menu_splash_line_and_switches) {
     r.at(10000);
     EXPECT(still && !r.m->holds_game());
   }
+}
+
+// --- CONTROLLERS (BT-163; rekit/controls.h): detection, the start hook, the page's capture and save, the generic pass
+// for an unknown joystick, and the pad hotkey. Pads are SDL's virtual ones; the system's real pad drivers are off, so
+// a pad plugged into the test machine plays no part.
+namespace {
+
+struct NoRealPads {
+  NoRealPads() {
+    for (const char* hint : {SDL_HINT_JOYSTICK_HIDAPI, SDL_HINT_JOYSTICK_MFI, SDL_HINT_JOYSTICK_IOKIT, SDL_HINT_JOYSTICK_RAWINPUT,
+                             SDL_HINT_XINPUT_ENABLED, SDL_HINT_JOYSTICK_WGI, SDL_HINT_JOYSTICK_GAMEINPUT,
+                             SDL_HINT_JOYSTICK_DIRECTINPUT})
+      SDL_SetHint(hint, "0");
+    SDL_InitSubSystem(SDL_INIT_GAMEPAD);
+  }
+  ~NoRealPads() {
+    SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+    for (const char* hint : {SDL_HINT_JOYSTICK_HIDAPI, SDL_HINT_JOYSTICK_MFI, SDL_HINT_JOYSTICK_IOKIT, SDL_HINT_JOYSTICK_RAWINPUT,
+                             SDL_HINT_XINPUT_ENABLED, SDL_HINT_JOYSTICK_WGI, SDL_HINT_JOYSTICK_GAMEINPUT,
+                             SDL_HINT_JOYSTICK_DIRECTINPUT})
+      SDL_ResetHint(hint);
+  }
+};
+struct VirtualPad {
+  SDL_JoystickID id = 0;
+  VirtualPad(bool gamepad, const char* name, Uint16 product) {
+    SDL_VirtualJoystickDesc d;
+    SDL_INIT_INTERFACE(&d);
+    d.type = gamepad ? SDL_JOYSTICK_TYPE_GAMEPAD : SDL_JOYSTICK_TYPE_UNKNOWN;
+    d.vendor_id = 0x7e57, d.product_id = product;
+    d.naxes = 6, d.nbuttons = gamepad ? 15 : 12, d.nhats = gamepad ? 0 : 1;
+    d.name = name;
+    id = SDL_AttachVirtualJoystick(&d);
+  }
+  ~VirtualPad() { SDL_DetachVirtualJoystick(id); }
+};
+SDL_Event pad_button(SDL_JoystickID id, SDL_GamepadButton b, bool down) {
+  SDL_Event e{};
+  e.type = down ? SDL_EVENT_GAMEPAD_BUTTON_DOWN : SDL_EVENT_GAMEPAD_BUTTON_UP;
+  e.gbutton.type = static_cast<SDL_EventType>(e.type);
+  e.gbutton.which = id, e.gbutton.button = static_cast<Uint8>(b), e.gbutton.down = down;
+  return e;
+}
+SDL_Event pad_axis(SDL_JoystickID id, SDL_GamepadAxis a, Sint16 v) {
+  SDL_Event e{};
+  e.type = SDL_EVENT_GAMEPAD_AXIS_MOTION, e.gaxis.type = SDL_EVENT_GAMEPAD_AXIS_MOTION;
+  e.gaxis.which = id, e.gaxis.axis = static_cast<Uint8>(a), e.gaxis.value = v;
+  return e;
+}
+SDL_Event joy_button(SDL_JoystickID id, int b, bool down) {
+  SDL_Event e{};
+  e.type = down ? SDL_EVENT_JOYSTICK_BUTTON_DOWN : SDL_EVENT_JOYSTICK_BUTTON_UP;
+  e.jbutton.type = static_cast<SDL_EventType>(e.type);
+  e.jbutton.which = id, e.jbutton.button = static_cast<Uint8>(b), e.jbutton.down = down;
+  return e;
+}
+SDL_Event joy_hat(SDL_JoystickID id, Uint8 v) {
+  SDL_Event e{};
+  e.type = SDL_EVENT_JOYSTICK_HAT_MOTION, e.jhat.type = SDL_EVENT_JOYSTICK_HAT_MOTION;
+  e.jhat.which = id, e.jhat.hat = 0, e.jhat.value = v;
+  return e;
+}
+SDL_Event joy_axis(SDL_JoystickID id, int a, Sint16 v) {
+  SDL_Event e{};
+  e.type = SDL_EVENT_JOYSTICK_AXIS_MOTION, e.jaxis.type = SDL_EVENT_JOYSTICK_AXIS_MOTION;
+  e.jaxis.which = id, e.jaxis.axis = static_cast<Uint8>(a), e.jaxis.value = v;
+  return e;
+}
+void pad_tap(GameMenu& m, SDL_JoystickID id, SDL_GamepadButton b) {
+  m.event(pad_button(id, b, true)), m.event(pad_button(id, b, false));
+}
+// A button held for the skip's time, with a frame between, then let go.
+void hold_skip(Host& host, GameMenu& m, const SDL_Event& down, const SDL_Event& up) {
+  m.event(down);
+  host.now += rekit::Capture::kHoldToSkipMs;
+  host.frame(m);
+  m.event(up);
+}
+// The demo game's controls: A, B (may be skipped) and MOVE, a stick.
+rekit::Controls demo_controls(bool keyboard_first, const char* file) {
+  rekit::Controls c;
+  c.entries.push_back({"a", "A", rekit::ControlEntry::kButton, false, {}, true});
+  c.entries.push_back({"b", "B", rekit::ControlEntry::kButton, true, {}, true});
+  c.entries.push_back({"move", "MOVE", rekit::ControlEntry::kStick, false, {"move_up", "move_down", "move_left", "move_right"}, true});
+  c.keyboard_first = keyboard_first;
+  c.file = file;
+  return c;
+}
+std::string read_text(const std::string& p) {
+  std::ifstream in(p, std::ios::binary);
+  return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+void write_text(const std::string& p, const std::string& s) {
+  fs::create_directories(fs::path(p).parent_path());
+  std::ofstream(p, std::ios::binary) << s;
+}
+std::vector<std::string> strings(const std::string& text, const std::string& table, const std::string& key) {
+  std::vector<std::string> v;
+  rekit::Toml{text}.strings(table, key, &v);
+  return v;
+}
+// The pad button events the game was handed, as "south+" / "back-".
+std::string pad_got(const Host& host) {
+  std::string s;
+  for (const SDL_Event& e : host.got)
+    if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_UP)
+      s += std::string(s.empty() ? "" : " ") + SDL_GetGamepadStringForButton(static_cast<SDL_GamepadButton>(e.gbutton.button)) +
+           (e.gbutton.down ? "+" : "-");
+  return s;
+}
+// Opens the menu on CONTROLLERS (after GAME FILES: the demo has no DISPLAY) and lights the page's first SET UP.
+void to_controllers(GameMenu& m) {
+  press_keys(m);
+  down(m);
+  right(m);
+}
+
+}  // namespace
+
+// Off without a recipe: no page, no pads opened. On: a pad SDL knows works at once, an unknown joystick is offered the
+// setup.
+TEST(game_menu_controls_detects_known_and_unknown) {
+  Env env;
+  env.set("RE_KIT_TEST", nullptr), env.set("RE_LAUNCHER", "2.2.0");
+  NoRealPads np;
+  VirtualPad known(true, "Test Pad", 1), odd(false, "Odd Stick", 2);
+  {
+    Host host;
+    GameMenu m(host.hooks(), {});
+    EXPECT(!host.logged("controls:"));
+  }
+  Host host;
+  MenuHooks h = host.hooks();
+  h.controls = demo_controls(true, "controls-detect.toml");
+  GameMenu m(std::move(h), {});
+  EXPECT(host.logged("controls: Test Pad connected (known)"));
+  EXPECT(host.logged("controls: Odd Stick connected (unknown: it can be set up)"));
+  EXPECT(host.logged("controls: on (2 pads)"));
+  host.frame(m);
+  EXPECT(!m.is_open());  // a keyboard-first game never opens the page by itself
+}
+
+// The start hook: a game with no keyboard assumption opens CONTROLLERS when no set-up device is connected.
+TEST(game_menu_controls_start_hook) {
+  Env env;
+  env.set("RE_KIT_TEST", nullptr), env.set("RE_LAUNCHER", "2.2.0");
+  NoRealPads np;
+  auto run = [](const char* file, const std::string& text, bool keyboard_first, bool odd_pad) {
+    Host host;
+    fs::remove(tmp("user") + "/" + file);
+    if (!text.empty()) write_text(tmp("user") + "/" + file, text);
+    std::unique_ptr<VirtualPad> odd;
+    if (odd_pad) odd = std::make_unique<VirtualPad>(false, "Odd Stick", 3);
+    MenuHooks h = host.hooks();
+    h.controls = demo_controls(keyboard_first, file);
+    GameMenu m(std::move(h), {});
+    host.frame(m);
+    return m.is_open();
+  };
+  EXPECT(run("controls-hook1.toml", "", false, false));                       // nothing set up
+  EXPECT(!run("controls-hook2.toml", "[keyboard]\na = [\"X\"]\n", false, false));  // the keyboard set up
+  EXPECT(run("controls-hook3.toml", "[keyboard]\na = [\"X\"]\n", false, true));    // an unknown pad
+  EXPECT(!run("controls-hook4.toml", "", true, false));                       // keyboard-first: never
+}
+
+// The keyboard's setup: each key in turn, a held key skips B, MOVE's four keys; saved into [keyboard] with the rest of
+// the file kept, the game told to read it again, and none of the keys reaching the game.
+TEST(game_menu_controls_keyboard_capture_saves) {
+  Env env;
+  env.set("RE_KIT_TEST", nullptr), env.set("RE_LAUNCHER", "2.2.0");
+  NoRealPads np;
+  Host host;
+  const std::string file = tmp("user") + "/controls-kb.toml";
+  write_text(file, "# the game's own\n[keyboard]\nb = [\"Z\"]\n\n[gamepad]\ndeadzone = 0.25\n");
+  MenuHooks h = host.hooks();
+  h.controls = demo_controls(false, "controls-kb.toml");
+  int reloads = 0;
+  h.controls.reload = [&reloads] { ++reloads; };
+  GameMenu m(std::move(h), {});
+  host.frame(m);
+  EXPECT(!m.is_open());  // [keyboard] is there: set up
+  to_controllers(m);
+  enter(m);  // the keyboard's SET UP
+  EXPECT(host.logged("controls: set up KEYBOARD"));
+  host.shot(m, "controls-capture");
+  tap(m, SDLK_X, SDL_SCANCODE_X);
+  hold_skip(host, m, key(true, SDLK_Q, SDL_SCANCODE_Q, SDL_KMOD_NONE), key(false, SDLK_Q, SDL_SCANCODE_Q, SDL_KMOD_NONE));
+  tap(m, SDLK_W, SDL_SCANCODE_W), tap(m, SDLK_S, SDL_SCANCODE_S), tap(m, SDLK_A, SDL_SCANCODE_A), tap(m, SDLK_D, SDL_SCANCODE_D);
+  EXPECT(host.logged("controls: KEYBOARD saved") && reloads == 1);
+  const std::string text = read_text(file);
+  EXPECT(strings(text, "keyboard", "a") == std::vector<std::string>({"X"}));
+  EXPECT(strings(text, "keyboard", "b") == std::vector<std::string>({"Z"}));  // skipped: kept
+  EXPECT(strings(text, "keyboard", "move_up") == std::vector<std::string>({"W"}));
+  EXPECT(strings(text, "keyboard", "move_right") == std::vector<std::string>({"D"}));
+  EXPECT(text.find("# the game's own\n") == 0 && text.find("deadzone = 0.25") != std::string::npos);
+  EXPECT(!has_key(host.got, SDL_EVENT_KEY_DOWN, SDL_SCANCODE_X) && !has_key(host.got, SDL_EVENT_KEY_DOWN, SDL_SCANCODE_W));
+  EXPECT(m.is_open());
+  host.shot(m, "controls-page");
+}
+
+// A pad's setup: buttons, the stick whole, the hotkey; saved into [gamepad] and the pad's own table.
+TEST(game_menu_controls_pad_capture_writes_both_tables) {
+  Env env;
+  env.set("RE_KIT_TEST", nullptr), env.set("RE_LAUNCHER", "2.2.0");
+  NoRealPads np;
+  VirtualPad vp(true, "Test Pad", 4);
+  Host host;
+  const std::string file = tmp("user") + "/controls-pad.toml";
+  fs::remove(file);
+  MenuHooks h = host.hooks();
+  h.controls = demo_controls(true, "controls-pad.toml");
+  GameMenu m(std::move(h), {});
+  to_controllers(m);
+  down(m);  // the pad's SET UP
+  enter(m);
+  EXPECT(host.logged("controls: set up TEST PAD"));
+  pad_tap(m, vp.id, SDL_GAMEPAD_BUTTON_SOUTH);
+  hold_skip(host, m, pad_button(vp.id, SDL_GAMEPAD_BUTTON_EAST, true), pad_button(vp.id, SDL_GAMEPAD_BUTTON_EAST, false));
+  pad_tap(m, vp.id, SDL_GAMEPAD_BUTTON_WEST);  // a button doesn't answer MOVE
+  m.event(pad_axis(vp.id, SDL_GAMEPAD_AXIS_RIGHTX, 30000)), m.event(pad_axis(vp.id, SDL_GAMEPAD_AXIS_RIGHTX, 0));
+  pad_tap(m, vp.id, SDL_GAMEPAD_BUTTON_GUIDE);
+  EXPECT(host.logged("controls: TEST PAD saved"));
+  char g[64] = {};
+  SDL_GUIDToString(SDL_GetJoystickGUIDForID(vp.id), g, sizeof g);
+  const std::string text = read_text(file), dev = std::string("gamepad_device.") + g;
+  EXPECT(strings(text, "gamepad", "a") == std::vector<std::string>({"south"}));
+  EXPECT(strings(text, "gamepad", "move") == std::vector<std::string>({"right"}));
+  EXPECT(strings(text, "gamepad", "hotkey") == std::vector<std::string>({"guide"}));
+  EXPECT(strings(text, "gamepad", "b").empty());
+  EXPECT(strings(text, dev, "a") == std::vector<std::string>({"south"}));
+  EXPECT(strings(text, dev, "name") == std::vector<std::string>({"Test Pad"}));
+  // The new hotkey is in use at once: Back is the game's now, Guide is held back.
+  press_keys(m);  // closed
+  host.got.clear();
+  m.event(pad_button(vp.id, SDL_GAMEPAD_BUTTON_BACK, true));
+  m.event(pad_button(vp.id, SDL_GAMEPAD_BUTTON_GUIDE, true));
+  EXPECT(pad_got(host) == "back+");
+}
+
+// An unknown joystick: the generic layout pass first, its mapping kept and added, then the game's buttons on the pad it
+// makes.
+TEST(game_menu_controls_generic_pass_makes_a_gamepad) {
+  Env env;
+  env.set("RE_KIT_TEST", nullptr), env.set("RE_LAUNCHER", "2.2.0");
+  NoRealPads np;
+  VirtualPad odd(false, "Odd Stick", 5);
+  EXPECT(!SDL_IsGamepad(odd.id));
+  Host host;
+  const std::string file = tmp("user") + "/controls-generic.toml";
+  fs::remove(file);
+  MenuHooks h = host.hooks();
+  h.controls = demo_controls(true, "controls-generic.toml");
+  GameMenu m(std::move(h), {});
+  to_controllers(m);
+  down(m);
+  enter(m);
+  EXPECT(host.logged("controls: set up ODD STICK (its layout first)"));
+  for (const Uint8 v : {SDL_HAT_UP, SDL_HAT_DOWN, SDL_HAT_LEFT, SDL_HAT_RIGHT}) m.event(joy_hat(odd.id, v)), m.event(joy_hat(odd.id, SDL_HAT_CENTERED));
+  for (const int b : {9, 8, 0, 1, 2, 3, 4, 5}) m.event(joy_button(odd.id, b, true)), m.event(joy_button(odd.id, b, false));
+  for (int i = 0; i < 2; ++i) hold_skip(host, m, joy_button(odd.id, 6, true), joy_button(odd.id, 6, false));  // no triggers
+  for (const int b : {10, 11}) m.event(joy_button(odd.id, b, true)), m.event(joy_button(odd.id, b, false));
+  for (const int a : {0, 1}) m.event(joy_axis(odd.id, a, -30000)), m.event(joy_axis(odd.id, a, 0));
+  for (int i = 0; i < 3; ++i) hold_skip(host, m, joy_button(odd.id, 6, true), joy_button(odd.id, 6, false));  // no right stick, no Home
+  EXPECT(host.logged("controls: Odd Stick's layout: added"));
+  EXPECT(SDL_IsGamepad(odd.id));
+  char g[64] = {};
+  SDL_GUIDToString(SDL_GetJoystickGUIDForID(odd.id), g, sizeof g);
+  const std::vector<std::string> mapping = strings(read_text(file), "gamepad_mapping", g);
+  EXPECT(mapping.size() == 1 && mapping[0].find(",a:b0,b:b1,") != std::string::npos && mapping[0].find("dpup:h0.1") != std::string::npos);
+  EXPECT(host.logged("controls: set up ODD STICK") && host.logged("controls: Odd Stick connected (known)"));
+}
+
+// The hotkey (Back by default): a lone tap reaches the game on its release; Hotkey + North opens the menu and is
+// swallowed whole; Hotkey + Start quits only when held for the whole second; a short one is the game's.
+TEST(game_menu_controls_hotkey) {
+  Env env;
+  env.set("RE_KIT_TEST", nullptr), env.set("RE_LAUNCHER", "2.2.0");
+  NoRealPads np;
+  VirtualPad vp(true, "Test Pad", 6);
+  Host host;
+  fs::remove(tmp("user") + "/controls-hotkey.toml");
+  MenuHooks h = host.hooks();
+  h.controls = demo_controls(true, "controls-hotkey.toml");
+  h.quit = [&host] { host.said.push_back("quit"); };
+  GameMenu m(std::move(h), {});
+  host.frame(m);
+  m.event(pad_button(vp.id, SDL_GAMEPAD_BUTTON_BACK, true));
+  EXPECT(pad_got(host).empty());
+  m.event(pad_button(vp.id, SDL_GAMEPAD_BUTTON_BACK, false));
+  EXPECT(pad_got(host) == "back+ back-");
+  host.got.clear();
+  m.event(pad_button(vp.id, SDL_GAMEPAD_BUTTON_BACK, true));
+  m.event(pad_button(vp.id, SDL_GAMEPAD_BUTTON_NORTH, true));
+  EXPECT(m.is_open() && host.logged("controls: Hotkey + North: the menu"));
+  m.event(pad_button(vp.id, SDL_GAMEPAD_BUTTON_NORTH, false));
+  m.event(pad_button(vp.id, SDL_GAMEPAD_BUTTON_BACK, false));
+  tap(m, SDLK_ESCAPE, SDL_SCANCODE_ESCAPE);
+  EXPECT(!m.is_open() && pad_got(host).empty());
+  // A short Start: the game's Select+Start.
+  m.event(pad_button(vp.id, SDL_GAMEPAD_BUTTON_BACK, true));
+  m.event(pad_button(vp.id, SDL_GAMEPAD_BUTTON_START, true));
+  host.now += rekit::Hotkey::kQuitHoldMs / 2;
+  host.frame(m);
+  m.event(pad_button(vp.id, SDL_GAMEPAD_BUTTON_START, false));
+  m.event(pad_button(vp.id, SDL_GAMEPAD_BUTTON_BACK, false));
+  EXPECT(pad_got(host) == "back+ start+ start- back-" && !host.has("quit"));
+  host.got.clear();
+  // Held: the game quits, and sees none of it.
+  m.event(pad_button(vp.id, SDL_GAMEPAD_BUTTON_BACK, true));
+  m.event(pad_button(vp.id, SDL_GAMEPAD_BUTTON_START, true));
+  host.now += rekit::Hotkey::kQuitHoldMs;
+  host.frame(m);
+  EXPECT(host.has("quit") && host.logged("controls: Hotkey + Start held: the game quits"));
+  m.event(pad_button(vp.id, SDL_GAMEPAD_BUTTON_START, false));
+  m.event(pad_button(vp.id, SDL_GAMEPAD_BUTTON_BACK, false));
+  EXPECT(pad_got(host).empty());
 }

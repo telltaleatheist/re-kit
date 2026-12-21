@@ -710,6 +710,13 @@ it in two places in its loop:
 - **Checks:** tests/test_game_menu.cpp, in a test host, with
   `REKIT_MENU_SHOTS=<dir>` saving each page's picture.
 
+### Controllers (BT-163, 2026-12-21)
+
+A game without its own button setup lists its buttons in `MenuHooks::controls`. That gives it a CONTROLLERS page
+(each button asked in turn on a pad or the keyboard, saved in the game's settings file), a start hook for games that
+never assumed a keyboard, and RetroPie's pad hotkey (Hotkey + North opens the menu, Hotkey + Start held 1 s quits).
+docs/controls.md has the format and the rules. Empty: off, and nothing changes for the game.
+
 ## Updates (2026-11-27)
 
 `rekit/update.h` is the logic, with no network and no SDL;

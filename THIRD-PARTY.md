@@ -9,6 +9,7 @@ third-party file): each library's licence text is beside its code.
 | stb_truetype 1.28 | the setup screen's text | public domain or MIT | `third_party/stb/LICENSE` |
 | stb_image 2.34 (PNG only) | a theme's PNG art | public domain or MIT | `third_party/stb/LICENSE` |
 | Monocypher 4.0.2 (with its optional Ed25519) | checking signed catalogs and SHA256SUMS | CC0 or BSD 2-clause | `third_party/monocypher/LICENCE.md` |
+| EmulationStation (RetroPie fork, 39918a6) input setup: its rules, rewritten (no code copied) | CONTROLLERS: hold to skip, an input taken once, the hotkey asked last, the generic layout list | MIT | `third_party/emulationstation/LICENSE` |
 | Saira Condensed Bold and Medium (the Saira Project Authors) | the setup screen's default text (the launcher's look) | SIL Open Font License 1.1 | `assets/OFL.txt` |
 
 The kit also links, when the game provides them, SDL3 (zlib licence),
