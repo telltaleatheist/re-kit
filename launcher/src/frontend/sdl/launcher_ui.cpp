@@ -611,6 +611,14 @@ void LauncherUi::into_view(int b) {
   if (e && !panel) panel = e->Closest("#banner") ? e->Closest("#banner") : e;  // 2.5.0: the banner, or the cover itself
   if (panel) panel->ScrollIntoView({Rml::ScrollAlignment::Nearest, Rml::ScrollAlignment::Nearest, Rml::ScrollBehavior::Instant, Rml::ScrollParentage::Closest});
 }
+bool LauncherUi::button_box(int b, float* x, float* y, float* w, float* h) {
+  Rml::Element* e = p_->button(b);
+  if (!e || !e->IsVisible(true)) return false;
+  const Rml::Vector2f at = e->GetAbsoluteOffset(Rml::BoxArea::Border), size = e->GetBox().GetSize(Rml::BoxArea::Border);
+  if (size.x <= 0 || size.y <= 0) return false;
+  *x = at.x, *y = at.y, *w = size.x, *h = size.y;
+  return true;
+}
 void LauncherUi::scroll_notes(float lines) {
   update();
   if (Rml::Element* n = p_->doc ? p_->doc->GetElementById("page_notes") : nullptr) {

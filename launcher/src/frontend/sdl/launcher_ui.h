@@ -116,6 +116,8 @@ class LauncherUi {
   int over() const;              // the button under the mouse, -1 none
   bool over_any(const std::string& selector) const;  // the mouse on an element `selector` matches, or inside one
   void into_view(int button);    // its panel scrolled into the list
+  // Where a button is drawn, in the renderer's pixels (its list's scroll counted); false when it isn't drawn.
+  bool button_box(int button, float* x, float* y, float* w, float* h);
   void scroll_list(float y);     // the panels' list, in dp (checks)
   // Checks: each element `selector` matches, as "<its class> x,y,w,h" in the renderer's pixels (BT-107), a <fit>'s
   // words as drawn after " | " (BT-110).

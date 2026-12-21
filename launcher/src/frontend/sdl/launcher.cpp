@@ -471,6 +471,23 @@ class Launcher {
   std::string in_use() const;
   void add_disc(const std::string& source);
   void nav(int action);  // 1 next, -1 previous, 2 press, 3 back (keys and a pad)
+  // BT-164: the arrows, the d-pad and the left stick move to the nearest button that way (0 up, 1 down, 2 left,
+  // 3 right), as drawn, within 45 degrees of it; none there: nav's next or previous.
+  void nav_dir(int dir, bool wrap = true);  // wrap false (a held pad's repeats): none that way, nothing
+  int pad_dir_ = -1;             // the d-pad's or the stick's direction held (repeated), -1 none
+  bool pad_stick_ = false;       // held by the stick
+  Uint64 pad_next_ = 0;          // its next repeat (ms)
+  static constexpr Uint64 kPadRepeatFirstMs = 400, kPadRepeatMs = 120;
+  static constexpr int kStickOn = 16000, kStickOff = 8000;
+  void pad_hold(int dir, bool stick);
+  void pad_tick();
+  void pad_event(const SDL_Event& e);
+  SDL_JoystickID vpad_ = 0;      // checks (LAUNCHER_VPAD): a virtual pad pressed step by step
+  size_t vpad_at_ = 0, vpad_logged_ = 0;
+  int vpad_wait_ = 0;
+  Uint64 vpad_until_ = 0;
+  std::string vpad_held_;
+  void vpad_steps();
 
   LauncherOptions o_;
   SDL_Window* win_ = nullptr;
@@ -1662,7 +1679,10 @@ void Launcher::nav_steps(const char* steps) {
   for (size_t at = 0; at <= all.size();) {
     const size_t comma = std::min(all.find(',', at), all.size());
     const std::string s = all.substr(at, comma - at);
-    nav(s == "next" ? 1 : s == "prev" ? -1 : s == "press" ? 2 : s == "back" ? 3 : 0);
+    if (s == "up" || s == "down" || s == "left" || s == "right")
+      nav_dir(s == "up" ? 0 : s == "down" ? 1 : s == "left" ? 2 : 3);
+    else
+      nav(s == "next" ? 1 : s == "prev" ? -1 : s == "press" ? 2 : s == "back" ? 3 : 0);
     const int f = focus_;
     if (f >= 0 && f < static_cast<int>(buttons_.size()) && s != "press" && s != "back")
       std::printf("mw3: launcher: focus %s\n", buttons_[f].log_name().c_str());
@@ -5812,6 +5832,133 @@ void Launcher::nav(int action) {
   }
 }
 
+void Launcher::nav_dir(int dir, bool wrap) {
+  const int n = static_cast<int>(buttons_.size());
+  const int at = focus_ >= 0 ? focus_ : hot_;
+  const int linear = dir == 0 || dir == 2 ? -1 : 1;
+  float ax, ay, aw, ah;
+  if (at < 0 || at >= n) return nav(linear);
+  sync_ui();
+  if (!ui_.button_box(at, &ax, &ay, &aw, &ah)) return nav(linear);
+  const float cx = ax + aw / 2, cy = ay + ah / 2;
+  int best = -1;
+  float best_score = 0;
+  for (int b = 0; b < n; ++b) {
+    float x, y, w, h;
+    if (b == at || !buttons_[b].enabled || !ui_.button_box(b, &x, &y, &w, &h)) continue;
+    const float dx = x + w / 2 - cx, dy = y + h / 2 - cy;
+    const float along = dir == 0 ? -dy : dir == 1 ? dy : dir == 2 ? -dx : dx;
+    const float across = dir < 2 ? std::fabs(dx) : std::fabs(dy);
+    if (along < 1 || across > along) continue;  // within 45 degrees of the way pressed
+    const float score = along + 2 * across;
+    if (best < 0 || score < best_score) best = b, best_score = score;
+  }
+  if (best < 0) return wrap ? nav(linear) : void();
+  focus_ = best;
+  sync_ui(), ui_.into_view(best);
+}
+
+void Launcher::pad_hold(int dir, bool stick) {
+  pad_dir_ = dir, pad_stick_ = stick, pad_next_ = SDL_GetTicks() + kPadRepeatFirstMs;
+  nav_dir(dir);
+}
+
+void Launcher::pad_tick() {
+  if (pad_dir_ < 0 || SDL_GetTicks() < pad_next_) return;
+  pad_next_ = SDL_GetTicks() + kPadRepeatMs;
+  nav_dir(pad_dir_, false);
+}
+
+// A pad's d-pad held, its left stick and its shoulders (BT-164); its A, B, Start and Back as before (the run loop).
+void Launcher::pad_event(const SDL_Event& e) {
+  if (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
+    if (e.gaxis.axis != SDL_GAMEPAD_AXIS_LEFTX && e.gaxis.axis != SDL_GAMEPAD_AXIS_LEFTY) return;
+    SDL_Gamepad* g = SDL_GetGamepadFromID(e.gaxis.which);
+    const int x = e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTX ? e.gaxis.value : g ? SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_LEFTX) : 0;
+    const int y = e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY ? e.gaxis.value : g ? SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_LEFTY) : 0;
+    const int m = std::max(std::abs(x), std::abs(y));
+    const int dir = std::abs(y) >= std::abs(x) ? (y < 0 ? 0 : 1) : (x < 0 ? 2 : 3);
+    if (m > kStickOn && !(pad_stick_ && pad_dir_ == dir)) pad_hold(dir, true);
+    else if (m < kStickOff && pad_stick_) pad_dir_ = -1, pad_stick_ = false;
+    return;
+  }
+  const int b = e.gbutton.button;
+  const int dir = b == SDL_GAMEPAD_BUTTON_DPAD_UP ? 0 : b == SDL_GAMEPAD_BUTTON_DPAD_DOWN ? 1 : b == SDL_GAMEPAD_BUTTON_DPAD_LEFT ? 2
+                  : b == SDL_GAMEPAD_BUTTON_DPAD_RIGHT ? 3 : -1;
+  if (e.type == SDL_EVENT_GAMEPAD_BUTTON_UP) {
+    if (dir >= 0 && dir == pad_dir_ && !pad_stick_) pad_dir_ = -1;
+    return;
+  }
+  if (dir >= 0) return pad_hold(dir, false);
+  if ((b == SDL_GAMEPAD_BUTTON_LEFT_SHOULDER || b == SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) && screen_ == kGamePage && !page_confirm_)
+    return activate(b == SDL_GAMEPAD_BUTTON_LEFT_SHOULDER ? kPageTabGame : kPageTabNotes);  // the page's tabs
+}
+
+// LAUNCHER_VPAD (checks, BT-164): a virtual pad, then its buttons pressed in turn ("down,south,hold:down:700,
+// stick:right,lb"), a few frames apart, each step's focus logged; through SDL's own pad events, so the window's focus
+// rule (LAUNCHER_PAD_BACKGROUND) applies as to a real pad.
+void Launcher::vpad_steps() {
+  static const char* const steps = sdlfe::family::sdl_env("LAUNCHER_VPAD");
+  if (!steps) return;
+  if (!vpad_) {
+    SDL_VirtualJoystickDesc d;
+    SDL_INIT_INTERFACE(&d);
+    d.type = SDL_JOYSTICK_TYPE_GAMEPAD, d.naxes = SDL_GAMEPAD_AXIS_COUNT, d.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+    d.name = "Launcher check pad";
+    vpad_ = SDL_AttachVirtualJoystick(&d);
+    std::printf("mw3: launcher: virtual pad %s\n", vpad_ ? "attached" : SDL_GetError());
+    vpad_wait_ = 10;
+    return;
+  }
+  SDL_Joystick* j = SDL_GetJoystickFromID(vpad_);
+  if (!j || vpad_wait_-- > 0) return;
+  if (!vpad_held_.empty()) {
+    if (SDL_GetTicks() < vpad_until_) return;
+    const std::string h = vpad_held_;
+    vpad_held_.clear();
+    if (h.rfind("stick", 0) == 0) SDL_SetJoystickVirtualAxis(j, SDL_GAMEPAD_AXIS_LEFTX, 0), SDL_SetJoystickVirtualAxis(j, SDL_GAMEPAD_AXIS_LEFTY, 0);
+    else SDL_SetJoystickVirtualButton(j, std::atoi(h.c_str()), false);
+    vpad_wait_ = 4;
+    return;
+  }
+  const std::string all = steps;
+  if (vpad_logged_ != vpad_at_ && vpad_at_ > 0) {  // the last step's focus, once
+    vpad_logged_ = vpad_at_;
+    const int f = focus_ >= 0 ? focus_ : hot_;
+    std::printf("mw3: launcher: pad focus %s\n", f >= 0 && f < static_cast<int>(buttons_.size()) ? buttons_[f].log_name().c_str() : "(none)");
+  }
+  if (vpad_at_ > all.size()) return;
+  const size_t comma = std::min(all.find(',', vpad_at_), all.size());
+  std::string s = all.substr(vpad_at_, comma - vpad_at_);
+  vpad_at_ = comma + 1;
+  Uint64 hold = 80;
+  if (s.rfind("hold:", 0) == 0) {
+    const size_t c = s.find(':', 5);
+    hold = c == std::string::npos ? 700 : std::strtoull(s.c_str() + c + 1, nullptr, 10);
+    s = s.substr(5, c == std::string::npos ? std::string::npos : c - 5);
+  }
+  std::printf("mw3: launcher: pad step %s\n", s.c_str());
+  if (s.rfind("stick:", 0) == 0) {
+    const std::string w = s.substr(6);
+    const bool x = w == "left" || w == "right";
+    SDL_SetJoystickVirtualAxis(j, x ? SDL_GAMEPAD_AXIS_LEFTX : SDL_GAMEPAD_AXIS_LEFTY, w == "left" || w == "up" ? -32768 : 32767);
+    vpad_held_ = "stick";
+  } else {
+    static const std::pair<const char*, int> names[] = {
+        {"up", SDL_GAMEPAD_BUTTON_DPAD_UP},     {"down", SDL_GAMEPAD_BUTTON_DPAD_DOWN}, {"left", SDL_GAMEPAD_BUTTON_DPAD_LEFT},
+        {"right", SDL_GAMEPAD_BUTTON_DPAD_RIGHT}, {"south", SDL_GAMEPAD_BUTTON_SOUTH},  {"east", SDL_GAMEPAD_BUTTON_EAST},
+        {"start", SDL_GAMEPAD_BUTTON_START},    {"back", SDL_GAMEPAD_BUTTON_BACK},      {"lb", SDL_GAMEPAD_BUTTON_LEFT_SHOULDER},
+        {"rb", SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER}};
+    int b = -1;
+    for (const auto& [n, v] : names)
+      if (s == n) b = v;
+    if (b < 0) return;
+    SDL_SetJoystickVirtualButton(j, b, true);
+    vpad_held_ = std::to_string(b);
+  }
+  vpad_until_ = SDL_GetTicks() + hold;
+}
+
 // A file or a folder dropped on the window (2026-11-24): what this screen's picker would have answered.
 void Launcher::dropped(const std::string& path) {
   int what = 0;
@@ -6038,7 +6185,10 @@ LauncherChoice Launcher::run() {
   // MW3_LAUNCHER_NOVSYNC (checks): the timed sleep instead, to compare.
   vsync_ = !sdlfe::family::sdl_env("LAUNCHER_NOVSYNC") && settings::on(settings::kVsync) && SDL_SetRenderVSync(ren_, 1);
   if (vsync_ && sdlfe::family::sdl_env("LAUNCHER_UNPACED")) SDL_SetRenderVSync(ren_, 0);  // checks: a present that does not wait, as a window not on screen
-  SDL_InitSubSystem(SDL_INIT_GAMEPAD);  // a pad steps through the plates too (nav)
+  // A pad steps through the plates too (nav); never while another window has the keyboard (a game the launcher
+  // started, played with the same pad: BT-164). LAUNCHER_PAD_BACKGROUND (checks): a window that never gets the focus.
+  SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, sdlfe::family::sdl_env("LAUNCHER_PAD_BACKGROUND") ? "1" : "0");
+  SDL_InitSubSystem(SDL_INIT_GAMEPAD);
   if (o_.play) auto_ok_ = true, activate(kMw3);  // its notes' OK pressed too
   // Checks: keys or a pad as a list ("next,next,press"), each step logged; with MW3_LAUNCHER_NAV_LATE, once the
   // start's own update check has answered (its footer button is there to reach).
@@ -6146,22 +6296,26 @@ LauncherChoice Launcher::run() {
         SDL_OpenGamepad(e.gdevice.which);  // closed with the subsystem
       } else if ((e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) && notes_scroll(e) != 0) {
         ui_.scroll_notes(notes_scroll(e));  // WHAT'S NEW (2.2.0): up and down scroll the notes, left and right the buttons
+      } else if (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION || e.type == SDL_EVENT_GAMEPAD_BUTTON_UP) {
+        pad_event(e);
       } else if (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
-        // Keys and a pad alike: the arrows (and Tab) or the d-pad step through
-        // the plates, Enter or A presses, Escape or B goes back.
+        // Keys and a pad alike: the arrows or the d-pad (and the left stick, held: repeated) move to the nearest
+        // button that way (BT-164), Tab steps through them in order, Enter or A presses, Escape or B goes back.
         enum { kNone, kNext, kPrev, kPress, kEscape } a = kNone;
         if (e.type == SDL_EVENT_KEY_DOWN) {
           const SDL_Keycode k = e.key.key;
-          if (k == SDLK_DOWN || k == SDLK_RIGHT || k == SDLK_TAB) a = kNext;
-          else if (k == SDLK_UP || k == SDLK_LEFT) a = kPrev;
+          if (k == SDLK_UP || k == SDLK_DOWN || k == SDLK_LEFT || k == SDLK_RIGHT) {
+            nav_dir(k == SDLK_UP ? 0 : k == SDLK_DOWN ? 1 : k == SDLK_LEFT ? 2 : 3);
+            continue;
+          }
+          if (k == SDLK_TAB) a = (e.key.mod & SDL_KMOD_SHIFT) ? kPrev : kNext;
           else if (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE) a = kPress;
           else if (k == SDLK_ESCAPE) a = kEscape;
         } else {
           const int b = e.gbutton.button;
-          if (b == SDL_GAMEPAD_BUTTON_DPAD_DOWN || b == SDL_GAMEPAD_BUTTON_DPAD_RIGHT) a = kNext;
-          else if (b == SDL_GAMEPAD_BUTTON_DPAD_UP || b == SDL_GAMEPAD_BUTTON_DPAD_LEFT) a = kPrev;
-          else if (b == SDL_GAMEPAD_BUTTON_SOUTH || b == SDL_GAMEPAD_BUTTON_START) a = kPress;
+          if (b == SDL_GAMEPAD_BUTTON_SOUTH || b == SDL_GAMEPAD_BUTTON_START) a = kPress;
           else if (b == SDL_GAMEPAD_BUTTON_EAST || b == SDL_GAMEPAD_BUTTON_BACK) a = kEscape;
+          else pad_event(e);
         }
         nav(a == kNext ? 1 : a == kPrev ? -1 : a == kPress ? 2 : a == kEscape ? 3 : 0);
       }
@@ -6258,6 +6412,8 @@ LauncherChoice Launcher::run() {
       open_picker();
     }
     mouse_steps();
+    vpad_steps();
+    pad_tick();
     ++frames_, draw_ms_ += ms(ta, tb), present_ms_ += ms(tb, tc);
     // MW3_LAUNCHER_FRAMES (checks): not while MW3_LAUNCHER_GAME_INSTALL's press waits on the games check or its work runs
     // (2026-11-28: under load a mirror download outlasted 300 frames and the run ended mid-update, nothing installed).
