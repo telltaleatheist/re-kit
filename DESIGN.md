@@ -257,6 +257,14 @@ Each game program answers:
   `"folder"` or `"setup"`, `helper` named), and the launcher waits for the
   helper's script, then looks for the program. The launcher never removes the
   copy itself after a refusal.
+- `game --controls` (BT-164; `rekit/controls.h`): `"controls": 1`
+  (`kServedControls`, from `served_controls`). One JSON line: the recipe's
+  controller setup (its entries in order, each one's kind, skip, `on_pad` and a
+  stick's four keys; `keyboard_first`; `hotkey_default`) and the absolute path
+  of the settings file it is saved in, exit 0; a game with none answers
+  `{"kit": 1, "error": ...}`, exit 2. A launcher's CONTROLLERS page captures
+  with the kit's own code and saves into that file, and only while the game is
+  not running (a game that writes its settings at exit would undo the save).
   The kit starts its helpers (`--update`'s and `--uninstall`'s) out of any job
   the game is in (`CREATE_BREAKAWAY_FROM_JOB`, else in it), so a job that kills
   its processes when it closes (an ssh session's, a terminal's) doesn't end a

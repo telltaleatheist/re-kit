@@ -104,3 +104,16 @@ The hotkey works on every pad the kit opened, while the menu is closed:
   - Start let go before the second is up is the game's: the hotkey's press, then Start's press and release, in
     order.
   - Any other button with the hotkey down lets the held press go first.
+
+## The launcher's page (BT-164)
+
+A launcher asks a game for its controls with `game --controls` (DESIGN.md, The launcher contract), only when the
+game's `--status` says `"controls": 1`. The game answers from the same `Controls` its menu gets:
+
+```cpp
+if (rekit::serves_controls(args)) return rekit::serve_controls(hooks.controls, hooks.user_folder);
+status.controls = rekit::served_controls(hooks.controls);
+```
+
+The launcher's page runs the same capture (`capture_steps`, `Capture`, `save_capture`, the generic pass) and writes the
+same file, `controls_file(c, user_folder)`. `reload` doesn't cross: SET UP is greyed out while the game is running.
