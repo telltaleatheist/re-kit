@@ -116,4 +116,16 @@ status.controls = rekit::served_controls(hooks.controls);
 ```
 
 The launcher's page runs the same capture (`capture_steps`, `Capture`, `save_capture`, the generic pass) and writes the
-same file, `controls_file(c, user_folder)`. `reload` doesn't cross: SET UP is greyed out while the game is running.
+same file, `controls_file(c, user_folder)`. `reload` doesn't cross: SET UP is greyed out while the game is running
+("Close the game first"), so a game that writes its settings at exit can't overwrite what the launcher just saved.
+
+Both pages read SDL's events through `rekit/sdl/controls_input.h`: the names the file holds (`pad_button_name`), how a
+stick, a trigger, a raw axis or a hat counts as pressed (`InputReader`, pressed past 16000, let go under 8000), the
+file read and written through a `.new` file, and every `[gamepad_mapping]` given to SDL before the pads are listed.
+
+On the launcher (kit `launcher/`): a kit game's page shows CONTROLLERS beside BACK when its status says
+`"controls": 1`. The screen lists the keyboard and every connected controller, each a SET UP plate saying what it
+has (set up, the game's buttons, or an unknown controller). A controller SDL has no layout for goes through the
+generic pass first; its layout is saved under `[gamepad_mapping]` and it is a gamepad from then on, then the game's
+own buttons are asked. While a device is set up it takes all its inputs: CANCEL by mouse, Esc for a controller, a
+controller's B for the keyboard. Keys and a pad keep their focus through it (CANCEL, then the device's SET UP).
