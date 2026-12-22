@@ -269,6 +269,17 @@ Each game program answers:
   the game is in (`CREATE_BREAKAWAY_FROM_JOB`, else in it), so a job that kills
   its processes when it closes (an ssh session's, a terminal's) doesn't end a
   helper the launcher has stopped waiting for.
+- `game --setup --configure` (BT-133; `rekit/sdl/configure.h`): `"configure": 1`
+  (`kServedConfigure`). The game's settings in a window of the kit's own,
+  with no game files read and no mission started: the in-game menu in
+  settings-only mode (DISPLAY, CONTROLLERS, RESET SETTINGS; the header says
+  SETTINGS, its button DONE). Esc, DONE or the window closed: exit 0. The
+  game's DisplaySetting `choose` saves for its next start, since no game
+  window is live. A game checks `serves_configure` before `serves_setup`; an
+  older game answers it "not a setup this game answers", exit 2. A launcher's
+  CONFIGURE starts it and watches it as a run of the game, so PLAY waits, and
+  greys CONFIGURE while it runs the game. A game started outside the launcher
+  can't be seen: whichever of the two saves last wins.
 
 Settings stay each game's own (its write folder and config); the kit reads
 and writes only through the recipe's callbacks.
@@ -724,6 +735,15 @@ A game without its own button setup lists its buttons in `MenuHooks::controls`. 
 (each button asked in turn on a pad or the keyboard, saved in the game's settings file), a start hook for games that
 never assumed a keyboard, and RetroPie's pad hotkey (Hotkey + North opens the menu, Hotkey + Start held 1 s quits).
 docs/controls.md has the format and the rules. Empty: off, and nothing changes for the game.
+
+### Settings without the game (BT-133, 2026-12-21)
+
+`run_configure(hooks, theme)` opens the menu in an ordinary window of its own (never fullscreen, its own SDL renderer,
+the MenuImage drawn as a texture) with `MenuHooks::settings_only` set: the column holds DISPLAY, CONTROLLERS and RESET
+SETTINGS when the game has them, no GAME FILES, UPDATES, REPORT, CHECK, DATA or game entries; it opens on the first of
+those; no splash, hint, launcher notice, update check or live reads. The game fills its hooks as for the in-game menu,
+less window, draw, deliver and the clock's pause and resume. Checks: `configure_shows_the_settings_alone_in_its_own_window`
+(tests/test_game_menu.cpp), its keys played in by `REKIT_CONFIGURE_KEYS` under `RE_KIT_TEST`.
 
 ## Updates (2026-11-27)
 
