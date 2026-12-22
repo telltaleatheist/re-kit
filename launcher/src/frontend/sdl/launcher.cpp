@@ -963,6 +963,7 @@ class Launcher {
     bool slow = false;    // no first frame within ready_wait_ms(): the status line says so
     bool mount = false;   // it runs from this AppImage's mount (start_game)
     bool kit = false;     // a kit game or MechWarrior 1 Remake: its status read again after it exits
+    bool configure = false;  // its --setup --configure (CONFIGURE, BT-133): no game files offered when it fails
     std::string said;     // the game's own status line before its first frame
     double read_ms = -1e9;
     std::string out;      // a kit game's output (run_kit), its last lines read when it exits
@@ -3612,7 +3613,7 @@ void Launcher::game_exited(int i, int code) {
   std::error_code ec;
   const double secs = static_cast<double>(SDL_GetTicksNS() - r.click) / 1e9;
   const std::string name = r.name, out = r.out, log = r.log;
-  const bool was_ready = r.ready, kit = r.kit, mount = r.mount;
+  const bool was_ready = r.ready, kit = r.kit, mount = r.mount, configure = r.configure;
   const fs::file_time_type since = r.since;
   if (!r.ready_file.empty()) fs::remove(r.ready_file, ec), fs::remove(r.ready_file + ".status", ec);
   SDL_DestroyProcess(r.p);
@@ -3630,7 +3631,8 @@ void Launcher::game_exited(int i, int code) {
     if (o_.quit_after_game && !any_running()) done_ = true;
     return layout();
   }
-  if (kit) std::printf("mw3: launcher: %s exited (%d)\n", name.c_str(), code);
+  if (configure) std::printf("mw3: launcher: configure %s: exit %d\n", upgrades::update::game_info(upgrades::update::game_at(i)).key, code);
+  else if (kit) std::printf("mw3: launcher: %s exited (%d)\n", name.c_str(), code);
   else std::printf("%s: %s exited (%d) after %.1f s\n", sdlfe::family::get().program.c_str(), name.c_str(), code, secs);
   if (code < 0 && mount && !o_.hidden && !platform::pointer_hands_off()) {  // the game's own box is off while we watch
     std::printf("mw3: launcher: %s crashed (signal %d)\n", name.c_str(), -code);
@@ -3645,7 +3647,7 @@ void Launcher::game_exited(int i, int code) {
   const std::vector<std::string> said = kit && !out.empty() ? last_lines(out, 40) : std::vector<std::string>();
   if (!said.empty()) std::printf("mw3: launcher: %s's last lines (%s):\n", name.c_str(), out.c_str());
   for (const std::string& l : said) std::printf("  | %s\n", l.c_str());
-  const bool early = code != 0 && (kit ? secs < kEarlyExitSecs : !was_ready);
+  const bool early = code != 0 && !configure && (kit ? secs < kEarlyExitSecs : !was_ready);
   std::string why = said.empty() ? std::string() : said.back();
   if (early && !kit && !log.empty() && fs::last_write_time(log, ec) >= since && !ec) {
     const std::vector<std::string> last = last_lines(log, 1);
@@ -3653,6 +3655,7 @@ void Launcher::game_exited(int i, int code) {
   }
   if (why.size() > 200) why = why.substr(0, 197) + "...";
   if (early && !why.empty()) status_ = name + " stopped at its start: " + why;
+  else if (configure) status_ = code == 0 ? std::string() : name + " " + sdlfe::exit_words(code) + ": see its log.";
   else if (kit) status_ = code == 0 ? name + " closed." : name + " " + sdlfe::exit_words(code) + ": see its log.";  // the code: "exited (N)" above
   else status_ = code == 0 ? (was_ready ? name + " closed." : std::string()) : name + " " + sdlfe::exit_words(code) + ": see mw3.log.";
   status_good_ = code == 0;
@@ -6022,6 +6025,7 @@ void Launcher::configure_game(int i) {
   }
   std::printf("mw3: launcher: configure %s: %s --setup --configure started%s\n", key, bin.c_str(), io ? (", its output to " + out).c_str() : "");
   track(i, p, name, true);
+  runs_[i].configure = true, status_ = "The settings window is open.";
   if (io) runs_[i].out = out;
   layout();
 }
