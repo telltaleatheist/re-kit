@@ -131,6 +131,10 @@ struct MenuHooks {
   // hotkey with the menu closed (Hotkey + North opens the menu; Hotkey + Start held 1 s calls `quit`, only when the
   // game gives one).
   rekit::Controls controls;
+  // Settings only (BT-133, rekit/sdl/configure.h): the menu in the kit's own window with no game behind it. Its column
+  // holds DISPLAY, CONTROLLERS and RESET SETTINGS (each when the game has it), no entries; the header says SETTINGS and
+  // its button DONE; no splash, hint, notices, update check or live reads. show() opens the first of those pages.
+  bool settings_only = false;
   // Each log line ("menu: open"); null: printed on stdout after "rekit: ".
   std::function<void(const std::string&)> log;
   // --- For checks; each null: the real thing.

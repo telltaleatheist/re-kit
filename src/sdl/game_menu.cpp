@@ -500,9 +500,15 @@ struct GameMenu::Impl {
   }
 
   // --- Open and close.
+  // A page in the column: DISPLAY only with display settings, CONTROLLERS only with controls; settings_only (BT-133)
+  // keeps DISPLAY, CONTROLLERS and RESET SETTINGS alone.
+  bool listed_page(int p) const {
+    if ((p == kDisplay && h.display.empty()) || (p == kControls && !controls_on) || (p == kReset && !h.reset_settings && h.settings_only)) return false;
+    return !h.settings_only || p == kDisplay || p == kControls || p == kReset;
+  }
   void show(int p) {
-    if ((p == kDisplay && h.display.empty()) || (p == kControls && !controls_on)) p = kFiles;
-    start_live();  // the report page and the rest read live when the player opens the menu (at most every live_every_hours)
+    if (!listed_page(p)) p = h.settings_only ? (listed_page(kDisplay) ? kDisplay : listed_page(kControls) ? kControls : kReset) : kFiles;
+    if (!h.settings_only) start_live();  // the report page and the rest read live when the player opens the menu (at most every live_every_hours)
     if (open) return;
     release_game();
     for (auto& [id, p] : pads) p.hk.reset();  // a hotkey held back as the menu opens is the menu's
@@ -1566,17 +1572,17 @@ struct GameMenu::Impl {
     }
     if (badge) tx += 54;
     words(bold, t.header.empty() ? upper(h.title) : t.header, 28, t.text, tx, py + 30);
-    words(bold, runs_on_drawn ? "SETUP  \xC2\xB7  THE GAME IS NOT PAUSED" : "SETUP  \xC2\xB7  THE GAME IS PAUSED", 15, t.accent, tx, py + 54);
-    const std::string ret = "RETURN TO GAME  \xC2\xB7  Esc";
+    words(bold, h.settings_only ? "SETTINGS" : runs_on_drawn ? "SETUP  \xC2\xB7  THE GAME IS NOT PAUSED" : "SETUP  \xC2\xB7  THE GAME IS PAUSED", 15, t.accent, tx, py + 54);
+    const std::string ret = h.settings_only ? "DONE  \xC2\xB7  Esc" : "RETURN TO GAME  \xC2\xB7  Esc";
     const float rw = static_cast<float>(bold.width(ret, 17)) + 36;
     // The sections, then the game's own entries, then RETURN TO GAME (the header's button) in the keys' order.
     float y = py + 86;
     for (const Page p : kPageOrder) {
-      if ((p == kDisplay && h.display.empty()) || (p == kControls && !controls_on)) continue;
+      if (!listed_page(p)) continue;
       add(kNav + p, {px + 1, y, 229, 44}, kPageNames[p], 0);
       y += 46;
     }
-    if (!h.entries.empty()) {
+    if (!h.entries.empty() && !h.settings_only) {
       fill({px + 22, y + 4, 186, 1}, t.rule);
       y += 12;
       for (size_t i = 0; i < h.entries.size(); ++i, y += 46)
@@ -2143,14 +2149,16 @@ GameMenu::GameMenu(MenuHooks hooks, const Theme& theme) : impl_(std::make_unique
   if (const char* cp = SDL_getenv("REKIT_CODE_PAGE"); cp && *cp) code_page = rekit::code_page_note(static_cast<unsigned>(std::strtoul(cp, nullptr, 10)));
   if (!code_page.empty()) m.log("menu: " + code_page);
   m.test_keys = read_test_keys([&m](const std::string& l) { m.log(l); });
-  if (m.h.update.usable() && !m.h.user_folder.empty()) {
+  if (m.h.update.usable() && !m.h.user_folder.empty() && !m.h.settings_only) {
     m.prefs = read_update_prefs(m.h.user_folder);
     m.update_check = std::make_unique<StartUpdateCheck>(m.h.update, m.h.user_folder);
   }
   m.start_controls();
-  m.start_splash();  // the splash first; the corner's things start after it
-  m.take_launcher_update();  // first: the corner's order puts its notice before the start note and the hint
-  m.show_hint_at_start();
+  if (!m.h.settings_only) {
+    m.start_splash();  // the splash first; the corner's things start after it
+    m.take_launcher_update();  // first: the corner's order puts its notice before the start note and the hint
+    m.show_hint_at_start();
+  }
   if (!m.theme_dropped.empty()) m.log("menu: theme: the kit's look in every game; this game's " + m.theme_dropped + " not used");
   m.log(std::string("menu: ready (") + (m.keys_on ? keys_words() : std::string("keys off: RE_KIT_TEST")) +
         (m.hint_on ? ", the hint shows" : "") + ")");

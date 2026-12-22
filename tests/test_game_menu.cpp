@@ -19,8 +19,10 @@
 #include "rekit/original.h"
 #include "rekit/sdl/theme.h"
 #include "rekit/sdl/child.h"
+#include "rekit/sdl/configure.h"
 #include "rekit/sdl/game_menu.h"
 #include "rekit/settings.h"
+#include "rekit/status.h"
 
 namespace fs = std::filesystem;
 using rekit::sdl::DisplaySetting;
@@ -1735,4 +1737,59 @@ TEST(game_menu_controls_hotkey) {
   m.event(pad_button(vp.id, SDL_GAMEPAD_BUTTON_START, false));
   m.event(pad_button(vp.id, SDL_GAMEPAD_BUTTON_BACK, false));
   EXPECT(pad_got(host).empty());
+}
+
+// CONFIGURE (BT-133): --setup --configure opens the settings alone in the kit's own window. The column is DISPLAY and
+// RESET SETTINGS (no GAME FILES, UPDATES or the game's entries), it opens on DISPLAY, a choice is the game's choose,
+// DONE (Esc) ends it with kSetupReady. Without display settings it opens on RESET SETTINGS. The status says it.
+TEST(configure_shows_the_settings_alone_in_its_own_window) {
+  EXPECT(rekit::sdl::serves_configure({"--configure"}) && !rekit::sdl::serves_configure({"--search"}) &&
+         !rekit::sdl::serves_configure({}));
+  rekit::Status st;
+  st.game = "demo", st.configure = rekit::kServedConfigure;
+  rekit::Status back;
+  EXPECT(rekit::parse_status(rekit::status_json(st), &back) && back.configure == rekit::kServedConfigure);
+  st.configure = 0;
+  EXPECT(rekit::status_json(st).find("configure") == std::string::npos);
+  Env env;
+  env.set("RE_KIT_TEST", "1"), env.set("RE_LAUNCHER", nullptr);
+  // DISPLAY's first choice, then ORIGINAL 4:3; back to the column, down to RESET SETTINGS, its RESET; then DONE.
+  env.set("REKIT_CONFIGURE_KEYS", "Right,Down,Return,Left,Down,Right,Return,Up,Return,Escape");
+  SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
+  std::error_code ec;
+  fs::remove_all(tmp("configure"), ec);
+  put(tmp("configure") + "/settings.cfg", "shape=0\n");
+  int shape = 0;
+  std::vector<std::string> said, log;
+  auto hooks = [&] {
+    MenuHooks h;
+    h.title = "Demo Game";
+    h.user_folder = tmp("configure");
+    h.settings = {tmp("configure") + "/settings.cfg"};
+    h.reset_settings = [&] { return said.push_back("reset"), true; };
+    h.entries.push_back(MenuEntry{"Upgrades", [&] { said.push_back("pick"); }});
+    h.restart_for_setup = [&] { said.push_back("restart"); };
+    h.log = [&](const std::string& l) { log.push_back(l); };
+    h.now_ms = [] { return uint64_t{0}; };
+    return h;
+  };
+  MenuHooks h = hooks();
+  h.display.push_back(DisplaySetting{"Screen shape", {"Fit my screen", "Original 4:3"}, [&shape] { return shape; },
+                                     [&](int c) { return said.push_back("shape " + std::to_string(c)), shape = c, std::string("Takes effect when the game starts."); }});
+  EXPECT(rekit::sdl::run_configure(std::move(h), {}) == rekit::kSetupReady);
+  auto logged = [&log](const std::string& w) {
+    for (const std::string& l : log)
+      if (l.find(w) != std::string::npos) return true;
+    return false;
+  };
+  EXPECT(shape == 1 && said == (std::vector<std::string>{"shape 1", "reset"}));
+  EXPECT(logged("configure: the settings window opens (Demo Game settings)") && logged("menu: open (DISPLAY)") &&
+         logged("menu: reset: done") && logged("menu: closed") && logged("configure: done"));
+  EXPECT(!logged("menu: the splash") && !logged("menu: the corner"));
+  // No display settings: it opens on RESET SETTINGS; Esc is DONE.
+  log.clear(), said.clear();
+  env.set("REKIT_CONFIGURE_KEYS", "Escape");
+  EXPECT(rekit::sdl::run_configure(hooks(), {}) == rekit::kSetupReady);
+  EXPECT(logged("menu: open (RESET SETTINGS)") && logged("configure: done") && said.empty());
+  SDL_ResetHint(SDL_HINT_VIDEO_DRIVER);
 }

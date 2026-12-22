@@ -189,6 +189,7 @@ std::string status_json(const Status& s) {
   if (!s.update_failed.empty()) o += ", \"update_failed\": " + quoted(s.update_failed);
   if (s.uninstall) o += ", \"uninstall\": " + std::to_string(s.uninstall);
   if (s.controls) o += ", \"controls\": " + std::to_string(s.controls);
+  if (s.configure) o += ", \"configure\": " + std::to_string(s.configure);
   return o + "}";
 }
 
@@ -306,6 +307,7 @@ bool parse_status(const std::string& json, Status* out, std::string* error) {
   s.update = std::max(0, std::atoi(get("update").c_str())), s.update_failed = get("update_failed");
   s.uninstall = std::max(0, std::atoi(get("uninstall").c_str()));
   s.controls = std::max(0, std::atoi(get("controls").c_str()));
+  s.configure = std::max(0, std::atoi(get("configure").c_str()));
   *out = s;
   return true;
 }

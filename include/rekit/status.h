@@ -46,6 +46,9 @@ struct Status {
   // Optional (BT-164): kServedControls when the program answers `--controls` (rekit/controls.h): the recipe's
   // controller setup, for a launcher's CONTROLLERS page. Left out when 0.
   int controls = 0;
+  // Optional (BT-133): kServedConfigure when the program answers `--setup --configure` (rekit/sdl/configure.h): its
+  // settings in the kit's own window, for a launcher's CONFIGURE. Left out when 0.
+  int configure = 0;
 };
 constexpr int kServedSetup = 1;
 // A game that also answers `--setup --shared` (its recipe lists Game::source_files; 2026-11-28) says 2: a launcher
@@ -65,6 +68,7 @@ constexpr int kServedUpdate = 1;
 constexpr int kServedUpdateLauncherCopy = 2;
 constexpr int kServedUninstall = 1;
 constexpr int kServedControls = 1;
+constexpr int kServedConfigure = 1;
 
 std::string state_name(Status::State s);  // "missing", "ready", "incomplete"
 
