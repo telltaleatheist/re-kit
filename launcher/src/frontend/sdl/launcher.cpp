@@ -252,6 +252,7 @@ enum Id {
   kFixFiles = 230,   // + the game: GET GAME FILES, its catalog's original files fetched now (after a failure: its files screen)
   kPageFiles = 300,  // + the game: a page's GAME FILES row's FIND YOUR COPY / CHANGE (BT-112): that game's find screen, back here
   kGameControls = 320,  // a game's page's CONTROLLERS (BT-164): a kit game whose status says `controls`
+  kGameConfigure = 321, // a game's page's CONFIGURE (BT-133): a kit game whose status says `configure`
   kCtlSetUp = 330,      // + the device (0 the keyboard, then each controller): CONTROLLERS' SET UP
   kCtlCancel = 352,     // its CANCEL while one is set up
   kPageOpen = 310,   // + the game: a needed game's row's OPEN ITS PAGE (BT-112): that game not installed
@@ -855,6 +856,8 @@ class Launcher {
   std::string ctl_said_, ctl_asked_;
   bool ctl_said_bad_ = false;
   bool ctl_offered(int i);
+  bool cfg_offered(int i);
+  void configure_game(int i);
   void open_controls(int i);
   void ctl_find_pads();
   void ctl_start(int dev);
@@ -4249,6 +4252,10 @@ void Launcher::layout() {
           Button& b = add(std::atoi(l.kind.c_str()), files_[k].buttons.c_str(), l.text, "", l.keep && !work_ && !running(i));
           b.kind = l.text == "DOWNLOAD" ? "flat want" : "flat", b.name = l.text == "DOWNLOAD" ? name + " DOWNLOAD" : name;
         }
+      if (cfg_offered(i)) {  // greyed while the game runs: the game writes its settings when it closes
+        Button& b = add(kGameConfigure, "foot", "CONFIGURE", "", !running(i) && !work_);
+        if (running(i)) b.tip = "Close the game first", std::printf("mw3: launcher: configure: CONFIGURE greyed: the game is running\n");
+      }
       if (ctl_offered(i)) add(kGameControls, "foot", "CONTROLLERS");
       add(kBack, "foot", "BACK");
       break;
@@ -5580,6 +5587,7 @@ void Launcher::activate(int id) {
       case kPageTabGame:
       case kPageTabNotes: page_notes_ = id == kPageTabNotes; return layout();
       case kGameControls: return open_controls(page_game_);
+      case kGameConfigure: return configure_game(page_game_);
       case kCtlCancel: return ctl_cancel("CANCEL");
       case kUninstallGo:
       case kUninstallAll: return uninstall_go(id == kUninstallAll);
@@ -5977,6 +5985,47 @@ void Launcher::pad_tick() {
 
 // --- CONTROLLERS (BT-164). The recipe and the file are the game's (`game --controls`); the capture is the kit's, as
 // the in-game page's (rekit/sdl/controls_input.h), so either writes the same file.
+bool Launcher::cfg_offered(int i) {
+  return i >= 0 && kit_known_[i] && kit_status_[i].configure >= rekit::kServedConfigure && !game_bin(i).empty();
+}
+
+// CONFIGURE (BT-133; the kit's rekit/sdl/configure.h): the game's `--setup --configure`, its settings in the kit's own
+// window, no play. Tracked as a run of the game, so PLAY and CONFIGURE wait while it is open, its output to a file of
+// ours as run_kit's, its status read again when it closes. Not counted as a play.
+void Launcher::configure_game(int i) {
+  if (!cfg_offered(i) || running(i) || work_) return;
+  const std::string bin = game_bin(i), name = upgrades::update::game_info(upgrades::update::game_at(i)).name;
+  const char* key = upgrades::update::game_info(upgrades::update::game_at(i)).key;
+  const char* args[] = {bin.c_str(), "--setup", "--configure", nullptr};
+  std::error_code ec;
+  const fs::path dir = !o_.write_dir.empty() ? fs::path(o_.write_dir) : fs::temp_directory_path(ec);
+  const std::string out = (dir / (std::string(key) + "-configure-output.log")).string();
+  SDL_IOStream* io = SDL_IOFromFile(out.c_str(), "wb");
+  const SDL_PropertiesID props = SDL_CreateProperties();
+  SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, const_cast<char**>(args));
+  if (io) {
+    SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_REDIRECT);
+    SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_POINTER, io);
+    SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_TO_STDOUT_BOOLEAN, true);
+  }
+  SDL_Process* p = nullptr;
+  {
+    const sdlfe::ChildEnv own(props, bin, say_update(i));
+    p = sdlfe::create_process(props);
+  }
+  SDL_DestroyProperties(props);
+  if (io) SDL_CloseIO(io);
+  if (!p) {
+    status_ = name + " did not start: " + SDL_GetError(), status_good_ = false;
+    std::printf("mw3: launcher: %s\n", status_.c_str());
+    return layout();
+  }
+  std::printf("mw3: launcher: configure %s: %s --setup --configure started%s\n", key, bin.c_str(), io ? (", its output to " + out).c_str() : "");
+  track(i, p, name, true);
+  if (io) runs_[i].out = out;
+  layout();
+}
+
 bool Launcher::ctl_offered(int i) {
   return i >= 0 && kit_known_[i] && kit_status_[i].controls >= rekit::kServedControls && !game_bin(i).empty();
 }
