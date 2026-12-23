@@ -1,4 +1,4 @@
-# The launcher's C++ without its screens (plan, BT-184, 2026-12-23)
+# The launcher's C++ without its screens (plan, BT-184, 2026-12-23, second draft)
 
 How launcher.cpp comes apart into a core that knows no screen, no window and no family, in steps that each leave a
 launcher fit to release. The core offers the data, actions and events of plan-launcher-pages.md (called "the interface"
@@ -48,7 +48,7 @@ A small set of functions given to it at the start, so tests and the terminal can
 
 | Asks | A window gives | The terminal gives | A test gives |
 |---|---|---|---|
-| Put this question | RmlUi's confirm screen, or the base's page | Printed, answer typed | The next answer from a list |
+| Put this question | RmlUi's confirm screen, or the base's dialog box | Printed, answer typed | The next answer from a list |
 | Pick a file or folder | The system's window | Not asked; the command names it | A path, or "canceled" |
 | Open this folder or link | The system | Printed | Noted |
 | Come to the front | The window | nothing | Noted |
@@ -86,7 +86,7 @@ lines, so **the log lines are part of what a step must not change.**
 
 ### 1.5 What still assumes BattleTech
 
-BT-177 and BT-178 own these. The core should start after BT-177, so it never contains them.
+BT-177 and BT-178 own these. Step 3 and on should come after BT-177, so the core never contains them.
 
 | What | Where | Story |
 |---|---|---|
@@ -103,8 +103,9 @@ BT-177 and BT-178 own these. The core should start after BT-177, so it never con
 
 ## 2. The steps
 
-Before the first: BT-174, BT-175 and BT-176 in main (they touch the same functions), then BT-177 (8 points already on
-it). BT-178 can come at any time.
+Before the first: BT-174, BT-175 and BT-176 in main (they touch the same functions). **Steps 1 and 2 (BT-194, BT-195)
+then start at once,** whatever is decided about web pages (the owner). Step 3 and on wait for that decision and for
+BT-177 (8 points already on it). BT-178 can come at any time.
 
 Every step moves code behind today's RmlUi screens and is released, or not, like any other change. In all of them:
 `layout()`, `model()` and `activate()` shrink; the screens' pictures stay the same byte for byte (tools/launcher/shots.sh
@@ -114,22 +115,22 @@ in the hub); log lines stay.
 
 | No. | What moves | Guard | Risk | Points |
 |---|---|---|---|---|
-| 1 | **Dead code out.** `setup_only`, `pm`, `choose_again`, `kPatch`, `kGameBack`, `kGameRemove`, `movies_to_convert`, question 5. The check variables' presses (in `run()` and spread around) go into a file of their own | All pictures; the whole launcher file once | Low. A check that quietly used one | 3 |
-| 2 | **The state, written out.** The interface's types, `Launcher` fills them each time something changes, a JSON writer, a check variable that saves it. Nothing reads it yet but tests. This settles section 2.2 of the interface in real code | New: the state beside what each screen shows, for every picture | Low; finds the interface's mistakes early | 5 |
+| 1 | **Dead code out (BT-194).** `setup_only`, `pm`, `choose_again`, `kPatch`, `kGameBack`, `kGameRemove`, `movies_to_convert`, question 5. The check variables' presses (in `run()` and spread around) go into a file of their own | All pictures; the whole launcher file once | Low. A check that quietly used one | 3 |
+| 2 | **The state, written out (BT-195).** The interface's types, `Launcher` fills them each time something changes, a JSON writer, a check variable that saves it. Nothing reads it yet but tests. The table of sentences starts here; each later step moves its own into it. Codes for sentences not moved yet are left out | New: the state beside what each screen shows, for every picture | Low; finds the interface's mistakes early | 5 |
 | 3 | **Small parts:** Kept (settings, notes seen, the store) and Counts. The clock | settings_gear_panel, whats_new_*, sends_its_report, counts_updates, `launcher_settings_*` | Low | 3 |
 | 4 | **Games.** What is installed and what each game says, with asks through the inbox. No fixed number of games | family_cards, page_lists_its_game_files, never_plays_an_unread_status, sees_a_game_removed_while_open, asks_together, says_an_unknown_status_is_not_older | Medium: many functions read these arrays | 5 |
 | 5 | **Catalog and newest versions** | takes_a_fetched_catalog, takes_only_a_signed_catalog, takes_a_catalog_while_open, rechecks_while_open, checks_for_updates | Medium: signed data. The reader and its checks don't change | 3 |
-| 6 | **Questions.** `confirm_go_`'s numbers become named questions with choices; the confirm screen draws any of them | downloads_go_where_asked, installs_what_a_game_needs, says_what_vulkan_needs, page_after_an_uninstall | Low | 3 |
+| 6 | **Questions.** `confirm_go_`'s numbers become named questions with choices, `quit` (BT-196) among them; the confirm screen draws any of them. `ask_where` | downloads_go_where_asked, installs_what_a_game_needs, says_what_vulkan_needs, page_after_an_uninstall | Low | 3 |
 | 7 | **Jobs.** `Work` becomes a list of jobs with ids; each branch of `finish_work` becomes that job's own end. Still one at a time, on the same work screen | shows_one_bar_for_a_download, `launcher_job_*`, quits_without_waiting_on_the_network | High: everything ends in `finish_work`, and the order it sets things in matters | 5 |
 | 8 | **Install, update, uninstall, from a file, link** as actions with jobs | installs_*, asks_its_own_copy_to_*, asks_a_linked_copy_to_update, moves_its_copies_into_the_game_folder, `sdl_games_*` | High: the player's files. BT-174's code in sdl_games is called, not changed | 5 |
 | 9 | **Needed games, original files, UPDATE ALL and background updates** as groups in the two lines | installs_what_a_game_needs, fetches_missing_original_files, updates_all, updates_games_in_the_background, uninstall_stops_a_background_update | High: the most timing. BT-175's rules are the test | 5 |
 | 10 | **Finder:** search, copies, picks, adding from a disc | sets_a_kit_game_up, gets_a_games_original_files, says_the_picker_is_opening | Medium | 5 |
-| 11 | **Runs:** play, configure, watching and how a game ended | starts_mw3_as_its_own_program, stays_when_the_game_fails_or_is_slow, says_why_*, waits_for_the_game_in_an_appimage, tells_a_game_its_update, `launcher_configure_*` | Medium: the Linux package's mount | 3 |
+| 11 | **Runs:** play, configure, watching and how a game ended; `last_played` | starts_mw3_as_its_own_program, stays_when_the_game_fails_or_is_slow, says_why_*, waits_for_the_game_in_an_appimage, tells_a_game_its_update, `launcher_configure_*` | Medium: the Linux package's mount | 3 |
 | 12 | **The launcher's own update and the data folder's move** | `sdl_update_*`, updates_all | Medium: a broken own update strands players. sdl_update isn't changed | 3 |
-| 13 | **Controllers** | `launcher_controllers_page_*` | Low | 2 |
+| 13 | **Controllers,** and A and B by their printed letter, with the kit's setup screen and in-game menu | `launcher_controllers_page_*`, `launcher_pad_*`. New: a virtual controller with a Switch Pro's numbers | Low; players with a Nintendo controller must be told in the release notes | 3 |
 | 14 | **The core stands alone.** Its own library that links no RmlUi, actions by name, the windowless test program with a test for every action. `activate()` is a table from button to action; launcher.cpp is only the RmlUi screens | The new tests, all pictures | Medium: whatever still reaches across shows here, as link errors | 5 |
 | 15 | **Locks,** and an open launcher seeing what another changed | New: two copies at once, one killed while it holds a lock | Medium: on Windows and network folders | 3 |
-| | **Together** | | | **58** |
+| | **Together** | | | **59** |
 
 This is more than twice BT-185's 21. That number took the logic for one move. It is a dozen parts that
 today reach into each other in one class, and the safe way is one at a time. No single step is big.
@@ -142,21 +143,23 @@ today reach into each other in one class, and the safe way is one at a time. No 
 **If web pages are dropped,** steps 1 and 4 to 9 are still worth doing: they end the blocking and the "one thing at a
 time" screen. With 10, 11, 14 and 15 they give the terminal commands. Step 2's JSON shrinks to what the terminal prints.
 
-**Beside the steps,** each its own small story when wanted: banner items, links, system and year in the catalog (3);
-repair (3); a game's settings as a list, a new part of the games' contract (8, needs each game's next release); opening
-a game's folder and removing a page's four-copies limit come free with 10 and 14.
+**Beside the steps,** each its own small story when wanted: system, year, `look`, links and banner items in
+the catalog (5); a player's single file used where it is, `in_place` in a status (2, in the kit; retro-re needs it);
+repair (3); a game's settings as a list, a new part of the games' contract (8, needs each game's next release). The
+printed letters of step 13 can go into any release before it. Opening a game's folder and removing a page's four-copies
+limit come free with 10 and 14.
 
 **The RmlUi screens go** when BattleTech's pages have replaced them, not before.
 
-## 3. Open questions for the owner
+## 3. Decided, and open
 
-1. **May every launcher's questions (uninstall, where to install) share one look, drawn by the base in the family's
-   colors and fonts?** I recommend yes. No page can then skip or misdraw one, and a new launcher has them all from the
-   start. The cost: a launcher can't fully design those boxes.
-2. **Quitting while something installs: ask first?** Today it stops the install and undoes it without a word. I
-   recommend a short question, only when the player started the work himself.
-3. **Do the steps start before the web pages are decided?** I recommend steps 1 and 2 at once, since they are useful
-   either way, and the rest after the decision.
+**Decided by the owner (2026-12-23):**
+- Questions are dialog boxes the base draws, in a default style each launcher can change with its own stylesheet
+  (plan-launcher-pages.md, 2.4).
+- Quitting during an install or update the player started asks first. It goes into today's launcher (BT-196).
+- Steps 1 and 2 start before the decision on web pages.
+
+**Open for the owner:** nothing in this design. Web pages themselves are his decision after the prototype (BT-182).
 
 ## 4. What I'm not sure of
 
@@ -165,6 +168,9 @@ a game's folder and removing a page's four-copies limit come free with 10 and 14
   can't, dropping goes.
 - **A second view over the page for questions.** It should work on all three systems, with the page underneath getting
   no input. Not tried. If it doesn't, the question replaces the page while it is open.
+- **The check that a stylesheet hides nothing** should catch the real mistakes, but it is a new idea and not tried.
+- **Full screen on the Mac** (Game Mode slows the file window) and **`prefers-reduced-motion` on Linux**: to try with the
+  prototype or BT-186.
 - **Windows and the terminal.** The launcher is a window program, so the command prompt doesn't wait for it and its
   output arrives after the next prompt. A tiny second program beside it may be needed there. BT-192 has to settle it.
 - **Locks on network folders** (a data folder on a shared drive) may not hold. No worse than today, which has none.

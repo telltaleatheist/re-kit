@@ -202,6 +202,15 @@ Each game program answers:
     without, in the words a `--copies` row's `missing` uses ("music",
     "movies", ...), which a game fills from the same code. `missing` stays
     what keeps a game from being ready; the two are never mixed.
+  - **(planned, BT-184; nothing reads or writes it yet)** the status's `files.in_place`: `true` when the files in use
+    are the player's own, read where they are and never copied or written (A player's own copy is read where it is).
+    `where` is then that folder, or the file itself for a game that is one file (a 750 MB dump, say). A launcher shows
+    the file's name, never says the player may delete it, and never offers to remove it with an uninstall. If it is
+    moved or deleted the state is `missing`, and `notes` says where it was. Left out means false. It is for a status
+    only: `--look` answers `in_place` and `where` for a pick already, and then nothing is asked or copied. With it, the
+    kit asks `Game::in_place` for a single file too; today it asks only for an installed copy (`Found::kInstall`), and a
+    dump counts as a disc. An older launcher ignores the field and shows `where` as for any files; an older game never
+    sends it.
   `kStatusVersion` stays 1: no field changes meaning, and a launcher that knows
   none of these reads a game that sets them as before.
 - `game --update --to <tag>` (2026-11-28, G3; `rekit/sdl/update_serve.h`): a

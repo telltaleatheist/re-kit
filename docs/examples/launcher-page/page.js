@@ -16,11 +16,13 @@ function draw() {
   const waiting = s.games.filter(g => g.update).length + (s.launcher.update ? 1 : 0);
   $("updates").textContent = s.launcher.checking ? "CHECKING..." : waiting ? `UPDATE ALL (${waiting})` : "CHECK FOR UPDATES";
   $("updates").disabled = s.launcher.checking;
-  $("hints").textContent = s.input.using === "pad" ? `${s.input.hints.press} choose   ${s.input.hints.back} back` : "";
+  const {press, back, more} = s.input.hints;   // the names printed on what the player holds
+  $("hints").textContent = s.input.using === "mouse" ? "" : `${press} choose   ${back} back   ${more} next game`;
 
   $("banner").hidden = !game;
   if (game) {
-    $("series").textContent = game.series;
+    $("series").textContent = `${game.series} · ${game.system.name}, ${game.year}`;
+    $("banner").style.borderColor = CSS.supports("color", game.look.color) ? game.look.color : "";   // the catalog's, only as a color
     $("name").textContent = game.name;
     $("description").textContent = game.problem ? game.problem.words : game.next.words || game.description;
     $("work").hidden = !job;
@@ -67,6 +69,10 @@ $("updates").onclick = () => {
 };
 $("quit").onclick = () => launcher.ask("quit");
 launcher.on("back", () => launcher.ask("quit"));   // nothing is open on this screen to close first
+launcher.on("more", () => {
+  const {games} = launcher.state, at = games.indexOf(picked());
+  launcher.ask("store_set", {key: "picked", value: games[(at + 1) % games.length].key});
+});
 launcher.on("change", draw);
 draw();
 $("next").focus();

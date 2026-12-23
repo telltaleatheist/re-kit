@@ -1,0 +1,5 @@
+/* This launcher's look for the base's questions (docs/plan-launcher-pages.md, 2.4). The base loads it, never the page.
+   The variables are the quick way; rules for the .ask names below them are the full way. */
+.ask { --ask-font: sans-serif; --ask-back: #2d3744; --ask-text: #dfe5ec; --ask-accent: #f2a51f; --ask-danger: #b8432f;
+       --ask-border: 2px; --ask-corner: 0; }
+.ask-title { letter-spacing: .06em; }
