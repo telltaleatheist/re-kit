@@ -6436,7 +6436,8 @@ void Launcher::dropped(const std::string& path) {
   if (screen_ == kSetupScreen || screen_ == kCopies || (screen_ == kConfirm && confirm_go_ == 1)) what = kPoint;
   else if (screen_ == kNotes && notes_layout().add_y >= 0) what = kAddDisc;
   else if (screen_ == kConfirm && confirm_go_ == 8) what = kAddDisc;
-  else if (screen_ == kGamePage && !page_confirm_) what = kGameLink;
+  else if (screen_ == kGamePage && !page_confirm_)  // LOCATE's, while it is offered: a release's file is installed (BT-176)
+    what = work_ || running(page_game_) || source_[page_game_] == kBeside ? kGameLink : kGameLocate;
   std::printf("mw3: launcher: dropped: %s%s\n", path.c_str(), what ? "" : " (nothing asked for here)");
   if (what) picked(what, path);
 }
@@ -6867,7 +6868,13 @@ LauncherChoice Launcher::run() {
         const size_t bar = s.find('|');
         names.push_back(s.substr(0, bar)), s = bar == std::string::npos ? std::string() : s.substr(bar + 1);
       }
-      if (press_then_ < names.size())
+      if (press_then_ < names.size() && names[press_then_].rfind("DROP ", 0) == 0) {  // a file dropped on the window
+        static std::string file;  // the event's until it is read
+        file = names[press_then_++].substr(5);
+        SDL_Event e{};
+        e.type = SDL_EVENT_DROP_FILE, e.drop.data = file.c_str();
+        SDL_PushEvent(&e);
+      } else if (press_then_ < names.size())
         for (const Button& b : buttons_)
           if (b.enabled && b.log_name() == names[press_then_]) {
             std::printf("mw3: launcher: pressed %s\n", names[press_then_++].c_str());
