@@ -2501,8 +2501,8 @@ void Launcher::auto_update_games() {
       for (;;) {
         if (p->stop) return false;
         if (!sdlfe::games::installed(root, g, nullptr, nullptr)) return p->gone = true, false;
-        if (!p->busy && (prog.empty() || !sdlfe::program_running(prog))) return true;
-        p->held = true;
+        if (!p->busy && (prog.empty() || !sdlfe::program_running(prog))) return p->held = false, true;
+        if (!p->held.exchange(true)) std::printf("mw3: launcher: games: %s: its update waits for the game to be closed\n", game_info(g).key);
         SDL_Delay(500);
       }
     };
