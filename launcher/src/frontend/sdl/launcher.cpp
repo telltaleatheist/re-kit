@@ -926,8 +926,18 @@ class Launcher {
     std::atomic<bool> done{false}, stop{false}, busy{false};
     int game = -1;
     bool asks = false;
+    bool gone = false;  // the game went while it downloaded: never put in again (BT-174)
     std::string from, to;
     sdlfe::games::Done result;
+    // Ended by the work that takes the game's folder (its thread): a download stops; an update the game is putting in
+    // itself (Windows: its helper goes on without us) is waited for, else it would come after. False: canceled.
+    std::atomic<bool> see_out{false};
+    bool end(const own::ProgressFn& f) {
+      bool go_on = true;
+      for (; !done; SDL_Delay(20))
+        if (!f(own::Progress{"Stopping its update", 0.1, ""})) see_out = go_on = false;
+      return go_on;
+    }
     ~BgGame() {
       stop = true;
       if (th.joinable()) th.join();
@@ -936,6 +946,14 @@ class Launcher {
   std::unique_ptr<BgGame> bg_game_;
   bool auto_tried_[upgrades::update::kMaxGames] = {};
   void auto_update_games();
+  // The background update of game i (-1: any) told to stop, for work that changes the game's folder: that work's
+  // thread ends it before it touches the folder. Null when there is none (BT-174).
+  std::shared_ptr<BgGame> stop_bg_game(int i) {
+    if (!bg_game_ || (i >= 0 && bg_game_->game != i)) return nullptr;
+    bg_game_->see_out = true, bg_game_->stop = true, auto_tried_[bg_game_->game] = false;
+    std::printf("mw3: launcher: games: %s: its background update stopped\n", upgrades::update::game_info(upgrades::update::game_at(bg_game_->game)).key);
+    return std::shared_ptr<BgGame>(std::move(bg_game_));
+  }
   void take_bg_game();
   void start_bg_stage(const upgrades::update::Verdict& v);
   std::shared_ptr<upgrades::update::Verdict> self_update_;  // the start's verdict when it is kNewer, else null
@@ -1163,6 +1181,7 @@ void Launcher::resolve_game(int i, bool refresh) {
   if (refresh) original_state_changed(i);  // installed, updated, linked: its original files looked at again (auto_original)
   std::string prog;
   if (!refresh) sdlfe::games::mend(new_place(i), g);  // a swap a stop left part way (2026-11-28)
+  if (!refresh && games_root_ != new_place(i)) sdlfe::games::mend(games_root_, g);  // an older launcher's <key> there (BT-174)
   has_installed_[i] = sdlfe::games::installed(game_root(i), g, &installed_[i], &prog);
   // A move into L a stop left half done (2026-11-28): the copy in L, an older launcher's copy still beside it.
   if (const std::string at = has_installed_[i] ? sdlfe::games::copy_dir(game_root(i), g) : std::string(); !at.empty() && at == new_place(i)) {
@@ -1630,8 +1649,10 @@ void Launcher::uninstall_go(bool files) {
   const std::string bin = asks ? game_bin(i) : std::string();
   const std::vector<std::string> more = asks ? status_args(i) : std::vector<std::string>();
   if (asks) std::printf("mw3: launcher: games: %s: the launcher's copy removes itself (its status serves --uninstall)\n", upgrades::update::game_info(g).key);
-  work_->start(title, [root, g, fdir, name, prog, how, asks, bin, more, wait = update_wait_seconds()](const own::ProgressFn& f) {
+  const auto bg = remove_linked_ ? nullptr : stop_bg_game(i);  // else it would put the game back
+  work_->start(title, [root, g, fdir, name, prog, how, asks, bin, more, bg, wait = update_wait_seconds()](const own::ProgressFn& f) {
     own::Result res;
+    if (bg && !bg->end(f)) return res.cancelled = true, res.summary = "Canceled. Nothing was removed.", res;
     std::string error;
     f(own::Progress{how.how == sdlfe::games::Removal::kSetup && !prog.empty() ? "Its uninstaller is running" : "Removing the game", 0.2, ""});
     if (asks) {
@@ -2440,9 +2461,10 @@ void Launcher::auto_update_games() {
                 b->asks ? "the game updates itself once it is closed" : "put in place once it is closed");
     BgGame* p = b.get();
     // Free: no run of the launcher's, no copy of its program running anywhere; asked every half second until it is.
-    const auto free_to_put = [p, prog] {
+    const auto free_to_put = [p, prog, root, g] {
       for (;;) {
         if (p->stop) return false;
+        if (!sdlfe::games::installed(root, g, nullptr, nullptr)) return p->gone = true, false;
         if (!p->busy && (prog.empty() || !sdlfe::program_running(prog))) return true;
         SDL_Delay(500);
       }
@@ -2454,11 +2476,12 @@ void Launcher::auto_update_games() {
         std::vector<std::string> with = more;
         for (const std::string& a : got->args()) with.push_back(a);
         if (got->cancelled || !free_to_put()) p->result.cancelled = true, p->result.words = "the launcher closed first";
-        else p->result = sdlfe::games::ask_update(bin, g, r.tag, with, progress, wait);
+        else p->result = sdlfe::games::ask_update(bin, g, r.tag, with, [p](double, const std::string&) { return !p->stop || p->see_out; }, wait);
       } else {
         p->result = sdlfe::games::install_release(root, g, r, progress, nullptr, true, free_to_put);
       }
       p->result.game = g;
+      if (p->gone) p->result.words = "the game has gone, so nothing was put in place";
       p->done = true;
     });
     bg_game_ = std::move(b);
@@ -2585,7 +2608,11 @@ void Launcher::install_file_go() {
   // BT-117: the folder LOCATE's install was given, for its page's game; unpacked inside it (one disk for the move)
   std::string stage;
   if (place_file_ && place_game_ >= 0 && !place_.empty()) folders[static_cast<size_t>(place_game_)] = stage = place_;
-  work_->start("INSTALLING FROM A FILE", [done, root, file, sha, folders, stage](const own::ProgressFn& f) {
+  work_->start("INSTALLING FROM A FILE", [done, root, file, sha, folders, stage, bg = stop_bg_game(-1)](const own::ProgressFn& f) {
+    if (bg && !bg->end(f)) {  // the file may be the same game's (BT-174)
+      own::Result res;
+      return done->cancelled = res.cancelled = true, res.summary = done->words = "Canceled. Nothing was installed.", res;
+    }
     const auto folder_of = [&](upgrades::update::Game g) { return folders[static_cast<size_t>(g)]; };
     *done = sdlfe::games::install_file(root, folder_of, file, sha, [&](double x, const std::string& w) { return f(own::Progress{w, x, ""}); }, stage);
     own::Result res;
