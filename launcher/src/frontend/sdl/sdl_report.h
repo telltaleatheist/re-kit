@@ -32,5 +32,8 @@ std::string play_url(const std::string& base, const std::string& launcher, const
 constexpr const char* kStateFile = "launcher-report.txt";  // in the data folder: "launcher=<date>", "game.<key>=<date>"
 std::string last_sent(const std::string& dir, const std::string& subject);
 void mark_sent(const std::string& dir, const std::string& subject, const Date& d);
+// `flags` of the subject's last date in `dir`; "000" when no new date can be kept there (a read-only folder, a full
+// disk): the start or play still counts, never as the day's first again and again (BT-176).
+std::string flags_for(const std::string& dir, const std::string& subject, const Date& today);
 
 }  // namespace sdlfe::report

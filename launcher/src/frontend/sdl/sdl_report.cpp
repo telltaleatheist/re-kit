@@ -132,20 +132,37 @@ std::string last_sent(const std::string& dir, const std::string& subject) {
   return it == m.end() ? "" : it->second;
 }
 
-void mark_sent(const std::string& dir, const std::string& subject, const Date& d) {
-  if (dir.empty()) return;
+namespace {
+// The dates in `dir`, `subject`'s set to `date` ("": as they are), written beside the file and moved over it.
+bool write_state(const std::string& dir, const std::string& subject, const std::string& date) {
   static std::mutex mu;  // a start's and a play's report may answer at once
   std::lock_guard<std::mutex> lock(mu);
   auto m = read_state(dir);
-  m[subject] = date_text(d);
+  if (!date.empty()) m[subject] = date;
   const fs::path p = fs::u8path(dir) / kStateFile, part = fs::u8path(dir) / (std::string(kStateFile) + ".part");
+  std::error_code ec;
+  bool wrote = false;
   {
     std::ofstream f(part, std::ios::binary | std::ios::trunc);
     f << "# The last UTC date each report was sent on (docs/launcher.md, The report): no ID, nothing else\n";
     for (const auto& [k, v] : m) f << k << "=" << v << "\n";
+    f.close();
+    wrote = static_cast<bool>(f);
   }
-  std::error_code ec;
-  fs::rename(part, p, ec);
+  if (wrote) fs::rename(part, p, ec);
+  if (wrote && !ec) return true;
+  fs::remove(part, ec);
+  return false;
+}
+}  // namespace
+
+void mark_sent(const std::string& dir, const std::string& subject, const Date& d) {
+  if (!dir.empty()) write_state(dir, subject, date_text(d));
+}
+
+std::string flags_for(const std::string& dir, const std::string& subject, const Date& today) {
+  if (dir.empty() || !write_state(dir, subject, "")) return "000";
+  return flags(last_sent(dir, subject), today);
 }
 
 }  // namespace sdlfe::report
