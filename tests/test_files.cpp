@@ -1,10 +1,17 @@
 // Safe paths, free space and the swap (rekit/files.h).
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <string>
 
+#if defined(__APPLE__)
+#include <unistd.h>
+#endif
+
 #include "check.h"
+#include "rekit/data_folder.h"
 #include "rekit/files.h"
+#include "rekit/game_location.h"
 #include "rekit/hash.h"
 
 namespace fs = std::filesystem;
@@ -51,6 +58,50 @@ TEST(files_has_room_says_how_much) {
   EXPECT(rekit::has_room(dir, -1));  // unknown size
   rekit::space_spare() = keep;
 }
+
+#if defined(__APPLE__)
+// BT-176: a real full disk (a 4 MB disk image of the test's own, detached after): every free-space check says no room
+// before anything is written. The Mac's std::filesystem::space gives -1 there.
+TEST(files_a_full_disk_has_no_room) {
+  std::error_code ec;
+  const fs::path root = fs::path(REKIT_TEST_TMP) / "full_disk";
+  fs::remove_all(root, ec), fs::create_directories(root / "data"), fs::create_directories(root / "install");
+  const std::string dmg = (root / "small.dmg").string();
+  const fs::path mnt = fs::temp_directory_path() / ("rekit-full-" + std::to_string(getpid()));  // macOS refuses an external volume
+  fs::create_directories(mnt);
+  if (std::system(("/usr/bin/hdiutil create -quiet -size 4m -fs HFS+ -volname 'RE Full' '" + dmg + "' && /usr/bin/hdiutil attach -quiet -nobrowse "
+                   "-noautoopen -mountpoint '" + mnt.string() + "' '" + dmg + "'").c_str()) != 0) {
+    std::printf("  no disk image could be made here: not checked\n");
+    fs::remove(mnt, ec);
+    return;
+  }
+  {
+    std::ofstream fill(mnt / "fill", std::ios::binary);
+    const std::string block(4096, 'x');
+    while (fill.write(block.data(), static_cast<std::streamsize>(block.size())).flush()) {
+    }
+  }
+  const uintmax_t raw = fs::space(mnt, ec).available;
+  uint64_t needed = 0, free = 1;
+  const uint64_t left = rekit::free_space(mnt, ec);
+  std::printf("  the library says %llu free, free_space %llu\n", static_cast<unsigned long long>(raw), static_cast<unsigned long long>(left));
+  EXPECT(!ec && left < 4096);
+  EXPECT(!rekit::has_room(mnt.string(), 1024, &needed, &free) && needed > 1024 && free == left);
+  // The player's data folder, and a game's files, moved there: refused before a byte is copied.
+  std::ofstream(root / "data" / "game.cfg") << "a=1\n";
+  const rekit::data_folder::Plan p = rekit::data_folder::plan((root / "data").string(), (mnt / "to").string(), (root / "data").string(), {"Demo Game", {"game.cfg"}});
+  std::printf("  data folder: %s\n", p.error.c_str());
+  EXPECT(p.error.find("Not enough room there") != std::string::npos && p.free == left);
+  std::ofstream(root / "install" / "game.exe") << "x";
+  const rekit::InstallMove m = rekit::move_user_install((root / "install").string(), (mnt / "install").string(),
+                                                       [](const std::string& d) { return fs::exists(fs::path(d) / "game.exe"); }, "");
+  std::printf("  game files: %s\n", m.why.c_str());
+  EXPECT(!m.moved && m.why.find("not enough room") != std::string::npos && fs::exists(root / "install" / "game.exe"));
+  if (std::system(("/usr/bin/hdiutil detach -quiet -force '" + mnt.string() + "'").c_str()) != 0) std::printf("  FAILED: %s still attached\n", mnt.c_str()), ++check::failures;
+  fs::remove(mnt, ec);
+  EXPECT(rekit::free_space(root / "none" / "deeper", ec) == 0 && ec);  // not there: not asked, no room claimed
+}
+#endif
 
 TEST(files_swap_replaces_only_our_own_folder) {
   const fs::path t = fs::path(REKIT_TEST_TMP) / "swap";

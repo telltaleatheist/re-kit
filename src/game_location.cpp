@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "rekit/family_root.h"
+#include "rekit/files.h"
 #include "rekit/game_folder.h"
 #include "rekit/test_build.h"
 #include "rekit/hash.h"
@@ -316,7 +317,7 @@ InstallMove move_user_install(const std::string& from, const std::string& to, co
   walk_files(f, fs::path(), &files, &links, ec);
   for (const auto& e : files) need += e.second;
   if (ec) return r.why += from + " could not be read through (" + ec.message() + "): the game files stay there", r;
-  uintmax_t free = fs::space(t.parent_path(), ec).available;
+  uintmax_t free = free_space(t.parent_path(), ec);
   if (const char* s = std::getenv("RE_KIT_TEST") ? std::getenv("REKIT_MOVE_FREE") : nullptr; s && *s)  // checks: the room
     free = std::strtoull(s, nullptr, 10), ec.clear();
   if (ec || free < need + need / 20 + (64u << 20))

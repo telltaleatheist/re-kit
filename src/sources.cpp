@@ -12,6 +12,7 @@
 #include <sstream>
 
 #include "rekit/archive.h"
+#include "rekit/files.h"
 #include "narrow.h"
 #include "source_modules.h"
 #if defined(_WIN32)
@@ -202,8 +203,8 @@ void read_entry_with_readers(ArchiveReader& r, const ArchiveReader::Entry& e, co
   const uint64_t margin = w.rules->temp_margin;
   auto room = [&](uint64_t need) {
     std::error_code e2;
-    const fs::space_info sp = fs::space(dir, e2);
-    return !e2 && sp.available >= margin && sp.available - margin >= need;
+    const uint64_t left = free_space(dir, e2);
+    return !e2 && left >= margin && left - margin >= need;
   };
   auto no_room = [&](uint64_t need) {
     w.detail += "  " + e.path + ": not enough free space to look inside it\n";

@@ -85,12 +85,17 @@ bool path_inside(const std::string& base, const std::string& p) {
   return !rel.empty() && rel != "." && *rel.begin() != "..";
 }
 
+uint64_t free_space(const fs::path& at, std::error_code& ec) {
+  const fs::space_info s = fs::space(at, ec);
+  return ec || s.available == static_cast<std::uintmax_t>(-1) ? 0 : static_cast<uint64_t>(s.available);
+}
+
 bool has_room(const std::string& dir, int64_t size, uint64_t* needed, uint64_t* free) {
   std::error_code ec;
-  const fs::space_info sp = fs::space(fs::path(dir), ec);
-  if (ec || size < 0 || sp.available >= static_cast<uint64_t>(size) + g_spare) return true;
+  const uint64_t left = free_space(fs::path(dir), ec);
+  if (ec || size < 0 || left >= static_cast<uint64_t>(size) + g_spare) return true;
   if (needed) *needed = static_cast<uint64_t>(size) + g_spare;
-  if (free) *free = sp.available;
+  if (free) *free = left;
   return false;
 }
 

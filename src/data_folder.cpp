@@ -10,6 +10,7 @@
 #include <system_error>
 
 #include "rekit/family_folder.h"
+#include "rekit/files.h"
 #include "rekit/portable.h"
 #include "narrow.h"
 
@@ -290,9 +291,9 @@ Plan plan(const std::string& from, const std::string& to, const std::string& usu
   fs::path at(to);
   while (!at.empty() && !fs::exists(at, ec) && at != at.parent_path()) at = at.parent_path();
   if (at.empty() || !fs::is_directory(at, ec)) return p.error = "That folder cannot be reached: " + to, p;
-  const fs::space_info sp = fs::space(at, ec);
+  const uint64_t left = free_space(at, ec);
   if (ec) return p.error = "That folder cannot be reached: " + to, p;
-  p.free = free_for_test() ? *free_for_test() : sp.available;
+  p.free = free_for_test() ? *free_for_test() : left;
   const uint64_t margin = 16u << 20;
   if (p.free < p.bytes + margin) {
     char text[160];

@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <functional>
 #include <system_error>
@@ -33,6 +34,10 @@ bool path_inside(const std::string& base, const std::string& p);
 
 // The free space kept beside what is written (64 MB by default; tests raise it).
 uint64_t& space_spare();
+
+// The bytes free on the disk `at` is on (a file or folder there); 0 with `ec` when it cannot be asked. Every free-space
+// check goes through it: the Mac's std::filesystem::space says -1 for a full disk, which reads as endless room (BT-176).
+uint64_t free_space(const std::filesystem::path& at, std::error_code& ec);
 
 // Whether `dir`'s disk has `size` bytes plus the spare free. On false, `needed` and `free` say how much (a size
 // below zero, unknown, or a disk that cannot be asked counts as room).

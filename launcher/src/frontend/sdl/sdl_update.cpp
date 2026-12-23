@@ -3,6 +3,7 @@
 #include "frontend/sdl/launcher_settings.h"
 #include "frontend/sdl/sdl_games.h"  // detach_soon
 
+#include "rekit/files.h"
 #include "rekit/hash.h"
 #include "rekit/update.h"  // own_traffic
 #include "rekit/sign.h"
@@ -190,8 +191,7 @@ namespace {
 // room left where `file` goes (BT-176): under 1 MB, or less than `needs`. curl's own words and a ")" follow it.
 std::string write_failure(const fs::path& file, uint64_t needs) {
   std::error_code ec;
-  const fs::space_info s = fs::space(file.parent_path(), ec);
-  const uint64_t left = s.available == static_cast<std::uintmax_t>(-1) ? 0 : s.available;  // the Mac's library says -1 for none left
+  const uint64_t left = rekit::free_space(file.parent_path(), ec);
   const bool full = !ec && left < std::max<uint64_t>(needs, 1u << 20);
   return full ? "no space left on the disk for it (" : "its file could not be written (";
 }
