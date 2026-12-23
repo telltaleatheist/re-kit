@@ -51,10 +51,29 @@ CfgLines read_cfg_lines(const fs::path& cfg) {
   }
   return c;
 }
-bool write_cfg_lines(const fs::path& cfg, const CfgLines& c) {
-  std::ofstream o(cfg, std::ios::binary | std::ios::trunc);
+bool write_lines(const fs::path& to, const CfgLines& c) {
+  std::ofstream o(to, std::ios::binary | std::ios::trunc);
   for (const std::string& l : c.lines) o << l;
+  o.close();
   return static_cast<bool>(o);
+}
+// Written beside it, then moved over it: a full disk or a stop leaves the file as it was (BT-176).
+bool write_cfg_lines(fs::path cfg, const CfgLines& c) {
+  std::error_code ec;
+  if (fs::is_symlink(cfg, ec))
+    if (const fs::path to = fs::weakly_canonical(cfg, ec); !ec) cfg = to;
+  const bool there = fs::exists(cfg, ec);
+  if (there && !std::ofstream(cfg, std::ios::binary | std::ios::app)) return false;  // a read-only file stays the player's
+  const fs::path part = cfg.string() + ".part";
+  const bool wrote = write_lines(part, c);
+  if (wrote) {
+    if (there) fs::permissions(part, fs::status(cfg, ec).permissions(), ec);
+    fs::rename(part, cfg, ec);
+    if (!ec) return true;
+  }
+  std::error_code gone;
+  fs::remove(part, gone);
+  return wrote && write_lines(cfg, c);  // Windows, held open by a running game: in place, the disk has room
 }
 bool is_key(const std::string& line, const std::string& key) { return line.rfind(key + "=", 0) == 0; }
 
@@ -127,6 +146,8 @@ std::string media_dir(const std::string& install, const std::string& write_dir) 
 bool save_config_value(const std::string& write_dir, const std::string& key, const std::string& value) {
   if (write_dir.empty()) return false;
   const fs::path cfg = fs::path(write_dir) / "mw3.cfg";
+  std::error_code ec;
+  if (fs::exists(cfg, ec) && !std::ifstream(cfg)) return false;  // never replaced by this key alone
   CfgLines c = read_cfg_lines(cfg);
   c.lines.erase(std::remove_if(c.lines.begin(), c.lines.end(), [&](const std::string& l) { return is_key(l, key); }), c.lines.end());
   // A last line with no ending gets the file's, so the next one starts its own.
