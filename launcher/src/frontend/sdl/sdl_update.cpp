@@ -185,6 +185,18 @@ bool live_check() {
   return v && std::string(v) == "1";
 }
 
+namespace {
+// curl's exit 23, "Failure writing output": the same words for a full disk and a file it can't write. Told apart by the
+// room left where `file` goes (BT-176): under 1 MB, or less than `needs`. curl's own words and a ")" follow it.
+std::string write_failure(const fs::path& file, uint64_t needs) {
+  std::error_code ec;
+  const fs::space_info s = fs::space(file.parent_path(), ec);
+  const uint64_t left = s.available == static_cast<std::uintmax_t>(-1) ? 0 : s.available;  // the Mac's library says -1 for none left
+  const bool full = !ec && left < std::max<uint64_t>(needs, 1u << 20);
+  return full ? "no space left on the disk for it (" : "its file could not be written (";
+}
+}  // namespace
+
 bool curl_get(const std::string& url, int seconds, std::string* out, std::string* error, bool allow_file, bool fresh,
               const std::atomic<bool>* stop) {
   out->clear();
@@ -248,12 +260,14 @@ bool curl_get(const std::string& url, int seconds, std::string* out, std::string
     std::ifstream f(body, std::ios::binary);
     out->assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
   }
+  const std::string unwritten = code == 23 ? write_failure(body, 0) : "";  // before the file goes: its room is not free yet
   fs::remove(body, ec);
   if (code != 0) {
     while (!said.empty() && (said.back() == '\n' || said.back() == '\r')) said.pop_back();
     if (said.rfind("curl: ", 0) == 0) said.erase(0, 6);
     if (const size_t paren = said.find(") "); said.rfind("(", 0) == 0 && paren != std::string::npos) said.erase(0, paren + 2);
     out->clear();
+    if (code == 23) said = unwritten + said + ")";
     return *error = said.empty() ? "curl stopped (" + std::to_string(code) + ")" : said, false;
   }
   return true;
@@ -351,17 +365,19 @@ bool curl_download(const std::string& url, const std::string& to, uint64_t size,
     }
   }
   if (code != 0) {
-    fs::remove(part, ec);
+    const uint64_t came = got_bytes();
     while (!said.empty() && (said.back() == '\n' || said.back() == '\r')) said.pop_back();
     if (said.rfind("curl: ", 0) == 0) said.erase(0, 6);
     if (const size_t paren = said.find(") "); said.rfind("(", 0) == 0 && paren != std::string::npos) said.erase(0, paren + 2);
+    if (code == 23) said = write_failure(part, size > came ? size - came : 0) + said + ")";  // before the part goes: its room is not free yet
+    fs::remove(part, ec);
     return *error = said.empty() ? "curl stopped (" + std::to_string(code) + ")" : said, false;
   }
   fs::remove(to, ec);
   fs::rename(part, to, ec);
   if (ec) {
     fs::remove(part, ec);
-    return *error = "the download could not be kept: " + ec.message(), false;
+    return *error = "its file could not be written (" + ec.message() + ")", false;
   }
   return true;
 }
@@ -384,7 +400,7 @@ std::string fetched_words(const Fetched& f, const std::string& name) {
   switch (f.why) {
     case Fetched::kCancelled: return "The download was canceled. Nothing was installed.";
     case Fetched::kMismatch: return "The download arrived damaged, so nothing was installed. Try again.";
-    case Fetched::kSumsFailed: return "It can't be downloaded right now (check the internet connection). Nothing was installed.";
+    case Fetched::kSumsFailed:
     case Fetched::kStopped: return failure_words(f.error) + ". Nothing was installed.";
     default: return "This release can't be checked, so nothing was downloaded. Try again later.";
   }
@@ -394,9 +410,10 @@ std::string failure_words(const std::string& detail) {
   std::string d;
   for (char c : detail) d += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
   auto has = [&](const char* w) { return d.find(w) != std::string::npos; };
-  if (has("sha") || has("match") || has("bytes, not") || has("damaged") || has("checksum")) return "The file arrived damaged";
-  if (has("space") || has("disk full") || has("enospc")) return "There is no room for it on the disk";
-  if (has("permission") || has("denied") || has("read-only")) return "Its folder can't be written";
+  if (has("no space") || has("space left") || has("free space") || has("disk full") || has("enospc")) return "There is no room for it on the disk";
+  if (has("could not be written") || has("permission") || has("denied") || has("read-only")) return "Its folder can't be written";
+  // Ours alone, never curl's words: a site's certificate for another name says "matches" too (BT-176).
+  if (has("does not match its sha-256") || has("bytes, not") || has("damaged") || has("checksum")) return "The file arrived damaged";
   if (has("cancel")) return "It was canceled";
   return "It can't be downloaded right now (check the internet connection)";
 }
