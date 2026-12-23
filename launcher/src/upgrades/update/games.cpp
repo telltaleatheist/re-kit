@@ -206,6 +206,7 @@ Catalog merged_catalog(const Catalog& builtin, const Catalog& fetched, std::vect
   if (fetched.has_homes) out.has_homes = true, out.homes = fetched.homes;
   out.catalog_sources = fetched.catalog_sources, out.next_keys = fetched.next_keys, out.revoked_keys = fetched.revoked_keys;
   out.counts = fetched.counts;
+  out.report = fetched.report;
   out.featured = fetched.featured;
   for (const CatalogFamily& f : fetched.families) {
     auto at = std::find_if(out.families.begin(), out.families.end(), [&](const CatalogFamily& o) { return o.key == f.key; });
