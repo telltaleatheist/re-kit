@@ -975,8 +975,8 @@ int clear_old_mounts() {
   for (const auto& e : fs::directory_iterator(tmp, ec)) {
     const std::string name = e.path().filename().string();
     std::string rest;
-    for (const std::string& prefix : {sdlfe::family::get().temp_stem + "game-mount-", sdlfe::family::get().temp_stem + "update-mount-"})
-      if (name.rfind(prefix, 0) == 0) rest = name.substr(prefix.size());
+    for (const char* kind : {"game-mount-", "update-mount-", "stage-mount-"})
+      if (const std::string prefix = sdlfe::family::get().temp_stem + kind; name.rfind(prefix, 0) == 0) rest = name.substr(prefix.size());
     if (rest.empty() || !e.is_directory(ec)) continue;
     char* end = nullptr;
     const long long made = std::strtoll(rest.c_str(), &end, 10);
