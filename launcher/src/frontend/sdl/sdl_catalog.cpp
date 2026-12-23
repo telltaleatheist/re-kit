@@ -167,6 +167,7 @@ void fetch_art(const u::Catalog& c, const std::string& url, const fs::path& dir,
 }
 
 std::atomic<int> g_in_use{0};  // the revision in use (the built-in one's, or the cache's put in use)
+std::atomic<bool> g_same_used{false};  // the built-in's own revision, fetched: its newest releases are in use (BT-176)
 std::mutex g_used_mutex;
 std::string g_used_text;  // the fetched catalog put in use at the start, as cached: what keep() copies
 
@@ -416,11 +417,14 @@ void at_start(const Here& h, bool check_run) {
   const std::string text = h.write_dir.empty() ? std::string() : signed_cache(h.write_dir, &not_signed);
   if (not_signed) std::printf("mw3: launcher: catalog: the cache is not signed: not used\n");
   u::Catalog fetched, c = builtin;
-  bool from_cache = false;
+  bool from_cache = false, same = false;
   if (text.empty() || !read(text, h.version, "the cache", &fetched)) {
     std::printf("mw3: launcher: catalog: the built-in one (revision %d)\n", builtin.revision);
-  } else if (fetched.revision <= builtin.revision) {
+  } else if (fetched.revision < builtin.revision) {
     std::printf("mw3: launcher: catalog: the cache's revision %d is not newer than the built-in %d: the built-in one\n", fetched.revision, builtin.revision);
+  } else if (fetched.revision == builtin.revision) {
+    c = u::merged_catalog(builtin, fetched), same = true;
+    std::printf("mw3: launcher: catalog: the built-in one (revision %d), with the fetched one's newest releases\n", builtin.revision);
   } else {
     std::vector<std::string> ignored;
     c = u::merged_catalog(builtin, fetched, &ignored);
@@ -430,16 +434,17 @@ void at_start(const Here& h, bool check_run) {
   if (from_cache) refresh_kept(h, fetched, text);
   g_in_use = from_cache ? fetched.revision : builtin.revision;
   const bool put_back = put_back_kept(h, &c);
-  if (!from_cache && !put_back) {
+  if (!from_cache && !same && !put_back) {
   } else if (!u::use_catalog(c)) {
     std::printf("mw3: launcher: catalog: the built-in one (the games were looked up already)\n");
   } else {
+    g_same_used = same;
     if (from_cache) {
       std::lock_guard<std::mutex> lock(g_used_mutex);
       g_used_text = text;
     }
     if (from_cache) std::printf("mw3: launcher: catalog: revision %d, fetched (%d games)\n", fetched.revision, u::game_count());
-    else std::printf("mw3: launcher: catalog: the built-in one and the kept entries (%d games)\n", u::game_count());
+    else if (put_back) std::printf("mw3: launcher: catalog: the built-in one and the kept entries (%d games)\n", u::game_count());
   }
   if (!h.write_dir.empty()) check_cached_art(h);
   say_in_use(h.write_dir);
@@ -459,7 +464,9 @@ bool apply_newer(const Here& h) {
   u::Catalog fetched;
   if (text.empty() || !read(text, h.version, "the cache", &fetched)) return false;
   const u::Catalog& builtin = u::builtin_catalog();
-  if (fetched.revision <= g_in_use || fetched.revision <= builtin.revision) return false;
+  const bool same = fetched.revision == builtin.revision && g_in_use == builtin.revision && !g_same_used;
+  if (!same && (fetched.revision <= g_in_use || fetched.revision <= builtin.revision)) return false;
+  if (same) g_same_used = true;  // once
   std::vector<std::string> ignored;
   u::Catalog c = u::merged_catalog(builtin, fetched, &ignored);
   for (const std::string& i : ignored) std::printf("mw3: launcher: catalog: the cache: left out: %s\n", i.c_str());
