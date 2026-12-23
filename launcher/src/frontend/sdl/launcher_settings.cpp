@@ -110,6 +110,12 @@ std::string json_quote(const std::string& s) {
   return o + "\"";
 }
 
+// A file's text less the byte-order mark an editor put before it (BT-176).
+std::string unmarked(std::string text) {
+  if (text.rfind("\xef\xbb\xbf", 0) == 0) text.erase(0, 3);
+  return text;
+}
+
 std::string text_of(const Json& v) {
   switch (v.type) {
     case Json::kNull: return "null";
@@ -140,12 +146,14 @@ double get(Id id) {
 
 void reset() { defaults(); }
 
-void apply(const std::string& text, const std::string& from, std::vector<std::string>* lines) {
+void apply(const std::string& given, const std::string& from, std::vector<std::string>* lines) {
   if (!g_set) defaults();
   Json root;
+  const std::string text = unmarked(given);
   upgrades::update::detail::Reader r(text);
   if (!r.value(&root) || !r.end() || root.type != Json::kObject) {
-    lines->push_back("settings: " + from + " does not read (" + (r.error.empty() ? "not an object" : r.error) + "): nothing in it used");
+    g_values[kSendUpdateCounts] = 0;  // it may have said no (BT-176)
+    lines->push_back("settings: " + from + " does not read (" + (r.error.empty() ? "not an object" : r.error) + "): nothing in it used, no usage counts sent");
     return;
   }
   if (const Json* v = root.at("version"); v && (v->type != Json::kNumber || std::atof(v->s.c_str()) > kFormatVersion))
@@ -165,8 +173,8 @@ void apply(const std::string& text, const std::string& from, std::vector<std::st
     if (v.type == Json::kNumber) x = std::atof(v.s.c_str());
     else if (v.type == Json::kBool && k->max == 1 && k->min == 0 && k->whole) x = v.b ? 1 : 0;
     else {
-      lines->push_back("settings: " + from + ": " + name + " is not a number: " + num(k->def) + " used");
-      g_values[k->id] = k->def;
+      g_values[k->id] = k->id == kSendUpdateCounts ? 0 : k->def;  // a choice that does not read sends nothing (BT-176)
+      lines->push_back("settings: " + from + ": " + name + " is not a number: " + num(g_values[k->id]) + " used");
       continue;
     }
     double use = std::isfinite(x) ? x : k->def;
@@ -189,10 +197,12 @@ std::vector<std::string> load(const std::string& shipped_dir, const std::string&
     if (dir.empty()) continue;
     const fs::path p = fs::path(dir) / kFileName;
     std::ifstream f(p, std::ios::binary);
-    if (!f) continue;
+    std::error_code ec;
+    if (!f && fs::symlink_status(p, ec).type() == fs::file_type::not_found) continue;
     const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-    if (text.size() > (1 << 20)) {
-      lines.push_back("settings: " + p.string() + " is over 1 MB: not read");
+    if (!f.is_open() || f.bad() || text.size() > (1 << 20)) {
+      g_values[kSendUpdateCounts] = 0;  // as a file that does not read
+      lines.push_back("settings: " + p.string() + (text.size() > (1 << 20) ? " is over 1 MB: not read" : " could not be opened") + ", no usage counts sent");
       continue;
     }
     apply(text, p.string(), &lines);
@@ -206,7 +216,7 @@ std::string shipped_text() {
   std::string s = "{\n  \"version\": " + std::to_string(kFormatVersion) + ",\n";
   s += "  \"_read_me\": \"The launcher's settings, each at its default. To change one, copy this file into the launcher's "
        "data folder and edit that copy (this one is replaced by every update). Out of range: the nearest end is used; "
-       "anything else wrong: the default. The log says which.\",\n";
+       "anything else wrong: the default (send_update_counts: 0). The log says which.\",\n";
   for (size_t i = 0; i < kKeys.size(); ++i) {
     const Key& k = kKeys[i];
     std::string what = k.what;
@@ -231,10 +241,12 @@ bool save(Id id, double value, const std::string& data_dir, std::vector<std::str
   }
   const fs::path file = fs::path(data_dir) / kFileName;
   std::error_code ec;
+  bool lost = false;  // the player's file did not read
   Json root;
   root.type = Json::kObject;
-  if (std::ifstream f{file, std::ios::binary}) {
-    const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+  if (fs::symlink_status(file, ec).type() != fs::file_type::not_found) {
+    std::ifstream f(file, std::ios::binary);
+    const std::string text = unmarked(std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>()));
     f.close();
     Json read;
     upgrades::update::detail::Reader r(text);
@@ -244,6 +256,7 @@ bool save(Id id, double value, const std::string& data_dir, std::vector<std::str
       const fs::path bad = file.string() + ".bad";
       fs::remove(bad, ec);
       fs::rename(file, bad, ec);
+      lost = true;
       lines->push_back("settings: " + file.string() + " does not read: kept as " + bad.filename().string() + ", a new one started");
     }
   }
@@ -251,6 +264,10 @@ bool save(Id id, double value, const std::string& data_dir, std::vector<std::str
     Json v;
     v.type = Json::kNumber, v.s = std::to_string(kFormatVersion);
     root.fields.emplace_back("version", v);
+    if (lost && id != kSendUpdateCounts) {  // its unread choice stays "send nothing" in the new file (BT-176)
+      v.s = "0", g_values[kSendUpdateCounts] = 0;
+      root.fields.emplace_back(key_of(kSendUpdateCounts)->name, v);
+    }
   }
   Json* at = nullptr;
   for (auto& [name, v] : root.fields)

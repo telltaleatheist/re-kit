@@ -3,7 +3,8 @@
 // each key, its default (today's compiled-in value), its range and unit; the loader, the shipped file and the checks all
 // read it. Read once at the start: assets/launcher/launcher-settings.json (shipped, every key at its default), then the
 // player's launcher-settings.json in the launcher's data folder on top. Each value clamped to its range; a wrong type,
-// an unknown key or a file that does not read falls back to the default, with a log line. Nothing that touches trust
+// an unknown key or a file that does not read falls back to the default, with a log line; send_update_counts to 0, as
+// the player may have turned it off there (BT-176). Nothing that touches trust
 // (keys, https, checksums, signatures, where the launcher asks, the folder marks: launcher-config.md, F) is a key.
 #include <string>
 #include <vector>
@@ -87,8 +88,8 @@ std::string shipped_text();
 
 // BT-152: one value set from the launcher (its settings switches): fitted as `apply` fits it, in use at once, and
 // written to the player's file in `data_dir` with that file's other keys, notes and order kept (a key written true or
-// false stays so). A player's file that does not read is kept as launcher-settings.json.bad and a new one started. The
-// file is written beside itself and moved over. False when it could not be written (the value is in use anyway);
+// false stays so). A player's file that does not read is kept as launcher-settings.json.bad and a new one started,
+// with send_update_counts 0 unless that is the value set (BT-176). The file is written beside itself and moved over. False when it could not be written (the value is in use anyway);
 // `lines` says what was done.
 bool save(Id id, double value, const std::string& data_dir, std::vector<std::string>* lines);
 
