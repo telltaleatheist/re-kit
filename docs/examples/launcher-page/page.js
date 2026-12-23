@@ -1,0 +1,72 @@
+// The whole page: draw what launcher.state says, and ask for things by name. Words from the state go in as text.
+const $ = id => document.getElementById(id);
+const LABEL = {play: "PLAY", install: "DOWNLOAD", files_open: "SET UP", files_download: "SET UP", cancel: "CANCEL"};
+
+const picked = () => {
+  const {games, store} = launcher.state;
+  return games.find(g => g.key === store.picked) || games.find(g => g.featured) || games[0];
+};
+const working = game => launcher.state.jobs.find(j => j.game === game.key && ["waiting", "working"].includes(j.status));
+
+function draw() {
+  const s = launcher.state, game = picked(), job = game && working(game), last = s.messages.at(-1);
+  $("title").textContent = s.launcher.title;
+  $("message").textContent = last ? last.words : "";
+  $("message").className = last ? last.kind : "";
+  const waiting = s.games.filter(g => g.update).length + (s.launcher.update ? 1 : 0);
+  $("updates").textContent = s.launcher.checking ? "CHECKING..." : waiting ? `UPDATE ALL (${waiting})` : "CHECK FOR UPDATES";
+  $("updates").disabled = s.launcher.checking;
+  $("hints").textContent = s.input.using === "pad" ? `${s.input.hints.press} choose   ${s.input.hints.back} back` : "";
+
+  $("banner").hidden = !game;
+  if (game) {
+    $("series").textContent = game.series;
+    $("name").textContent = game.name;
+    $("description").textContent = game.problem ? game.problem.words : game.next.words || game.description;
+    $("work").hidden = !job;
+    if (job) {
+      $("words").textContent = `${job.title}: ${job.words}`;
+      if (job.fraction === null) $("bar").removeAttribute("value"); else $("bar").value = job.fraction;
+    }
+    const why = game.can[game.next.action];   // true, false or the reason it can't be pressed
+    $("next").textContent = job ? "CANCEL" : game.running ? "RUNNING" : LABEL[game.next.action] || "COMING LATER";
+    $("next").disabled = job ? !job.can_cancel : Boolean(game.running) || why !== true;
+    $("next").title = typeof why === "string" ? why : game.next.missing.join(", ");
+    $("update").hidden = !game.update || Boolean(job);
+    $("update").textContent = game.update ? `UPDATE TO ${game.update.version}` : "";
+  }
+  covers(s.games, game);
+}
+
+// The covers are kept, not made again, so the focus stays where it is.
+function covers(games, game) {
+  const old = new Map([...$("covers").children].map(b => [b.dataset.key, b]));
+  games.forEach((g, i) => {
+    const b = old.get(g.key) || document.createElement("button");
+    old.delete(g.key);
+    b.dataset.key = g.key;
+    b.textContent = g.name;
+    b.style.backgroundImage = g.art.cover ? `url("${g.art.cover}")` : "";
+    b.setAttribute("aria-pressed", g === game);
+    b.onclick = () => launcher.ask("store_set", {key: "picked", value: g.key});
+    if ($("covers").children[i] !== b) $("covers").insertBefore(b, $("covers").children[i] || null);
+  });
+  old.forEach(b => b.remove());
+}
+
+$("next").onclick = () => {
+  const game = picked(), job = working(game);
+  if (job) launcher.ask("cancel", {job: job.id});
+  else launcher.ask(game.next.action, {game: game.key, ...game.next.input});   // a "no" or an error comes back as a message
+};
+$("update").onclick = () => launcher.ask("update", {game: picked().key});
+$("updates").onclick = () => {
+  const s = launcher.state, games = s.games.filter(g => g.update).map(g => g.key);
+  if (games.length || s.launcher.update) launcher.ask("update_all", {games, launcher: Boolean(s.launcher.update)});
+  else launcher.ask("check_updates");
+};
+$("quit").onclick = () => launcher.ask("quit");
+launcher.on("back", () => launcher.ask("quit"));   // nothing is open on this screen to close first
+launcher.on("change", draw);
+draw();
+$("next").focus();

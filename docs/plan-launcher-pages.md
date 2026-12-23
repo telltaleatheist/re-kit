@@ -1,0 +1,589 @@
+# What a launcher's page can read and ask for (plan, BT-184, 2026-12-23)
+
+The launcher's screens may become web pages: each launcher (BattleTech, retro-re, later others) brings its own HTML,
+CSS and JavaScript, on one shared C++ base. This file says what today's launcher shows and does (section 1), and the
+one fixed list of data, actions and events a page works with (section 2, "the interface"). How the C++ comes apart to
+offer it, the steps and the open questions are in plan-launcher-core.md. An example page is in examples/launcher-page/.
+
+The interface doesn't depend on Chromium. The screens drawn by RmlUi today, a web page and a terminal command can all
+stand on it, so it is worth having whatever is decided about web pages.
+
+Written from the kit's main at b7db32f, plus three branches about to land: BT-174 (uninstalls and mending never delete
+the player's files), BT-175 (UPDATE ALL with a background update, input fixes) and BT-176 (smaller fixes). Code is
+named by function, because its lines are moving.
+
+## 1. Today's launcher
+
+One class, `Launcher` in launcher.cpp, holds everything. `layout()` makes the buttons, `model()` the words, `activate()`
+does what a button says. Each screen shows one status line; a new message replaces the last.
+
+### 1.1 The main screen (`kMain`, "main")
+
+**Shows**
+- The family's title, the status line, the settings gear, the updates button, QUIT, and the launcher's version.
+- A banner for the picked game: wide picture, tag (NEW RELEASE for a featured game with an end date, else FEATURED),
+  series, name, one-sentence description, one button. The picked game is the cover last pressed, else the catalog's
+  featured one, else the first. It isn't remembered between starts.
+- Every game's cover: picture, name, series, tag. Featured games first, then the catalog's order.
+- While a game's original files download by themselves, the banner's description is "Getting its game files · N%".
+
+**The banner's button**
+
+| Word | When | Does |
+|---|---|---|
+| PLAY | Ready to play | Starts it, after its notes or the no-music question if there are any |
+| RUNNING (dim) | It runs | |
+| DOWNLOAD | Not installed, a release is known | Asks for the needed games, then where |
+| SET UP | Something is missing; the hover text lists what | Opens the game's page at the first missing row |
+| COMING SOON, COMING LATER (dim) | No release yet | |
+| CANCEL | Its files are being fetched | Stops that |
+
+Beside it: UPDATE TO x.y.z when there is one, and the gear to the game's page. A double click on a cover presses the
+banner's button.
+
+**The updates button:** CHECK FOR UPDATES, CHECKING..., or UPDATE ALL (N), which pulses and opens the box in 1.2.
+
+**What a player can be told here**
+- "Checking for updates...", then "Ready to update: ...", "Everything is up to date." or "Couldn't check X. Check your
+  connection and try again."
+- "X is running." "X closed." "Starting X..." "X updates when it closes." "X is updating in the background." "X is
+  updated to V." "Checking X..."
+- "X did not start: why." "X stopped at its start: the last line of its log." (its files screen opens) "X <how it
+  ended>: see its log." "X has not shown a picture yet: still waiting." "X started itself again: it runs on, but its
+  panel can't follow it."
+- "X did not answer the launcher." "X was not started: its status could not be read." "This X is older than the
+  launcher: update it to set up its game files."
+- "X was removed outside the launcher: it is not installed now." "X's copy at P is gone: the other copy here is used
+  now."
+- "X is installed. Its original game files could not be fetched: why."
+- Offline with nothing installed, over the whole screen: "Can't connect to the internet, and no game is installed yet.
+  Check your connection or firewall, then press CHECK FOR UPDATES to try again." Offline otherwise: only installed
+  games are listed.
+
+**Hidden games:** one the catalog removed and the player doesn't have; one coming soon whose entry says not to show it.
+
+**The settings panel** (drops from the gear): three switches, each with a line under it and saved at once: update the
+launcher automatically, update games automatically, send anonymous usage counts. A click outside, Escape or B closes it.
+
+### 1.2 UPDATE ALL's box (over the main screen)
+
+| State | Shows | Can do |
+|---|---|---|
+| Asking (`kAskBox`) | A row per update: name, from and to, a tick. A running game can't be ticked ("running: close it to update"). The launcher's row: "last: it restarts" | Tick, UPDATE ALL, CANCEL |
+| At work (`kRunBox`) | Each row: waiting, starting, downloading N%, checking and installing, setting up, updating in the background, done, "skipped: why", "failed: why", canceled. One bar | CANCEL: stops the one at work, the rest are canceled |
+| Ended (`kEndBox`) | The same rows. If one failed, the launcher waits: "One didn't update, so the launcher waits for you: it restarts." | UPDATE LAUNCHER, CLOSE |
+
+One failure doesn't stop the others. The launcher's own update goes last. A game already updating in the background is
+waited for (BT-175): CANCEL then only ends the waiting. If that update is held until its game closes, the row says
+"skipped: it updates once it's closed". If it failed, the box does the update itself.
+
+### 1.3 A game's page (`kGamePage`, "game")
+
+**SETTINGS tab**
+- The rebuild's row: "Version V, up to date." / "Update V is ready." / "Linked" / "part of this package." / "Not
+  installed. Version V is on GitHub." / "Not installed. Checking GitHub for the newest version..." / "Not installed.
+  GitHub can't be reached right now." / "Not installed. No download for this computer yet." Its folder is under it.
+  When a needed game's files are missing: "Locate X and Y below first."
+  - LOCATE: pick a copy already on this computer. A release's own file is installed (asked where first); anything
+    else is linked.
+  - DOWNLOAD, UNINSTALL (the launcher's own copy), UNLINK (a linked one).
+- A row per set of original files, the game's own and each needed game's. "Linked: folder", "Linked: downloaded from
+  X", "Missing. Locate your own copy.", "Missing. Not downloaded yet.", "Missing. The download failed: locate your own
+  copy.", "Missing. X isn't installed yet.", "Missing. PLAY finds them.", "Missing. Locate your own copy after it
+  installs.", "Downloaded with the game.", "Checking its game files...", "Its program did not answer: PLAY asks again",
+  "Update it to set up its game files". Buttons LOCATE and DOWNLOAD.
+- CONFIGURE (the game's own settings window), CONTROLLERS, BACK. Everything but BACK is dim while the game runs or the
+  launcher works.
+- After linking: "Linked V: PLAY starts it." "... The launcher's own copy is newer, so PLAY starts that one." "That
+  isn't the rebuilt X..." "That is a copy the launcher installed: there is nothing to link." "Unlinked. Nothing was
+  deleted."
+
+**WHAT'S NEW tab:** the credit line, then each version's notes. Opens by itself once after an update. "Notes need a
+connection." "No release notes yet." "No notes for version X."
+
+**UNINSTALL's question** (in place of the rows): what goes ("Removes folder", "Runs its own uninstaller", "Moves app to
+the trash"), what happens to the game files, and "Your pilots, saves, settings and mods stay." UNINSTALL, UNINSTALL AND
+REMOVE GAME FILES (only where the launcher copied them itself), KEEP IT. Then "X was uninstalled. Your pilots, saves,
+settings and mods are kept." or "Nothing was removed: why." Since BT-174 it first stops that game's background update,
+and files not on the copy's own list are put back, or kept in a "kept files" folder.
+
+### 1.4 Finding the player's own copy
+
+**Find screen (`kSetupScreen`, "find"):** what the game needs, in the game's own words, and "In use: ..." when it has
+one. DOWNLOAD THE GAME FILES or RETRY THE DOWNLOAD (when the catalog lists a source), FIND THE GAME (looks in the usual
+places, then opens the file window), PICK A FILE, PICK A FOLDER, MY DATA FOLDER (MechWarrior 3 and Pirate's Moon only),
+ADD FROM MY DISC (when music, movies or sounds are missing), BACK. "Not found on this computer. Pick it: ..." "Pick the
+copy to use: ..." or why the pick was refused, in the game's words. A file dropped on the window counts as a pick.
+
+**Copies screen (`kCopies`, "copies"):** up to four copies found: folder, "IN USE", version, "nothing missing" or
+"missing: music, movies". Pick one, PICK A FILE, PICK A FOLDER, BACK.
+
+**USE THESE GAME FILES? (`confirm_go_` 1, "found"):** what was found, "Your own files are only read, and may be deleted
+afterwards.", the folder they go into. CHANGE FOLDER, INSTALL, BACK, or a click on the find to pick others. "Nothing was
+copied: why."
+
+### 1.5 The other questions (`kConfirm`, by `confirm_go_`)
+
+| No. | Question | Answers |
+|---|---|---|
+| 2 | Move your data to X? N files, S GB, F GB free there. The old copy stays until you choose. | MOVE, BACK |
+| 3 | Your data is now in X. The old copy is still in Y. Remove it? | REMOVE THE OLD COPY, KEEP IT (Escape too) |
+| 4 | Vulkan is missing (Linux): which packages to install | TRY AGAIN, BACK |
+| 6 | This file has nothing to check it against. Install it anyway? Only install a file from someone you trust. | ADD ANYWAY, BACK |
+| 7 | DOWNLOAD X V? / INSTALL X FROM FILE? / DOWNLOAD its files? Into this folder. | CHANGE FOLDER, DOWNLOAD or INSTALL, BACK |
+| 8 | No music: play without it, or add it from the disc | PLAY WITHOUT MUSIC, PICK A FILE, PICK A FOLDER, BACK |
+| 9 | X needs A and B. Install all three? Up to 1.4 GB. Also when one of them can't be downloaded now | INSTALL ALL, INSTALL, INSTALL ANYWAY, CANCEL |
+
+5 is unused.
+
+### 1.6 Work, data, notes, update, controllers
+
+- **Work (`kWorking`, "work"):** what is being done, one bar for the whole press, "MechWarrior 3: 287 of 668 MB · 4.1
+  MB/s · about 2 min left", the part under way, CANCEL. It covers everything else until it ends. Installing, updating,
+  uninstalling, checking a file, getting original files, looking at a pick, copying it in, adding from a disc,
+  converting movies, moving data, removing the old copy, the launcher's own download.
+- **What can go wrong in work,** always one sentence: no connection, the server didn't answer in time, the file arrived
+  damaged, the release can't be checked, no room on the disk, the folder can't be written, an administrator is needed,
+  the game is running, the game's program did not answer, macOS made a read-only copy of the app, "The update did not
+  finish."
+- **Data (`kDataScreen`, "data"):** where settings, pilots, saves and movies are. MOVE IT TO ANOTHER FOLDER, MOVE IT
+  BACK TO THE USUAL FOLDER, BACK. "Stopped. Nothing was changed." "The old copy stays in X." "N files of the old copy
+  could not be removed, in X."
+- **BEFORE YOU PLAY (`kNotes`, "notes"):** a game's notes, shown again only when they change. ADD FROM MY DISC, OK.
+- **Launcher update (`kUpdateScreen`, "update"):** notes, UPDATE, BACK. Only tests open it now; UPDATE ALL replaced it.
+- **Controllers (`kControls`, "controls"):** a row for the keyboard and each controller: set up, ready with the game's
+  own buttons, not set up (unknown controller), or "Close the game first". While one is set up: "PRESS FIRE", step 3 of
+  12, hold to skip, CANCEL. "X is set up." "This controller could not be set up." "Could not save F." "No controller is
+  connected." "This game's controller setup could not be read."
+- **System windows:** the file and folder windows; a box when a game crashed that runs from the launcher's own Linux
+  package; the launcher's own crash box; a box at the start when the data folder's drive isn't connected.
+
+### 1.7 What happens without a press
+
+The catalog is fetched at the start, every four hours and after an install. Newest versions are checked. Games and the
+launcher update in the background when their switches are on, one game at a time and only while it is closed. Missing
+original files are fetched. Copies installed elsewhere are linked. A stopped install is mended. Counts are sent.
+
+### 1.8 Keys and controller
+
+Arrows, the d-pad and the left stick move to the nearest button and repeat when held. Tab goes in order. Enter, Space, A
+and Start press. Escape, B and Back go back; on the main screen they quit. LB and RB change tabs. The controller is
+ignored while the window isn't in front, and everything is ignored while a game starts or a file window is open. Since
+BT-175 a press counts only when it goes down and up on the same button, and Escape or B cancels work.
+
+### 1.9 The check list: every button and screen, and where it went
+
+Every value of `enum Id` in launcher.cpp. The right column is section 2's action, or why it has none.
+
+| Button id | In the interface |
+|---|---|
+| `kMw3`, `kPm`, `kMw1`, `kKitPlay` | `play` |
+| `kQuit` | `quit` |
+| `kGameInstall` | `install` |
+| `kGameUpdate` | `update` |
+| `kInstallFile` | `install_file` (no button today; LOCATE does it) |
+| `kInstallFileGo` | question `unchecked_file` |
+| `kPlaceGo`, `kInstallTo` | question `where` and its CHANGE FOLDER |
+| `kNeedsGo` | question `needs` |
+| `kFixGet`, `kFixSetUp` | `install` or `files_open` (the banner's SET UP; `next` says which) |
+| `kFixFiles`, `kGetOriginal` | `files_download` |
+| `kPageFiles` | `files_open` |
+| `kPageOpen`, `kGear`, `kCover`, `kPageTabGame`, `kPageTabNotes` | the page's own (which screen is open is not the C++'s business) |
+| `kFind` | `files_search` |
+| `kPoint`, `kPickFile`, `kPickFolder`, `kCopyPick`, `kPickOther` | `files_pick` |
+| `kCopy` | `files_use` |
+| `kGo` | question `use_files` |
+| `kAddDisc` | `files_add` |
+| `kPlayNoMusic` | question `no_music` |
+| `kNotesOk` | question `before_play` |
+| `kGameLocate`, `kGameLink` | `locate` (`kGameLink` has no button; a dropped file still uses it) |
+| `kGameUnlink` | `unlink` |
+| `kGameUninstall`, `kUninstallGo`, `kUninstallAll`, `kUninstallBack` | `uninstall`, question `uninstall` |
+| `kGameRemove` | dropped: uninstalling a linked copy; its code is there, no button since GAME FILES' new rows |
+| `kGameConfigure` | `configure` |
+| `kGameControls`, `kCtlSetUp`, `kCtlCancel` | `controls_open`, `controls_start`, `controls_cancel` |
+| `kData` | the page's own |
+| `kDataPick`, `kDataUsual` | `data_move` |
+| `kMoveGo`, `kRemoveOld`, `kKeepOld` | questions `move_data`, `remove_old_data` |
+| `kUpdates` | `check_updates`, or the page's own box, then `update_all` |
+| `kUpdateTick`, `kUpdateClose` | the page's own |
+| `kUpdateAll`, `kUpdateLauncher`, `kUpdateCancel` | `update_all`, `update_launcher`, `cancel` |
+| `kSelfUpdate`, `kUpdateGo`, `kUpdateNotNow` | dropped with the update screen; `update_launcher` |
+| `kSettings` | the page's own |
+| `kSettingsRow` | `setting_set` |
+| `kVulkanAgain` | `play` again (error `graphics`) |
+| `kCancel` | `cancel` |
+| `kBack` | the event `back`; the page decides |
+| `kGameBack`, `kPatch` | dropped: nothing uses them |
+
+| Screen (log name) | In the interface |
+|---|---|
+| main | `games`, `launcher`, `banner`, `messages` |
+| UPDATE ALL's box | `games[].update`, `launcher.update`, then the jobs of one group |
+| settings panel | `settings` |
+| game, both tabs | `games[]`, `notes_get` |
+| find, copies | `finder` |
+| confirm 1 to 9, notes | a question the base draws (2.4) |
+| work | `jobs[]` |
+| data | `launcher.data_folder`, `data_move` |
+| update | dropped |
+| controls | `controls` |
+| the file window | `picking` is true meanwhile |
+| the crash and drive boxes | stay the C++'s own system boxes: they show when there may be no page |
+
+### 1.10 Odd things, and whether to keep them
+
+| Today | Keep? |
+|---|---|
+| The launcher as a game's own setup (`setup_only`, `pm`, `choose_again`): about 20 places in launcher.cpp, and nothing sets them any more | No. Delete it in the first step |
+| Update screen, `kPatch`, `kGameBack`, `kGameRemove`, question 5, `movies_to_convert` (always 0), the disc drives' look (always empty) | No |
+| Work covers the whole launcher: nothing else can be looked at during a 600 MB download | No. The page shows jobs where it likes |
+| One status line, so a second message hides the first | No. The last five are kept, and a game's failure stays with the game |
+| A failed search opens the file window by itself | No on a page: it says "Not found on this computer" beside the pick buttons. It surprises on a controller |
+| Four copies listed at most, ten games at most (`kMaxGames`) | No limit |
+| The picked game forgotten at the next start | No. The page stores it (2.8) |
+| Some asks stop the picture for up to 60 s (a game's `--describe`, `--copies`, `--search`; `--controls`) | No. They become jobs |
+| Escape or B on the main screen quits | The page's choice; the event is only `back` |
+| "MechWarrior 3 isn't installed yet: press INSTALL on its card." There is no INSTALL and no card | No. Use the error's `next` |
+| The launcher's update waits for a press when a game's update failed | Yes |
+| A picked release file is installed, anything else is linked | Yes, it saves a question; the page must say so by the button |
+| Quitting stops the work and undoes it | Yes, but ask first (question `quit`) when a job of the player's is running |
+
+## 2. The interface, version 1
+
+### 2.1 How a page talks to the launcher
+
+The base puts one object in the page before its scripts run:
+
+```js
+launcher.interface            // 1
+launcher.state                // everything there is to read (2.2), always whole
+launcher.on("change", fn)     // fn(names): launcher.state is new; names of the parts that changed
+launcher.on("back", fn)       // and the other events (2.5)
+launcher.ask("install", {game: "mw3"})   // a promise of the answer (2.3)
+```
+
+- **State, not a stream of changes.** The page draws `launcher.state`. It never adds up events, so it can't get out of
+  step. Under it, the C++ sends whole parts ("the game mw3", "the jobs") with a rising number. The base's script puts
+  them in place, and asks for everything again if a number is missing.
+- **A page opened late, reloaded or crashed loses nothing:** all work lives in the C++. A new page reads the state and
+  finds the download at 43%. A question open at that moment stays open too.
+- **Order:** the state an action changed always arrives before the action's answer.
+- **How often:** progress at most ten times a second, everything else at once.
+- **Names a page doesn't know are ignored.** So are values: an unknown `status` is shown as "not available now".
+
+### 2.2 What a page reads
+
+A `?` after a name means it can be null. All words are finished sentences or names in plain text, never HTML.
+
+```js
+launcher.state = {
+  launcher: {
+    name: "BattleTech launcher", title: "BATTLETECH", version: "2.7.0",
+    system: "windows",              // windows | mac | linux
+    online: true,                   // null: not known yet
+    checking: false,                // newest versions being asked for
+    update?: {version: "2.7.1", status: "available"},  // available | downloading | restart (in place at the next start)
+    data_folder: "C:/Users/...",    // for showing only; an action never takes it back
+    data_movable: true,             // this family keeps data that can be moved
+    front: true,                    // the window is in front
+    quiet: false                    // true: stop moving pictures (a game runs or starts, or the window is hidden)
+  },
+  input: {using: "pad", hints: {press: "A", back: "B", tab_left: "LB", tab_right: "RB"}},  // mouse | keys | pad
+  picking: false,                   // the system's file window is open: the page waits
+  asking: false,                    // the base is showing a question over the page (2.4)
+  games: [Game], jobs: [Job], finder?: Finder, controls?: Controls,
+  settings: [Setting], banner: {hidden: false, items: [BannerItem]},
+  messages: [Message], store: {}    // store: 2.8
+}
+```
+
+**Game.** In the order to show them. Games a player shouldn't see are not in the list.
+
+```js
+{
+  key: "mw3", name: "MechWarrior 3", description: "Lead a lance of BattleMechs ...",
+  system: "Windows", year: 1999, series: "MECHWARRIOR", group: "MechWarrior 3", tags: [],
+  featured?: "new",                 // new | featured
+  art: {cover: "launcher://art/mw3/cover", scene: "launcher://art/mw3/scene"},   // small, large; either may be null
+  status: "ready",                  // one of the seven below
+  running: "",                      // "" | "starting" | "running"
+  installed?: {version: "1.13.0", from: "launcher", folder: "...", bytes: 61000000},
+                                    // from: launcher | linked | package (came with the launcher)
+  newest?: {version: "1.13.0", download_bytes: 43000000},
+  update?: {version: "1.13.0", held: false},   // held: downloaded, waits for the game to close
+  next: {action: "play", input: {}, words: "", missing: []},   // the one thing to offer first
+  can: {play: true, update: false, uninstall: "Close the game first."},
+  files: [FileSet], problem?: Error,
+  settings: [], links: [{name: "issues", words: "Report a problem"}],
+  unseen_notes: false               // updated since the player last read WHAT'S NEW
+}
+```
+
+| `status` | Means | The list in the story |
+|---|---|---|
+| `coming` | No release yet | Coming later |
+| `available` | Not installed, can be | Can be installed |
+| `unavailable` | Not installed and can't be now; `problem` says why (offline, nothing for this computer) | |
+| `checking` | Its own program is being asked | |
+| `needs_files` | Installed, the original files are missing | Needs the player's own copy |
+| `needs_games` | Installed, another game or its files are missing | |
+| `ready` | PLAY starts it | Installed, ready |
+
+*Update available*, *running* and *failed* are `update`, `running` and `problem`, beside the status: a game can be ready,
+running and have an update at once.
+
+- **`next`** is today's banner button, worked out in the C++ so that every launcher agrees: `play`, `install`,
+  `files_open`, `files_download`, `cancel` or `none`, `input` for what to pass besides the game. `missing` is the hover
+  text's list.
+- **`can`** has a value for each of a game's actions: `true`, `false` (doesn't apply; hide it) or a sentence (show it
+  dim, with this as the reason).
+
+```js
+FileSet = {game: "mw3", name: "MECHWARRIOR 3", own: true,   // own: this game's; else a needed game's
+  status: "missing",                // linked | missing | downloaded | unknown | with_game (comes with the install)
+  words: "Missing. Locate your own copy.", folder?: "...", from?: "the Internet Archive",
+  version: "1.2", lacks: ["music"], // plays without these
+  download?: {bytes: 625000000, from: "the Internet Archive"}}
+
+Job = {id: "j7", kind: "install", game?: "mw3", group?: "g2",
+  status: "working",                // waiting | working | done | failed | canceled
+  title: "Installing MechWarrior 3", words: "287 of 668 MB · 4.1 MB/s · about 2 min left",
+  part: "the original game files", fraction?: 0.43,   // null: not known
+  background: false, can_cancel: true, error?: Error}
+// kind: install update uninstall files_download files_look files_search files_install files_add file_check repair
+//       data_move data_remove_old launcher_update
+
+Finder = {game: "mw3", words: "MechWarrior 3 needs your own copy of the game. Show us your disc, ...",
+  pick_words: "a disc image, a download, or Mech3.exe", searching: false, searched: true,
+  found: [{id: "c1", words: "MechWarrior 3 1.2", folder: "D:/", in_use: true, lacks: ["music"]}],
+  refused?: Error,                  // why the last pick was no good
+  can_add: ["music"], can_download: true}
+
+Controls = {game: "chr", devices: [{id: "d0", name: "Keyboard", status: "ready", words: "The game's keys"}],
+  setting_up?: {device: "d1", words: "PRESS FIRE", step: 3, steps: 12, can_skip: true}}
+
+Setting = {key: "update_games", name: "Update games automatically", words: "Downloaded in the background, ...",
+  kind: "switch", value: true, default: true, choices: []}   // kind: switch | choice | number (with min, max)
+
+BannerItem = {id: "mcg-out", title: "MechCommander Gold is out", words: "One line.", art: "launcher://art/...",
+  game?: "mcg", link?: "notes", hidden: false}
+
+Message = {id: 41, kind: "good", words: "MechWarrior 3 closed.", game?: "mw3"}     // good | info | bad; the last five
+
+Error = {code: "damaged", words: "The download arrived damaged, so nothing was installed. Try again.",
+  next: ["install"]}                // actions worth offering, may be empty
+```
+
+Finished jobs stay in the list until the page closes them or ten newer ones have ended, so a result can't be missed.
+
+**Not there yet.** These are in the interface so pages can be written for them, and are empty until their own work is
+done: `system`, `year`, `banner.items` and `links` (new, optional catalog fields); a game's `settings` (today only the
+game's own window, `configure`; a game would have to list them through the contract); `can.repair`.
+
+### 2.3 What a page can ask for
+
+Every action answers soon, with `{ok: true}`, `{ok: true, job: "j7"}` or `{ok: false, error: Error}`. The answer means
+"started", not "finished": how it goes is in `jobs`. "Asks" is the question the C++ puts first. If the player says no,
+the answer is the error `declined`, with no words, and nothing has happened. Any other error is also put in `messages`,
+so a page that only draws the state still shows it.
+
+| Action | Input | Asks | Fails with |
+|---|---|---|---|
+| `play` | game | `before_play`, `no_music` when they apply | `running`, `needs_files`, `needs_games`, `graphics`, `no_answer`, `busy` |
+| `install` | game | `needs` when others are missing, then `where` | `offline`, `no_release`, `no_build` |
+| `update` | game | | `running` (then done once it closes: `{ok: true, held: true}`) |
+| `update_all` | games (keys), launcher (yes or no) | | |
+| `uninstall` | game | `uninstall`, always | `running`, `no_uninstaller` |
+| `repair` | game | `repair` | `offline`, `running` |
+| `cancel` | job, or group | | `too_late` |
+| `job_close` | job | | |
+| `install_file` | game | the file window, `unchecked_file`, `where` | `not_this_game`, `damaged` |
+| `locate` | game | the file window; `where` for a release's file | `not_this_game` |
+| `unlink` | game | | |
+| `open_folder` | game, or "data" | | `not_installed` |
+| `configure` | game | | `running` |
+| `files_open`, `files_close` | game | | `too_old`, `no_answer` |
+| `files_search` | | | |
+| `files_pick` | kind (file or folder) | the file window, then `use_files` | in `finder.refused` |
+| `files_use` | found (its id) | `use_files` | |
+| `files_add` | kind | the file window | |
+| `files_download` | game | `where` | `offline` |
+| `notes_get` | game | | `offline`. Answers `{notes: [{version, lines: [{kind, text}]}], credit}` and marks them read |
+| `setting_set`, `setting_reset` | key, value, game? | | `bad_input` |
+| `controls_open`, `controls_start`, `controls_cancel`, `controls_close` | game; device | | `running`, `no_answer` |
+| `data_move` | to ("pick" or "usual") | the file window, `move_data`, then `remove_old_data` | `running`, `disk_full` |
+| `check_updates` | | | `offline` |
+| `update_launcher` | | | |
+| `open_link` | item (a game, a banner item or "launcher"), link (its name) | | `no_link` |
+| `banner_hide` | hidden, item? (left out: all of it) | | |
+| `message_close` | id | | |
+| `store_set` | key, value | | `store_full` |
+| `quit` | | `quit` while a job of the player's runs | |
+
+The other error codes: `failed` (anything else), `server`, `damaged`, `unsigned`, `disk_full`, `no_write`, `needs_admin`,
+`did_not_start`, `stopped` (a game ended at its start), `crashed`, `not_finished` (an update handed to a helper),
+`declined`, `canceled`, `busy` (this game is being changed), `busy_elsewhere` (by another launcher or a command),
+`bad_input`, `unknown_action`.
+
+A page asks twice for the same thing? It gets the job already there.
+
+### 2.4 Questions a page can't skip
+
+**Every question is asked and drawn by the base, over the page. The page can't see it, answer it or cover it.** It only
+sees `asking: true`. In the C++ a question is plain data:
+
+```js
+{id: "uninstall", title: "UNINSTALL MECHWARRIOR 3?",
+ lines: ["Removes C:/Games/BattleTech/MechWarrior 3", "Your pilots, saves, settings and mods stay."],
+ folder?: "...",                    // with CHANGE FOLDER beside it
+ choices: [{id: "yes", words: "UNINSTALL"}, {id: "all", words: "UNINSTALL AND REMOVE GAME FILES", danger: true},
+           {id: "no", words: "KEEP IT"}],
+ start_on: "no", back: "no"}
+```
+
+Today's RmlUi confirm screens draw it, a web launcher draws it with the base's own page in a second view on top, and a
+terminal prints it. The family's colors and fonts reach it through a small theme file, nothing else. On a dangerous
+question the focus starts on the safe answer, and a press that began before the question opened doesn't count.
+
+Not the system's message box: a controller can't work it, and it looks foreign in full screen. Not the page: one bug
+there, or catalog text let in as HTML, would be enough to delete a game.
+
+All questions go this way, the harmless ones too: one way to ask, and every launcher and the terminal have them from the
+start. If a launcher later wants to draw "where should it go?" itself, that can be added for harmless questions without
+breaking anything.
+
+The questions: `needs`, `where`, `unchecked_file`, `use_files`, `no_music`, `before_play`, `uninstall`, `repair`,
+`move_data`, `remove_old_data`, `quit`. Vulkan's help (question 4) becomes the error `graphics`: its words name the
+packages, and pressing PLAY again is the TRY AGAIN.
+
+### 2.5 What a page is told
+
+`change` is the only one a page must have. The others are moments, which state can't show:
+
+| Event | Carries |
+|---|---|
+| `change` | The names of the parts that changed |
+| `back` | Escape, B or Back. The page closes what is open, or asks to `quit` |
+| `tab` | -1 or 1: LB, RB, Ctrl+Page Up, Ctrl+Page Down |
+| `move`, `press` | Before the base moves the focus or presses (2.7). The page can do it itself instead |
+| `game_started`, `game_ended` | The game. `launcher.quiet` says the same as state |
+| `job_ended` | The job |
+| `front` | The window came to the front or left it |
+
+### 2.6 Several things at once
+
+- **One line of jobs for the player, one behind it for the background.** In each, one job runs and the rest wait in
+  order. A player's press never waits for a background download, as today.
+- **Never two jobs on one game.** A press on a game the background is updating takes that job over: it moves into the
+  player's line. Canceling it then puts it back in the background rather than stopping it (BT-175's rule).
+- **UPDATE ALL and an install with needed games** are several jobs with one `group`. A failure doesn't stop the rest of
+  an UPDATE ALL; it does stop the games that needed the failed one. The launcher's own job comes last, and only starts
+  by itself if nothing in the group failed.
+- **Games running** are not jobs. A game that runs can't be changed. Its update waits (`held`).
+- **Cancel** works until the new files are being put in place; then `can_cancel` is false for that second or two.
+- **Quitting** stops jobs and undoes what was half done; games go on.
+
+### 2.7 Mouse, keys and controller
+
+The base's script gives a page all three, so a page only needs ordinary `<button>`s:
+
+- Arrows, the d-pad and the left stick move the focus to the nearest thing that can have it (today's rule and repeat).
+  Enter, Space, A and Start click it. Tab goes in order. The right stick scrolls.
+- The page hears `move`, `press`, `back` and `tab` the same way from keys and controller, and can take over any of them
+  (a carousel, say). In a text field the keys stay the field's.
+- `input.using` changes with the last thing touched, and `input.hints` has the names on the player's own controller.
+- The C++ reads the controller and passes it on only while the window is in front, no game is starting, no file window
+  or question is open. The browser's own gamepad access is off, so there is one path.
+- While a controller is being set up (`controls.setting_up`), its presses go to the C++ alone.
+
+### 2.8 A page's own store
+
+`store_set` keeps a value under a name; `launcher.state.store` has them all. Text, numbers, lists and objects, 64 KB in
+all, in one file in the launcher's data folder. Setting null removes one. The game picked last goes here. Nothing the
+C++ reads is in it, so a broken store can cost a page's choices, never a game. The browser's own storage is off.
+
+### 2.9 Who writes the words
+
+| The C++ (one place, also for the terminal) | The page |
+|---|---|
+| Errors and reasons, progress, questions, messages, what a game needs, a file set's state | Labels on buttons, headings, tabs, empty states, layout |
+| From the signed catalog: names, descriptions, notes, banner items | How any of it is cut, colored or left out |
+
+A page branches on `code` and `status`, never on words. That also leaves room for other languages later; there is only
+English now.
+
+### 2.10 What a page never gets
+
+- **Files.** A page never sends a path. It asks for a pick; the C++ opens the system's window and keeps the answer. The
+  folders in the state are for showing. A file dropped on the window goes to the C++ as a pick and the page isn't told
+  its path. The browser's own file fields are off.
+- **Commands or programs.** Only the actions above.
+- **Addresses.** `open_link` names an item and one of its links in the signed catalog, and the player's own browser
+  opens it. The page can't fetch: only `launcher://` loads, which serves the launcher's own files and the catalog's
+  checked pictures. New windows, downloads and leaving the page are blocked.
+- **Trust.** Keys, signatures, catalog and download addresses, sums and tokens aren't in the state at all.
+- **Code from data.** The base sets a content policy: no inline script, no eval. Catalog and notes text comes as plain
+  text and lines, never HTML.
+- **Other frames.** Only the top page of `launcher://` can talk to the C++.
+
+### 2.11 Versions
+
+- `launcher.interface` is a whole number, 1. **Adding** a field, action, event, status or error code doesn't raise it.
+  **Changing or removing** one does.
+- A family's pages say what they were written for in `page.json`: `{"interface": 1, "start": "index.html"}`. The base
+  keeps answering the version before its own, in one small translating layer.
+- Pages for a newer interface than the base has are not opened. The base's own plain page shows instead.
+- **The base's own plain page** also shows when the family's page doesn't load or crashes twice in ten seconds. It lists
+  the games with PLAY, says what happened and offers UPDATE THE LAUNCHER, so a bad page can always be replaced. If
+  Chromium itself won't start, a system box says so and the update still runs at the start by itself.
+- Pages and base ship in one package, so in practice they match. This is for a family that lags behind the kit.
+
+### 2.12 The same actions from a terminal
+
+The same program, asked with a word instead of a window (BT-192). It opens no window and loads no Chromium; only a game
+needs a display.
+
+| Command | Action |
+|---|---|
+| `list` | reads `games`: key, name, version, status, update |
+| `install mw3 [--folder DIR]` | `install` |
+| `setup mw3 [FILE or FOLDER]` | `files_open`, then `files_search`, or the pick given. Several found: a numbered list |
+| `play mw3` | `play`; ends when the game does and says how it went |
+| `update [mw3 ...]` | `update_all`; without a name, all games, then the launcher |
+| `uninstall mw3 [--game-files]` | `uninstall` |
+| `help`, `--version` | |
+
+- **Questions** are printed with their choices, and the answer is typed. `--yes` gives the ordinary answer to all of
+  them. It never picks a dangerous one: removing the game files too has to be asked for by name. Without a terminal to
+  type in and without `--yes`, a question ends the command.
+- **Progress** is one line rewritten in place, or a line every few seconds when the output goes to a file.
+- **Errors** are the same sentences, on the error output.
+- **Ctrl+C** is `cancel`: it undoes, then ends.
+- **`--json`** prints the interface's own shapes, one object a line: jobs, then the answer.
+- **Exit codes:** 0 done, 1 failed, 2 not a command it knows, 3 canceled or declined, 4 a question nobody could answer,
+  5 the game is being changed by something else.
+- `--status`, `--setup` and `--ready-file` stay as they are: the launcher in MechWarrior 3's own Linux package passes
+  those on to the game beside it. Bare words don't collide with them.
+
+**One changer at a time.** Before a job changes a game, it takes a lock: a file per game in the data folder, locked
+through the system so that it is free again however the program ends, with "installing" and the process number in it. A
+second launcher or a command gets `busy_elsewhere`: "MechWarrior 3 is being installed by another launcher." One more
+lock covers what the games share: settings, the catalog, the launcher's own update. When a lock is let go, a small
+counter file goes up; an open launcher looks at it every second and reads those games again, so a game installed from
+the terminal appears by itself. Today two open launchers have no such guard at all.
+
+Two launchers with different data folders don't see each other's locks. That is right for portable copies, which have
+their own games, and I'd leave the rest.
+
+### 2.13 Everything asked for by retro-re's lead
+
+All of the list in the story's comments is covered: the reads in 2.2, the asks in 2.3, the events in 2.5. Three things
+came out differently:
+
+- *Failed* and *running* sit beside a game's status rather than being one.
+- *Try again* is the same action again; an error's `next` names it.
+- The game picked last is in the page's store, not a field of its own.
+
+And four are named now but need work outside the core: banner items, links, `system` and `year` (catalog), repair, and
+each game's own settings as a list.

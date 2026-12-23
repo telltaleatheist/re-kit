@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<!-- A launcher's main screen against interface 1 (docs/plan-launcher-pages.md). Opened in an ordinary browser it runs
+     on made-up-data.js; in a launcher that file does nothing, and a package leaves it out. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Launcher</title>
+<link rel="stylesheet" href="page.css">
+<script src="made-up-data.js" defer></script>
+<script src="page.js" defer></script>
+</head>
+<body>
+  <header>
+    <h1 id="title"></h1>
+    <p id="message" role="status"></p>
+    <button id="updates"></button>
+    <button id="quit">QUIT</button>
+  </header>
+  <main>
+    <section id="banner">
+      <p id="series"></p>
+      <h2 id="name"></h2>
+      <p id="description"></p>
+      <div id="work" hidden><progress id="bar" max="1"></progress><p id="words"></p></div>
+      <button id="next"></button>
+      <button id="update" hidden></button>
+    </section>
+    <section id="covers" aria-label="Your library"></section>
+  </main>
+  <footer id="hints"></footer>
+</body>
+</html>

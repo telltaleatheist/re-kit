@@ -1,0 +1,172 @@
+# The launcher's C++ without its screens (plan, BT-184, 2026-12-23)
+
+How launcher.cpp comes apart into a core that knows no screen, no window and no family, in steps that each leave a
+launcher fit to release. The core offers the data, actions and events of plan-launcher-pages.md (called "the interface"
+here). Three things stand on it: today's RmlUi screens, web pages if they come, and the terminal commands (BT-192).
+
+Written from b7db32f with BT-174, BT-175 and BT-176 about to land. Code is named by function.
+
+## 1. The shape
+
+```
+              core  (rekit_launcher_core: no SDL window, no RmlUi, no Chromium)
+   state + actions + events + questions,  tick()
+      |                    |                        |
+  RmlUi screens        web pages                 terminal
+  (today's look,       (a library of its own,    (commands, BT-192)
+   later removed)       loaded when needed)
+```
+
+**The program itself must not link Chromium.** The commands have to run on a bare Linux without the libraries Chromium
+wants, and the launcher has to be able to update itself when Chromium won't start. So the window part is a library the
+program loads when it opens a window. The core also never starts SDL's video. SDL's processes, files and threads are
+fine without a display, so they stay.
+
+**One thread owns the core.** It is the program's main thread. Everything in the state, every action and every rule
+runs there, so there are no locks in the logic.
+
+### 1.1 The parts
+
+| Part | State it owns | From today's code |
+|---|---|---|
+| **State** | The numbered snapshot, who listens | new; takes over what `model()` works out |
+| **Games** | For each game: where its copy is, its record, what its program said, linked or ours, what blocks it | `resolve_games`, `find_link`, `gone`, `kit_refresh`, `ask_later`, `asks_collect`, `blocked`, `need_where`; `installed_`, `linked_`, `source_`, `kit_status_`, `later_`, `games_place_`, `files_place_` |
+| **Catalog** | The catalog in use, a fetched one that waits, newest versions, online or not | `start_catalog_fetch`, `take_catalog`, `start_games_check`, `take_games_check`, `recheck`, sdl_catalog; `checks_`, `self_check_`, `offline_` |
+| **Jobs** | The two lines, groups, progress, results | `Work`, `finish_work`, `job::Job`, `update_queue_`, `upd_rows_`, `next_update`, `BgGame`, `auto_original` |
+| **Installs** | Nothing of its own: the jobs that change a game | `install_game_now`, `install_file_go`, `uninstall_go`, `get_original`, `needs_go`, `game_installed`, sdl_games |
+| **Finder** | One search for the player's own copy | `open_kit_files`, `kit_look`, `kit_looked`, `kit_install`, `find_copies_served`, `search`, `add_disc`; `kit_files_`, `kit_ask_`, `copies_`, `files_into_` |
+| **Questions** | The one open question and what waits for it | `confirm_go_`, `ask_needs`, `ask_place`, `notes_once`, `Launcher::moved`'s ask |
+| **Runs** | A game each: its process, ready file, log | `track`, `start_game`, `run_kit`, `watch_game`, `game_exited`, `configure_game`, `mount_wait`; `runs_` |
+| **Own update** | The launcher's newer version, a staged one | `start_self_check`, `start_bg_stage`, `kUpdateGo`'s work, sdl_update |
+| **Kept** | Settings, notes seen, a page's store, mw3.cfg's keys, the data folder and its move | launcher_settings, `seen`, `keep_notes`, `ask_move`, `start_move`, own:: |
+| **Controllers** | One device being set up | `open_controls`, `ctl_start`, `ctl_event`, `ctl_step_done` |
+| **Counts** | What is still to send | `count_update`, `report_start_try`, `report_play` |
+
+### 1.2 What the core asks of the outside
+
+A small set of functions given to it at the start, so tests and the terminal can stand in for each:
+
+| Asks | A window gives | The terminal gives | A test gives |
+|---|---|---|---|
+| Put this question | RmlUi's confirm screen, or the base's page | Printed, answer typed | The next answer from a list |
+| Pick a file or folder | The system's window | Not asked; the command names it | A path, or "canceled" |
+| Open this folder or link | The system | Printed | Noted |
+| Come to the front | The window | nothing | Noted |
+| The time | The clock | The clock | A clock the test moves |
+
+Running programs and fetching stay direct calls. Today's tests already swap those with stand-in programs and `file://`
+addresses, which tests more of the real code than a fake would.
+
+### 1.3 Threads
+
+| Thread | May touch |
+|---|---|
+| Main | Everything |
+| A job's worker | Its own inputs (copied in), files on disk, its game's lock. It reports by putting a message in the core's inbox |
+| Asks (a game's status, versions, the catalog, notes) | The same: copied in, answered through the inbox |
+| The file window's answer (another thread on some systems) | The inbox |
+| Chromium's own threads | Never the core. Its messages go to the inbox, the state goes back as text |
+
+`tick()` empties the inbox, moves the jobs on and says what changed. The inbox wakes the main loop, so nothing polls:
+today about ten "is it done?" flags are read every frame. The calls that stop the picture today (a game's
+`--describe`, `--copies`, `--search`, `--controls`) become asks.
+
+Quitting keeps today's rule: network asks are stopped, not waited for.
+
+### 1.4 Testing without a window
+
+A new test program in the kit, `rekit_launcher_core_tests`. The launcher's tests all live in the hub now, though its
+code is here. Each test gets a scratch folder, stand-in games (small programs that answer `--status` and `--setup`, as
+the hub's tests have), `file://` addresses, a clock it moves and a list of answers. It calls an action by name, ticks
+until quiet, and compares the state as JSON. The terminal's `--json` prints the same shapes, so the finished program can
+be checked the same way.
+
+The hub's tests stay the guard for every step. They drive the real program through its check variables and read its log
+lines, so **the log lines are part of what a step must not change.**
+
+### 1.5 What still assumes BattleTech
+
+BT-177 and BT-178 own these. The core should start after BT-177, so it never contains them.
+
+| What | Where | Story |
+|---|---|---|
+| The first three games read by place, with no check they exist | `kMw3At`, `kPmAt`, `kMw1At`, `known_games()`; `open_files`, `can_open_files`, `start_game`, `start_pm`, `run_mw1_remake`, `mw1_needs`, launcher_main's hand-off and its `o.bins[kMw3At]` | BT-177 (1) |
+| The kit isn't told the family | `rekit::use_family` never called | BT-177 (2) |
+| BattleTech's and MicroProse's folders | sdl_games.cpp, launcher_pick_start.cpp | BT-177 (3) |
+| The user folder's names | `own::usual_folder`, `pm_usual`, `record_folder`, "MechWarrior 3 Data" | BT-177 (4) |
+| Words: pilots, mw3.log, Vulkan's help, the error box, `kFindWords`, `kFindWordsPm`, `own::game_words`, Mech3.exe, "Downloading MechWarrior 3 Rebuild", what a disc adds, the legal line in launcher.rml | launcher.cpp, launcher_own.cpp, vulkan_check.cpp | BT-177 (5) |
+| The counts switch shown with nowhere to send | settings_list.cpp | BT-177 (6) |
+| Fixed names: MW3_PREF_ROOT, MW3_LAUNCHER_WATCHES, MW3_RESTARTED_FROM, mw3.cfg, mw3-update-, "mw3:" before log lines, the license's last paragraph | several | BT-178 |
+| Only games 0 and 1 have files the launcher copied itself, a data folder that moves, and no `--status` when old | `own_files`, `files_pm_`, `older_game` | not listed: add to BT-177's hook |
+| "on GitHub" in a game page's words | `layout` | not listed; a family may publish elsewhere. The words go to the page |
+| Ten games at most | `kMaxGames`, the button ids' ranges | not listed; step 4 here |
+
+## 2. The steps
+
+Before the first: BT-174, BT-175 and BT-176 in main (they touch the same functions), then BT-177 (8 points already on
+it). BT-178 can come at any time.
+
+Every step moves code behind today's RmlUi screens and is released, or not, like any other change. In all of them:
+`layout()`, `model()` and `activate()` shrink; the screens' pictures stay the same byte for byte (tools/launcher/shots.sh
+in the hub); log lines stay.
+
+"Guard" names the hub's tests that already cover the part, without their `sdl_program_launcher_` start.
+
+| No. | What moves | Guard | Risk | Points |
+|---|---|---|---|---|
+| 1 | **Dead code out.** `setup_only`, `pm`, `choose_again`, `kPatch`, `kGameBack`, `kGameRemove`, `movies_to_convert`, question 5. The check variables' presses (in `run()` and spread around) go into a file of their own | All pictures; the whole launcher file once | Low. A check that quietly used one | 3 |
+| 2 | **The state, written out.** The interface's types, `Launcher` fills them each time something changes, a JSON writer, a check variable that saves it. Nothing reads it yet but tests. This settles section 2.2 of the interface in real code | New: the state beside what each screen shows, for every picture | Low; finds the interface's mistakes early | 5 |
+| 3 | **Small parts:** Kept (settings, notes seen, the store) and Counts. The clock | settings_gear_panel, whats_new_*, sends_its_report, counts_updates, `launcher_settings_*` | Low | 3 |
+| 4 | **Games.** What is installed and what each game says, with asks through the inbox. No fixed number of games | family_cards, page_lists_its_game_files, never_plays_an_unread_status, sees_a_game_removed_while_open, asks_together, says_an_unknown_status_is_not_older | Medium: many functions read these arrays | 5 |
+| 5 | **Catalog and newest versions** | takes_a_fetched_catalog, takes_only_a_signed_catalog, takes_a_catalog_while_open, rechecks_while_open, checks_for_updates | Medium: signed data. The reader and its checks don't change | 3 |
+| 6 | **Questions.** `confirm_go_`'s numbers become named questions with choices; the confirm screen draws any of them | downloads_go_where_asked, installs_what_a_game_needs, says_what_vulkan_needs, page_after_an_uninstall | Low | 3 |
+| 7 | **Jobs.** `Work` becomes a list of jobs with ids; each branch of `finish_work` becomes that job's own end. Still one at a time, on the same work screen | shows_one_bar_for_a_download, `launcher_job_*`, quits_without_waiting_on_the_network | High: everything ends in `finish_work`, and the order it sets things in matters | 5 |
+| 8 | **Install, update, uninstall, from a file, link** as actions with jobs | installs_*, asks_its_own_copy_to_*, asks_a_linked_copy_to_update, moves_its_copies_into_the_game_folder, `sdl_games_*` | High: the player's files. BT-174's code in sdl_games is called, not changed | 5 |
+| 9 | **Needed games, original files, UPDATE ALL and background updates** as groups in the two lines | installs_what_a_game_needs, fetches_missing_original_files, updates_all, updates_games_in_the_background, uninstall_stops_a_background_update | High: the most timing. BT-175's rules are the test | 5 |
+| 10 | **Finder:** search, copies, picks, adding from a disc | sets_a_kit_game_up, gets_a_games_original_files, says_the_picker_is_opening | Medium | 5 |
+| 11 | **Runs:** play, configure, watching and how a game ended | starts_mw3_as_its_own_program, stays_when_the_game_fails_or_is_slow, says_why_*, waits_for_the_game_in_an_appimage, tells_a_game_its_update, `launcher_configure_*` | Medium: the Linux package's mount | 3 |
+| 12 | **The launcher's own update and the data folder's move** | `sdl_update_*`, updates_all | Medium: a broken own update strands players. sdl_update isn't changed | 3 |
+| 13 | **Controllers** | `launcher_controllers_page_*` | Low | 2 |
+| 14 | **The core stands alone.** Its own library that links no RmlUi, actions by name, the windowless test program with a test for every action. `activate()` is a table from button to action; launcher.cpp is only the RmlUi screens | The new tests, all pictures | Medium: whatever still reaches across shows here, as link errors | 5 |
+| 15 | **Locks,** and an open launcher seeing what another changed | New: two copies at once, one killed while it holds a lock | Medium: on Windows and network folders | 3 |
+| | **Together** | | | **58** |
+
+This is more than twice BT-185's 21. That number took the logic for one move. It is a dozen parts that
+today reach into each other in one class, and the safe way is one at a time. No single step is big.
+
+**What can start when**
+- After 2, the pages can be written against real data (the example page, BT-187's looks).
+- After 9, a web main screen can be tried on the real core.
+- After 14, BT-186's window and BT-187's pages. After 15, the terminal (BT-192).
+
+**If web pages are dropped,** steps 1 and 4 to 9 are still worth doing: they end the blocking and the "one thing at a
+time" screen. With 10, 11, 14 and 15 they give the terminal commands. Step 2's JSON shrinks to what the terminal prints.
+
+**Beside the steps,** each its own small story when wanted: banner items, links, system and year in the catalog (3);
+repair (3); a game's settings as a list, a new part of the games' contract (8, needs each game's next release); opening
+a game's folder and removing a page's four-copies limit come free with 10 and 14.
+
+**The RmlUi screens go** when BattleTech's pages have replaced them, not before.
+
+## 3. Open questions for the owner
+
+1. **May every launcher's questions (uninstall, where to install) share one look, drawn by the base in the family's
+   colors and fonts?** I recommend yes. No page can then skip or misdraw one, and a new launcher has them all from the
+   start. The cost: a launcher can't fully design those boxes.
+2. **Quitting while something installs: ask first?** Today it stops the install and undoes it without a word. I
+   recommend a short question, only when the player started the work himself.
+3. **Do the steps start before the web pages are decided?** I recommend steps 1 and 2 at once, since they are useful
+   either way, and the rest after the decision.
+
+## 4. What I'm not sure of
+
+- **A file dropped on a web page's window.** Chromium tells the program about a file being dragged in, but I haven't
+  checked that a drop gives the C++ the path while the page gets nothing. The prototype or BT-186 should try it. If it
+  can't, dropping goes.
+- **A second view over the page for questions.** It should work on all three systems, with the page underneath getting
+  no input. Not tried. If it doesn't, the question replaces the page while it is open.
+- **Windows and the terminal.** The launcher is a window program, so the command prompt doesn't wait for it and its
+  output arrives after the next prompt. A tiny second program beside it may be needed there. BT-192 has to settle it.
+- **Locks on network folders** (a data folder on a shared drive) may not hold. No worse than today, which has none.
+- **Steps 7 to 9** are the ones most likely to grow. `finish_work` sets about ten members in a certain order, and
+  some of that order may be there for reasons only the tests know.
