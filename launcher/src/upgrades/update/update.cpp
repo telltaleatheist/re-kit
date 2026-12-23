@@ -115,8 +115,12 @@ std::vector<std::string> notes_lines(const std::string& markdown) {
     }
     std::string text = line.substr(lead);
     if (text[0] == '#') {
-      text = text.substr(text.find_first_not_of('#'));
-      text = text.substr(std::min(text.size(), text.find_first_not_of(' ')));
+      text = text.substr(std::min(text.size(), text.find_first_not_of('#')));
+      text = text.substr(std::min(text.size(), text.find_first_not_of(" \t")));
+      if (text.empty()) {  // a heading with no words (BT-175): a blank line
+        if (!blank) out.emplace_back(), blank = true;
+        continue;
+      }
     } else if ((text[0] == '-' || text[0] == '*') && text.size() > 1 && text[1] == ' ') {
       text = std::string(lead > 1 ? "    " : "") + "\xe2\x80\xa2 " + text.substr(2);  // a nested item indented
     }

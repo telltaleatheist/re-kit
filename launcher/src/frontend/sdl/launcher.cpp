@@ -16,6 +16,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -499,6 +500,8 @@ class Launcher {
   Uint64 vpad_until_ = 0;
   std::string vpad_held_;
   void vpad_steps();
+  void work_keys(const SDL_Event& e);
+  void open_pad(SDL_JoystickID id);
 
   LauncherOptions o_;
   SDL_Window* win_ = nullptr;
@@ -512,6 +515,8 @@ class Launcher {
   std::vector<std::string> notes_;  // the first start's (launcher_notes)
   std::vector<Button> buttons_;
   int hot_ = -1, focus_ = -1;
+  std::array<int, 7> laid_{};  // what the last layout showed (layout): the same again keeps the focus
+  int press_ = -1;             // the button (its id) under the mouse as it went down
   int frames_ = 0;                    // frames shown, and their draw and present times (the log)
   bool vsync_ = false;
   int quit_after_ = sdlfe::family::sdl_env("LAUNCHER_FRAMES") ? std::atoi(sdlfe::family::sdl_env("LAUNCHER_FRAMES")) : 0;
@@ -554,6 +559,7 @@ class Launcher {
   enum UpdateBox { kNoBox, kAskBox, kRunBox, kEndBox } upd_box_ = kNoBox;
   std::vector<UpdateRow> upd_rows_;
   int upd_at_ = -1;              // the row at work
+  bool upd_bg_ = false;          // it waits for its game's background update
   int upd_focus_ = -1;           // the button focused after the next layout (a row just ticked)
   bool settings_open_ = false;   // the top bar's gear's panel (BT-152, Owen's layout B): the launcher's switches
   int settings_focus_ = -1;      // the button focused after the next layout (a row just flipped, the gear once shut)
@@ -564,6 +570,7 @@ class Launcher {
   void update_all_go();
   void update_next();
   void update_row_done(bool ok, bool cancelled, const std::string& why);
+  void update_bg_row();
   void update_hooks();  // the checks' presses (MW3_LAUNCHER_UPDATE_*)
   void after_game_work(const own::Result& r);  // a game's install or update ended: the box's next, or the queue's
   std::string update_words(const UpdateRow& r) const;
@@ -924,6 +931,7 @@ class Launcher {
   struct BgGame {
     std::thread th;
     std::atomic<bool> done{false}, stop{false}, busy{false};
+    std::atomic<bool> held{false};  // downloaded; waits for the game to be closed
     int game = -1;
     bool asks = false;
     bool gone = false;  // the game went while it downloaded: never put in again (BT-174)
@@ -2208,6 +2216,17 @@ void Launcher::update_next() {
       std::printf("mw3: launcher: update all: %s %s: %s\n", r.name.c_str(), r.to.c_str(), update_words(r).c_str());
       continue;
     }
+    if (bg_game_ && bg_game_->game == r.game) {  // coming in the background already (BT-136): waited for (update_bg_row)
+      if (!bg_game_->held) {
+        r.state = UpdateRow::kGoing, upd_at_ = static_cast<int>(k), upd_bg_ = true;
+        std::printf("mw3: launcher: update all: %s %s: updating in the background: waited for\n", r.name.c_str(), r.to.c_str());
+        return layout();
+      }
+      r.state = UpdateRow::kSkipped, r.why = "it updates once it's closed";
+      if (job_ && job_->has(key)) job_->drop(key, r.why);
+      std::printf("mw3: launcher: update all: %s %s: %s\n", r.name.c_str(), r.to.c_str(), update_words(r).c_str());
+      continue;
+    }
     r.state = UpdateRow::kGoing, upd_at_ = static_cast<int>(k);
     std::printf("mw3: launcher: update all: %s %s: at work\n", r.name.c_str(), r.to.c_str());
     install_game_now(r.game);
@@ -2220,6 +2239,22 @@ void Launcher::update_next() {
   for (const UpdateRow& r : upd_rows_) said += (said.empty() ? "" : "; ") + r.name + " " + r.to + ": " + update_words(r);
   std::printf("mw3: launcher: update all: ended: %s\n", said.c_str());
   layout();
+}
+
+// The row waiting for its game's background update (run loop): done with it; or, when that failed or now waits for the
+// game to be closed, taken up again (update_next: the game's own UPDATE, or skipped).
+void Launcher::update_bg_row() {
+  if (!upd_bg_) return;
+  if (upd_box_ != kRunBox || upd_at_ < 0) return void(upd_bg_ = false);
+  UpdateRow& r = upd_rows_[upd_at_];
+  if (bg_game_ && bg_game_->game == r.game && !bg_game_->held) return;
+  upd_bg_ = false;
+  if (upgrades::update::game_version(tag_of(r.game)) == r.to) {
+    if (job_) job_->done(std::string("game:") + upgrades::update::game_info(upgrades::update::game_at(r.game)).key);
+    return update_row_done(true, false, "");
+  }
+  r.state = UpdateRow::kWaiting, upd_at_ = -1;
+  update_next();
 }
 
 // The row at work ended: done, failed (the job's own words) or canceled (CANCEL stops the rest too); then the next.
@@ -2253,6 +2288,7 @@ std::string Launcher::update_words(const UpdateRow& r) const {
     case UpdateRow::kAsk: return r.running ? "running: close it to update" : r.game < 0 ? "last: it restarts" : "";
     case UpdateRow::kWaiting: return upd_box_ == kEndBox ? "not yet: it restarts" : "waiting";
     case UpdateRow::kGoing: {
+      if (upd_bg_) return "updating in the background";
       if (!work_) return "starting";
       const int phase = work_->phase;
       if (phase == 1) {  // the bytes in, of the release's file
@@ -2466,6 +2502,7 @@ void Launcher::auto_update_games() {
         if (p->stop) return false;
         if (!sdlfe::games::installed(root, g, nullptr, nullptr)) return p->gone = true, false;
         if (!p->busy && (prog.empty() || !sdlfe::program_running(prog))) return true;
+        p->held = true;
         SDL_Delay(500);
       }
     };
@@ -3760,6 +3797,11 @@ void Launcher::layout() {
   if (screen_ == kMain) files_page_ = -1;
   else if (upd_box_ != kRunBox) upd_box_ = kNoBox;  // asking or done: another screen closes the box
   if (screen_ != kMain || upd_box_ != kNoBox) settings_open_ = false;  // another screen or UPDATE ALL's box puts it away
+  // The same screen drawn again (BT-175: a check that answered, a download done): the button a key or a pad picked stays so.
+  const std::array<int, 7> place = {screen_, page_game_, page_confirm_, confirm_go_, upd_box_, settings_open_, ctl_cap_ != nullptr};
+  const bool same = std::exchange(laid_, place) == place && focus_ >= 0 && focus_ < static_cast<int>(buttons_.size());
+  const int kept_id = same ? buttons_[focus_].id : -1;
+  const std::string kept_group = same ? buttons_[focus_].group : std::string();
   buttons_.clear();
   ui_stale_ = true;
   auto add = [&](int id, const char* group, std::string label, std::string sub = {}, bool on = true) -> Button& {
@@ -3770,7 +3812,7 @@ void Launcher::layout() {
   };
   // A question's three: the way on in the middle, bigger and amber as a panel's PLAY, focused from the start; CHANGE
   // FOLDER and BACK alike on either side (2026-11-24).
-  int first_focus = -1;
+  int first_focus = -1, asked_focus = -1;  // asked: a row just ticked or flipped
   auto add_go = [&](int go, const char* label) {
     add(kInstallTo, "go", "CHANGE FOLDER");
     add(go, "go", label).kind = "amber";
@@ -4114,7 +4156,7 @@ void Launcher::layout() {
           for (size_t b = 0; b < buttons_.size() && first_focus < 0; ++b)
             if (buttons_[b].enabled) first_focus = static_cast<int>(b);
         for (size_t b = 0; b < buttons_.size() && upd_focus_ >= 0; ++b)  // a row just ticked keeps the focus
-          if (buttons_[b].id == upd_focus_) first_focus = static_cast<int>(b);
+          if (buttons_[b].id == upd_focus_) asked_focus = static_cast<int>(b);
         upd_focus_ = -1;
       }
       if (settings_open_) {  // over the games, which wait; the gear puts it away
@@ -4126,7 +4168,7 @@ void Launcher::layout() {
         }
       }
       for (size_t b = 0; b < buttons_.size() && settings_focus_ >= 0; ++b)
-        if (buttons_[b].id == settings_focus_) first_focus = static_cast<int>(b);
+        if (buttons_[b].id == settings_focus_) asked_focus = static_cast<int>(b);
       settings_focus_ = -1;
       break;
     }
@@ -4405,7 +4447,13 @@ void Launcher::layout() {
       std::printf("mw3: launcher: rebuild: %s | %s | %s | %s\n", r.title.c_str(), r.lines[0].text.c_str(), r.lines[1].text.c_str(), said.empty() ? "-" : said.c_str());
     }
   }
-  hot_ = -1, focus_ = first_focus, follow_ = false;
+  int kept = -1, beside = -1;  // beside: its button gone (an UPDATE that was made): the first of its row
+  for (size_t b = 0; b < buttons_.size() && same; ++b) {
+    if (kept < 0 && buttons_[b].id == kept_id) kept = static_cast<int>(b);
+    if (beside < 0 && buttons_[b].group == kept_group && buttons_[b].enabled) beside = static_cast<int>(b);
+  }
+  hot_ = -1, follow_ = false;
+  focus_ = asked_focus >= 0 ? asked_focus : kept >= 0 && buttons_[kept].enabled ? kept : first_focus >= 0 ? first_focus : kept >= 0 ? kept : beside;
 }
 
 // The game a screen sets up (0 MechWarrior 3, 1 Pirate's Moon, 2 MW1 Remake, 3 MechWarrior (1989)), its full title in
@@ -4747,7 +4795,8 @@ void Launcher::save_frame(const std::string& path) {
   sync_ui();
 }
 
-// MW3_LAUNCHER_MOUSE (checks): "move 712,130;click 712,130;wheel -2;down 800,120;up 800,300", a step a few frames, at
+// MW3_LAUNCHER_MOUSE (checks): "move 712,130;click 712,130;wheel -2;down 800,120;up 800,300;still 712,130" (a click with
+// no move before it) and "key Escape;wait /file" (a key; held until that file is there), a step a few frames, at
 // the layout's 854x480, as the window's own events.
 void Launcher::mouse_steps() {
   static const char* const at = sdlfe::family::sdl_env("LAUNCHER_MOUSE");
@@ -4755,7 +4804,19 @@ void Launcher::mouse_steps() {
   if (left.empty() || frames_ % 6 != 5) return;
   const size_t end = left.find(';');
   const std::string step = left.substr(0, end);
+  std::error_code ec;
+  if (step.rfind("wait ", 0) == 0 && !fs::exists(step.substr(5), ec)) return;  // held until that file is there
   left = end == std::string::npos ? std::string() : left.substr(end + 1);
+  if (step.rfind("key ", 0) == 0) {  // a key pressed, by SDL's name for it ("key Escape")
+    const int at = focus_ >= 0 ? focus_ : hot_;
+    std::printf("mw3: launcher: %s, at %s\n", step.c_str(), at >= 0 && at < static_cast<int>(buttons_.size()) ? buttons_[at].log_name().c_str() : "(none)");
+    SDL_Event e{};
+    e.type = SDL_EVENT_KEY_DOWN, e.key.windowID = SDL_GetWindowID(win_), e.key.key = SDL_GetKeyFromName(step.c_str() + 4), e.key.down = true;
+    SDL_PushEvent(&e);
+    e.type = SDL_EVENT_KEY_UP, e.key.down = false;
+    SDL_PushEvent(&e);
+    return;
+  }
   char what[16] = {};
   float x = 0, y = 0;
   if (std::sscanf(step.c_str(), "%15s %f,%f", what, &x, &y) < 2) return;
@@ -4776,9 +4837,9 @@ void Launcher::mouse_steps() {
   };
   std::printf("mw3: launcher: mouse: %s, over %s\n", step.c_str(), hot_ >= 0 ? buttons_[hot_].log_name().c_str() : "nothing");
   if (v == "wheel") return push(SDL_EVENT_MOUSE_WHEEL);
-  push(SDL_EVENT_MOUSE_MOTION);
-  if (v == "down" || v == "click" || v == "dclick") push(SDL_EVENT_MOUSE_BUTTON_DOWN);
-  if (v == "up" || v == "click" || v == "dclick") push(SDL_EVENT_MOUSE_BUTTON_UP);
+  if (v != "still") push(SDL_EVENT_MOUSE_MOTION);  // still: a click with no move before it
+  if (v == "down" || v == "click" || v == "dclick" || v == "still") push(SDL_EVENT_MOUSE_BUTTON_DOWN);
+  if (v == "up" || v == "click" || v == "dclick" || v == "still") push(SDL_EVENT_MOUSE_BUTTON_UP);
 }
 
 void Launcher::ask_file(int what, const SDL_DialogFileFilter* filters, int n) {
@@ -4863,7 +4924,7 @@ void Launcher::picked(int what, const std::string& path) {
     std::printf("mw3: launcher: %s goes into %s\n", upgrades::update::game_info(upgrades::update::game_at(game)).name, dir.c_str());
     if (confirm_go_ == 7) place_ = dir;
     else files_into_ = dir, files_confirm_text();
-    status_.clear();
+    status_.clear(), focus_ = -1;  // INSTALL picked next, not CHANGE FOLDER again
     return layout();
   }
   if (what == kDataPick)
@@ -5754,6 +5815,7 @@ void Launcher::activate(int id) {
     case kUpdateCancel:
       if (upd_box_ == kRunBox) {
         if (work_) work_->cancel = true;  // the one at work stops; the rest are canceled with it (update_row_done)
+        else if (std::exchange(upd_bg_, false)) update_row_done(false, true, "");  // only the wait: the background update goes on
         break;
       }
       upd_box_ = kNoBox, upd_rows_.clear(), layout();
@@ -5996,6 +6058,32 @@ void Launcher::nav_dir(int dir, bool wrap) {
   sync_ui(), ui_.into_view(best);
 }
 
+// Keys and a pad while a download or an install is at work (BT-175): Escape or B cancels; anything else picks CANCEL
+// first and presses it only once picked, so a second A on DOWNLOAD never stops what the first began.
+void Launcher::work_keys(const SDL_Event& e) {
+  bool back = false, press = false;
+  if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
+    const SDL_Keycode k = e.key.key;
+    back = k == SDLK_ESCAPE, press = k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE;
+    if (!back && !press && k != SDLK_TAB && k != SDLK_UP && k != SDLK_DOWN && k != SDLK_LEFT && k != SDLK_RIGHT) return;
+  } else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+    const int b = e.gbutton.button;
+    back = b == SDL_GAMEPAD_BUTTON_EAST || b == SDL_GAMEPAD_BUTTON_BACK, press = b == SDL_GAMEPAD_BUTTON_SOUTH || b == SDL_GAMEPAD_BUTTON_START;
+  } else {
+    if (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION || e.type == SDL_EVENT_GAMEPAD_BUTTON_UP) pad_event(e);  // the stick; a held d-pad let go
+    return;
+  }
+  if (back) return activate(kCancel);
+  if (press && focus_ >= 0) return nav(2);
+  nav(1);
+}
+
+// A pad's buttons heard (closed with the subsystem). A check (--hidden) opens no real one.
+void Launcher::open_pad(SDL_JoystickID id) {
+  if (o_.hidden && !SDL_IsJoystickVirtual(id)) return;
+  SDL_OpenGamepad(id);
+}
+
 void Launcher::pad_hold(int dir, bool stick) {
   pad_dir_ = dir, pad_stick_ = stick, pad_next_ = SDL_GetTicks() + kPadRepeatFirstMs;
   pad_move(dir, true);
@@ -6143,6 +6231,7 @@ void Launcher::ctl_layout(int id) {
   const int was = focus_ >= 0 && focus_ < static_cast<int>(buttons_.size()) ? buttons_[focus_].id : -1;
   layout();
   if (was < 0) return;
+  focus_ = -1;
   for (int want : {id, was})
     for (size_t b = 0; b < buttons_.size() && focus_ < 0; ++b)
       if (buttons_[b].id == want && buttons_[b].enabled) focus_ = static_cast<int>(b);
@@ -6247,13 +6336,17 @@ void Launcher::pad_event(const SDL_Event& e) {
     return;
   }
   if (dir >= 0) return pad_hold(dir, false);
-  if ((b == SDL_GAMEPAD_BUTTON_LEFT_SHOULDER || b == SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) && screen_ == kGamePage && !page_confirm_)
-    return activate(b == SDL_GAMEPAD_BUTTON_LEFT_SHOULDER ? kPageTabGame : kPageTabNotes);  // the page's tabs
+  if ((b == SDL_GAMEPAD_BUTTON_LEFT_SHOULDER || b == SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) && screen_ == kGamePage && !page_confirm_) {
+    const bool was = page_notes_;
+    activate(b == SDL_GAMEPAD_BUTTON_LEFT_SHOULDER ? kPageTabGame : kPageTabNotes);  // the page's tabs
+    for (size_t k = 0; k < buttons_.size() && page_notes_ != was; ++k)  // the tab opened, picked
+      if (buttons_[k].kind == "flat tab current") focus_ = static_cast<int>(k);
+  }
 }
 
 // LAUNCHER_VPAD (checks, BT-164): a virtual pad, then its buttons pressed in turn ("down,south,hold:down:700,
-// stick:right,lb"), a few frames apart, each step's focus logged; through SDL's own pad events, so the window's focus
-// rule (LAUNCHER_PAD_BACKGROUND) applies as to a real pad.
+// stick:right,lb"; "unplug": out and in again; "wait:/file": held until it is there), a few frames apart, each step's
+// focus logged; through SDL's own pad events, so the window's focus rule (LAUNCHER_PAD_BACKGROUND) applies as to a real pad.
 void Launcher::vpad_steps() {
   static const char* const steps = sdlfe::family::sdl_env("LAUNCHER_VPAD");
   if (!steps) return;
@@ -6298,6 +6391,8 @@ void Launcher::vpad_steps() {
   if (vpad_at_ > all.size()) return;
   const size_t comma = std::min(all.find(',', vpad_at_), all.size());
   std::string s = all.substr(vpad_at_, comma - vpad_at_);
+  std::error_code ec;
+  if (s.rfind("wait:", 0) == 0 && !fs::exists(s.substr(5), ec)) return;  // held until that file is there
   vpad_at_ = comma + 1;
   Uint64 hold = 80;
   if (s.rfind("hold:", 0) == 0) {
@@ -6306,6 +6401,10 @@ void Launcher::vpad_steps() {
     s = s.substr(5, c == std::string::npos ? std::string::npos : c - 5);
   }
   std::printf("mw3: launcher: pad step %s\n", s.c_str());
+  if (s == "unplug") {  // the next frame plugs one in again
+    SDL_DetachVirtualJoystick(vpad_), vpad_ = 0;
+    return;
+  }
   if (s.rfind("stick:", 0) == 0) {
     const std::string w = s.substr(6);
     const bool x = w == "left" || w == "right";
@@ -6608,6 +6707,7 @@ LauncherChoice Launcher::run() {
     while (SDL_PollEvent(&e)) {
       SDL_ConvertEventToRenderCoordinates(ren_, &e);
       if (e.type == SDL_EVENT_QUIT) done_ = true;
+      if (e.type == SDL_EVENT_GAMEPAD_ADDED) open_pad(e.gdevice.which);  // plugged in at any time: a download, a game's start (BT-175)
       if (asking_ && !ask_shown_ && e.type == SDL_EVENT_WINDOW_FOCUS_LOST) {  // the panel up (a sheet takes the focus)
         ask_shown_ = true;
         std::printf("mw3: launcher: the picker took the focus %.0f ms after it was asked for\n",
@@ -6620,6 +6720,7 @@ LauncherChoice Launcher::run() {
           ui_.mouse_move(e.button.x, e.button.y);
           if (const int h = ui_.over(); h >= 0) activate(buttons_[h].id);
         }
+        if (!asking_) work_keys(e);
         continue;
       }
       if (e.type == SDL_EVENT_DROP_FILE && e.drop.data) {  // a file or a folder dropped: as picked on this screen
@@ -6645,9 +6746,15 @@ LauncherChoice Launcher::run() {
         ui_.mouse_move(e.button.x, e.button.y);
         ui_.mouse_button(true);
         follow_ = ui_.over() < 0;  // the scrollbar, it may be
+        hot_ = ui_.over();         // asked again: the mouse may not have moved since the last layout (BT-175)
+        if (hot_ >= 0) focus_ = -1;
+        press_ = hot_ >= 0 ? buttons_[hot_].id : -1;
       } else if (e.type == SDL_EVENT_MOUSE_BUTTON_UP && e.button.button == SDL_BUTTON_LEFT) {
         if (ui_stale_) sync_ui();
         ui_.mouse_button(false);
+        ui_.mouse_move(e.button.x, e.button.y);
+        hot_ = ui_.over();
+        if (hot_ >= 0 && buttons_[hot_].id != press_) continue;  // not the button pressed: dragged to, or drawn there since
         // The settings' panel (BT-152): a click outside it puts it away (on the gear: the gear's own press does).
         if (settings_open_ && !ui_.over_any("#drop .box") && !(hot_ >= 0 && buttons_[hot_].id == kSettings)) {
           activate(kSettings);
@@ -6670,8 +6777,6 @@ LauncherChoice Launcher::run() {
       } else if (e.type == SDL_EVENT_MOUSE_WHEEL) {  // the panels, the notes
         ui_.mouse_wheel(e.wheel.y);
         follow_ = screen_ == kMain;
-      } else if (e.type == SDL_EVENT_GAMEPAD_ADDED) {
-        SDL_OpenGamepad(e.gdevice.which);  // closed with the subsystem
       } else if (notes_scroll(e) != 0) {
         ui_.scroll_notes(notes_scroll(e));  // WHAT'S NEW (2.2.0): up and down scroll the notes, left and right the buttons (a pad: pad_move)
       } else if (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION || e.type == SDL_EVENT_GAMEPAD_BUTTON_UP) {
@@ -6724,6 +6829,7 @@ LauncherChoice Launcher::run() {
     take_games_check();
     take_self_check();
     take_bg_game();
+    update_bg_row();
     auto_update_games();
     take_notes_ask();
     take_catalog();

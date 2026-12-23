@@ -37,7 +37,7 @@ std::string read_file(const fs::path& p);
 // the revoked), else empty: a cache an older launcher fetched unsigned (1.7.1 and before), or one signed by a key
 // since revoked, counts as no cache.
 std::string signed_cache(const std::string& write_dir, bool* unsigned_there = nullptr) {
-  const fs::path dir = fs::path(write_dir) / "catalog";
+  const fs::path dir = cache_dir(write_dir);  // where fetch() writes it (portable: the launcher's own folder)
   std::string text = read_file(dir / "games.json");
   if (unsigned_there) *unsigned_there = false;
   if (text.empty() || !rekit::signed_by(text, read_file(dir / "games.json.sig"), u::signing_keys()).empty()) return text;
