@@ -1963,20 +1963,14 @@ const char* kit_id(u::Game g) {
   return i < known.size() ? known[i].kit_id.c_str() : "";
 }
 
-namespace {
-
-#if defined(_WIN32)
-// Its Setup's uninstall entry (tools/windows/installer.iss: the AppId, the same every version), where known.
-// A known game's newest Setup (family_games.h); "" for the others.
+// Any game's (family_games.h, by the catalog's key), not only the known ones' (BT-176).
 const char* setup_id(u::Game g) {
-  const auto& known = sdlfe::family::known_games();
-  const size_t i = static_cast<size_t>(g);
-  if (i >= known.size()) return "";
   for (const sdlfe::family::GamePlace& p : sdlfe::family::game_places())
-    if (p.key == known[i].key && !p.setups.empty()) return p.setups.back().c_str();
+    if (p.key == u::game_info(g).key && !p.setups.empty()) return p.setups.back().c_str();
   return "";
 }
-#endif
+
+namespace {
 
 std::string program_file(u::Game g) {
 #if defined(_WIN32)

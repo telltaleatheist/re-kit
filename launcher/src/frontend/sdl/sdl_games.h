@@ -158,6 +158,8 @@ bool kit_status(const std::string& bin, rekit::Status* out, const std::vector<st
 bool kit_controls(const std::string& bin, rekit::Controls* out, std::string* file, int seconds = 10, std::string* why = nullptr);
 // A game's id in its --status ("mech3", "mech3-pm", ...), "" when the launcher knows none (b5: --with names them).
 const char* kit_id(upgrades::update::Game g);
+// Its newest Setup's uninstall key on Windows (family_games.h's game_places), "" when it has none.
+const char* setup_id(upgrades::update::Game g);
 
 // A kit game's setup on the launcher's screens (its status says `setup`; re-setup-kit's rekit/sdl/setup_serve.h): runs
 // `bin --setup <args>` and follows its lines. `seconds` 0: as long as it takes. False: no answer (why in `out`'s

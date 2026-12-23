@@ -398,7 +398,7 @@ bool parse_installed(const std::string& text, InstalledGame* out) {
 }
 
 const Asset* GameCheck::asset() const {
-  for (int i = 0; i < static_cast<int>(sdlfe::family::known_games().size()); ++i)
+  for (int i = 0; i < game_count(); ++i)
     if (const Game g = game_at(i); game_tag(g, release.tag))
       if (const Asset* a = game_asset(g, release, platform)) return a;
   return nullptr;

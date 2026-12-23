@@ -1223,19 +1223,16 @@ void Launcher::resolve_game(int i, bool refresh) {
 }
 
 // Game i's program records itself here (mw3 and mw3pm since 1.3.5; MechWarrior 1 Remake since its 1.1.0, in
-// BattleTech/MechWarrior 1 Remake beside MechWarrior 3's, and MechWarrior 1 Rebuild since its 1.0.0, in its own there;
-// read by path: the launcher never makes or moves them).
+// BattleTech/MechWarrior 1 Remake beside MechWarrior 3's, and MechWarrior 1 Rebuild since its 1.0.0, in its own there,
+// as Revenge Rebuild; read by path: the launcher never makes or moves them).
 std::string Launcher::record_folder(int i) {
   // A check run (hidden, a shot) reads only folders it was given, never this computer's own.
   const bool check = o_.hidden || !o_.shot.empty();
   if (i == 0) return o_.write_dir;
   if (i == 1) return check && !sdlfe::family::sdl_env("PM_WRITE_DIR") && !sdlfe::family::sdl_env("USUAL_FOLDER") ? std::string() : pm_wd();
-  if (i == 2 || i == 3) {
-    if (check && !sdlfe::family::sdl_env("USUAL_FOLDER")) return {};
-    const std::string mw3 = own::usual_folder();
-    return mw3.empty() ? std::string() : (fs::path(mw3).parent_path() / (i == 2 ? "MechWarrior 1 Remake" : "MechWarrior 1 Rebuild")).string();
-  }
-  return {};
+  if (check && !sdlfe::family::sdl_env("USUAL_FOLDER")) return {};
+  const std::string mw3 = own::usual_folder();  // every other game's: beside it, by its catalog name (BT-176)
+  return mw3.empty() ? std::string() : (fs::path(mw3).parent_path() / upgrades::update::game_info(upgrades::update::game_at(i)).name).string();
 }
 
 // A copy installed without the launcher (2026-11-24, docs/launcher.md, Copies installed without the launcher): the
