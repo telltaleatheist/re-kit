@@ -1654,13 +1654,15 @@ void Launcher::uninstall_go(bool files) {
   const sdlfe::games::Removal how = removal_[i];
   // The launcher's copy of a game that removes itself (BT-99, "uninstall": 1): asked, its saves kept.
   const bool asks = !remove_linked_ && source_[i] == kOwnCopy && kit_known_[i] && kit_status_[i].uninstall >= rekit::kServedUninstall;
-  const std::string bin = asks ? game_bin(i) : std::string();
+  const std::string bin = remove_linked_ ? linked_[i] : game_bin(i);
   const std::vector<std::string> more = asks ? status_args(i) : std::vector<std::string>();
   if (asks) std::printf("mw3: launcher: games: %s: the launcher's copy removes itself (its status serves --uninstall)\n", upgrades::update::game_info(g).key);
   const auto bg = remove_linked_ ? nullptr : stop_bg_game(i);  // else it would put the game back
   work_->start(title, [root, g, fdir, name, prog, how, asks, bin, more, bg, wait = update_wait_seconds()](const own::ProgressFn& f) {
     own::Result res;
     if (bg && !bg->end(f)) return res.cancelled = true, res.summary = "Canceled. Nothing was removed.", res;
+    // Never under a running game started elsewhere (BT-175): a running program can be moved, on Windows too.
+    if (!bin.empty() && program_running(bin)) return res.summary = "Nothing was removed: " + name + " is running. Close it and try again.", res;
     std::string error;
     f(own::Progress{how.how == sdlfe::games::Removal::kSetup && !prog.empty() ? "Its uninstaller is running" : "Removing the game", 0.2, ""});
     if (asks) {
