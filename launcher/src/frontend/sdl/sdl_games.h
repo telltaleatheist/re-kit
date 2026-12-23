@@ -46,6 +46,8 @@ std::string program_in(const std::string& dir, u::Game g);
 // checks, none for a hidden run without it, else rekit::family_root's (the recorded root, else the default; `why` its
 // fallback) /<Game>.
 std::string family_place(u::Game g, bool hidden, std::string* why = nullptr);
+// The folder every <Game> above is in. Asks nothing of the catalog, so it is safe before one is in use (BT-176).
+std::string family_folder(bool hidden, std::string* why = nullptr);
 // A swap or a removal in g's folder L that a stop left part way, mended (only in a folder marked g's, or an older
 // launcher's <folder>/<key>): the new copy whole when its record is in, else the old one back; leftovers of ours
 // cleared. Only files the copy's own list names are deleted (BT-174; docs/launcher.md, The player's files).
@@ -78,6 +80,9 @@ Moved finish_move(const std::string& folder, u::Game g, const std::string& old, 
 
 // The game installed under `root` (copy_dir's): its record and program; false when there is none (or no program in it).
 bool installed(const std::string& root, u::Game g, u::InstalledGame* record, std::string* program);
+// Whether `folder` (L, or a games folder) holds the launcher's record for the game `key`, a stopped swap's included; by
+// the key alone, for a game no catalog in use names yet (BT-176).
+bool copy_of(const std::string& folder, const std::string& key);
 
 // A program's version as its file holds it ("MW3-PROGRAM-VERSION:pm-v1.2.3"), read, never run. Empty when none.
 std::string program_version(const std::string& bin);

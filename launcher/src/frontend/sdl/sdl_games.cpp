@@ -1060,15 +1060,20 @@ std::string program_in(const std::string& dir, u::Game g) {
 }
 
 std::string family_place(u::Game g, bool hidden, std::string* why) {
+  const std::string root = family_folder(hidden, why);
+  return root.empty() ? std::string() : (fs::path(root) / game_folder_name(g)).string();
+}
+
+std::string family_folder(bool hidden, std::string* why) {
   if (why) why->clear();
-  if (const char* d = sdlfe::family::env("GAMES_DIR")) return (fs::path(d) / game_folder_name(g)).string();
+  if (const char* d = sdlfe::family::env("GAMES_DIR")) return d;
   if (hidden) return {};
   // A portable launcher's family root is its own folder (rekit/portable.h): nothing outside it, no record looked up.
-  if (const rekit::Portable& p = rekit::portable(); p.on) return (fs::path(p.data).parent_path() / game_folder_name(g)).string();
+  if (const rekit::Portable& p = rekit::portable(); p.on) return fs::path(p.data).parent_path().string();
   std::string w;
   const std::string root = rekit::family_root(false, &w);
   if (why) *why = w;
-  return root.empty() ? std::string() : (fs::path(root) / game_folder_name(g)).string();
+  return root;
 }
 
 void mend(const std::string& folder, u::Game g) {
@@ -1193,6 +1198,16 @@ bool installed(const std::string& root, u::Game g, u::InstalledGame* record, std
   if (record) *record = rec;
   if (program) *program = prog;
   return true;
+}
+
+bool copy_of(const std::string& folder, const std::string& key) {
+  std::error_code ec;
+  const fs::path at(folder);
+  for (const fs::path& d : {at, at / key, at / kOlder, at / kAside}) {  // the last two: a swap a stop left part way
+    u::InstalledGame rec;
+    if (fs::is_regular_file(d / u::kInstalledName, ec) && u::parse_installed(read_text(d / u::kInstalledName), &rec) && rec.game == key) return true;
+  }
+  return false;
 }
 
 std::string program_version(const std::string& bin) {

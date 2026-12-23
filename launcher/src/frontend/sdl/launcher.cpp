@@ -6962,18 +6962,16 @@ LauncherChoice Launcher::run() {
 
 // The games catalog (b7): the cached fetched one in use from the start, before any game is looked up; a newer one
 // fetched meanwhile, on a thread, for the next start (a check run fetches first, from a stand-in only).
-// Why game `key` is on this computer, for the catalog's kept entries: its record in its folder (the games folder's, or
-// the one its INSTALL picked), or a link to a program still there.
-static std::string game_here(const std::string& write_dir, const std::string& games_root, const std::string& key) {
+// Why game `key` is on this computer, for the catalog's kept entries: its record in its folder (the one its INSTALL
+// picked, else any in the family's folder, else an older launcher's games folder), or a link to a program still there.
+static std::string game_here(const std::string& write_dir, const std::string& games_root, bool hidden, const std::string& key) {
   std::error_code ec;
   const std::string place = cfg_path(write_dir, "games_" + key);
-  const std::string root = place.empty() ? games_root : place;
-  if (!root.empty()) {
-    std::ifstream f(fs::path(root) / key / upgrades::update::kInstalledName);
-    const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-    upgrades::update::InstalledGame rec;
-    if (!text.empty() && upgrades::update::parse_installed(text, &rec) && rec.game == key) return "installed here";
-  }
+  for (const std::string& root : {place, games_root})
+    if (!root.empty() && sdlfe::games::copy_of(root, key)) return "installed here";
+  if (const std::string family = sdlfe::games::family_folder(hidden); !family.empty())
+    for (const auto& e : fs::directory_iterator(family, ec))
+      if (e.is_directory(ec) && sdlfe::games::copy_of(e.path().string(), key)) return "installed here";
   const std::string link = cfg_path(write_dir, "link_" + key);
   return !link.empty() && fs::is_regular_file(link, ec) ? "linked here" : "";
 }
@@ -6988,7 +6986,7 @@ LauncherChoice run_launcher(const LauncherOptions& given) {
   if (!o.window_given) o.win_w = settings::whole(settings::kWindowWidth), o.win_h = settings::whole(settings::kWindowHeight);
   const std::string games_root = sdlfe::games::root(o.hidden);
   const catalog::Here here{o.write_dir, REKIT_LAUNCHER_VERSION, assets_dir(),
-                           [w = o.write_dir, games_root](const std::string& key) { return game_here(w, games_root, key); }};
+                           [w = o.write_dir, games_root, hidden = o.hidden](const std::string& key) { return game_here(w, games_root, hidden, key); }};
   const bool check_run = o.hidden || !o.shot.empty();
   catalog::at_start(here, check_run);
   LauncherChoice c;
