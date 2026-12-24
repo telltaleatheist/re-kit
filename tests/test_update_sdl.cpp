@@ -26,6 +26,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <tuple>
@@ -245,34 +246,6 @@ TEST(update_sdl_install_folder) {
   EXPECT(r.backup.empty() && !fs::exists(game / rekit::kUpdateStage) && !fs::exists(game / rekit::kUpdateLock));
 }
 
-// A start mends what a stopped update left (mend_update_at_start), before the start's check too.
-TEST(update_sdl_a_start_finishes_a_stopped_update) {
-  Env env;
-  env.set("RE_KIT_TEST", nullptr);
-  World w("folder-mend", "Demo-{tag}-linux.zip", "unused");
-  const fs::path user = w.root / "user", game = w.root / "games" / "Demo";
-  for (const bool swapped : {false, true})
-    for (const bool by_check : {false, true}) {
-      fs::remove_all(game), fs::remove_all(user);
-      put(game / "demo", "old"), put(game / "data" / "a.txt", "a"), put(game / "mine.txt", "mine");
-      std::string error;
-      EXPECT(rekit::write_manifest(game.string(), {{"mine.txt", ""}}, nullptr, &error));
-      const fs::path fresh = rekit::stage_folder_update(game.string(), &error);
-      put(fresh / "demo", "new"), put(fresh / "data" / "a.txt", "new a");
-      EXPECT(rekit::write_manifest(fresh.string(), {}, nullptr, &error));
-      EXPECT(rekit::prepare_folder_update(game.string(), "demo", {}, "", "", &error));
-      if (swapped) EXPECT(rekit::swap_folder_update(game.string(), &error));
-      if (by_check) {
-        w.src.target = game.string(), w.src.marker = "demo";
-        rekit::sdl::StartUpdateCheck start(w.src, user.string());
-      } else {
-        rekit::sdl::mend_update_at_start(user.string(), game.string());
-      }
-      EXPECT(read(game / "demo") == (swapped ? "new" : "old") && read(game / "data" / "a.txt") == (swapped ? "new a" : "a") && read(game / "mine.txt") == "mine");
-      EXPECT(!fs::exists(game / rekit::kUpdateStage) && read(user / rekit::kUpdateLogName).find(swapped ? "last steps done" : "put back") != std::string::npos);
-    }
-}
-
 // A whole in-game update of a folder copy and portable.txt (2026-11-30): the copy keeps what it had. A -portable zip
 // (marked) into a copy without the file leaves it without; into a portable copy, the copy's own text stays; the usual
 // zip (unmarked) into a portable copy keeps it portable, its user-data with it. The file the record never lists
@@ -309,6 +282,57 @@ TEST(update_sdl_folder_keeps_the_portable_mark) {
 }
 #endif
 #endif
+
+namespace {
+// What `run` wrote on stdout, kept in the file `out` meanwhile.
+template <class Run>
+std::string stdout_of(const fs::path& out, const Run& run) {
+  fs::create_directories(out.parent_path());
+  std::fflush(stdout);
+  const int keep = UPD_DUP(UPD_FILENO(stdout));
+  std::FILE* f = std::fopen(out.string().c_str(), "wb");
+  UPD_DUP2(UPD_FILENO(f), UPD_FILENO(stdout));
+  run();
+  std::fflush(stdout);
+  UPD_DUP2(keep, UPD_FILENO(stdout));
+  UPD_CLOSE(keep), std::fclose(f);
+  return read(out);
+}
+}  // namespace
+
+// A start mends what a stopped update left (mend_update_at_start), before the start's check too. Nothing of it on stdout,
+// where a --status answers next.
+TEST(update_sdl_a_start_finishes_a_stopped_update) {
+  Env env;
+  env.set("RE_KIT_TEST", nullptr);
+  World w("folder-mend", "Demo-{tag}-linux.zip", "unused");
+  const fs::path user = w.root / "user", game = w.root / "games" / "Demo";
+  for (const bool swapped : {false, true})
+    for (const bool by_check : {false, true}) {
+      fs::remove_all(game), fs::remove_all(user);
+      put(game / "demo", "old"), put(game / "data" / "a.txt", "a"), put(game / "data" / "b.txt", "b"), put(game / "mine.txt", "mine");
+      std::string error;
+      EXPECT(rekit::write_manifest(game.string(), {{"mine.txt", ""}}, nullptr, &error));
+      put(game / "data" / "b.txt", "tuned by the player");
+      const fs::path fresh = rekit::stage_folder_update(game.string(), &error);
+      put(fresh / "demo", "new"), put(fresh / "data" / "a.txt", "new a"), put(fresh / "data" / "b.txt", "new b");
+      EXPECT(rekit::write_manifest(fresh.string(), {}, nullptr, &error));
+      EXPECT(rekit::prepare_folder_update(game.string(), "demo", {}, "", "", &error));
+      if (swapped) EXPECT(rekit::swap_folder_update(game.string(), &error));
+      const std::string said = stdout_of(w.root / "mend-out.txt", [&] {
+        if (by_check) {
+          w.src.target = game.string(), w.src.marker = "demo";
+          rekit::sdl::StartUpdateCheck start(w.src, user.string());
+        } else {
+          rekit::sdl::mend_update_at_start(user.string(), game.string());
+        }
+      });
+      EXPECT(said.empty());
+      EXPECT(read(game / (swapped ? "kept files/data/b.txt" : "data/b.txt")) == "tuned by the player");
+      EXPECT(read(game / "demo") == (swapped ? "new" : "old") && read(game / "data" / "a.txt") == (swapped ? "new a" : "a") && read(game / "mine.txt") == "mine");
+      EXPECT(!fs::exists(game / rekit::kUpdateStage) && read(user / rekit::kUpdateLogName).find(swapped ? "last steps done" : "put back") != std::string::npos);
+    }
+}
 
 // The update's disk image attached read-only out of sight, without hdiutil's own checksum check (2-4 s on a new file):
 // install_update is reached only after download_update matched the file against the signed sums.
@@ -534,22 +558,14 @@ struct Asked {
 Asked ask_update(const UpdateSource& src, rekit::InstallKind kind, const fs::path& user, const std::vector<std::string>& args) {
   Asked a;
   const fs::path out = fs::path(src.temp).parent_path() / "update-out.txt";
-  fs::create_directories(out.parent_path());
-  std::fflush(stdout);
-  const int keep = UPD_DUP(UPD_FILENO(stdout));
-  std::FILE* f = std::fopen(out.string().c_str(), "wb");
-  UPD_DUP2(UPD_FILENO(f), UPD_FILENO(stdout));
-  a.exit = rekit::sdl::serve_update(src, kind, user.string(), args);
-  std::fflush(stdout);
-  UPD_DUP2(keep, UPD_FILENO(stdout));
-  UPD_CLOSE(keep), std::fclose(f);
-  std::ifstream in(out);
+  std::istringstream in(stdout_of(out, [&] { a.exit = rekit::sdl::serve_update(src, kind, user.string(), args); }));
   for (std::string line; std::getline(in, line);) {
     rekit::UpdateMessage m;
     if (!rekit::parse_update_message(line, &m)) ++a.other;
     else if (m.done) a.last = m;
     else a.steps.push_back(m);
   }
+  EXPECT(a.other == 0);
   return a;
 }
 bool has_step(const Asked& a, const std::string& name) {
@@ -854,22 +870,14 @@ namespace {
 Asked ask_uninstall(const UpdateSource& src, rekit::InstallKind kind, const fs::path& user, const std::vector<std::string>& args) {
   Asked a;
   const fs::path out = fs::path(src.temp).parent_path() / "uninstall-out.txt";
-  fs::create_directories(out.parent_path());
-  std::fflush(stdout);
-  const int keep = UPD_DUP(UPD_FILENO(stdout));
-  std::FILE* f = std::fopen(out.string().c_str(), "wb");
-  UPD_DUP2(UPD_FILENO(f), UPD_FILENO(stdout));
-  a.exit = rekit::sdl::serve_uninstall(src, kind, user.string(), args);
-  std::fflush(stdout);
-  UPD_DUP2(keep, UPD_FILENO(stdout));
-  UPD_CLOSE(keep), std::fclose(f);
-  std::ifstream in(out);
+  std::istringstream in(stdout_of(out, [&] { a.exit = rekit::sdl::serve_uninstall(src, kind, user.string(), args); }));
   for (std::string line; std::getline(in, line);) {
     rekit::UpdateMessage m;
     if (!rekit::parse_update_message(line, &m)) ++a.other;
     else if (m.done) a.last = m;
     else a.steps.push_back(m);
   }
+  EXPECT(a.other == 0);
   return a;
 }
 }  // namespace

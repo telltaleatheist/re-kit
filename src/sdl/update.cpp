@@ -375,7 +375,7 @@ constexpr const char* kBusyWords = "This copy is being updated by another start 
 FolderMend mend_and_say(const fs::path& folder, const std::string& user_folder) {
   FolderMend m = mend_folder_update(folder.string());
   for (const std::string& line : m.said) {
-    std::printf("rekit: update: %s\n", line.c_str());
+    std::fprintf(stderr, "rekit: update: %s\n", line.c_str());
     append_update_log(user_folder, line);
   }
   return m;
@@ -401,7 +401,7 @@ void mend_update_at_start(const std::string& user_folder, const std::string& fol
   if (!fs::is_directory(fs::symlink_status(in / kUpdateStage, ec))) return;
   bool busy = false;
   if (const auto lock = lock_folder(in, 10, &busy)) return (void)mend_and_say(in, user_folder);
-  std::printf("rekit: update: an update in %s is not finished: another start of the game is at it, or the folder can't be changed\n", in.string().c_str());
+  std::fprintf(stderr, "rekit: update: an update in %s is not finished: another start of the game is at it, or the folder can't be changed\n", in.string().c_str());
 }
 
 std::string setup_move_dir(const UpdateSource& src, const std::string& program_dir, bool all_users) {
@@ -419,7 +419,7 @@ std::string setup_move_dir(const UpdateSource& src, const std::string& program_d
       if (!same) continue;
       std::string why;
       const std::string root = family_root(all_users, &why);
-      if (!why.empty()) std::printf("rekit: update: %s\n", why.c_str());
+      if (!why.empty()) std::fprintf(stderr, "rekit: update: %s\n", why.c_str());
       return root.empty() ? std::string() : (fs::path(root) / src.game_name).string();
     }
   return {};
@@ -620,7 +620,7 @@ UpdateInstall install_update(const UpdateSource& src, InstallKind kind, const st
     return static_cast<bool>(f);
   };
   const auto mark_after = [&]() {
-    if (!mark.empty() && !mark_into(mark.parent_path())) std::printf("rekit: update: %s could not be rewritten\n", mark.string().c_str());
+    if (!mark.empty() && !mark_into(mark.parent_path())) std::fprintf(stderr, "rekit: update: %s could not be rewritten\n", mark.string().c_str());
   };
   std::unique_ptr<FolderLock> lock;
   if (kind == InstallKind::kFolder) {
@@ -630,8 +630,8 @@ UpdateInstall install_update(const UpdateSource& src, InstallKind kind, const st
     if (mend_and_say(target, user_folder).state == FolderMend::kNotYet)
       return r.words = "An earlier update of this copy is not finished yet: close the game, start it again, then update.", r;
     // What an update of a kit before BT-250 left: its stayed entries back before its leftovers go.
-    for (const std::string& line : mend_stay(target.string(), src.stay, marker)) std::printf("rekit: update: %s\n", line.c_str());
-    for (const std::string& line : clear_stale_old(target.string(), marker, nullptr)) std::printf("rekit: update: %s\n", line.c_str());
+    for (const std::string& line : mend_stay(target.string(), src.stay, marker)) std::fprintf(stderr, "rekit: update: %s\n", line.c_str());
+    for (const std::string& line : clear_stale_old(target.string(), marker, nullptr)) std::fprintf(stderr, "rekit: update: %s\n", line.c_str());
   }
   // The player's files first: nothing changes when they could not be copied.
   const std::vector<std::string> keep = src.keep_now ? src.keep_now() : src.keep;
@@ -673,7 +673,7 @@ UpdateInstall install_update(const UpdateSource& src, InstallKind kind, const st
         const bool all = kind == InstallKind::kWindowsSetupMachine;
         const std::string move = setup_move_dir(src, fs::path(self).parent_path().string(), all);
         const fs::path again = move.empty() ? fs::path(self) : fs::path(move) / fs::path(self).filename();
-        if (!move.empty()) std::printf("rekit: update: %s moves into %s\n", fs::path(self).parent_path().string().c_str(), move.c_str());
+        if (!move.empty()) std::fprintf(stderr, "rekit: update: %s moves into %s\n", fs::path(self).parent_path().string().c_str(), move.c_str());
         script = windows_setup_script(u8(fs::path(file)), all, own_pid(), src.no_restart ? "" : u8(again), move.empty() ? "" : u8(fs::path(move)));
       }
       if (script.empty()) return r.words = "This copy's path has a character the updater can't carry (% or \").", r;
@@ -726,7 +726,7 @@ UpdateInstall install_update(const UpdateSource& src, InstallKind kind, const st
       std::string why;
       const fs::path app = disk_image_app(mount.string(), &why);
       if (app.empty()) {
-        std::printf("rekit: update: the disk image %s: %s\n", file.c_str(), why.c_str());
+        std::fprintf(stderr, "rekit: update: the disk image %s: %s\n", file.c_str(), why.c_str());
         append_update_log(user_folder, "the disk image " + fs::path(file).filename().string() + ": " + why);
         why = "the update's disk image isn't laid out as expected";
       }
@@ -796,7 +796,7 @@ void send_count(const UpdateSource& src, const std::string& url, const std::func
   bool cancelled = false;
   if (!fetch_url(url, got.string(), 0, kit_settings().count_seconds, src.allow_file, [&](double) { return !go_on || go_on(); }, &error,
                  &cancelled, true))
-    std::printf("rekit: count: not sent (%s)\n", error.c_str());
+    std::fprintf(stderr, "rekit: count: not sent (%s)\n", error.c_str());
   std::error_code ec;
   fs::remove(got, ec);
 }
@@ -824,7 +824,7 @@ void log_helper_waits(const UpdateSource& src, const std::string& user_folder) {
     std::string said = "the helper waited on held files, " + std::to_string(tries.size()) + (tries.size() == 1 ? " try" : " tries") +
                        " failed: " + tries.front();
     if (tries.size() > 1) said += (tries.size() > 2 ? " ... " : "; ") + tries.back();
-    std::printf("rekit: update: %s\n", said.c_str());
+    std::fprintf(stderr, "rekit: update: %s\n", said.c_str());
     append_update_log(user_folder, said);
   }
   std::error_code ec;
@@ -847,7 +847,7 @@ std::string report_finished_update(const UpdateSource& src, const std::string& u
       const fs::path why = fs::path(dir) / kUpdateFailedName;
       std::string said = read_text(why);
       while (!said.empty() && (said.back() == '\n' || said.back() == '\r' || said.back() == ' ')) said.pop_back();
-      if (!said.empty()) std::printf("rekit: update: %s\n", said.c_str()), append_update_log(user_folder, "the helper said: " + said);
+      if (!said.empty()) std::fprintf(stderr, "rekit: update: %s\n", said.c_str()), append_update_log(user_folder, "the helper said: " + said);
       std::error_code ec;
       fs::remove(why, ec);
     }
@@ -860,7 +860,7 @@ std::string report_finished_update(const UpdateSource& src, const std::string& u
   }
   if (got_there != 0 || n.counts.empty() || kit_test_mode()) return {};
   if (!counts_allowed(src)) {
-    std::printf("rekit: count: the update %s to %s not sent (the counts are off)\n", n.from.c_str(), n.to.c_str());
+    std::fprintf(stderr, "rekit: count: the update %s to %s not sent (the counts are off)\n", n.from.c_str(), n.to.c_str());
     return {};
   }
   send_count(src, update_count_url(n.counts, src.recipe.key, n.from, n.to, n.github, n.agent.empty() ? kCountAgent : n.agent.c_str(), count_family()), go_on);
@@ -885,8 +885,8 @@ StartCount count_start(const UpdateSource& src, const std::string& user_folder, 
   if (c == StartCount::kNone) return c;
   const std::string base = !catalog_counts.empty() ? catalog_counts : src.counts_url;
   const char* what = c == StartCount::kInstall ? "the install" : "the update by hand";
-  if (base.empty()) return std::printf("rekit: count: %s not sent (no counts address)\n", what), c;
-  if (!counts_allowed(src)) return std::printf("rekit: count: %s not sent (the counts are off)\n", what), c;
+  if (base.empty()) return std::fprintf(stderr, "rekit: count: %s not sent (no counts address)\n", what), c;
+  if (!counts_allowed(src)) return std::fprintf(stderr, "rekit: count: %s not sent (the counts are off)\n", what), c;
   if (kit_test_mode()) return c;
   send_count(src, c == StartCount::kInstall ? count_url(base, "install", src.recipe.key, "", version, kCountAgent, "game", "none", count_family())
                                             : count_url(base, "update", src.recipe.key, last, version, kCountAgent, "hand", "none", count_family()),
@@ -912,8 +912,8 @@ StartUpdateCheck::StartUpdateCheck(UpdateSource src, std::string user_folder) : 
     mend_update_at_start(user_folder, src.target);
     const fs::path folder = src.target.empty() ? fs::path(self).parent_path() : fs::path(src.target);
     const std::string marker = src.marker.empty() ? fs::path(self).lexically_relative(folder).generic_string() : src.marker;
-    for (const std::string& line : mend_stay(folder.string(), src.stay, marker)) std::printf("rekit: update: %s\n", line.c_str());
-    for (const std::string& line : clear_stale_old(folder.string(), marker, nullptr)) std::printf("rekit: update: %s\n", line.c_str());
+    for (const std::string& line : mend_stay(folder.string(), src.stay, marker)) std::fprintf(stderr, "rekit: update: %s\n", line.c_str());
+    for (const std::string& line : clear_stale_old(folder.string(), marker, nullptr)) std::fprintf(stderr, "rekit: update: %s\n", line.c_str());
   }
   if (!src.usable() || user_folder.empty()) {
     state_->done = true;

@@ -187,11 +187,11 @@ bool give_back(const fs::path& from, const fs::path& at, const fs::path& kept, c
   if (make_folder(to.parent_path(), ec)) {
     std::string why;
     if (move_to(from, to, ec) || (ec == std::errc::cross_device_link && copy_checked(from, to, &why) && remove_one(from, ec))) {
-      std::printf("%s: %s is not the program's: kept at %s\n", who.c_str(), say(from.filename()).c_str(), say(to).c_str());
+      std::fprintf(stderr, "%s: %s is not the program's: kept at %s\n", who.c_str(), say(from.filename()).c_str(), say(to).c_str());
       return true;
     }
   }
-  std::printf("%s: %s is not the program's and could not be moved out: it stays there\n", who.c_str(), say(from).c_str());
+  std::fprintf(stderr, "%s: %s is not the program's and could not be moved out: it stays there\n", who.c_str(), say(from).c_str());
   return false;
 }
 
@@ -315,7 +315,7 @@ bool drop_old_install(const fs::path& d, const fs::path& out, const std::string&
   }
   if (!names.empty() && !note_players(out, names))
     for (auto it = home.begin(); it != home.end();) it = in_kept(*it) ? std::next(it) : home.erase(it);
-  if (!list.any()) std::printf("%s: %s has no list of the game's files: what differs from the new copy is kept\n", kInstallSays, say(d).c_str());
+  if (!list.any()) std::fprintf(stderr, "%s: %s has no list of the game's files: what differs from the new copy is kept\n", kInstallSays, say(d).c_str());
   return drop(d, [&](const fs::path& f) { return own.count(f) > 0; }, [&](const fs::path& f) {
     const fs::path kept = kept_place(out, in_kept(f) ? f.lexically_relative(kKeptFolder) : f);
     return give_back(d / f, home.count(f) ? out / f : kept, kept, kInstallSays);
@@ -347,7 +347,7 @@ bool drop_removed(const fs::path& d, const fs::path& dir, const std::string& mar
     *kept += ok;
     return ok;
   }, {fs::path(kFilesManifest)});
-  if (!all) std::printf("%s: %s could not all go yet: it does at a later start\n", kInstallSays, say(d).c_str());
+  if (!all) std::fprintf(stderr, "%s: %s could not all go yet: it does at a later start\n", kInstallSays, say(d).c_str());
   return all;
 }
 }  // namespace

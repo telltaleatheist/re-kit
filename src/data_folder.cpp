@@ -241,7 +241,7 @@ std::string family_move(const std::string& usual, const Game& game, bool move) {
     if (std::string dir; it->is_directory() && narrow(it->path(), &dir))
       for (const std::string& cfg : game.configs)
         retarget_config((fs::path(resolve(dir, game).dir) / cfg).string(), moved);
-  std::printf("%sthe family folder: %s moved to %s (a pointer left there for earlier versions)\n", game.log_prefix.c_str(), old.c_str(),
+  std::fprintf(stderr, "%sthe family folder: %s moved to %s (a pointer left there for earlier versions)\n", game.log_prefix.c_str(), old.c_str(),
               usual.c_str());
   return usual;
 }

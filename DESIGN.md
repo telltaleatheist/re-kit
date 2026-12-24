@@ -196,6 +196,9 @@ Each game program answers:
   ```
   `state` is `ready`, `missing` (nothing found) or `incomplete` (found, with
   `missing` listing what).
+  The kit's own log lines go to stderr (a stopped update mended, a file of the
+  player's kept), here and before every other answer: stdout holds the answer
+  alone.
 - `game --setup`: opens the setup screen; exit 0 when the game is ready,
   1 when the player cancelled, 2 on a failure (the reason on stdout as JSON).
 - plain `game`: plays, opening the setup screen first when its files are
