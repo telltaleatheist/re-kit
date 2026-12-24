@@ -6,6 +6,7 @@
 #include <iterator>
 #include <map>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "check.h"
@@ -120,6 +121,7 @@ TEST(launcher_core_runs_say_why_one_failed) {
   w.take(), w.end(0, 1);
   EXPECT((w.take() == Said{"failed at its start: Game closed with an error (1): see mw3.log."}));
   EXPECT(w.runs.start(w.ask(RunAsk::kSignals, 0)));
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));  // Linux stamps a file with its last tick's time
   w.take(), w.write("its.log", "one\nNo sound card.  \r\n\n"), w.end(0, 1);
   EXPECT((w.take() == Said{"failed at its start: Game stopped at its start: No sound card."}));
   // One that is running from its start: by the time it took.
