@@ -193,7 +193,7 @@ TEST(launcher_core_installs_nothing_starts_with_a_function_missing) {
   w.have(0, "otter"), w.link(1, "kite", 0);
   EXPECT(code(broken.install(0, {})) == "failed" && code(broken.update(0)) == "failed" && code(broken.uninstall({0, ""})) == "failed");
   EXPECT(code(broken.check_file({"f", "", -1})) == "failed" && code(broken.install_file({"f", "", -1}, {}, "games", {})) == "failed");
-  EXPECT(broken.locate(0, "theirs", nullptr)->code == "failed" && !broken.unlink(1));
+  EXPECT(broken.locate(0, "theirs", nullptr)->code == "failed" && broken.unlink(1)->code == "failed");
   EXPECT(!w.jobs.now() && w.did.empty() && w.heard.empty());
   EXPECT(FileWork().missing().size() == 18 && InstallEvents().missing().size() == 18);
 }
@@ -275,7 +275,7 @@ TEST(launcher_core_installs_an_update_waits_for_its_game_to_close) {
   w.have(0, "otter"), wait();
   EXPECT(!w.installs.locate(0, "theirs", nullptr) && !w.installs.waits(0));
   w.link(0, "theirs", 0), wait();
-  EXPECT(w.installs.unlink(0) && !w.installs.waits(0));
+  EXPECT(!w.installs.unlink(0) && !w.installs.waits(0));
   w.have(0, "otter"), wait(), w.ok = false, w.installs.uninstall({0, ""}), w.finish();
   EXPECT(w.installs.waits(0));  // it is still there
   w.ok = true, w.installs.uninstall({0, ""}), w.finish();
@@ -296,6 +296,30 @@ TEST(launcher_core_installs_say_why_they_did_not_start) {
   EXPECT(code(w.installs.uninstall({0, ""})) == "busy" && code(w.installs.install_file({"f", "", -1}, {}, "games", {})) == "busy");
   w.finish();
   EXPECT(w.did.size() == 1);
+}
+
+// While a job works: no other begins, and nothing looks at the copies of the game it changes.
+TEST(launcher_core_installs_leave_a_game_at_work_alone) {
+  World w;
+  w.link(0, "theirs", 0), w.link(1, "theirs", 0);
+  EXPECT(code(w.installs.check_file({"", "", 0})) == "bad_input" && !w.jobs.now());
+  w.held = true, w.installs.update(0), w.half_way();
+  const int job = w.jobs.now()->id;
+  const Said heard = w.heard;
+  const Started s = w.installs.check_file({"kite.zip", "", 1});
+  EXPECT(code(s) == "busy" && !s.refused->words.empty());
+  EXPECT(w.installs.locate(0, "theirs", nullptr)->code == "busy" && w.installs.unlink(0)->code == "busy");
+  EXPECT(w.heard == heard && w.jobs.now() && w.jobs.now()->id == job && !w.jobs.now()->cancel);
+  EXPECT(!w.installs.unlink(1) && !w.installs.locate(1, "theirs", nullptr));  // another game's
+  w.finish();
+  // A picked file may be any game's.
+  w.clear(), w.held = true, w.installs.install_file({"f", "s", -1}, {}, "games", {"", "Family/Kite"}), w.half_way();
+  EXPECT(w.installs.locate(0, "theirs", nullptr)->code == "busy" && w.installs.locate(1, "theirs", nullptr)->code == "busy");
+  w.finish();
+  // One only being checked is no game's.
+  w.clear(), w.installs.check_file({"f", "", 1});
+  EXPECT(!w.installs.locate(0, "theirs", nullptr));
+  w.finish();
 }
 
 TEST(launcher_core_installs_stopped_half_way_go_no_further) {
@@ -360,10 +384,10 @@ TEST(launcher_core_installs_link_and_unlink) {
   World w;
   std::string version;
   EXPECT(w.installs.locate(0, "letter", &version)->code == "not_this_game" && w.installs.locate(0, "ours", &version)->code == "launchers_own");
-  EXPECT(w.heard.empty() && version.empty() && !w.installs.unlink(0));
+  EXPECT(w.heard.empty() && version.empty() && w.installs.unlink(0)->code == "bad_input");
   EXPECT(!w.installs.locate(0, "theirs", &version) && version == "3.0.0");
   EXPECT(w.heard == (Said{"link_otter=theirs", "unlinked_otter=", "entry of otter kept", "look again at 0"}));
   w.clear(), w.link(0, "theirs", 0);
-  EXPECT(w.installs.unlink(0) && w.heard == (Said{"link_otter=", "unlinked_otter=theirs", "look again at 0"}));
+  EXPECT(!w.installs.unlink(0) && w.heard == (Said{"link_otter=", "unlinked_otter=theirs", "look again at 0"}));
   EXPECT(w.did.empty() && !w.jobs.now());
 }

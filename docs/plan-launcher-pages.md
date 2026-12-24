@@ -448,9 +448,9 @@ so a page that only draws the state still shows it.
 | `repair` | game | `repair` | `offline`, `running` |
 | `cancel` | job, or group | | `too_late` |
 | `job_close` | job | | |
-| `install_file` | game | the file window, `unchecked_file`, `where` | `not_this_game`, `damaged` |
-| `locate` | game | the file window; `where` for a release's file | `not_this_game`, `launchers_own` (the pick is the copy the launcher installed: nothing to link) |
-| `unlink` | game | | |
+| `install_file` | game | the file window, `unchecked_file`, `where` | `not_this_game`, `damaged`, `busy` |
+| `locate` | game | the file window; `where` for a release's file | `not_this_game`, `launchers_own` (the pick is the copy the launcher installed: nothing to link), `busy` |
+| `unlink` | game | | `busy` |
 | `open_folder` | game, or "data" | | `not_installed` |
 | `configure` | game | | `running` |
 | `files_open`, `files_close` | game | | `too_old`, `no_answer` |
@@ -475,7 +475,8 @@ so a page that only draws the state still shows it.
 The other error codes: `failed` (anything else), `server`, `damaged`, `unsigned`, `disk_full`, `no_write`, `needs_admin`,
 `did_not_start`, `stopped` (a game ended at its start), `crashed`, `not_finished` (an update handed to a helper),
 `declined`, `canceled`, `busy` (this game is being changed, in the background too), `busy_elsewhere` (by another launcher or a command),
-`bad_input`, `unknown_action`. `no_release`: nothing newer than the copy here, or no release at all.
+`bad_input`, `unknown_action`. `locate` and `unlink` have no job of their own, but are refused as `busy` while one
+changes that game: looking for its copies then would read a half made one. `no_release`: nothing newer than the copy here, or no release at all.
 
 A page asks twice for the same thing? It gets the job already there.
 

@@ -20,6 +20,7 @@ std::string upper(std::string s) {
 }
 Started refuse(const char* code, const std::string& words = "", bool good = false) { return {0, Refused{code, words, good}, ""}; }
 Refused unfit() { return {"failed", "This launcher can't install or remove games: a part of it is missing. Download the launcher again."}; }
+Refused busy() { return {"busy", "Wait until the work under way has ended."}; }
 own::Result result_of(const games::Done& d) {
   own::Result r;
   r.ok = d.ok, r.cancelled = d.cancelled, r.summary = d.words;
@@ -232,6 +233,8 @@ Started Installs::uninstall(const UninstallAsk& ask) {
 
 Started Installs::check_file(const FilePicked& file) {
   if (!missing_.empty()) return {0, unfit(), ""};
+  if (jobs_->now()) return {0, busy(), ""};
+  if (file.path.empty()) return refuse("bad_input");
   Job& job = jobs_->begin(Job::kGameFileCheck);
   auto check = std::make_shared<games::FileCheck>();
   job.end = [this, check, file](const Job::Ended& e) {
@@ -274,6 +277,7 @@ Started Installs::install_file(const FilePicked& file, const std::optional<Where
 
 std::optional<Refused> Installs::locate(int game, const std::string& pick, std::string* version) {
   if (!missing_.empty()) return unfit();
+  if (changing(game)) return busy();
   const About a = on_.about(game);
   const std::string prog = files_.program_of_pick(pick, a.id);
   const std::string v = prog.empty() ? std::string() : files_.identify(prog, a.id);
@@ -289,14 +293,21 @@ std::optional<Refused> Installs::locate(int game, const std::string& pick, std::
 }
 
 // The launcher forgets the copy (its folder is never touched) and does not link it again by itself.
-bool Installs::unlink(int game) {
-  if (!missing_.empty() || game < 0 || (*games_)[game].linked.empty()) return false;
+std::optional<Refused> Installs::unlink(int game) {
+  if (!missing_.empty()) return unfit();
+  if (game < 0 || (*games_)[game].linked.empty()) return Refused{"bad_input", ""};
+  if (changing(game)) return busy();
   const std::string key = on_.about(game).key, prog = (*games_)[game].linked;
   on_.keep("link_" + key, ""), on_.keep("unlinked_" + key, prog);
   drop_waiting(game, "its copy was unlinked");
   std::printf("mw3: launcher: games: %s: unlinked %s\n", key.c_str(), prog.c_str());
   on_.look_again(game);
-  return true;
+  return std::nullopt;
+}
+
+bool Installs::changing(int game) const {
+  const Job* j = jobs_->now();
+  return j && (j->game == game || j->holds == game || j->holds == -1);  // -1: any game's
 }
 
 void Installs::drop_waiting(int game, const char* why) {

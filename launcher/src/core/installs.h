@@ -128,9 +128,11 @@ class Installs {
   Started check_file(const FilePicked& file);  // before install_file: InstallEvents::file_checked says how it is
   // `folders`: each game's own, by its place in the list, as the file says which game it is.
   Started install_file(const FilePicked& file, const std::optional<Where>& placed, const std::string& games_root, std::vector<std::string> folders);
-  // A copy the player picked, linked. No job: done at once, or refused ("not_this_game", "launchers_own").
+  // A copy the player picked, linked; and let go of. No job: done at once, or refused ("not_this_game", "launchers_own").
+  // "busy" while a job changes this game's files: looking at its copies then reads a half made one, and may finish an
+  // older copy's move under the job.
   std::optional<Refused> locate(int game, const std::string& pick, std::string* version);
-  bool unlink(int game);
+  std::optional<Refused> unlink(int game);
 
   // An UPDATE of a game that runs waits for it to close. It is forgotten when the game's program is gone by then, when
   // the game is uninstalled, another copy linked or its copy unlinked, and when the launcher quits.
@@ -150,6 +152,7 @@ class Installs {
     std::shared_ptr<games::Done> done;
   };
   void ended(const Job::Ended& e, const Work& w);
+  bool changing(int game) const;  // by the job at work
   Ending hold(Job& job, int game) { return games_->hold(job.holds = game); }
 
   Games* games_;

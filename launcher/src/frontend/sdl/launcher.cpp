@@ -1612,7 +1612,10 @@ void Launcher::link_picked(const std::string& path) {
 
 // UNLINK: the launcher forgets the copy (its folder is never touched) and does not link it again by itself.
 void Launcher::unlink_game() {
-  if (!installs_.unlink(page_game_)) return;
+  if (const auto no = installs_.unlink(page_game_)) {
+    if (!no->words.empty()) status_ = no->words, status_good_ = no->good, layout();
+    return;
+  }
   status_ = "Unlinked. Nothing was deleted.", status_good_ = true;
   layout();
 }
