@@ -9,8 +9,8 @@ void Launcher::check_start() {
   // start's own update check has answered (its footer button is there to reach).
   if (!sdlfe::family::sdl_env("LAUNCHER_NAV_LATE")) nav_steps(sdlfe::family::sdl_env("LAUNCHER_NAV"));
   // Checks: GAME FILES opened on Pirate's Moon, or MechWarrior 1's, as from its page.
-  if (const char* g = sdlfe::family::sdl_env("LAUNCHER_FILES"); g && std::strcmp(g, "pm") == 0) open_files(1);
-  else if (g && std::strcmp(g, "mw1") == 0) open_files(2);
+  if (const char* g = sdlfe::family::sdl_env("LAUNCHER_FILES"); g && kPmAt >= 0 && std::strcmp(g, "pm") == 0) open_files(kPmAt);
+  else if (g && kMw1At >= 0 && std::strcmp(g, "mw1") == 0) open_files(kMw1At);
   // Checks: a pick as if made in the find screen's dialog (after any NAV
   // steps: GAME FILES), INSTALL and the notes' OK pressed.
   if (const char* to = sdlfe::family::sdl_env("LAUNCHER_MOVE_TO")) {  // checks: the data folder's move, its MOVE pressed
@@ -21,15 +21,15 @@ void Launcher::check_start() {
   if (const char* add = sdlfe::family::sdl_env("LAUNCHER_ADD")) add_disc(add);  // checks: ADD FROM MY DISC's pick
   const char* pick = sdlfe::family::sdl_env("LAUNCHER_PICK");
   // --launcher-pm with none yet and a pick: its find screen, the pick installed, then started.
-  const bool pm_pick = o_.play_pm && !o_.bins[kPmAt].empty() && pm_dir_.empty() && pick;
+  const bool pm_pick = o_.play_pm && has(kPmAt) && pm_dir_.empty() && pick;
   if (pm_pick) auto_play_ = true, activate(kPm), o_.quit_after_game = true;
   if (pick && (screen_ == kSetupScreen || !install_.ok))  // MW3_LAUNCHER_NO_PLAY (checks): the game's button left to the player
     auto_go_ = auto_ok_ = true, auto_play_ = !sdlfe::family::sdl_env("LAUNCHER_NO_PLAY"), look_at(pick);
   if (o_.play_mw1) {
     // checks: MECHWARRIOR 1 pressed; its own setup's screens (b5), with MW3_LAUNCHER_PICK as the pick, then the game
-    if (pick && mw1_served() && !kit_set_up(2)) auto_go_ = true;
+    if (pick && mw1_served() && !kit_set_up(kMw1At)) auto_go_ = true;
     activate(kMw1);
-    if (pick && kit_files_ == 2 && screen_ == kSetupScreen) kit_look(pick);
+    if (pick && kit_files_ == kMw1At && screen_ == kSetupScreen) kit_look(pick);
     done_ = !asking_ && !work_ && !any_checking();
     quit_after_mw1_ = !done_;  // a pick, an install or its status still to come: ended once done (the loop below)
   }
@@ -37,7 +37,7 @@ void Launcher::check_start() {
     if (pm_dir_.empty() && !pm_found_.empty() && sdlfe::family::sdl_env("LAUNCHER_GO"))  // checks: the find offered, INSTALL
       auto_play_ = true, o_.quit_after_game = true, activate(kPm);           // pressed, copied in, then started
     else if (pm_dir_.empty()) done_ = true;
-    else auto_ok_ = true, activate(kPm), o_.quit_after_game = true, done_ = !running(1);  // its notes' OK; refused: quit
+    else auto_ok_ = true, activate(kPm), o_.quit_after_game = true, done_ = !running(kPmAt);  // its notes' OK; refused: quit
   }
 }
 

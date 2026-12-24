@@ -1,7 +1,7 @@
 // The state (launcher_state.h, docs/plan-launcher-pages.md 2.2) worked out from what the launcher holds (BT-195).
 // Launcher's own members, included at the end of launcher.cpp, as the class is that file's. Read only: nothing here
 // asks a program, changes the launcher or says a line. Each step of docs/plan-launcher-core.md moves its part into the
-// core's own state. What tells the first three games apart here goes with BT-177.
+// core's own state.
 
 namespace {
 std::string launcher_version() {
@@ -38,11 +38,11 @@ state::Game Launcher::fill_game(int i, const std::string& featured) {
       f.download = state::FileSet::Download{static_cast<double>(o.size), o.note};
     }
     if (!f.folder) continue;
-    if (const std::string v = n == 0 ? install_.version : n == 1 ? pm_data_ : kit_status_[n].data; !v.empty()) f.version = v;
-    if (n == 0) {
+    if (const std::string v = n == kMw3At ? install_.version : n == kPmAt ? pm_data_ : kit_status_[n].data; !v.empty()) f.version = v;
+    if (n == kMw3At) {
       if (lacks_movies_) f.lacks.push_back("movies");
       if (lacks_music_) f.lacks.push_back("music");
-    } else if (n == 1) {
+    } else if (n == kPmAt) {
       if (pm_lacks_music_) f.lacks.push_back("music");
       if (pm_lacks_sounds_) f.lacks.push_back("full-quality sounds");
     } else {
@@ -74,16 +74,16 @@ state::Game Launcher::fill_game(int i, const std::string& featured) {
                : e.state == upgrades::update::CatalogGame::kComingSoon ? "coming" : "unavailable";
     if (g.status == "unavailable") g.problem = state::error(check.kind == GC::kFailed ? "offline" : "no_build", name);
   } else {
-    const bool silent = own.set.status == "unknown" || (i == 2 && !own.linked && !mw1_served());  // it said nothing of its files
-    g.status = checking(i) ? "checking" : needs ? "needs_games" : own.linked || silent || (i > 2 && kit_known_[i] && kit_set_up(i)) ? "ready" : "needs_files";
+    const bool silent = own.set.status == "unknown" || (i == kMw1At && !own.linked && !mw1_served());  // it said nothing of its files
+    g.status = checking(i) ? "checking" : needs ? "needs_games" : own.linked || silent || (kit_game(i) && kit_known_[i] && kit_set_up(i)) ? "ready" : "needs_files";
     if (silent && !checking(i)) g.problem = state::error(kit_known_[i] ? "too_old" : "no_answer", name);
     if (!original_failed_[i].empty()) g.problem = state::Error{"", {}, original_failed_[i], {"files_download", "files_open"}};
   }
   std::string missing;
   for (const std::string& m : b.missing) missing += (missing.empty() ? "" : ", ") + m;
   const std::string busy = state::sentence("busy", {}), runs = state::sentence("running", name);
-  // While something is at work no action waits its turn yet, but for the first two games' PLAY (step 7).
-  const std::string play_why = running(i) ? runs : work && i > 1 ? busy : needs ? state::sentence("needs_games", {{"name", e.name}, {"missing", missing}})
+  // While something is at work no action waits its turn yet, but for MechWarrior 3's and Pirate's Moon's PLAY (step 7).
+  const std::string play_why = running(i) ? runs : work && !own_path(i) ? busy : needs ? state::sentence("needs_games", {{"name", e.name}, {"missing", missing}})
                                : g.status == "needs_files" ? state::sentence("needs_files", name) : std::string();
   const auto can = [&](const char* action, bool applies, const std::string& why = {}) { g.can.push_back({action, applies && why.empty(), applies ? why : std::string()}); };
   const std::string held = work ? busy : running(i) ? runs : std::string();  // none under a running game, nor beside other work
@@ -106,7 +106,7 @@ state::Game Launcher::fill_game(int i, const std::string& featured) {
   can("open_folder", here), can("repair", false), can("notes_get", true);
 
   state::Game::Next& next = g.next;
-  next.missing = b.missing, next.why = running(i) ? runs : work && (!here || i > 1) ? busy : std::string();
+  next.missing = b.missing, next.why = running(i) ? runs : work && (!here || !own_path(i)) ? busy : std::string();
   if (original_auto_ && work_ && work_->kind == Work::kOriginal && work_game_ == i) {
     next.action = "cancel", next.input = {{"job", "j" + std::to_string(work_->id)}}, next.why.clear();
   } else if (running(i)) {
@@ -164,7 +164,7 @@ void Launcher::fill_jobs(state::State* s) {
       case Work::kUninstall: j.game = key(page_game_); break;
       case Work::kUpdateDownload:
       case Work::kGameFileCheck: break;
-      default: j.game = key(kit_files_ >= 0 ? kit_files_ : files_pm_ ? 1 : 0); break;
+      default: j.game = key(files_game()); break;
     }
     if (job_) j.group = press;
     std::lock_guard<std::mutex> lock(work_->m);
@@ -192,7 +192,8 @@ std::optional<state::Finder> Launcher::fill_finder() {
   const bool looks = work_ && (work_->kind == Work::kLook || work_->kind == Work::kKitLook);
   const bool offered = screen_ == kConfirm && confirm_go_ == 1;
   if (screen_ != kSetupScreen && screen_ != kCopies && !offered && !looks) return {};
-  const int i = kit_files_ >= 0 ? kit_files_ : files_pm_ ? 1 : 0;
+  const int i = files_game();
+  if (i < 0) return {};
   state::Finder f;
   f.game = entry(i).key, f.words = kit_files_ >= 0 ? kit_ask_.find_words : files_pm_ ? kFindWordsPm : kFindWords;
   f.pick_words = kit_files_ >= 0 ? kit_ask_.find_sub : kFindSub, f.searching = looks;
@@ -259,9 +260,9 @@ std::optional<state::Question> Launcher::question() {
     q.id = "uninstall", q.title = "UNINSTALL " + caps(entry(i).name) + "?";
     q.lines = {"Removes " + (fs::path(game_root(i)) / entry(i).key).make_preferred().string()};
     if (!own.empty()) q.lines.push_back((own_rest_.listed ? "Its game files: " : "No list says which files are the game's, so these stay: ") + own);
-    else if (i <= 1 && !game_bin(2).empty()) q.lines.push_back("MechWarrior 1 Remake plays these game files too, so they stay.");
+    else if (own_path(i) && has(kMw1At)) q.lines.push_back("MechWarrior 1 Remake plays these game files too, so they stay.");
     q.lines.push_back(std::string(has_installed_[i] && !linked_[i].empty() ? "Your other copy, p" : "Your p") + "ilots, saves, settings and mods stay.");
-    q.choices.push_back({"yes", "UNINSTALL", !own.empty() || i > 1 ? "Your game files stay" : "", true});
+    q.choices.push_back({"yes", "UNINSTALL", !own.empty() || !own_path(i) ? "Your game files stay" : "", true});
     if (own_rest_.listed) q.choices.push_back({"all", "UNINSTALL AND REMOVE GAME FILES", kept_words(0), true});
     q.choices.push_back({"no", "KEEP IT", "", false}), q.start_on = q.back = "no";
     return q;
@@ -352,7 +353,7 @@ state::State Launcher::fill() {
     return !usual.empty() && in != usual && !fs::equivalent(in, usual, ec);
   };
   s.data_folders.push_back({{}, o_.write_dir, !o_.write_dir_fixed, elsewhere(o_.write_dir, own::usual_folder())});
-  if (!o_.pm_write_dir.empty()) s.data_folders.push_back({entry(1).key, o_.pm_write_dir, true, elsewhere(o_.pm_write_dir, pm_usual())});
+  if (kPmAt >= 0 && !o_.pm_write_dir.empty()) s.data_folders.push_back({entry(kPmAt).key, o_.pm_write_dir, true, elsewhere(o_.pm_write_dir, pm_usual())});
   const SDL_WindowFlags window = win_ ? SDL_GetWindowFlags(win_) : 0;
   s.front = window & SDL_WINDOW_INPUT_FOCUS, s.full_screen = window & SDL_WINDOW_FULLSCREEN;
   s.quiet = any_running() || (window & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED));

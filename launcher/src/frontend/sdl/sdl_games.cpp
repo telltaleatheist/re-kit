@@ -1797,7 +1797,8 @@ bool in_own_mount(const std::string& bin) {
 // launcher's --with names the needed games by it (b5).
 // The older path's games' ids (MechWarrior 3's and Pirate's Moon's; BT-130).
 bool older_kit_id(const std::string& id) {
-  return id == kit_id(u::game_at(sdlfe::kMw3At)) || id == kit_id(u::game_at(sdlfe::kPmAt));
+  const auto is = [&](int i) { return i >= 0 && id == kit_id(u::game_at(i)); };
+  return is(sdlfe::kMw3At) || is(sdlfe::kPmAt);
 }
 
 const char* kit_id(u::Game g) {

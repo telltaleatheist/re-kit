@@ -47,7 +47,7 @@ struct LauncherOptions {
   // the launcher hidden from the game's first frame until it exits.
   std::string program_dir;  // this program's own folder (a bundle's Contents/MacOS, not its Resources)
   // Each known game's program beside this one (family_games.h, by place; its bin_var for checks), empty when the
-  // package has none. The older path reads the first ones by place (kMw3At, kPmAt, kMw1At; BT-130).
+  // package has none. The older path's: kMw3At, kPmAt, kMw1At (BT-130).
   std::vector<std::string> bins;
   std::vector<std::string> pm_args;
   std::vector<std::string> game_args;

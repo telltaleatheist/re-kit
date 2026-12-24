@@ -102,10 +102,10 @@ int main(int argc, char** argv) {
 #ifndef _WIN32
   // MW3 alone's AppImage starts this launcher: asked its status, or started by another launcher that linked it
   // (docs/launcher.md, Copies installed without the launcher), it is the game beside this one that answers.
-  for (int i = 1; i < argc; ++i)
+  for (int i = 1; i < argc && sdlfe::kMw3At >= 0; ++i)
     if (const std::string s = argv[i]; s == "--status" || s == "--setup" || s == "--ready-file") {
-      const sdlfe::family::KnownGame& first = sdlfe::family::known_games().at(sdlfe::kMw3At);
-      if (const std::string game = beside(sdlfe::family::var(first.bin_var.c_str()).c_str(), first.bin_name.c_str()); !game.empty()) {
+      const sdlfe::family::KnownGame& mw3 = sdlfe::family::known_games().at(sdlfe::kMw3At);
+      if (const std::string game = beside(sdlfe::family::var(mw3.bin_var.c_str()).c_str(), mw3.bin_name.c_str()); !game.empty()) {
         argv[0] = const_cast<char*>(game.c_str());
         execv(game.c_str(), argv);
         std::perror((sdlfe::family::get().program + ": the game beside it").c_str());
@@ -214,7 +214,7 @@ int main(int argc, char** argv) {
   if (!hidden_log && !o.write_dir.empty()) sdlfe::crash_report_install(sdlfe::family::get().program.c_str(), o.write_dir + "/" + sdlfe::family::get().program + ".log", true);
   if (!appimage_kept.empty()) std::printf("mw3: launcher: kept from the programs it starts (the AppImage's): %s\n", appimage_kept.c_str());
   // Pirate's Moon's folder in place before its saved path is read (family_move; its old nested folder mw3pm's own).
-  if (!write_dir_given && !sdlfe::family::env("USUAL_FOLDER") && sdlfe::family::knows("pm")) sdlfe::own::usual_folder("Pirate's Moon");
+  if (!write_dir_given && !sdlfe::family::env("USUAL_FOLDER") && sdlfe::kPmAt >= 0) sdlfe::own::usual_folder("Pirate's Moon");
   read_config(o.write_dir, o);
   if (!o.write_dir.empty() && sdlfe::apply_stage_at_start(o.write_dir, argc, argv)) {  // BT-136: a staged update put in place and started
     SDL_Quit();
@@ -230,7 +230,7 @@ int main(int argc, char** argv) {
   for (const sdlfe::family::KnownGame& g : sdlfe::family::known_games())  // each known game's program beside this one
     o.bins.push_back(beside(sdlfe::family::var(g.bin_var.c_str()).c_str(), g.bin_name.c_str()));
   if (const char* d = sdlfe::family::env("PM_WRITE_DIR")) o.pm_write_dir = d;  // checks
-  if (o.bins[sdlfe::kMw3At].empty()) std::printf("%s: no mw3 beside this program: MECHWARRIOR 3 cannot start\n", sdlfe::family::get().program.c_str());
+  if (sdlfe::kMw3At >= 0 && o.bins[sdlfe::kMw3At].empty()) std::printf("%s: no mw3 beside this program: MECHWARRIOR 3 cannot start\n", sdlfe::family::get().program.c_str());
   // The games get this start's choices; MW3 a named write dir too (Pirate's Moon has its own).
   if (windowed) o.pm_args.push_back("--windowed");
   if (window_given) o.pm_args.push_back("--window"), o.pm_args.push_back(std::to_string(o.win_w) + "x" + std::to_string(o.win_h));
