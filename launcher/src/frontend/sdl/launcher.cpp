@@ -4,7 +4,9 @@
 #include "frontend/sdl/vulkan_check.h"
 #include "frontend/sdl/launcher.h"
 #include "frontend/sdl/launcher_ui.h"
+#include "core/played.h"
 #include "core/questions.h"
+#include "core/runs.h"
 #include "frontend/sdl/launcher_state.h"
 #include "frontend/sdl/launcher_settings.h"
 #include "frontend/sdl/settings_list.h"
@@ -439,7 +441,6 @@ class Launcher {
   std::string pm_in_use() const;
   void use_pm(const std::string& dir, const std::string& summary);
   std::vector<std::string> pm_notes(own::Result* check = nullptr);
-  void watch_game();
   Uint64 display_frame() const;
   void layout();
   std::vector<int> shown_games() const;
@@ -883,6 +884,7 @@ class Launcher {
   bool ctl_offered(int i);
   bool cfg_offered(int i);
   void configure_game(int i);
+  std::string output_file(int i, const char* end) const;  // for what a game prints: in the data folder, its key first
   void open_controls(int i);
   void ctl_find_pads();
   void ctl_start(int dev);
@@ -947,28 +949,14 @@ class Launcher {
   // The games running, one a game (2026-11-26: the launcher stays open beside them, docs/launcher.md, While a game
   // runs). MechWarrior 3 and Pirate's Moon say their first frame through the ready file; a kit game is
   // counted up from its start.
-  struct Run {
-    SDL_Process* p = nullptr;
-    std::string name, ready_file;
-    Uint64 click = 0;
-    bool ready = false;   // its first frame seen (a kit game: started)
-    bool slow = false;    // no first frame within ready_wait_ms(): the status line says so
-    bool mount = false;   // it runs from this AppImage's mount (start_game)
-    bool kit = false;     // a kit game or MechWarrior 1 Remake: its status read again after it exits
-    bool configure = false;  // its --setup --configure (CONFIGURE, BT-133): no game files offered when it fails
-    std::string said;     // the game's own status line before its first frame
-    double read_ms = -1e9;
-    std::string out;      // a kit game's output (run_kit), its last lines read when it exits
-    std::string log;      // MechWarrior 3's or Pirate's Moon's mw3.log, its last line read if it fails at its start
-    std::filesystem::file_time_type since{};  // its start, by the files' clock: a log older than it is not this run's
-  };
-  core::PerGame<Run> runs_;
-  bool running(int i) const { return i >= 0 && runs_[i].p; }
-  bool any_running() const;
-  bool any_starting() const;  // a game before its first frame: the launcher waits for it, as it always has
-  void track(int i, SDL_Process* p, const std::string& name, bool kit);
-  void game_exited(int i, int code);
-  void mount_wait(Run& r);
+  // The games that run (core/runs.h, BT-214).
+  core::Runs runs_{sdlfe::family::get().program, run_programs(), run_events()};
+  core::Programs run_programs();
+  core::RunEvents run_events();
+  bool begin_run(core::RunAsk ask);  // started, and counted as a play unless it is its settings
+  void game_ended(const core::RunEnd& e);
+  bool running(int i) const { return runs_.running(i); }
+  core::Played played_;
   void restore_window();
   bool mw1_logged_ = false;  // MW1: its entry's line said once
   bool mw1_remake_ = false;  // MechWarrior 1 Remake's mw1 beside ours
@@ -2323,7 +2311,7 @@ core::InstallEvents Launcher::install_events() {
   using upgrades::update::game_info;
   core::InstallEvents on;
   on.about = [this](int i) { return about(i); };
-  on.running = [this](int i) { return running(i) ? std::optional<std::string>(runs_[i].name) : std::nullopt; };
+  on.running = [this](int i) { return running(i) ? std::optional<std::string>(runs_.name(i)) : std::nullopt; };
   on.comes_by_itself = [this](int i) { return jobs_.updating(i) != nullptr; };  // BT-136
   on.answer_needed = [this](int i) { ask_now(i); };
   on.files_will_change = [this](int i) -> std::function<bool(const own::ProgressFn&)> {
@@ -2729,26 +2717,9 @@ void Launcher::run_mw1_remake() {
   }
   args.push_back("--no-launcher");
   args.insert(args.end(), o_.pm_args.begin(), o_.pm_args.end());
-  std::vector<const char*> raw;
-  for (const std::string& a : args) raw.push_back(a.c_str());
-  raw.push_back(nullptr);
-  if (running(kMw1At)) return;
-  SDL_Process* p = nullptr;
-  {
-    const SDL_PropertiesID props = SDL_CreateProperties();  // SDL_CreateProcess(raw, false), with its environment
-    SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, raw.data());
-    const sdlfe::ChildEnv own(props, args.front(), say_update(kMw1At));
-    p = sdlfe::create_process(props);
-    SDL_DestroyProperties(props);
-  }
-  if (!p) {
-    status_ = std::string("MechWarrior 1 did not start: ") + SDL_GetError(), status_good_ = false;
-    std::printf("mw3: launcher: %s\n", status_.c_str());
-    return;
-  }
-  std::printf("mw3: launcher: MechWarrior 1 started\n");
-  track(kMw1At, p, "MechWarrior 1", true);  // its status read again when it exits: what it did to its files (b5)
-  counts_.play(counts_to(), report_game(kMw1At));
+  core::RunAsk ask;
+  ask.game = kMw1At, ask.name = "MechWarrior 1", ask.args = std::move(args);
+  begin_run(std::move(ask));
 }
 
 // An older Remake (no served setup) with no MechWarrior (1989) kept: only the launcher's finder gave it one, and that
@@ -3055,49 +3026,98 @@ void Launcher::run_kit(int i, bool set_up) {
   if (!set_up && kit_serves(i) && !kit_set_up(i)) return open_kit_files(i, true);
   if (running(i)) return;
   if (needs_vulkan(i) && (vulkan_ = vulkan_check()) != Vulkan::kOk) return show_vulkan(name);
-  const char* args[] = {bin.c_str(), nullptr};
-  // Its output to a file of ours (2026-11-28; until then it shared our log): its last lines said when it exits, the
-  // last one on the status line when it fails at its start (game_exited). None opened: ours, as before.
-  std::error_code ec;
-  const fs::path dir = !o_.write_dir.empty() ? fs::path(o_.write_dir) : fs::temp_directory_path(ec);
-  const std::string out = (dir / (std::string(upgrades::update::game_info(upgrades::update::game_at(i)).key) + "-output.log")).string();
-  SDL_IOStream* io = SDL_IOFromFile(out.c_str(), "wb");
-  const bool captured = io != nullptr;
-  const SDL_PropertiesID props = SDL_CreateProperties();
-  SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, const_cast<char**>(args));
-  if (io) {
-    SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_REDIRECT);
-    SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_POINTER, io);
-    SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_TO_STDOUT_BOOLEAN, true);
-  }
-  SDL_Process* p = nullptr;
-  {
-    const sdlfe::ChildEnv own(props, bin, say_update(i));
-    p = sdlfe::create_process(props);
-  }
-  SDL_DestroyProperties(props);
-  if (captured) SDL_CloseIO(io);  // the game holds its own copy
-  if (!p) {
-    status_ = name + " did not start: " + SDL_GetError(), status_good_ = false;
-    std::printf("mw3: launcher: %s\n", status_.c_str());
-    return layout();
-  }
-  std::printf("mw3: launcher: %s started%s\n", name.c_str(), captured ? (", its output to " + out).c_str() : "");
-  track(i, p, name, true);  // its status read again when it exits
-  counts_.play(counts_to(), report_game(i));
-  if (captured) runs_[i].out = out;
+  core::RunAsk ask;
+  ask.game = i, ask.name = name, ask.args = {bin};
+  // Its output to a file of ours (2026-11-28; until then it shared our log): its last lines said when it exits.
+  ask.output = output_file(i, "-output.log");
+  begin_run(std::move(ask));
   layout();
 }
 
-// A kit game or MechWarrior 1 Remake started (no first-frame signal: running from its start). The launcher stays
-// open beside it (until 2026-11-26 it hid until the game exited) and reads its status again when it exits.
-void Launcher::track(int i, SDL_Process* p, const std::string& name, bool kit) {
-  Run& r = runs_[i];
-  r = Run();
-  r.p = p, r.name = name, r.kit = kit, r.ready = kit, r.click = SDL_GetTicksNS();
-  if (!kit) return;
-  allow_foreground(p);  // FIX (A), W4 as start_game's: the launcher stays up, so the game is let to the front
-  status_ = name + " is running.", status_good_ = true;
+std::string Launcher::output_file(int i, const char* end) const {
+  std::error_code ec;
+  const fs::path dir = !o_.write_dir.empty() ? fs::path(o_.write_dir) : fs::temp_directory_path(ec);
+  return (dir / (std::string(upgrades::update::game_info(upgrades::update::game_at(i)).key) + end)).string();
+}
+
+// A game started; its status is read again when it exits. The launcher stays open beside it (until 2026-11-26 it hid).
+bool Launcher::begin_run(core::RunAsk ask) {
+  const int i = ask.game;
+  const bool play = ask.kind != core::RunAsk::kConfigure;
+  ask.key = upgrades::update::game_info(upgrades::update::game_at(i)).key;
+  if (!runs_.start(std::move(ask))) return false;
+  if (!play) return true;
+  counts_.play(counts_to(), report_game(i));
+  played_.mark(o_.write_dir, upgrades::update::game_info(upgrades::update::game_at(i)).key, upgrades::update::today_date());
+  return true;
+}
+
+core::Programs Launcher::run_programs() {
+  core::Programs p;
+  p.start = [this](core::RunAsk& ask, std::string* why) -> core::Programs::Program {
+    std::vector<const char*> argv;
+    for (const std::string& a : ask.args) argv.push_back(a.c_str());
+    argv.push_back(nullptr);
+    const SDL_PropertiesID props = SDL_CreateProperties();
+    SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, argv.data());
+    SDL_IOStream* io = ask.output.empty() ? nullptr : SDL_IOFromFile(ask.output.c_str(), "wb");
+    if (!io) ask.output.clear();  // none opened: ours
+    if (io) {
+      SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_REDIRECT);
+      SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_POINTER, io);
+      SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_TO_STDOUT_BOOLEAN, true);
+    }
+    if (ask.kind == core::RunAsk::kSignals) {
+      // Its own stdio, none of ours: the game writes mw3.log itself, and our
+      // log's pipe in its stdout would hold this program's exit until the game's.
+      SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_NULL);
+      SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_NULL);
+      SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_NULL);
+      // The game's box after a crash would page from a mount going away: this
+      // program's instead (core::Runs), which stays for an AppImage.
+      // FIX (bug), 2026-11-28: unset, not "", when it does not watch: the games test the name alone (getenv non-null), and
+      // "" reached them as set, so a game run from its own folder crashed with no box from either program.
+      if (ask.in_our_mount) SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "MW3_LAUNCHER_WATCHES", "1", true);
+      else SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(), "MW3_LAUNCHER_WATCHES");
+    }
+    SDL_Process* started = nullptr;
+    {
+      const sdlfe::ChildEnv own(props, ask.args.front(), say_update(ask.game));
+      started = sdlfe::create_process(props);
+    }
+    if (!started) *why = SDL_GetError();
+    SDL_DestroyProperties(props);
+    if (io) SDL_CloseIO(io);  // the game holds its own copy
+    return started ? core::Programs::Program(started, [](void* x) { SDL_DestroyProcess(static_cast<SDL_Process*>(x)); }) : nullptr;
+  };
+  p.ended = [](const core::Programs::Program& x, int* code) { return SDL_WaitProcess(static_cast<SDL_Process*>(x.get()), false, code); };
+  p.wait = [](const core::Programs::Program& x) {
+    int code = 0;
+    SDL_WaitProcess(static_cast<SDL_Process*>(x.get()), true, &code);
+    return code;
+  };
+  p.let_to_front = [](const core::Programs::Program& x) { return allow_foreground(static_cast<SDL_Process*>(x.get())); };
+  p.now_ms = [] { return static_cast<uint64_t>(SDL_GetTicks()); };
+  p.slow_ms = [] { return ready_wait_ms(); };
+  p.exit_words = sdlfe::exit_words;
+  return p;
+}
+
+core::RunEvents Launcher::run_events() {
+  core::RunEvents on;
+  on.said = [this](const std::string& words, bool good) { status_ = words, status_good_ = good; };
+  on.changed = [this] { layout(); };
+  on.crashed = [this](const core::RunAsk& a, int code, bool leaving) {
+    const std::string log = "\n\nThe log is " + (a.log.empty() ? a.output : a.log) + "\nPlease include it if you report this.";
+    const std::string signal = " crashed (signal " + std::to_string(-code) + ")", text = a.name + (leaving ? signal : " crashed") + "." + log;
+    // The box only for a player, never a hidden run's (pointer_hands_off.h). Said in the log always once we wait to end.
+    const bool box = !o_.hidden && !platform::pointer_hands_off();
+    if (leaving) std::printf("%s: %s\n", sdlfe::family::get().program.c_str(), text.c_str());
+    else if (box) std::printf("mw3: launcher: %s%s\n", a.name.c_str(), signal.c_str());
+    if (box) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, a.name.c_str(), text.c_str(), nullptr);
+  };
+  on.ended = [this](const core::RunEnd& e) { game_ended(e); };
+  return on;
 }
 
 // A kit game's PLAY whose status could not be read again either: its own setup on the launcher's screens (its files
@@ -3338,10 +3358,10 @@ void Launcher::start_game(bool pm) {
   std::error_code ec;
   const int gi = pm ? kPmAt : kMw3At;
   if (!has(gi) || running(gi)) return;
-  Run run;
+  core::RunAsk run;
+  run.kind = core::RunAsk::kSignals, run.game = gi;
   run.name = pm ? "Pirate's Moon" : "MechWarrior 3";
   run.ready_file = (fs::temp_directory_path(ec) / ("mw3-ready-" + std::to_string(SDL_GetTicksNS()))).string();
-  fs::remove(run.ready_file, ec);
   // PM has its own install, settings and saves: nothing of MW3's goes to it.
   std::vector<std::string> args;
   // b6 (decided 2026-11-26): a game that serves its setup finds the copy its status shows on its own (mw3_status_find),
@@ -3365,171 +3385,35 @@ void Launcher::start_game(bool pm) {
   const std::string other_wd = pm ? o_.write_dir : pm_wd(), other_install = pm ? (install_.ok ? install_.dir : "") : pm_dir_;
   if (!other_wd.empty() && !other_install.empty())
     args.insert(args.end(), {"--other-write-dir", other_wd, "--other-install", other_install});
-  std::vector<const char*> argv;
-  std::string line;
-  for (const std::string& a : args) argv.push_back(a.c_str()), line += (line.empty() ? "" : " ") + a;
-  argv.push_back(nullptr);
   if (!pm && !served) own::save_install(o_.write_dir, install_.dir);
-  run.click = SDL_GetTicksNS();
-  run.log = ((fs::path(pm ? pm_wd() : o_.write_dir)) / "mw3.log").string(), run.since = fs::file_time_type::clock::now();
-  // Its own stdio, none of ours: the game writes mw3.log itself, and our
-  // log's pipe in its stdout would hold this program's exit until the game's.
-  const SDL_PropertiesID props = SDL_CreateProperties();
-  SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, argv.data());
-  SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_NULL);
-  SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_NULL);
-  SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_NULL);
-  // The game's box after a crash would page from a mount going away: this
-  // program's instead (watch_game), which stays for an AppImage.
+  run.log = ((fs::path(pm ? pm_wd() : o_.write_dir)) / "mw3.log").string();
   // A game the launcher installed runs from its own folder: nothing to wait for (sdl_games.h).
-  run.mount = sdlfe::games::in_own_mount(args.front());
-  // FIX (bug), 2026-11-28: unset, not "", when it does not watch: the games test the name alone (getenv non-null), and
-  // "" reached them as set, so a game run from its own folder crashed with no box from either program.
-  if (run.mount) SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "MW3_LAUNCHER_WATCHES", "1", true);
-  else SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(), "MW3_LAUNCHER_WATCHES");
-  {
-    const sdlfe::ChildEnv own(props, args.front(), say_update(gi));
-    run.p = sdlfe::create_process(props);
-  }
-  SDL_DestroyProperties(props);
-  if (!run.p) {
-    status_ = run.name + " did not start: " + SDL_GetError(), status_good_ = false;
-    std::printf("%s: %s (%s)\n", sdlfe::family::get().program.c_str(), status_.c_str(), line.c_str());
-    layout();
-    return;
-  }
-  // FIX (A), playtest W4 (sdl_focus.h): the game's window may come to the front over ours (Windows gives the
-  // foreground only to a process the foreground one allows), so it starts with the keyboard and the mouse.
-  const bool front = allow_foreground(run.p);
-  std::printf("%s: started %s%s\n", sdlfe::family::get().program.c_str(), line.c_str(), front ? " (it may take the foreground)" : "");
-  status_ = "Starting " + run.name + "...", status_good_ = true;
-  runs_[gi] = std::move(run);
-  counts_.play(counts_to(), report_game(gi));
+  run.in_our_mount = sdlfe::games::in_own_mount(args.front());
+  run.args = std::move(args);
+  begin_run(std::move(run));
   layout();  // its PLAY says RUNNING
-}
-
-bool Launcher::any_running() const {
-  for (const Run& r : runs_)
-    if (r.p) return true;
-  return false;
-}
-
-bool Launcher::any_starting() const {
-  for (const Run& r : runs_)
-    if (r.p && !r.ready) return true;
-  return false;
 }
 
 // The launcher to the front once the last game running exits; never over a game still up.
 void Launcher::restore_window() {
-  if (!win_ || o_.hidden || any_running()) return;
+  if (!win_ || o_.hidden || runs_.any()) return;
   if (SDL_GetWindowFlags(win_) & SDL_WINDOW_MINIMIZED) SDL_RestoreWindow(win_);  // the player's own minimize
   SDL_RaiseWindow(win_);
 }
 
-// FIX (A): an AppImage unmounts when its first process (this) ends, with the game still paging its code and libraries
-// from there: it would die when it reaches a page not yet read, after the intro. So the launcher waits for such a
-// game before it ends, hidden, and says if the game crashes (docs/linux.md, Packaging).
-void Launcher::mount_wait(Run& r) {
-  int code = 0;
-  if (win_) SDL_HideWindow(win_);
-  std::fflush(stdout);  // a long wait: the log has this far
-  SDL_WaitProcess(r.p, true, &code);
-  std::printf("%s: %s exited (%d) after %.1f s\n", sdlfe::family::get().program.c_str(), r.name.c_str(), code, static_cast<double>(SDL_GetTicksNS() - r.click) / 1e9);
-  std::fflush(stdout);
-  if (code < 0) {
-    const std::string text = r.name + " crashed (signal " + std::to_string(-code) + ").\n\nThe log is " +
-                             (r.log.empty() ? r.out : r.log) + "\nPlease include it if you report this.";
-    // Said in the log always; the box only for a player (never a hidden run's: pointer_hands_off.h).
-    std::printf("%s: %s\n", sdlfe::family::get().program.c_str(), text.c_str());
-    if (!o_.hidden && !platform::pointer_hands_off()) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, r.name.c_str(), text.c_str(), nullptr);
-  }
-  SDL_DestroyProcess(r.p);
-  r = Run();
-}
-
-namespace {
-// A kit game that fails sooner than this after its start failed at its start (its files, its settings): its last line
-// on the status line and its files offered (game_exited).
-constexpr double kEarlyExitSecs = 10.0;
-
-// The last n lines with words in a file (its last 64 KB), oldest first.
-std::vector<std::string> last_lines(const std::string& path, size_t n) {
-  std::ifstream in(path, std::ios::binary);
-  in.seekg(0, std::ios::end);
-  const std::streamoff size = in.tellg();
-  if (!in || size <= 0) return {};
-  const std::streamoff from = std::max<std::streamoff>(0, size - 65536);
-  in.seekg(from);
-  std::string text(static_cast<size_t>(size - from), '\0');
-  in.read(&text[0], static_cast<std::streamsize>(text.size()));
-  std::vector<std::string> lines;
-  size_t at = 0;
-  while (at < text.size()) {
-    size_t end = text.find('\n', at);
-    if (end == std::string::npos) end = text.size();
-    std::string line = text.substr(at, end - at);
-    while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) line.pop_back();
-    if (!line.empty()) lines.push_back(line);
-    at = end + 1;
-  }
-  if (from > 0 && !lines.empty()) lines.erase(lines.begin());  // cut in the middle
-  if (lines.size() > n) lines.erase(lines.begin(), lines.end() - static_cast<std::ptrdiff_t>(n));
-  return lines;
-}
-}  // namespace
-
 // A game's end: said on the status line, its PLAY back, an UPDATE pressed meanwhile begun, the window back.
-void Launcher::game_exited(int i, int code) {
-  Run& r = runs_[i];
-  std::error_code ec;
-  const double secs = static_cast<double>(SDL_GetTicksNS() - r.click) / 1e9;
-  const std::string name = r.name, out = r.out, log = r.log;
-  const bool was_ready = r.ready, kit = r.kit, mount = r.mount, configure = r.configure;
-  const fs::file_time_type since = r.since;
-  if (!r.ready_file.empty()) fs::remove(r.ready_file, ec), fs::remove(r.ready_file + ".status", ec);
-  SDL_DestroyProcess(r.p);
-  r = Run();
-  // The game started itself again as a new process (Windows, into or out of a MODS campaign: sdl_restart.h). The
-  // game goes on; the launcher stays, no longer seeing it.
-  if (code == kStartedAgainExit && !kit) {
-    std::printf("%s: %s started itself again after %.1f s (the game goes on, no longer watched)\n", sdlfe::family::get().program.c_str(), name.c_str(), secs);
-    status_ = name + " started itself again: it runs on, but its panel can't follow it.", status_good_ = true;
-    if (o_.quit_after_game && !any_running()) done_ = true;
+void Launcher::game_ended(const core::RunEnd& e) {
+  const int i = e.ask.game;
+  const bool kit = e.ask.kind != core::RunAsk::kSignals;
+  const std::string name = e.ask.name;
+  status_ = e.words, status_good_ = e.code == 0 || e.again;
+  if (e.again) {
+    if (o_.quit_after_game && !runs_.any()) done_ = true;
     return layout();
   }
-  if (configure) std::printf("mw3: launcher: configure %s: exit %d\n", upgrades::update::game_info(upgrades::update::game_at(i)).key, code);
-  else if (kit) std::printf("mw3: launcher: %s exited (%d)\n", name.c_str(), code);
-  else std::printf("%s: %s exited (%d) after %.1f s\n", sdlfe::family::get().program.c_str(), name.c_str(), code, secs);
-  if (code < 0 && mount && !o_.hidden && !platform::pointer_hands_off()) {  // the game's own box is off while we watch
-    std::printf("mw3: launcher: %s crashed (signal %d)\n", name.c_str(), -code);
-    const std::string text = name + " crashed.\n\nThe log is " + (log.empty() ? out : log) +
-                             "\nPlease include it if you report this.";
-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, name.c_str(), text.c_str(), nullptr);
-  }
-  // A kit game's last lines into our log (its output was ours until 2026-11-28). Failed at its start (a kit game
-  // within kEarlyExitSecs, MechWarrior 3 or Pirate's Moon before its first frame): its last line on the status line
-  // (theirs from this run's mw3.log) and its game files offered (2026-11-28: "closed with an error (1): see its log"
-  // said nothing of why).
-  const std::vector<std::string> said = kit && !out.empty() ? last_lines(out, 40) : std::vector<std::string>();
-  if (!said.empty()) std::printf("mw3: launcher: %s's last lines (%s):\n", name.c_str(), out.c_str());
-  for (const std::string& l : said) std::printf("  | %s\n", l.c_str());
-  const bool early = code != 0 && !configure && (kit ? secs < kEarlyExitSecs : !was_ready);
-  std::string why = said.empty() ? std::string() : said.back();
-  if (early && !kit && !log.empty() && fs::last_write_time(log, ec) >= since && !ec) {
-    const std::vector<std::string> last = last_lines(log, 1);
-    if (!last.empty()) why = last.back();
-  }
-  if (why.size() > 200) why = why.substr(0, 197) + "...";
-  if (early && !why.empty()) status_ = name + " stopped at its start: " + why;
-  else if (configure) status_ = code == 0 ? std::string() : name + " " + sdlfe::exit_words(code) + ": see its log.";
-  else if (kit) status_ = code == 0 ? name + " closed." : name + " " + sdlfe::exit_words(code) + ": see its log.";  // the code: "exited (N)" above
-  else status_ = code == 0 ? (was_ready ? name + " closed." : std::string()) : name + " " + sdlfe::exit_words(code) + ": see mw3.log.";
-  status_good_ = code == 0;
   restore_window();
   const Screen at = screen_;
-  const std::string line = status_;
-  const auto rest = [this, i, kit, early, at, line, name, secs] {
+  const auto rest = [this, i, kit, early = e.at_start, at, line = status_, name, secs = e.seconds] {
     const bool offer = kit ? kit_serves(i) : can_open_files(i) && status_for(i);
     if (early && offer && screen_ == at && (at == kMain || at == kGamePage) && !work() && !wait_.on() && !quit_box_ && upd_box_ == kNoBox) {
       std::printf("mw3: launcher: %s failed %.1f s after its start: its game files offered\n", name.c_str(), secs);
@@ -3538,59 +3422,12 @@ void Launcher::game_exited(int i, int code) {
       status_ = line, status_good_ = false;
     }
     if (early) std::printf("mw3: launcher: status line: %s\n", line.c_str());
-    if (o_.quit_after_game && !any_running()) done_ = true;
+    if (o_.quit_after_game && !runs_.any()) done_ = true;
   };
   if (kit) then_[i] = rest;
   if (kit || games_.asking(i)) kit_ask(i);  // what it did to its files
   if (!kit) rest();
   layout();  // an UPDATE pressed meanwhile: begun by the run loop, once nothing else is being done
-}
-
-// Each pass, each game running: an end, and MechWarrior 3's or Pirate's Moon's first frame (the launcher stays open
-// beside it); a game that exits first (an error) or shows no frame in 20 s says so on the
-// status line.
-void Launcher::watch_game() {
-  for (int i = 0; i < upgrades::update::game_count() && !done_; ++i) {
-    Run& r = runs_[i];
-    if (!r.p) continue;
-    std::error_code ec;
-    const double ms = static_cast<double>(SDL_GetTicksNS() - r.click) / 1e6;
-    int code = 0;
-    if (SDL_WaitProcess(r.p, false, &code)) {
-      game_exited(i, code);
-      continue;
-    }
-    if (r.ready) continue;
-    if (fs::exists(r.ready_file, ec)) {
-      std::printf("%s: the game's first frame %.0f ms after %s was started: the launcher stays open\n", sdlfe::family::get().program.c_str(), ms, r.name.c_str());
-      fs::remove(r.ready_file, ec);
-      fs::remove(r.ready_file + ".status", ec);
-      r.ready = true;
-      status_ = r.name + " is running.", status_good_ = true;
-      layout();
-      continue;
-    }
-    // What the game says it is doing before its first frame (its first start's movie import, sdl_child.h), read four
-    // times a second: on the status line instead of the wait's.
-    if (ms - r.read_ms >= 250.0) {
-      r.read_ms = ms;
-      std::ifstream in(r.ready_file + ".status");
-      std::string line;
-      std::getline(in, line);
-      if (!line.empty() && line != r.said) {
-        r.said = line;
-        std::printf("%s: the game says: %s\n", sdlfe::family::get().program.c_str(), line.c_str());
-        status_ = line, status_good_ = true;
-        layout();
-      }
-    }
-    if (!r.slow && r.said.empty() && ms > ready_wait_ms()) {
-      r.slow = true;
-      std::printf("%s: no first frame from the game after %.0f s: the launcher stays\n", sdlfe::family::get().program.c_str(), ready_wait_ms() / 1000.0);
-      status_ = r.name + " has not shown a picture yet: still waiting (see mw3.log).", status_good_ = false;
-      layout();
-    }
-  }
 }
 
 // The games the main screen shows, in the catalog's order: a removed one only while it is installed (b7), offline the
@@ -5613,35 +5450,10 @@ bool Launcher::cfg_offered(int i) {
 void Launcher::configure_game(int i) {
   if (!cfg_offered(i) || running(i) || work()) return;
   const std::string bin = game_bin(i), name = upgrades::update::game_info(upgrades::update::game_at(i)).name;
-  const char* key = upgrades::update::game_info(upgrades::update::game_at(i)).key;
-  const char* args[] = {bin.c_str(), "--setup", "--configure", nullptr};
-  std::error_code ec;
-  const fs::path dir = !o_.write_dir.empty() ? fs::path(o_.write_dir) : fs::temp_directory_path(ec);
-  const std::string out = (dir / (std::string(key) + "-configure-output.log")).string();
-  SDL_IOStream* io = SDL_IOFromFile(out.c_str(), "wb");
-  const SDL_PropertiesID props = SDL_CreateProperties();
-  SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, const_cast<char**>(args));
-  if (io) {
-    SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_REDIRECT);
-    SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_POINTER, io);
-    SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_TO_STDOUT_BOOLEAN, true);
-  }
-  SDL_Process* p = nullptr;
-  {
-    const sdlfe::ChildEnv own(props, bin, say_update(i));
-    p = sdlfe::create_process(props);
-  }
-  SDL_DestroyProperties(props);
-  if (io) SDL_CloseIO(io);
-  if (!p) {
-    status_ = name + " did not start: " + SDL_GetError(), status_good_ = false;
-    std::printf("mw3: launcher: %s\n", status_.c_str());
-    return layout();
-  }
-  std::printf("mw3: launcher: configure %s: %s --setup --configure started%s\n", key, bin.c_str(), io ? (", its output to " + out).c_str() : "");
-  track(i, p, name, true);
-  runs_[i].configure = true, status_ = "The settings window is open.";
-  if (io) runs_[i].out = out;
+  core::RunAsk ask;
+  ask.kind = core::RunAsk::kConfigure, ask.game = i, ask.name = name, ask.args = {bin, "--setup", "--configure"};
+  ask.output = output_file(i, "-configure-output.log");
+  begin_run(std::move(ask));
   layout();
 }
 
@@ -6095,7 +5907,7 @@ LauncherChoice Launcher::run() {
         std::printf("mw3: launcher: the picker took the focus %.0f ms after it was asked for\n",
                     static_cast<double>(SDL_GetTicksNS() - ask_at_) / 1e6);
       }
-      if (any_starting() && !quit_box_) continue;  // a game is starting: the launcher waits for its first frame
+      if (runs_.any_starting() && !quit_box_) continue;  // a game is starting: the launcher waits for its first frame
       if (asking_ || (screen_ == kWorking && !quit_box_)) {
         if (screen_ == kWorking && e.type == SDL_EVENT_MOUSE_BUTTON_UP && e.button.button == SDL_BUTTON_LEFT) {
           sync_ui();
@@ -6237,7 +6049,7 @@ LauncherChoice Launcher::run() {
     }
     auto_original();
     check_presses();
-    watch_game();
+    runs_.look();
     const Uint64 ta = SDL_GetTicksNS();
     draw();
     const Uint64 tb = SDL_GetTicksNS();
@@ -6262,7 +6074,7 @@ LauncherChoice Launcher::run() {
     // A game running and this window not the one in use (2026-11-26: the launcher stays open beside the games): the
     // same, wherever the system does not say a full-screen game covers it.
     if (!o_.hidden && (SDL_GetWindowFlags(win_) & (SDL_WINDOW_OCCLUDED | SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN) ||
-                       (any_running() && !(SDL_GetWindowFlags(win_) & SDL_WINDOW_INPUT_FOCUS))))
+                       (runs_.any() && !(SDL_GetWindowFlags(win_) & SDL_WINDOW_INPUT_FOCUS))))
       SDL_WaitEventTimeout(nullptr, settings::whole(settings::kHiddenWakeMs));
   }
   SDL_ResetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE);  // the window may go on to the game
@@ -6275,11 +6087,9 @@ LauncherChoice Launcher::run() {
                 vsync_ ? "" : (std::to_string(settings::whole(settings::kFramesWithoutVsync)) + " a second").c_str());
   }
   finder_.leave(), jobs_.leave();
-  for (Run& r : runs_) {  // quit while a game runs: it goes on, we stop watching
-    if (!r.p) continue;
-    if (r.mount) mount_wait(r);  // FIX (A): not from under a game paging from this AppImage
-    else SDL_DestroyProcess(r.p), r = Run();
-  }
+  runs_.leave([this] {  // quit while a game runs: it goes on, we stop watching, but not from under one in this AppImage
+    if (win_) SDL_HideWindow(win_);
+  });
   if (choice_.kind == LauncherChoice::kPlay) {
     own::save_install(o_.write_dir, choice_.install);
     // The window goes on to the game, its renderer freed first (a window

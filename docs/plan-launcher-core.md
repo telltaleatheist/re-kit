@@ -37,7 +37,7 @@ runs there, so there are no locks in the logic.
 | **Installs** | What each action was asked with, until its job ends; the updates that wait for their game to close | `core/installs.h`; still in the launcher: `get_original`, `needs_go`, `game_installed` |
 | **Finder** | One search for the player's own copy: whose, its words, the copies found, what is offered, why a pick was no good | `core/finder.h`; still in the launcher: `known_copy` (what it knows of the older games' files), `served_installed`, `disc_added` |
 | **Questions** | The one open question and what it was asked about | `confirm_go_`, `ask_needs`, `ask_place`, `notes_once`, `Launcher::moved`'s ask |
-| **Runs** | A game each: its process, ready file, log | `track`, `start_game`, `run_kit`, `watch_game`, `game_exited`, `configure_game`, `mount_wait`; `runs_` |
+| **Runs** | A game each: its process, first frame, own words, log, how it ended; the day it was last played | `core/runs.h`, `core/played.h`; still in the launcher: what must be true before a start (`run_kit`, `play`, `start_pm`), and its files offered after a failed one (`game_ended`) |
 | **Own update** | The launcher's newer version, a staged one | `start_self_check`, `start_bg_stage`, `kUpdateGo`'s work, sdl_update |
 | **Kept** | Settings, notes seen, a page's store, mw3.cfg's keys, the data folder and its move | launcher_settings, `seen`, `keep_notes`, `ask_move`, `start_move`, own:: |
 | **Controllers** | One device being set up | `open_controls`, `ctl_start`, `ctl_event`, `ctl_step_done` |
@@ -74,6 +74,14 @@ is the one open on the confirm screen; `before_play`, `uninstall` and `quit` are
 screens draw a question from that data, and one table (`kChoices` in launcher.cpp) says which button each choice is. A new
 question needs its type, its words and its rows there. Vulkan's help is drawn the same way, though a page gets it as the
 error `graphics`. When `where` is answered, the answer goes with the action it starts, until that ends (step 8).
+
+**The games that run since step 11 (BT-214):** `core::Runs` follows each from its start to its end: the first frame, the
+game's own words before it, a slow one, and what is said when it closes, fails or starts itself again. Three kinds: one
+that signals its first frame, one that runs from its start, and a game's settings window, which is no play. Starting a
+program, asking after it and letting it to the front are a table of functions (`Programs`), so the core links no SDL.
+
+**`last_played`** (`core::Played`) is the player's own day, kept in `last-played.txt` in the data folder as a play
+starts. It stays on the computer: no report or count reads it. A missing, damaged or future day is "never played".
 
 **Which games list may be used since step 5 (BT-211):** the types say it, so an unchecked one doesn't compile.
 `signed_list` is the one place a list's signature is checked, and the only one that makes a `SignedList`. What is put in
@@ -198,7 +206,7 @@ in the hub); log lines stay.
 | 8 | **Install, update, uninstall, from a file, link (BT-213)** as actions with jobs; what step 9 moves is reached through named events | installs_*, asks_its_own_copy_to_*, asks_a_linked_copy_to_update, moves_its_copies_into_the_game_folder, `sdl_games_*` | High: the player's files. BT-174's code in sdl_games is called, not changed | 5 |
 | 9 | **Needed games, original files, UPDATE ALL and background updates (BT-213)** as groups in the two lines, behind step 8's events | installs_what_a_game_needs, fetches_missing_original_files, updates_all, updates_games_in_the_background, uninstall_stops_a_background_update | High: the most timing. BT-175's rules are the test | 5 |
 | 10 | **Finder (BT-214):** search, copies, picks, adding from a disc | launcher_game_files_screens_go_in_their_order, sets_a_kit_game_up, gets_a_games_original_files, says_the_picker_is_opening | Medium | 5 |
-| 11 | **Runs:** play, configure, watching and how a game ended; `last_played` | starts_mw3_as_its_own_program, stays_when_the_game_fails_or_is_slow, says_why_*, waits_for_the_game_in_an_appimage, tells_a_game_its_update, `launcher_configure_*` | Medium: the Linux package's mount | 3 |
+| 11 | **Runs (BT-214):** play, configure, watching and how a game ended; `last_played` | starts_mw3_as_its_own_program, stays_when_the_game_fails_or_is_slow, says_why_*, waits_for_the_game_in_an_appimage, tells_a_game_its_update, `launcher_configure_*` | Medium: the Linux package's mount | 3 |
 | 12 | **The launcher's own update and the data folder's move.** The old update screen goes (`kUpdateScreen`, `kSelfUpdate`, `kUpdateNotNow`, `show_update`, the "update" shot): no player reaches it, but the end of the launcher's own update still falls back on it | `sdl_update_*`, updates_all | Medium: a broken own update strands players. sdl_update isn't changed | 3 |
 | 13 | **Controllers,** and A and B by their printed letter, with the kit's setup screen and in-game menu | `launcher_controllers_page_*`, `launcher_pad_*`. New: a virtual controller with a Switch Pro's numbers | Low; players with a Nintendo controller must be told in the release notes | 3 |
 | 14 | **The core stands alone.** Its own library that links no RmlUi, actions by name, the windowless test program with a test for every action. `activate()` is a table from button to action; launcher.cpp is only the RmlUi screens | The new tests, all pictures | Medium: whatever still reaches across shows here, as link errors | 5 |

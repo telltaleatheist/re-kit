@@ -23,7 +23,8 @@ state::Game Launcher::fill_game(int i, const std::string& featured) {
 
   const std::string& bin = game_bin(i);
   const bool here = !bin.empty(), at_work = work() != nullptr;
-  if (running(i)) g.running = runs_[i].ready ? "running" : "starting";
+  if (running(i)) g.running = runs_.ready(i) ? "running" : "starting";
+  g.last_played = played_.last(o_.write_dir, e.key, upgrades::update::today_date());
   const FilesRow own = files_row(i, true);
   g.files.push_back(own.set);
   for (const std::string& key : e.needs)
@@ -290,7 +291,7 @@ state::State Launcher::fill() {
   if (kPmAt >= 0 && !o_.pm_write_dir.empty()) s.data_folders.push_back({entry(kPmAt).key, o_.pm_write_dir, true, elsewhere(o_.pm_write_dir, pm_usual())});
   const SDL_WindowFlags window = win_ ? SDL_GetWindowFlags(win_) : 0;
   s.front = window & SDL_WINDOW_INPUT_FOCUS, s.full_screen = window & SDL_WINDOW_FULLSCREEN;
-  s.quiet = any_running() || (window & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED));
+  s.quiet = runs_.any() || (window & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED));
   s.picking = asking_ || ask_pending_, s.asking = question().has_value();
 
   const std::string featured = featured_game();

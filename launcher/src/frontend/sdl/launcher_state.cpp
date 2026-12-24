@@ -92,7 +92,7 @@ std::string json(const Game& g) {
       {"linked_too", b(g.linked_too)},
       {"newest", maybe(g.newest, [](const Game::Newest& v) { return json_object({{"version", t(v.version)}, {"download_bytes", n(v.bytes)}}); })},
       {"update", maybe(g.update, [](const Game::Update& u) { return json_object({{"version", t(u.version)}, {"held", b(u.held)}}); })},
-      {"last_played", kNull},
+      {"last_played", g.last_played.empty() ? kNull : t(g.last_played)},
       {"next", json_object({{"action", t(g.next.action)}, {"input", values(g.next.input)},
                            {"can", g.next.can ? "true" : g.next.why.empty() ? "false" : t(g.next.why)}, {"missing", texts(g.next.missing)}})},
       {"can", json_object(can)}, {"files", all(g.files, [](const FileSet& f) { return json(f); })},

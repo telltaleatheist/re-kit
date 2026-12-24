@@ -26,6 +26,7 @@ class PerGame {
     static const T none{};
     return static_cast<size_t>(i) < all_.size() ? all_[static_cast<size_t>(i)] : none;
   }
+  int size() const { return static_cast<int>(all_.size()); }  // of those ever set
   auto begin() { return all_.begin(); }
   auto end() { return all_.end(); }
   auto begin() const { return all_.begin(); }

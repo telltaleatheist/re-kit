@@ -427,7 +427,7 @@ all. `data_folders` replaces `data_folder` and `data_movable`: Pirate's Moon has
 `layout` and `stop`, and a line under a question's choice (`more`, 2.4).
 
 **Filled by a later step** of [plan-launcher-core.md](plan-launcher-core.md), and empty or null until then: `input` (13);
-`store` (BT-187: the part that keeps it is there, `core/store.h`); `last_played` (11); `installed.bytes` (8); a job's bytes, speed and time left, and jobs
+`store` (BT-187: the part that keeps it is there, `core/store.h`); `installed.bytes` (8); a job's bytes, speed and time left, and jobs
 that have ended (7), but for the rows of UPDATE ALL; the `code` and `values` of a sentence that hasn't moved to the table
 yet, a message's most of all (`code` is then empty and `words` is there).
 

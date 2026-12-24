@@ -49,6 +49,7 @@ struct Game {
   Text cover, scene;
   std::string status = "available";  // coming | available | unavailable | checking | needs_files | needs_games | ready
   std::string running;               // "" | starting | running
+  std::string last_played;           // a day, "" never; never sent
   struct Installed {
     std::string version, from, folder;  // from: launcher | linked | package
   };

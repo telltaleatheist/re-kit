@@ -89,7 +89,7 @@ void Launcher::check_presses() {
   }
   if (!install_file_asked_ && sdlfe::family::sdl_env("LAUNCHER_INSTALL_FILE") && screen_ == kMain && !work())
     install_file_asked_ = true, activate(kInstallFile);  // checks: INSTALL FROM A DOWNLOADED FILE pressed (the picker's MW3_LAUNCHER_PICKER)
-  if (quit_after_mw1_ && !asking_ && !ask_pending_ && !work() && !any_running() && !games_.any_asking()) done_ = true;
+  if (quit_after_mw1_ && !asking_ && !ask_pending_ && !work() && !runs_.any() && !games_.any_asking()) done_ = true;
 }
 
 // Whether a run of so many frames is over.
@@ -108,7 +108,7 @@ bool Launcher::check_frames_over() {
     const std::string h = std::string(",") + hold + ",";
     return h.find(std::string(",") + what + ",") != std::string::npos;
   };
-  const bool holding = (holds("checks") && (self_check_ || checks_.asking() || work() || job_)) || (holds("running") && any_running()) ||
+  const bool holding = (holds("checks") && (self_check_ || checks_.asking() || work() || job_)) || (holds("running") && runs_.any()) ||
                        (holds("background") && (jobs_.now(core::Job::kBackground) || (bg_stage_ && !bg_stage_->done)));  // BT-136
   return quit_after_ > 0 && frames_ >= quit_after_ && !games_.any_asking() && !notes_ask_ && !pressing && !holding;
 }
