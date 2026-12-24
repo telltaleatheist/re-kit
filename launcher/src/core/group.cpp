@@ -1,6 +1,8 @@
 #include "core/group.h"
 
 #include <algorithm>
+#include <cctype>
+#include <utility>
 
 namespace sdlfe::core {
 
@@ -72,6 +74,65 @@ std::vector<int> Group::waiting() const {
   for (const Item& i : items_)
     if (i.state == kWaiting) out.push_back(i.game);
   return out;
+}
+
+void GroupRun::begin(Group::Rule rule, const std::vector<int>& games) {
+  clear();
+  group_ = Group(rule, games);
+  go_on();
+}
+
+void GroupRun::go_on() {
+  while (Group::Item* i = group_.next()) {
+    const bool launcher = i->game == Group::kLauncher;
+    if (const std::string why = launcher ? "" : on_.leave(i->game); !why.empty()) {
+      group_.skipped(why), on_.said(*i);
+      continue;
+    }
+    const Coming c = launcher ? kNo : on_.coming(i->game);
+    if (c == kHeld) {
+      group_.skipped("it updates once it's closed"), on_.said(*i);
+      continue;
+    }
+    background_ = c == kNow;
+    on_.said(*i);
+    if (background_ || on_.start(i->game)) return;
+    group_.failed("it could not start"), on_.said(*i);
+  }
+  on_.over();
+}
+
+void GroupRun::ended(bool ok, bool canceled, const std::string& why) {
+  Group::Item* i = group_.at_work();
+  if (!i) return;
+  std::string w = why;
+  while (!w.empty() && (w.back() == '.' || w.back() == ' ')) w.pop_back();
+  if (!w.empty()) w[0] = static_cast<char>(std::tolower(static_cast<unsigned char>(w[0])));
+  if (ok) group_.done();
+  else if (!canceled) group_.failed(w.empty() ? "it did not finish" : w);
+  if (canceled || canceled_) group_.canceled();
+  background_ = canceled_ = false;
+  on_.said(*i);
+  go_on();
+}
+
+void GroupRun::look() {
+  Group::Item* i = group_.at_work();
+  if (!background_ || !i || on_.coming(i->game) == kNow) return;
+  if (on_.is_in(i->game)) return ended(true, false, "");
+  background_ = false, group_.again();  // stopped or failed, or its game was started: its own turn again
+  go_on();
+}
+
+bool GroupRun::cancel() {
+  if (background_) return ended(false, true, ""), true;
+  canceled_ = group_.at_work() != nullptr;
+  return false;
+}
+
+void GroupRun::launcher_go() {
+  group_.launcher_go();
+  go_on();
 }
 
 }  // namespace sdlfe::core

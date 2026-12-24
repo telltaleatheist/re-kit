@@ -1,6 +1,7 @@
 // All that one press starts (docs/plan-launcher-pages.md, 2.6): UPDATE ALL's games and the launcher, or a game and those it
 // needs, one after another in the player's line, and how each went.
 #pragma once
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -37,6 +38,7 @@ class Group {
   bool over() const;  // none at work, none to begin
   std::vector<int> waiting() const;
   const std::vector<Item>& items() const { return items_; }
+  Rule rule() const { return rule_; }
 
  private:
   int turn() const;  // the next one's place; -1 none
@@ -46,6 +48,41 @@ class Group {
   std::vector<Item> items_;
   int at_ = -1;
   bool launcher_go_ = false;
+};
+
+// A press's group at work: each game's job begun in its turn, and what its end does to the rest. One at a time.
+class GroupRun {
+ public:
+  enum Coming { kNo, kNow, kHeld };  // the background's update of a game: none, under way, waiting for it to close
+  struct On {
+    std::function<std::string(int)> leave;  // why the game's turn is passed over ("it's running"); "": it isn't
+    std::function<Coming(int)> coming;
+    std::function<bool(int)> start;         // its job, in the player's line; false: none began
+    std::function<bool(int)> is_in;         // the background's update of it went in
+    std::function<void(const Group::Item&)> said;  // its state changed: at work, waiting for the background, or over
+    std::function<void()> over;             // the last one's end
+  };
+  explicit GroupRun(On on) : on_(std::move(on)) {}
+
+  void begin(Group::Rule rule, const std::vector<int>& games);
+  void ended(bool ok, bool canceled, const std::string& why);  // the one at work's job; nothing without one
+  void look();  // each time round the loop: the background's update that is waited for
+  // CANCEL: the one at work's job is the caller's to stop; the rest are canceled as it ends, however it ends. True: it
+  // only waited for the background's update, which goes on: over at once.
+  bool cancel();
+  void launcher_go();  // the launcher after a failure: its press
+  void clear() { group_ = {}, background_ = canceled_ = false; }
+
+  const Group& group() const { return group_; }
+  bool background() const { return background_; }  // the one at work is the background's update, waited for
+  // A game that others wait for: what it needs besides comes before them (its original files).
+  bool needs_wait() const { return group_.rule() == Group::kNeeded && group_.any(Group::kWaiting); }
+
+ private:
+  void go_on();
+  On on_;
+  Group group_;
+  bool background_ = false, canceled_ = false;
 };
 
 }  // namespace sdlfe::core
