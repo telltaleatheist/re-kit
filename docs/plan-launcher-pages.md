@@ -993,7 +993,8 @@ finished 3.0.0 on the three systems, then a bad one and its taking back. Each ne
 
 **What I need from launcher.cpp and the core** (not mine; one small commit once BT-215 is done):
 1. Before the window opens: ask the keeper for the pages in order, for `Options.pages`.
-2. When a list is put in use, at the start and later: give the keeper `launcher.pages`.
+2. When a list is put in use, at the start and later: give the keeper `launcher.pages`. `merge_lists` (core/catalog.cpp)
+   keeps `launcher_pages`, one line beside `launcher_next`.
 3. `Handlers` for `up` and `passed`: hand them to the keeper.
 4. Quitting, and before the data folder moves: stop the fetch. After the move: the new folder.
 5. `launcher.pages` in the state, and its words beside the version, in the log and the crash report.

@@ -100,6 +100,11 @@ bool catalog_date(const std::string& d) {
 
 namespace {
 
+// "3.0.0": digits and dots, a digit at each end, no two dots together.
+bool dotted_version(const std::string& v) {
+  return !v.empty() && v.size() <= 24 && v.front() != '.' && v.back() != '.' && v.find("..") == std::string::npos && v.find_first_not_of("0123456789.") == std::string::npos;
+}
+
 // The catalog's "featured" into `out`; the first thing wrong in `why` (and `out` left empty).
 void read_featured(const Json& v, std::vector<Catalog::Featured>* out, std::string* why) {
   constexpr size_t kMost = 8;
@@ -220,6 +225,42 @@ void read_next(const Json& v, LauncherNext* out, std::string* why) {
   *out = std::move(n);
 }
 
+// One of "launcher.pages" (BT-258); the first thing wrong in `why`, and `out` then untouched.
+void read_pages(const Json& v, const std::string& where, LauncherPages* out, std::string* why, const CatalogChecks& checks) {
+  Fields f{v, where, why};
+  LauncherPages p;
+  if (v.type != Json::kObject) return void(f.fail("not an entry"));
+  const auto whole = [&](const char* key, uint64_t most) -> uint64_t {  // 0: not one from 1 to `most`
+    const Json* n = v.at(key);
+    if (!n || n->type != Json::kNumber || n->s.empty() || n->s.size() > 9 || n->s.find_first_not_of("0123456789") != std::string::npos) return 0;
+    const uint64_t got = std::strtoull(n->s.c_str(), nullptr, 10);
+    return got <= most ? got : 0;
+  };
+  if ((p.number = static_cast<int>(whole("number", 999999999))) == 0) return void(f.fail("its number is not a whole one from 1 on"));
+  if ((p.size = whole("size", kMaxPagesBytes)) == 0) return void(f.fail("its size is not from 1 to " + std::to_string(kMaxPagesBytes)));
+  if (!f.text("launcher", &p.launcher) || !f.text("file", &p.file) || !f.text("sha256", &p.sha256)) return;
+  if (!dotted_version(p.launcher)) return void(f.fail("its launcher " + p.launcher + " is not a dotted version (\"3.0.0\")"));
+  if (!plain_file_name(p.file) || p.file.size() < 5 || p.file.compare(p.file.size() - 4, 4, ".zip") != 0) return void(f.fail("its file " + p.file + " is not a plain .zip name"));
+  if (!is_key_hex(&p.sha256)) return void(f.fail("its sha256 is not 64 hex digits"));
+  const auto list = [&](const char* key, int most, std::vector<std::string>* to) {
+    const Json* l = v.at(key);
+    if (!l || l->type != Json::kArray || l->items.empty() || l->items.size() > static_cast<size_t>(most)) return f.fail(std::string("its ") + key + " is not a list of 1 to " + std::to_string(most));
+    for (const Json& i : l->items) {
+      if (i.type != Json::kString) return f.fail(std::string("its ") + key + " holds something that is no text");
+      to->push_back(i.s);
+    }
+    return true;
+  };
+  if (!list("sig", kMaxNextKeys, &p.sig) || !list("urls", kMaxPagesAddresses, &p.urls)) return;
+  for (const std::string& s : p.sig)
+    if (s.size() != 128 || s.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos) return void(f.fail("its sig is not lines of 128 hex digits"));
+  for (std::string& u : p.urls) {
+    const bool check_file = checks.file_downloads && u.rfind("file:///", 0) == 0 && u.find("..") == std::string::npos;
+    if (!check_file && !https_address(&u, true)) return void(f.fail(u + " is not an https:// address"));
+  }
+  *out = std::move(p);
+}
+
 bool read_catalog(const std::string& json, Catalog* out, std::string* why, std::vector<std::string>* ignored, CatalogChecks checks) {
   *out = {}, why->clear();
   detail::Reader r(json);
@@ -291,6 +332,17 @@ bool read_catalog(const std::string& json, Catalog* out, std::string* why, std::
       std::string bad_next;
       read_next(*n, &out->launcher_next, &bad_next);
       if (!bad_next.empty()) ignored->push_back("launcher next: " + bad_next + " (left out)");
+    }
+    if (const Json* n = v->at("pages")) {
+      if (n->type != Json::kArray || n->items.size() > static_cast<size_t>(kMaxLauncherPages)) ignored->push_back("launcher pages: not a list of at most " + std::to_string(kMaxLauncherPages) + " (left out)");
+      else
+        for (size_t i = 0; i < n->items.size(); ++i) {
+          LauncherPages p;
+          std::string bad_pages;
+          read_pages(n->items[i], "launcher pages[" + std::to_string(i) + "]", &p, &bad_pages, checks);
+          if (bad_pages.empty()) out->launcher_pages.push_back(std::move(p));
+          else ignored->push_back(bad_pages + " (left out)");
+        }
     }
   }
   if (const Json* v = root.at("featured")) {  // 2.5.0: bad, refused (strict) or left out

@@ -94,6 +94,16 @@ struct LauncherNext {
   Latest release;  // its tag empty: none
   std::string repo, needs_windows, needs_mac, needs_linux;
 };
+// "launcher": {"pages": [...]} (BT-258, docs/plan-launcher-pages.md, 3.2): a package of the launcher's pages, with the
+// zip's own signature lines. `launcher`: the oldest launcher it works with.
+struct LauncherPages {
+  int number = 0;
+  std::string launcher, file, sha256;  // the sha256 lower case
+  uint64_t size = 0;
+  std::vector<std::string> sig, urls;  // urls: the same file at each, asked in order
+};
+constexpr int kMaxLauncherPages = 4, kMaxPagesAddresses = 4;
+constexpr uint64_t kMaxPagesBytes = 10u << 20;
 constexpr int kMaxOriginals = 4;
 // A home (2026-11-26, docs/launcher.md, Where the launcher looks): where a repo's releases list is asked, as an
 // address with {repo} in it (and {count}, the releases wanted), e.g.
@@ -136,11 +146,13 @@ struct Catalog {
   // "launcher": {"next": ...} (BT-206): the release that comes after `latest`, whose files have other names (docs/
   // launcher.md, The next launcher). Launchers that can't take it never see it; taken out, it is no longer offered.
   LauncherNext launcher_next;
+  // "launcher": {"pages": [...]} (BT-258): a fetched catalog's only, a bad one left out alone. Launchers before it ignore it.
+  std::vector<LauncherPages> launcher_pages;
 };
 // What a check may name besides https:// (a stand-in catalog or release): file:/// addresses for the catalog's homes,
 // catalog_sources and counts; file:/// downloads for its original and compact sources.
 struct CatalogChecks {
-  bool file_addresses = false, file_downloads = false;
+  bool file_addresses = false, file_downloads = false;  // file_downloads: the launcher's pages too
 };
 // The catalog read; `ignored` null: the strict reading (any bad entry fails it all, a built-in one's), else a fetched
 // one's (a bad entry left out, said there). False with `why`.
