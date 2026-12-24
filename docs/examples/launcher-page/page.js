@@ -4,7 +4,8 @@ const LABEL = {play: "PLAY", install: "DOWNLOAD", files_open: "SET UP", files_do
 
 const picked = () => {
   const {games, store} = launcher.state;
-  return games.find(g => g.key === store.picked) || games.find(g => g.featured) || games[0];
+  const listed = games.filter(g => g.listed);   // the others are only there because one of these needs them
+  return listed.find(g => g.key === store.picked) || listed.find(g => g.featured) || listed[0];
 };
 const working = game => launcher.state.jobs.find(j => j.game === game.key && ["waiting", "working"].includes(j.status));
 
@@ -24,20 +25,20 @@ function draw() {
     $("series").textContent = `${game.series} · ${game.system.name}, ${game.year}`;
     $("banner").style.borderColor = CSS.supports("color", game.look.color) ? game.look.color : "";   // the catalog's, only as a color
     $("name").textContent = game.name;
-    $("description").textContent = game.problem ? game.problem.words : game.next.words || game.description;
+    $("description").textContent = game.problem ? game.problem.words : game.description;
     $("work").hidden = !job;
     if (job) {
       $("words").textContent = `${job.title}: ${job.words}`;
       if (job.fraction === null) $("bar").removeAttribute("value"); else $("bar").value = job.fraction;
     }
-    const why = game.can[game.next.action];   // true, false or the reason it can't be pressed
+    const why = game.next.can;   // true, false or the reason it can't be pressed
     $("next").textContent = job ? "CANCEL" : game.running ? "RUNNING" : LABEL[game.next.action] || "COMING LATER";
     $("next").disabled = job ? !job.can_cancel : Boolean(game.running) || why !== true;
     $("next").title = typeof why === "string" ? why : game.next.missing.join(", ");
     $("update").hidden = !game.update || Boolean(job);
     $("update").textContent = game.update ? `UPDATE TO ${game.update.version}` : "";
   }
-  covers(s.games, game);
+  covers(s.games.filter(g => g.listed), game);
 }
 
 // The covers are kept, not made again, so the focus stays where it is.
@@ -70,7 +71,7 @@ $("updates").onclick = () => {
 $("quit").onclick = () => launcher.ask("quit");
 launcher.on("back", () => launcher.ask("quit"));   // nothing is open on this screen to close first
 launcher.on("more", () => {
-  const {games} = launcher.state, at = games.indexOf(picked());
+  const games = launcher.state.games.filter(g => g.listed), at = games.indexOf(picked());
   launcher.ask("store_set", {key: "picked", value: games[(at + 1) % games.length].key});
 });
 launcher.on("change", draw);

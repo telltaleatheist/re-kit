@@ -2,16 +2,17 @@
 if (!window.launcher) {
   const heard = {}, tell = (name, what) => (heard[name] || []).some(fn => fn(what) === true);
   const game = (key, name, series, status, action, more) => ({
-    key, name, series, status, description: `${name}, one sentence about it.`, system: {key: "windows", name: "Windows"},
+    key, name, series, status, title: name.toUpperCase(), heading: name.toUpperCase(), listed: true, linked_too: false,
+    description: `${name}, one sentence about it.`, system: {key: "windows", name: "Windows"},
     year: 1999, tags: [], featured: null, art: {cover: null, scene: null}, look: {}, running: "", installed: null,
-    newest: {version: "1.2.0"}, update: null, last_played: null, next: {action, words: "", missing: [], input: {}},
+    newest: {version: "1.2.0"}, update: null, last_played: null, next: {action, can: action !== "none", missing: [], input: {}},
     can: {[action]: true}, files: [], problem: null, settings: [], links: [], unseen_notes: false, ...more});
   const state = {
     launcher: {name: "Example launcher", title: "EXAMPLE", version: "1.0.0", system: "windows", online: true,
-               checking: false, update: null, data_folder: "", data_movable: false, front: true, full_screen: false,
+               checking: false, update: null, data_folders: [], front: true, full_screen: false,
                quiet: false},
     input: {using: "keys", hints: {press: "Enter", back: "Esc", more: "F1", extra: "F2", tab_left: "", tab_right: ""}},
-    picking: false, asking: false, jobs: [], finder: null, controls: null, settings: [], messages: [], store: {},
+    picking: false, asking: false, jobs: [], finder: null, controls: null, groups: [], settings: [], messages: [], store: {},
     banner: {hidden: false, items: []},
     games: [
       game("one", "First Game", "SERIES A", "ready", "play", {featured: "new", look: {color: "#4f8fc0"},
@@ -19,7 +20,7 @@ if (!window.launcher) {
       game("two", "Second Game", "SERIES A", "available", "install"),
       game("three", "Third Game", "SERIES B", "needs_files", "files_open", {system: {key: "3ds", name: "Nintendo 3DS"},
            year: 2013, installed: {version: "1.2.0"},
-           next: {action: "files_open", words: "It needs your own copy of the game.", missing: ["its game files"], input: {}}}),
+           next: {action: "files_open", can: true, missing: ["its game files"], input: {}}}),
       game("four", "Fourth Game", "SERIES B", "coming", "none", {can: {}})]};
   const say = (kind, code, words, values = {}) =>
     (state.messages = [...state.messages, {id: Date.now(), kind, code, values, words}].slice(-5));

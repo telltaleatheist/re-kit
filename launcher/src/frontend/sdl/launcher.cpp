@@ -4,6 +4,7 @@
 #include "frontend/sdl/vulkan_check.h"
 #include "frontend/sdl/launcher.h"
 #include "frontend/sdl/launcher_ui.h"
+#include "frontend/sdl/launcher_state.h"
 #include "frontend/sdl/launcher_settings.h"
 #include "frontend/sdl/settings_list.h"
 #include "frontend/sdl/log_start.h"
@@ -200,6 +201,8 @@ const char* const kFindWordsPm =
     "or a folder where it's installed. We copy what the game needs into its own user folder; your disc and any "
     "installed copy are left untouched.";
 
+const char* const kFindSub = "A disc image, a download (.zip .iso), or Mech3.exe in an installed copy";
+
 // ---- the screens ----
 
 struct Button {
@@ -280,6 +283,7 @@ struct Install {
 
 // An operation on a worker thread (MW3's setup calls, launcher_mw3_setup.h, run on the caller's).
 struct Work {
+  const int id = [] { static int last = 0; return ++last; }();  // its job's, in the state (main thread only)
   std::thread th;
   std::mutex m;
   own::Progress progress;
@@ -434,10 +438,29 @@ class Launcher {
   void watch_game();
   Uint64 display_frame() const;
   void layout();
+  std::vector<int> shown_games() const;
+  std::string featured_game() const;  // its key, "" none
+  static bool featured_new(const std::string& key);
+  std::string kept_words(int width) const;
   UiModel model();
   std::string original_line();  // a card fetching its game files: the stage it is at
   void draw();
   void sync_ui();
+  // Everything the screens show, as data (BT-195, launcher_state.h; launcher_fill.inl). Filled for MW3_LAUNCHER_STATE
+  // (checks) alone so far.
+  state::State fill();
+  state::Game fill_game(int i, const std::string& featured);
+  void fill_jobs(state::State* s);
+  std::optional<state::Finder> fill_finder();
+  std::optional<state::Controls> fill_controls();
+  std::string ctl_stop_words() const {  // what stops a device's setup, by the letter printed (BT-198)
+    return ctl_dev_ ? "Esc on the keyboard stops it." : "Every key is the game's here: CANCEL with the mouse or a controller's " + rekit::sdl::pad_back_words() + ".";
+  }
+  std::optional<state::Question> question();
+  std::optional<state::Notes> notes_answer() const;
+  void save_state();
+  std::vector<state::Message> messages_;  // the last five status lines
+  std::string state_said_, state_saved_;  // the status line as last filled; the last line written
   void save_frame(const std::string& path);
   static bool SDLCALL exposed(void* user, SDL_Event* e) {
     auto* l = static_cast<Launcher*>(user);
@@ -615,6 +638,7 @@ class Launcher {
   struct Blocked {
     int id = 0;
     std::string label, tip;
+    std::vector<std::string> missing;
   };
   Blocked blocked(int i);
   int setup_game() const;
@@ -623,9 +647,8 @@ class Launcher {
   int needs_wait_ = -1;      // a press whose needs' checks are still asking: asked again once they answer
   bool needs_wait_play_ = false;
   std::string game_words(int i) const;  // a card's line for a game not installed
-  std::string& game_bin(int i) {
-    return i < static_cast<int>(o_.bins.size()) ? o_.bins[i] : more_bin_[i];
-  }
+  std::string& game_bin(int i) { return i < static_cast<int>(o_.bins.size()) ? o_.bins[i] : more_bin_[i]; }
+  const std::string& game_bin(int i) const { return i < static_cast<int>(o_.bins.size()) ? o_.bins[i] : more_bin_[i]; }
   std::string more_bin_[upgrades::update::kMaxGames];  // a fetched catalog's new games (b7): their own copies or linked
   // The games on the setup kit's contract (re-setup-kit, rekit/status.h): MW1 Rebuild and Inception's two. Their
   // --status read at the start and after each run or install; PLAY starts them plain (their own setup opens when
@@ -807,6 +830,7 @@ class Launcher {
   std::string& seen(const std::string& key);
   void write_seen();
   std::vector<UiLine> page_notes_lines(int i);
+  std::vector<upgrades::update::Notes> notes_shown(int i, std::string* none) const;  // none: said when there are none
   // A key's or the d-pad's scroll of WHAT'S NEW in lines (a page 8, Home and End all the way); 0 none.
   bool notes_shown() const { return screen_ == kGamePage && page_notes_ && !page_confirm_; }
   float notes_scroll(const SDL_Event& e) const {
@@ -827,6 +851,12 @@ class Launcher {
   // A page's GAME FILES (BT-112): one row per set of game files it needs, its own and each of its needs'; `need_missing`
   // a needed game's files not there (its DOWNLOAD waits for them).
   std::vector<UiPanel> file_rows(int i, bool* need_missing, int* first_missing);
+  struct FilesRow {
+    state::FileSet set;
+    bool linked = false, downloads = false;           // downloads: its catalog lists a source
+    bool finds = false, opens_page = false, can_download = false;  // LOCATE on its find screen, or its page; DOWNLOAD
+  };
+  FilesRow files_row(int g, bool own) const;
   std::vector<UiPanel> files_;  // the page's
   int page_first_missing_ = 0;  // its first missing row's button (the banner's SET UP focuses it)
   bool back_to_files_page();    // a find screen done: the page that opened it (BT-112)
@@ -890,6 +920,7 @@ class Launcher {
   // One bar for a press (2026-11-27, docs/launcher.md, One bar for a press): DOWNLOAD (the game, its original files,
   // their setup), UPDATE, UPDATE ALL, the launcher's own update; its parts' bytes one total.
   std::unique_ptr<job::Job> job_;
+  int job_count_ = 0;        // the presses so far: its group's id in the state
   std::string job_said_;     // its last logged part line
   Uint64 job_logged_ms_ = 0;
   std::string catalog_waiting_;  // what the newer one waits for, said once
@@ -910,7 +941,7 @@ class Launcher {
   // BT-136: a newer launcher downloaded and staged in the background (stage_update), put in place at the next start.
   struct BgStage {
     std::thread th;
-    std::atomic<bool> done{false}, stop{false};
+    std::atomic<bool> done{false}, stop{false}, staged{false};
     ~BgStage() {
       stop = true;
       if (th.joinable()) th.join();
@@ -1414,13 +1445,24 @@ void Launcher::write_seen() {
 
 // WHAT'S NEW's lines: the installed version's notes, or with an update waiting every version after it up to the
 // newest, newest first, each under its version.
-std::vector<UiLine> Launcher::page_notes_lines(int i) {
+std::vector<upgrades::update::Notes> Launcher::notes_shown(int i, std::string* none) const {
   using namespace upgrades::update;
   const GameCheck& c = checks_[i];
   const std::string installed = tag_of(i);
   const bool known = c.kind == GameCheck::kNewer || c.kind == GameCheck::kUpToDate;
   std::vector<Notes> show = notes_to_show(game_notes_[i], installed, known ? c.release.tag : std::string());
   if (show.empty() && installed.empty() && !game_notes_[i].empty()) show = {game_notes_[i].front()};  // offline: the newest cached
+  if (!show.empty()) none->clear();
+  else if (!game_notes_[i].empty()) *none = "No notes for version " + game_version(installed) + ".";
+  else *none = !known && c.kind != GameCheck::kNoRelease ? "Notes need a connection." : "No release notes yet.";
+  return show;
+}
+
+std::vector<UiLine> Launcher::page_notes_lines(int i) {
+  using namespace upgrades::update;
+  const std::string installed = tag_of(i);
+  std::string none;
+  const std::vector<Notes> show = notes_shown(i, &none);
   std::vector<UiLine> out;
   if (const CatalogGame& e = catalog_game(game_at(i)); !e.credit.empty()) {  // its credit first (BT-112), its address shown
     std::string at = e.credit_url;
@@ -1428,11 +1470,7 @@ std::vector<UiLine> Launcher::page_notes_lines(int i) {
     out.push_back({e.credit + (at.empty() ? std::string() : " " + at), "credit"}), out.push_back({"", "blank"});
   }
   const size_t head = out.size();
-  if (show.empty()) {
-    if (game_notes_[i].empty() && !known && c.kind != GameCheck::kNoRelease) out.push_back({"Notes need a connection.", "text"});
-    else if (game_notes_[i].empty()) out.push_back({"No release notes yet.", "text"});
-    else out.push_back({"No notes for version " + game_version(installed) + ".", "text"});
-  }
+  if (show.empty()) out.push_back({none, "text"});
   static const char* const kKinds[] = {"text", "heading", "item", "blank"};
   for (const Notes& n : show) {
     if (out.size() > head) out.push_back({"", "blank"});
@@ -1482,60 +1520,66 @@ static UiPanel link_row(const std::string& title, bool linked, const std::string
 // A row's button: its label, its id (kind) and whether it can be pressed now (keep 1).
 static void row_button(UiPanel* p, const std::string& label, int id, bool on) { p->lines.push_back({label, std::to_string(id), on ? 1 : 0}); }
 
+// One game's files (BT-112, BT-195): linked (downloaded, or the player's copy), else what is missing. `own`: the page's
+// game itself, else one it needs.
+Launcher::FilesRow Launcher::files_row(int g, bool own) const {
+  using namespace upgrades::update;
+  const CatalogGame& e = catalog_game(game_at(g));
+  const std::string key = game_info(game_at(g)).key;
+  const bool installed = !game_bin(g).empty() || (g < 2 && beside_[g]);
+  const std::string where = g == 2 && own ? (mw1_remake_ ? mw1_game_ : std::string()) : need_where(g);
+  FilesRow r;
+  r.downloads = !e.original.empty() || !e.compact.empty(), r.finds = installed && can_open_files(g), r.opens_page = !own && !installed;
+  state::FileSet& f = r.set;
+  f.game = key, f.name = e.files_title.empty() ? e.title : e.files_title, f.own = own;
+  if (!where.empty()) {
+    f.folder = where;
+    if (const std::string from = files_from(key, where); !from.empty()) f.from = from;
+    f.words = "Linked: " + (f.from ? "downloaded from " + *f.from : where), f.status = f.from ? "downloaded" : "linked";
+  } else if (!own && !installed) {
+    f.words = "Missing. " + e.name + " isn't installed yet.";
+  } else if (r.downloads && !installed) {
+    f.words = "Downloaded with the game.", f.status = "with_game";  // a page's own, not there yet
+  } else if (r.downloads && !original_failed_[g].empty()) {
+    f.words = "Missing. The download failed: locate your own copy.";
+  } else if ((installed && kit_game(g) && (!kit_known_[g] || kit_status_[g].setup < rekit::kServedSetup) && !kit_set_up(g)) ||
+             (installed && g <= 1 && !status_for(g))) {  // its program has said nothing of its files yet
+    f.status = "unknown";
+    f.words = kit_known_[g] ? "Update it to set up its game files" : checking(g) ? "Checking its game files..." : "Its program did not answer: PLAY asks again";
+  } else if (r.downloads && can_fetch_original(g)) {
+    f.words = "Missing. Not downloaded yet.";
+  } else if (r.finds) {
+    f.words = "Missing. Locate your own copy.";
+  } else if (installed) {
+    f.words = "Missing. PLAY finds them.";
+  } else {
+    f.words = "Missing. Locate your own copy after it installs.";  // the owner's (A): the game first
+  }
+  r.linked = f.status != "missing" && f.status != "unknown";
+  r.can_download = r.downloads && !r.linked && installed && can_fetch_original(g) && original_failed_[g].empty();
+  return r;
+}
+
 std::vector<UiPanel> Launcher::file_rows(int i, bool* need_missing, int* first_missing) {
   using namespace upgrades::update;
   std::vector<UiPanel> out;
   *need_missing = false, *first_missing = 0;
-  auto quiet = [&](int g) {  // its program has said nothing of its files yet
-    if (!kit_known_[g]) return std::string(checking(g) ? "Checking its game files..." : "Its program did not answer: PLAY asks again");
-    return std::string("Update it to set up its game files");
-  };
-  // One game's files: linked (downloaded, or the player's copy), else what is missing. `own`: the page's game itself.
-  auto files_row = [&](int g, bool own) {
-    const CatalogGame& e = catalog_game(game_at(g));
-    const std::string key = game_info(game_at(g)).key;
-    const bool installed = !game_bin(g).empty() || (g < 2 && beside_[g]);
-    const std::string where = g == 2 && own ? (mw1_remake_ ? mw1_game_ : std::string()) : need_where(g);
-    const bool downloads = !e.original.empty() || !e.compact.empty();
-    const bool finds = installed && can_open_files(g);
-    std::string note;
-    bool linked = false;
-    if (!where.empty()) {
-      const std::string from = files_from(key, where);
-      note = from.empty() ? "Linked: " + where : "Linked: downloaded from " + from, linked = true;
-    } else if (!own && !installed) {
-      note = "Missing. " + e.name + " isn't installed yet.";
-    } else if (downloads && !installed) {
-      note = "Downloaded with the game.", linked = true;  // a page's own, not there yet
-    } else if (downloads && !original_failed_[g].empty()) {
-      note = "Missing. The download failed: locate your own copy.";
-    } else if ((installed && kit_game(g) && (!kit_known_[g] || kit_status_[g].setup < rekit::kServedSetup) && !kit_set_up(g)) ||
-               (installed && g <= 1 && !status_for(g))) {
-      note = quiet(g);
-    } else if (downloads && can_fetch_original(g)) {
-      note = "Missing. Not downloaded yet.";
-    } else if (finds) {
-      note = "Missing. Locate your own copy.";
-    } else if (installed) {
-      note = "Missing. PLAY finds them.";
-    } else {
-      note = "Missing. Locate your own copy after it installs.";  // the owner's (A): the game first
-    }
-    UiPanel p = link_row(e.files_title.empty() ? e.title : e.files_title, linked, note);
+  auto add_row = [&](int g, bool own) {
+    const FilesRow r = files_row(g, own);
+    UiPanel p = link_row(r.set.name, r.linked, r.set.words);
     p.buttons = "f" + std::to_string(out.size());
-    const bool opens_page = !own && !installed;
-    row_button(&p, "LOCATE", opens_page ? kPageOpen + g : kPageFiles + g, opens_page || finds);
-    if (downloads) row_button(&p, "DOWNLOAD", kFixFiles + g, !linked && installed && can_fetch_original(g) && original_failed_[g].empty());
-    if (!linked && !*first_missing)
+    row_button(&p, "LOCATE", r.opens_page ? kPageOpen + g : kPageFiles + g, r.opens_page || r.finds);
+    if (r.downloads) row_button(&p, "DOWNLOAD", kFixFiles + g, r.can_download);
+    if (!r.linked && !*first_missing)
       for (const UiLine& b : p.lines)
         if (b.keep && !*first_missing) *first_missing = std::atoi(b.kind.c_str());
     out.push_back(p);
-    return linked;
+    return r.linked;
   };
-  files_row(i, true);
+  add_row(i, true);
   for (const std::string& key : catalog_game(game_at(i)).needs) {
     Game g;
-    if (game_of_key(key, &g) && static_cast<int>(g) != i && !files_row(static_cast<int>(g), false)) *need_missing = true;
+    if (game_of_key(key, &g) && static_cast<int>(g) != i && !add_row(static_cast<int>(g), false)) *need_missing = true;
   }
   return out;
 }
@@ -1788,7 +1832,7 @@ void Launcher::start_bg_stage(const upgrades::update::Verdict& v) {
   const upgrades::update::Release r = v.release;
   b->th = std::thread([b, dir, r] {
     std::string words;
-    sdlfe::stage_update(dir, r, [b] { return !b->stop; }, &words);
+    b->staged = sdlfe::stage_update(dir, r, [b] { return !b->stop; }, &words);
     std::printf("mw3: launcher: update: %s\n", words.c_str());
     b->done = true;
   });
@@ -1966,7 +2010,7 @@ void Launcher::add_original_parts(int i, std::vector<job::Part>* parts) const {
 void Launcher::start_job(const std::string& name, std::vector<job::Part> parts) {
   std::string said;
   for (const job::Part& p : parts) said += (said.empty() ? "" : ", ") + p.key + (p.bytes ? " " + job::mb(p.bytes) : std::string());
-  job_ = std::make_unique<job::Job>(name, std::move(parts));
+  job_ = std::make_unique<job::Job>(name, std::move(parts)), ++job_count_;
   job_said_.clear(), job_logged_ms_ = 0;
   std::printf("mw3: launcher: job: %s: %s (%s in all)\n", name.c_str(), said.c_str(), job::mb(job_->total()).c_str());
 }
@@ -2779,6 +2823,7 @@ Launcher::Blocked Launcher::blocked(int i) {
     if (!b.id) b.id = kFixFiles + i, b.label = "GET GAME FILES";
   }
   for (size_t k = 0; k < missing.size(); ++k) b.tip += (k ? ", " : "Missing: ") + missing[k];
+  b.missing = std::move(missing);
   return b;
 }
 
@@ -3732,6 +3777,46 @@ void Launcher::watch_game() {
   }
 }
 
+// The games the main screen shows, in the catalog's order: a removed one only while it is installed (b7), offline the
+// installed ones alone, a coming_soon one with panel_before_release false once a release is found or it is installed.
+std::vector<int> Launcher::shown_games() const {
+  using GC = upgrades::update::GameCheck;
+  std::vector<int> out;
+  for (const upgrades::update::CatalogGame& e : upgrades::update::active_catalog().games) {
+    upgrades::update::Game g;
+    if (!upgrades::update::game_of_key(e.key, &g)) continue;  // past kMaxGames
+    const int i = static_cast<int>(g);
+    const bool here = !game_bin(i).empty(), out_now = checks_[i].kind == GC::kNewer || checks_[i].kind == GC::kUpToDate;
+    if (!here && (offline_ || e.state == upgrades::update::CatalogGame::kRemoved)) continue;
+    if (!here && !out_now && e.state == upgrades::update::CatalogGame::kComingSoon && !e.panel_before_release) continue;
+    out.push_back(i);
+  }
+  return out;
+}
+
+std::string Launcher::featured_game() const {
+  std::vector<std::string> shown;
+  for (const int i : shown_games()) shown.push_back(upgrades::update::catalog_game(upgrades::update::game_at(i)).key);
+  return upgrades::update::featured_key(upgrades::update::active_catalog().featured, upgrades::update::today_date(), shown);
+}
+
+bool Launcher::featured_new(const std::string& key) {  // one with an end date is a new release
+  for (const auto& f : upgrades::update::active_catalog().featured)
+    if (f.key == key) return !f.until.empty();
+  return false;
+}
+
+// What UNINSTALL AND REMOVE GAME FILES keeps: the player's own files among the game's, named (BT-193), each name cut to
+// `width` (0: whole).
+std::string Launcher::kept_words(int width) const {
+  const std::vector<std::string>& rest = own_rest_.others;
+  if (rest.empty()) return "Your pilots, saves, settings and mods still stay";
+  const auto named = [&](size_t n) { return width ? text_.fit(rest[n], 13, width) : rest[n]; };
+  std::string stay = "Not the game's, to \"kept files\": " + named(0);
+  if (rest.size() > 1) stay += rest.size() == 2 ? " and " + named(1) : ", " + named(1) + " and " + std::to_string(rest.size() - 2) + " more";
+  return stay;
+}
+
 void Launcher::layout() {
   if (screen_ == kMain || screen_ == kGamePage) kit_files_ = -1;
   if (screen_ == kMain) files_page_ = -1;
@@ -3947,23 +4032,11 @@ void Launcher::layout() {
         const upgrades::update::CatalogGame* entry;
       };
       std::vector<Row> rows;
-      for (const upgrades::update::CatalogGame& e : upgrades::update::active_catalog().games) {
-        upgrades::update::Game g;
-        if (!upgrades::update::game_of_key(e.key, &g)) continue;  // past kMaxGames
-        const int i = static_cast<int>(g);
-        if (e.state == upgrades::update::CatalogGame::kRemoved && game_bin(i).empty()) continue;
-        if (offline_ && game_bin(i).empty()) continue;  // offline: the installed games only (2026-11-27)
-        if (e.state == upgrades::update::CatalogGame::kComingSoon && !e.panel_before_release &&
-            (pn[i].soon || !(checks_[i].kind == GC::kNewer || checks_[i].kind == GC::kUpToDate || !game_bin(i).empty())))
-          continue;
-        rows.push_back({i, &e});
-      }
+      for (const int i : shown_games()) rows.push_back({i, &upgrades::update::catalog_game(upgrades::update::game_at(i))});
       // The covers (2.5.0, BT-102, docs/launcher.md, The covers): every game a cover, the featured one first; the picked
       // game (a cover pressed, else the catalog's featured one, else the first) in the banner above them with its
       // button, its UPDATE and its gear. The other games' buttons wait until they are picked.
-      std::vector<std::string> shown;
-      for (const Row& r : rows) shown.push_back(r.entry->key);
-      const std::string featured = upgrades::update::featured_key(upgrades::update::active_catalog().featured, upgrades::update::today_date(), shown);
+      const std::string featured = featured_game();
       if (featured != featured_logged_) featured_logged_ = featured, std::printf("mw3: launcher: featured %s\n", featured.empty() ? "none" : featured.c_str());
       size_t sel = 0;
       for (size_t k = 0; k < rows.size(); ++k)
@@ -3974,12 +4047,7 @@ void Launcher::layout() {
         picked_logged_ = rows.empty() ? std::string() : rows[sel].entry->key, std::printf("mw3: launcher: banner %s\n", picked_logged_.c_str());
       sel_panel_ = rows.empty() ? -1 : static_cast<int>(sel);
       // A featured game with an end date is a new one (NEW RELEASE); one without, FEATURED.
-      std::string featured_tag = "FEATURED";
-      for (const auto& f : upgrades::update::active_catalog().featured)
-        if (f.key == featured) {
-          if (!f.until.empty()) featured_tag = "NEW RELEASE";
-          break;
-        }
+      const std::string featured_tag = featured_new(featured) ? "NEW RELEASE" : "FEATURED";
       cover_names_.clear();
       struct Cover {
         int game;
@@ -4124,7 +4192,7 @@ void Launcher::layout() {
         add(kPickFolder, "pick", "PICK A FOLDER");
       } else {
         add(kFind, "find", "FIND THE GAME",
-            kit_files_ >= 0 ? kit_ask_.find_sub : "A disc image, a download (.zip .iso), or Mech3.exe in an installed copy");
+            kit_files_ >= 0 ? kit_ask_.find_sub : kFindSub);
         if (kit_files_ < 0 && from_files_ && (files_pm_ || !o_.write_dir_fixed)) {
           add(kPickFile, "pick", "PICK A FILE");
           add(kPickFolder, "pick", "PICK A FOLDER");
@@ -4167,15 +4235,8 @@ void Launcher::layout() {
         const std::string own = own_files(i);
         own_rest_ = own.empty() ? rekit::InstallFiles() : rekit::install_files(own, sdlfe::games::kInstallMark);
         const bool files = own_rest_.listed;
-        const std::vector<std::string>& rest = own_rest_.others;
-        std::string stay = "Your pilots, saves, settings and mods still stay";
-        if (!rest.empty()) {  // the player's own among them, named (BT-193)
-          const auto named = [&](size_t n) { return text_.fit(rest[n], 13, 100); };
-          stay = "Not the game's, to \"kept files\": " + named(0);
-          if (rest.size() > 1) stay += rest.size() == 2 ? " and " + named(1) : ", " + named(1) + " and " + std::to_string(rest.size() - 2) + " more";
-        }
         add(kUninstallGo, "plates", "UNINSTALL", !own.empty() || i > 1 ? "Your game files stay" : "");
-        if (files) add(kUninstallAll, "plates", "UNINSTALL AND REMOVE GAME FILES", stay);
+        if (files) add(kUninstallAll, "plates", "UNINSTALL AND REMOVE GAME FILES", kept_words(100));
         add(kBack, "foot", "KEEP IT");
         buttons_.back().name = "KEEP IT";
         break;
@@ -4634,7 +4695,7 @@ UiModel Launcher::model() {
         const double held = c.hold(SDL_GetTicks());
         if (held > 0) m.path += "  " + std::string(static_cast<size_t>(held * 10), '|');
       }
-      m.words += ctl_dev_ == 0 ? " Every key is the game's here: CANCEL with the mouse or a controller's " + rekit::sdl::pad_back_words() + "." : " Esc on the keyboard stops it.";
+      m.words += " " + ctl_stop_words();
       if (!ctl_said_.empty()) status_ = ctl_said_, status_good_ = !ctl_said_bad_;
       m.status = status_, m.status_kind = status_good_ ? "good" : "bad";
       break;
@@ -4719,6 +4780,7 @@ void Launcher::sync_ui() {
   ui_.show(model(), lit);
   if (ui_.update()) ui_.show(model(), lit), ui_.update();
   ui_stale_ = false;
+  save_state();
 }
 
 // A frame at the layout's own size, saved (checks).
@@ -6691,6 +6753,7 @@ LauncherChoice Launcher::run() {
 }
 
 #include "frontend/sdl/launcher_checks.inl"
+#include "frontend/sdl/launcher_fill.inl"
 
 }  // namespace
 

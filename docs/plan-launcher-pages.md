@@ -227,7 +227,7 @@ Every value of `enum Id` in launcher.cpp. The right column is section 2's action
 | find, copies | `finder` |
 | confirm 1 to 9, notes | a question the base draws (2.4) |
 | work | `jobs[]` |
-| data | `launcher.data_folder`, `data_move` |
+| data | `launcher.data_folders`, `data_move` |
 | update | dropped |
 | controls | `controls` |
 | the file window | `picking` is true meanwhile |
@@ -279,6 +279,9 @@ launcher.ask("install", {game: "mw3"})   // a promise of the answer (2.3)
 
 A `?` after a name means it can be null. All words are finished sentences or names in plain text, never HTML.
 
+The launcher already fills this for its checks (BT-195, `launcher_state.h`), and a test draws each of today's screens
+again from it alone. That showed what was missing here; the changes are listed at the end of this section.
+
 ```js
 launcher.state = {
   launcher: {
@@ -287,8 +290,8 @@ launcher.state = {
     online: true,                   // null: not known yet
     checking: false,                // newest versions being asked for
     update?: {version: "2.7.1", status: "available"},  // available | downloading | restart (in place at the next start)
-    data_folder: "C:/Users/...",    // for showing only; an action never takes it back
-    data_movable: true,             // this family keeps data that can be moved
+    data_folders: [{game: null, folder: "C:/Users/...", movable: true, elsewhere: false}],   // for showing only
+                                    // game: null is the launcher's own; elsewhere: not in its usual place
     front: true,                    // the window is in front
     full_screen: false,
     quiet: false                    // true: stop moving pictures (a game runs or starts, or the window is hidden)
@@ -297,17 +300,20 @@ launcher.state = {
     hints: {press: "A", back: "B", more: "X", extra: "Y", tab_left: "LB", tab_right: "RB"}},   // 2.7
   picking: false,                   // the system's file window is open: the page waits
   asking: false,                    // the base is showing a question over the page (2.4)
-  games: [Game], jobs: [Job], finder?: Finder, controls?: Controls,
+  games: [Game], jobs: [Job], groups: [Group], finder?: Finder, controls?: Controls,
   settings: [Setting], banner: {hidden: false, items: [BannerItem]},
   messages: [Message], store: {}    // store: 2.8
 }
 ```
 
-**Game.** In the order to show them. Games a player shouldn't see are not in the list.
+**Game.** In the order to show them. A page's list shows those with `listed: true`. The others come after them, and are
+there only because a listed game needs one, or its page is open.
 
 ```js
 {
   key: "mw3", name: "MechWarrior 3", description: "Lead a lance of BattleMechs ...",
+  title: "MECHWARRIOR 3", heading: "MECHWARRIOR 3",   // on a cover or banner; at the top of the game's own screens
+  listed: true,
   system: {key: "windows", name: "Windows"}, year: 1999, series: "MECHWARRIOR", tags: [],
   featured?: "new",                 // new | featured
   art: {cover: "launcher://art/mw3/cover", scene: "launcher://art/mw3/scene"},   // small, large; either may be null
@@ -316,10 +322,11 @@ launcher.state = {
   running: "",                      // "" | "starting" | "running"
   installed?: {version: "1.13.0", from: "launcher", folder: "...", bytes: 61000000},
                                     // from: launcher | linked | package (came with the launcher)
+  linked_too: false,                // another copy is linked beside the launcher's own
   newest?: {version: "1.13.0", download_bytes: 43000000},
   update?: {version: "1.13.0", held: false},   // held: downloaded, waits for the game to close
   last_played?: "2026-12-23",       // a date, kept on this computer only and never sent
-  next: {action: "play", input: {}, words: "", missing: []},   // the one thing to offer first
+  next: {action: "play", input: {}, can: true, missing: []},   // the one thing to offer first; can: as below
   can: {play: true, update: false, uninstall: "Close the game first."},
   files: [FileSet], problem?: Error,
   settings: [], links: [{name: "issues", words: "Report a problem"}],
@@ -332,17 +339,18 @@ launcher.state = {
 | `coming` | No release yet | Coming later |
 | `available` | Not installed, can be | Can be installed |
 | `unavailable` | Not installed and can't be now; `problem` says why (offline, nothing for this computer) | |
-| `checking` | Its own program is being asked | |
+| `checking` | Its own program is being asked, or where it is published | |
 | `needs_files` | Installed, the original files are missing | Needs the player's own copy |
 | `needs_games` | Installed, another game or its files are missing | |
-| `ready` | PLAY starts it | Installed, ready |
+| `ready` | PLAY starts it. With the problem `no_answer` or `too_old`, its program said nothing of its files, and PLAY asks it again | Installed, ready |
 
 *Update available*, *running* and *failed* are `update`, `running` and `problem`, beside the status: a game can be ready,
 running and have an update at once.
 
 - **`next`** is today's banner button, worked out in the C++ so that every launcher agrees: `play`, `install`,
-  `files_open`, `files_download`, `cancel` or `none`, `input` for what to pass besides the game. `missing` is the hover
-  text's list.
+  `files_open`, `files_download`, `cancel` or `none`, `input` for what to pass (another game, when that one comes first).
+  `next.can` says whether to dim it, as in `can`: the action may be another game's, so this game's `can` doesn't tell.
+  `missing` is the hover text's list.
 - **`can`** has a value for each of a game's actions: `true`, `false` (doesn't apply; hide it) or a sentence (show it
   dim, with this as the reason).
 - **`system.key`** is what a page branches on, `system.name` what it shows. **`series`** is words to show or sort by (a
@@ -361,14 +369,18 @@ FileSet = {game: "mw3", name: "MECHWARRIOR 3", own: true,   // own: this game's;
   download?: {bytes: 625000000, from: "the Internet Archive"}}
 
 Job = {id: "j7", kind: "install", game?: "mw3", group?: "g2",
-  status: "working",                // waiting | working | done | failed | canceled
+  status: "working",                // waiting | working | done | skipped | failed | canceled
+  from?: "1.12.0", to?: "1.13.0",   // the versions of an install or an update
   title: "Installing MechWarrior 3", words: "287 of 668 MB · 4.1 MB/s · about 2 min left",
   part: "the original game files", fraction?: 0.43,   // null: not known
   code: "downloading", values: {},  // the step, for a page's own words (2.9)
   bytes_done?: 287000000, bytes_all?: 668000000, bytes_a_second?: 4100000, seconds_left?: 93,
   background: false, can_cancel: true, error?: Error}
 // kind: install update uninstall files_download files_look files_search files_install files_add file_check repair
-//       data_move data_remove_old launcher_update
+//       movies_convert data_move data_remove_old launcher_update
+
+Group = {id: "g2", words: "Downloading MechWarrior 3", part: "287 of 668 MB", fraction?: 0.43, can_cancel: true}
+// all that one press started: its jobs name it, and it has the one line and the one bar
 
 Finder = {game: "mw3", words: "MechWarrior 3 needs your own copy of the game. Show us your disc, ...",
   pick_words: "a disc image, a download, or Mech3.exe", searching: false, searched: true,
@@ -377,10 +389,13 @@ Finder = {game: "mw3", words: "MechWarrior 3 needs your own copy of the game. Sh
   refused?: Error,                  // why the last pick was no good
   can_add: ["music"], can_download: true}
 
-Controls = {game: "chr", devices: [{id: "d0", name: "Keyboard", status: "ready", words: "The game's keys"}],
-  setting_up?: {device: "d1", words: "PRESS FIRE", step: 3, steps: 12, can_skip: true}}
+Controls = {game: "chr", devices: [{id: "d0", name: "Keyboard", status: "usual", words: "The game's keys"}],  // set_up | usual | unknown
+  setting_up?: {device: "d1", words: "PRESS FIRE", step: 3, steps: 12, can_skip: true,
+    layout: false,                  // true: an unknown controller's own buttons are asked first
+    stop: "Esc on the keyboard stops it."}}   // or the button that does, as printed on the controller
 
 Setting = {key: "update_games", name: "Update games automatically", words: "Downloaded in the background, ...",
+  brief: "...",                     // the same in a few words, for a narrow row
   kind: "switch", value: true, default: true, choices: []}   // switch | choice | number (with min, max) | folder
 
 BannerItem = {id: "mcg-out", title: "MechCommander Gold is out", words: "One line.", art?: "launcher://art/...",
@@ -399,6 +414,17 @@ Finished jobs stay in the list until the page closes them or ten newer ones have
 done: `system`, `year`, `look`, `banner.items` and `links` (new, optional catalog fields); `in_place` for a file set (a
 new field in the games' contract, DESIGN.md); a game's `settings` (today only the game's own window, `configure`; a game
 would have to list them through the contract); `can.repair`.
+
+**What writing it out changed (BT-195).** `groups` is new: one press can start several jobs, with one line and one bar for
+all. `data_folders` replaces `data_folder` and `data_movable`: Pirate's Moon has its own. New on a game are `title`,
+`heading`, `listed`, `linked_too` and `next.can` (for `next.words`, which nothing needed). New elsewhere are a job's
+`from`, `to`, `skipped` and `movies_convert`, a setting's `brief`, a controller's three statuses, `setting_up`'s
+`layout` and `stop`, and a line under a question's choice (`more`, 2.4).
+
+**Filled by a later step** of [plan-launcher-core.md](plan-launcher-core.md), and empty or null until then: `input` (13);
+`store` (3); `finder.searched` (10); `last_played` (11); `installed.bytes` (8); a job's bytes, speed and time left, and jobs
+that have ended (7), but for the rows of UPDATE ALL; the `code` and `values` of a sentence that hasn't moved to the table
+yet, a message's most of all (`code` is then empty and `words` is there).
 
 ### 2.3 What a page can ask for
 
@@ -428,7 +454,7 @@ so a page that only draws the state still shows it.
 | `files_use` | found (its id) | `use_files` | |
 | `files_add` | kind | the file window | |
 | `files_download` | game | `where` | `offline` |
-| `notes_get` | game | | `offline`. Answers `{notes: [{version, lines: [{kind, text}]}], credit}` and marks them read |
+| `notes_get` | game | | `offline`. Answers `{notes: [{version, installed, lines: [{kind, text}]}], credit, words}` and marks them read. `words`: said when there are none |
 | `setting_set`, `setting_reset` | key, value, game? | the file window for a `folder`: no value is taken | `bad_input` |
 | `controls_open`, `controls_start`, `controls_cancel`, `controls_close` | game; device | | `running`, `no_answer` |
 | `data_move` | to ("pick" or "usual") | the file window, `move_data`, then `remove_old_data` | `running`, `disk_full` |
@@ -462,7 +488,8 @@ sees `asking: true`. In the C++ a question is plain data:
 {id: "uninstall", title: "UNINSTALL MECHWARRIOR 3?",
  lines: ["Removes C:/Games/BattleTech/MechWarrior 3", "Your pilots, saves, settings and mods stay."],
  folder?: "...",                    // with CHANGE FOLDER beside it
- choices: [{id: "yes", words: "UNINSTALL"}, {id: "all", words: "UNINSTALL AND REMOVE GAME FILES", danger: true},
+ choices: [{id: "yes", words: "UNINSTALL", more: "Your game files stay", danger: true},   // more: a line under it
+           {id: "all", words: "UNINSTALL AND REMOVE GAME FILES", more: "Your pilots, ... still stay", danger: true},
            {id: "no", words: "KEEP IT"}],
  start_on: "no", back: "no"}
 ```
@@ -491,7 +518,7 @@ which are part of the interface:
 ```html
 <div class="ask" data-question="uninstall">
   <h1 class="ask-title"></h1>  <p class="ask-line"></p>  <p class="ask-folder"></p>
-  <div class="ask-choices"> <button class="ask-choice" data-choice="no"></button>
+  <div class="ask-choices"> <button class="ask-choice" data-choice="no"></button>   <!-- more: a span.ask-more in it -->
                             <button class="ask-choice" data-choice="all" data-danger></button> </div>
 </div>
 ```

@@ -1,0 +1,192 @@
+#pragma once
+// What the launcher shows and can do, as one piece of data (BT-195): the interface's types (docs/plan-launcher-pages.md,
+// 2.2, 2.4 and 2.3's notes), their JSON, and the sentences by code. No SDL, no RmlUi, no family. The launcher fills it
+// (launcher_fill.inl); only the checks read it yet. An optional is null in the JSON, an empty name left as "".
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace sdlfe::state {
+
+constexpr int kInterface = 1;
+
+using Text = std::optional<std::string>;
+using Number = std::optional<double>;
+using Values = std::vector<std::pair<std::string, std::string>>;
+
+struct Error {
+  std::string code;  // "" a sentence whose code has not moved here yet
+  Values values;
+  std::string words;
+  std::vector<std::string> next;
+};
+// Whether an action can be asked for now: yes, no (it doesn't apply), or no with the reason.
+struct Can {
+  std::string action;
+  bool can = false;
+  std::string why;
+};
+struct FileSet {
+  std::string game, name;
+  bool own = false;
+  std::string status = "missing";  // linked | missing | downloaded | unknown | with_game
+  std::string words;
+  Text folder, from, version;
+  bool in_place = false;
+  std::vector<std::string> lacks;
+  struct Download {
+    double bytes = 0;
+    std::string from;
+  };
+  std::optional<Download> download;
+};
+struct Game {
+  std::string key, name, title, heading, description, series;
+  bool listed = true;  // false: here only because a listed one needs it, or its page is open
+  Text featured;  // new | featured
+  Text cover, scene;
+  std::string status = "available";  // coming | available | unavailable | checking | needs_files | needs_games | ready
+  std::string running;               // "" | starting | running
+  struct Installed {
+    std::string version, from, folder;  // from: launcher | linked | package
+  };
+  std::optional<Installed> installed;
+  bool linked_too = false;  // another copy is linked beside the launcher's own
+  struct Newest {
+    std::string version;
+    Number bytes;
+  };
+  std::optional<Newest> newest;
+  struct Update {
+    std::string version;
+    bool held = false;
+  };
+  std::optional<Update> update;
+  struct Next {
+    std::string action = "none";  // play | install | files_open | files_download | cancel | none
+    Values input;
+    bool can = false;     // it can be asked for now; else why not, "" when there is nothing to ask
+    std::string why;
+    std::vector<std::string> missing;
+  } next;
+  std::vector<Can> can;
+  std::vector<FileSet> files;
+  std::optional<Error> problem;
+  bool unseen_notes = false;
+};
+struct Job {
+  std::string id, kind;
+  Text game, group;
+  std::string status = "working";  // waiting | working | done | skipped | failed | canceled
+  std::string title, words, part, code;
+  Text from, to;  // the versions of an install or an update
+  Number fraction, bytes_done, bytes_all;
+  bool background = false, can_cancel = true;
+  std::optional<Error> error;
+};
+// Everything one press started: its jobs name it, and it has the one line and the one bar (docs/launcher.md, One bar for
+// a press).
+struct Group {
+  std::string id, words, part;
+  Number fraction;
+  bool can_cancel = true;
+};
+struct Found {
+  std::string id, name, words, version, folder;
+  bool in_use = false, in_place = false;
+  std::vector<std::string> lacks;
+};
+struct Finder {
+  std::string game, words, pick_words;
+  bool searching = false;
+  std::vector<Found> found;
+  std::optional<Error> refused;
+  std::vector<std::string> can_add;
+  bool can_download = false;
+};
+struct Controls {
+  std::string game;
+  struct Device {
+    std::string id, name, status, words;  // status: set_up | usual | unknown
+  };
+  std::vector<Device> devices;
+  struct SettingUp {
+    std::string device, words;
+    int step = 0, steps = 0;  // 0: all answered, being saved
+    bool can_skip = false, layout = false;  // layout: its own buttons first, one SDL doesn't know
+    std::string stop;  // what stops it, the controller's button as printed on it
+  };
+  std::optional<SettingUp> setting_up;
+};
+struct Setting {
+  std::string key, name, words, brief;
+  bool value = false, usual = false;
+};
+struct Message {
+  int id = 0;
+  std::string kind, code, words;  // kind: good | info | bad
+};
+struct State {
+  std::string name, title, version, system;
+  std::optional<bool> online;
+  bool checking = false;
+  std::optional<Game::Update> update;  // the launcher's own
+  std::string update_status;           // available | downloading | restart
+  struct DataFolder {
+    Text game;  // null: the launcher's own
+    std::string folder;
+    bool movable = false, elsewhere = false;
+  };
+  std::vector<DataFolder> data_folders;
+  bool front = false, full_screen = false, quiet = false;
+  bool picking = false, asking = false;
+  std::vector<Game> games;
+  std::vector<Job> jobs;
+  std::vector<Group> groups;
+  std::optional<Finder> finder;
+  std::optional<Controls> controls;
+  std::vector<Setting> settings;
+  std::vector<Message> messages;
+};
+
+// A question (2.4): the page only sees State::asking.
+struct Question {
+  std::string id, title;
+  std::vector<std::string> lines;
+  Text folder;  // with CHANGE FOLDER beside it
+  struct Choice {
+    std::string id, words, more;  // more: a line under it
+    bool danger = false;
+  };
+  std::vector<Choice> choices;
+  std::string start_on, back;
+};
+
+// notes_get's answer: a game's WHAT'S NEW.
+struct Notes {
+  std::string credit, words;  // words: said when there are no versions
+  struct Version {
+    std::string version;
+    bool installed = false;
+    std::vector<std::pair<std::string, std::string>> lines;  // kind (text, heading, item, blank), text
+  };
+  std::vector<Version> versions;
+};
+
+std::string to_json(const State& s);
+std::string to_json(const Question& q);
+std::string to_json(const Notes& n);
+
+// JSON's pieces, for what is written beside them (the checks' file).
+std::string json_text(const std::string& s);
+std::string json_object(const std::vector<std::pair<std::string, std::string>>& fields);  // the values already JSON
+std::string json_array(const std::vector<std::string>& items);
+
+// The sentence of a code, its {places} filled from `values`; "" a code that has none yet. The one place for them: each
+// later step of docs/plan-launcher-core.md moves its own here.
+std::string sentence(const std::string& code, const Values& values);
+Error error(const std::string& code, Values values, std::vector<std::string> next = {});
+
+}  // namespace sdlfe::state
