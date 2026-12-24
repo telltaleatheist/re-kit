@@ -191,6 +191,56 @@ limit come free with 10 and 14.
 
 **The RmlUi screens go** when BattleTech's pages have replaced them, not before.
 
+### 2.1 What `finish_work` does today
+
+The list step 7 starts from. In this order; "held by" names the test that fails without the step, tried by breaking
+each (hub names without `sdl_program_launcher_` or `launcher_`, the made-up family's without `one_family_launcher_`).
+The ones marked * were written for this, on the code as it was before step 7.
+
+**Before it.** `work_settled` gives the game back to be asked (`games_.release`) and asks the one the work changed; the
+end waits for that answer, except when the launcher is closing. It is called from the run loop, and from QUIT AND STOP
+when the work ended as it was pressed.
+
+| No. | Step | Held by |
+|---|---|---|
+| 1 | The result copied, the thread joined, the kind kept | everything |
+| 2 | The press's bar: the work's parts marked done | shows_one_bar_for_a_download |
+| 3 | `work_` emptied, `served_work_` taken, the log line. Before all that follows, because each thing that starts work refuses while there is some, and an end may start the next | installs_what_a_game_needs (the emptying); nothing (`served_work_`) |
+| 4 | Old data removed: the words, back to the games | moves_the_data_folder_and_goes_on_there * |
+| 5 | Data moved (`moved`): this run goes on in the new folder. Pirate's Moon: `pm_install=` follows, its data folder. MechWarrior 3: its install, MechWarrior 1's, the data folder and the games' `--write-dir`. Then the status asked again, and KEEP or REMOVE. Failed: said on the data screen, nothing changed | moves_the_data_folder_and_goes_on_there * (the copying itself: the kit's `data_folder_*`) |
+| 6 | A kit game's look: in use as it is, or the question; nothing found opens the picker | sets_a_kit_game_up |
+| 7 | A kit game's files in: back to its page, or on to the game it was for. Failed: said on the find screen | sets_a_kit_game_up, page_lists_its_game_files, sets_its_game_up_and_plays_it |
+| 8 | Uninstalled: `install=` or `pm_install=` emptied, only if the game files went too and all went well; then the game looked for again (after the emptying); its page | page_after_an_uninstall; the settings: uninstall_forgets_only_the_files_it_removed * |
+| 9 | Original files (`got_original`): the main screen; failed: kept on the card with why, CANCEL ends the waiting downloads; in: where they came from is noted, MechWarrior 3's and Pirate's Moon's put in use; then the next waiting download | gets_a_games_original_files, fetches_missing_original_files, installs_what_a_game_needs. The note and the two games' own way: nothing |
+| 10a | Game installed or updated: words, main screen, the catalog asked for again | the words; not the catalog |
+| 10b | Counted: only when it went well, by what was noted at its start. Before those notes are emptied | counts_updates, updates_all (one that failed isn't) |
+| 10c | Failed: the folder picked for it forgotten | asks_for_the_download_after_a_file_that_failed |
+| 10d | The game updated itself: looked for again, the next one, and no more | asks_a_linked_copy_to_update_itself, asks_its_own_copy_to_update_itself |
+| 10e | Whether it is a first install, worked out before 10f makes it look installed | gets_a_games_original_files |
+| 10f | `game_installed`: the picked folder kept (`games_<key>=`), the record read, an older copy's move told, asked again | downloads_go_where_asked, moves_its_copies_into_the_game_folder. A file installed from the settings forgets the folder kept before: nothing |
+| 10g | From a file: counted now, its game and version known only since 10f | counts_updates |
+| 10h | First install: its original files next, before the waiting downloads; else the next one (`after_game_work`: UPDATE ALL's row, or the queue, emptied after a failure) | gets_a_games_original_files, installs_what_a_game_needs, updates_all |
+| 11 | A file checked: matches, installed; doesn't, refused; no sums, asked | counts_updates, downloads_go_where_asked, asks_before_a_file_it_cannot_check * |
+| 12 | The launcher's update: the note for the new one written before it is started; UPDATE ALL's row or its screen; the new one started, this one done | takes_a_catalog_while_open, updates_all, `sdl_update_*` |
+| 13 | Movies converted: what waited for them, taken out before it is called because it may ask for more | nothing |
+| 14 | Added from the disc: words, notes read again, NO MUSIC, the new movies converted, then back | nothing (NO MUSIC's picture only) |
+| 15 | MechWarrior 3's or Pirate's Moon's look: in use as it is, or the question | the question: puts_the_players_own_copy_in_use * |
+| 16 | Their own files installed: `install=` or `pm_install=` saved before the copies are looked for, then in use | puts_the_players_own_copy_in_use * |
+
+**The folder marks** (`expect_claim`, `keep_claim`, `undo_claim`) are not in `finish_work` but on the work's thread, at
+the end of each: leaves_a_stopped_installs_folder_as_it_was (a game's release, a kit game's own copy),
+leaves_the_folder_of_stopped_game_files_as_it_was * (9), puts_the_players_own_copy_in_use * (16).
+
+**What the ends read that isn't theirs.** `work_game_`, `game_done_`, `placed_`, `count_*`, `asked_update_`,
+`page_game_`, `uninstall_files_`, `files_pm_`, `kit_files_`, `kit_play_`, `kit_found_`, `pending_source_`,
+`served_said_`, `served_game_`, `disc_back_`, `disc_music_`, `move_*`, `update_*`, `after_convert_`, `original_auto_`:
+set when the work starts and right at its end only because the work screen lets nobody change them meanwhile. Each has to
+go into its job before two can run.
+
+**Closing.** Work still going when the run loop ends is stopped and joined, and never gets here. If it went well all the
+same (CANCEL came too late), the game is in the folder picked for it, but `games_<key>=` isn't written and it isn't
+counted: the next start doesn't know where it is unless its Setup or the family's folder says so.
+
 ## 3. Decided, and open
 
 **Decided by the owner (2026-12-23):**

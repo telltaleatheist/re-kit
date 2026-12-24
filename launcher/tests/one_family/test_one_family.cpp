@@ -403,6 +403,26 @@ TEST(one_family_launcher_leaves_a_stopped_installs_folder_as_it_was) {
   }
 }
 
+// The same for a game's files alone (BT-212): its page's DOWNLOAD into a folder picked, stopped while its setup copies in.
+TEST(one_family_launcher_leaves_the_folder_of_stopped_game_files_as_it_was) {
+  std::string catalog = read(CATALOG);
+  const std::string at = "\"badge\": \"emblem.png\"";
+  catalog.replace(catalog.find(at), at.size(), at + ", \"original\": [{\"url\": \"https://example.invalid/K.zip\", \"sha256\": \"" + std::string(64, 'a') + "\", \"size\": 5, \"name\": \"K.zip\"}]");
+  for (const char* was : {"empty", "missing"}) {
+    World w((std::string("files_") + was).c_str());
+    const fs::path to = w.root / "picked";
+    if (std::string(was) == "empty") fs::create_directories(to);
+    w.link(), w.put("slow");
+    std::ofstream(w.root / "with.json", std::ios::binary) << catalog;
+    const World::Ran r = w.start({{"ZEPHYR_BUILTIN_CATALOG_FILE", (w.root / "with.json").string()}, {"ZEPHYR_LAUNCHER_PRESS", "KITE SETTINGS"},
+                                  {"ZEPHYR_LAUNCHER_PRESS_THEN", "GAME FILES DOWNLOAD"}, {"ZEPHYR_LAUNCHER_FILES_PLACE", to.string()}, {"ZEPHYR_LAUNCHER_FRAMES", "300"}});
+    const bool begun = has(w.asked(), "--setup --install /copy/K.zip --folder " + to.string()) && fs::exists(w.root / "kite" / "copying"), there = fs::exists(to);
+    const bool ok = r.code == 0 && begun && there == (std::string(was) == "empty") && (!there || fs::is_empty(to));
+    if (!ok) std::printf("  %s: exit %d, begun %d, there %d\n%s\nasked:\n%s\n", was, r.code, begun, there, r.log.c_str(), w.asked().c_str());
+    EXPECT(ok && foreign(r.log + "\n" + r.state).empty());
+  }
+}
+
 // A file of the player's that couldn't be installed is not asked about again: the next DOWNLOAD asks for the newest release
 // (BT-212: it said INSTALL KITE FROM that file, and installed it).
 TEST(one_family_launcher_asks_for_the_download_after_a_file_that_failed) {
