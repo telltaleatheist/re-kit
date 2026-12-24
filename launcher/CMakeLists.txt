@@ -13,42 +13,26 @@ target_compile_options(rekit_rmlui PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/w,-w>"
 target_link_libraries(rekit_rmlui PRIVATE Freetype::Freetype)
 set_target_properties(rekit_rmlui PROPERTIES CXX_STANDARD 17)
 
-# The catalog's reader, the releases logic, WHAT'S NEW.
-add_library(rekit_launcher_update STATIC
-  src/upgrades/update/update.cpp
-  src/upgrades/update/games.cpp
-  src/upgrades/update/sources.cpp
-  src/frontend/sdl/family.cpp
-  src/frontend/sdl/run_log.cpp)
-target_include_directories(rekit_launcher_update PUBLIC src)
-target_link_libraries(rekit_launcher_update PUBLIC rekit rekit_launcher_core SDL3::SDL3)  # the kit's update logic (BT-95); family.cpp's SDL_getenv
-set_target_properties(rekit_launcher_update PROPERTIES CXX_STANDARD 17)
+# The launcher with no screen (docs/plan-launcher-core.md, step 14): class App, a build of its own (src/app).
+if(NOT TARGET rekit_launcher_app)
+  add_subdirectory(src/app)
+endif()
 
 add_library(rekit_launcher STATIC
   src/frontend/sdl/launcher.cpp
   src/frontend/sdl/launcher_ui.cpp
-  src/frontend/sdl/launcher_own.cpp
-  src/frontend/sdl/launcher_job.cpp
-  src/frontend/sdl/settings_list.cpp
-  src/frontend/sdl/launcher_folder.cpp
+  src/frontend/sdl/data_folder_start.cpp
   src/frontend/sdl/launcher_pins.cpp
   src/frontend/sdl/pad_input.cpp
   src/frontend/sdl/plain_box.cpp
   src/frontend/sdl/launcher_pick_start.cpp
-  src/frontend/sdl/sdl_update.cpp
-  src/frontend/sdl/sdl_games.cpp
-  src/frontend/sdl/game_setup.cpp
-  src/frontend/sdl/file_work.cpp
-  src/frontend/sdl/sdl_catalog.cpp
   src/frontend/sdl/crash_report.cpp
   src/frontend/sdl/log_start.cpp
-  src/frontend/sdl/sdl_child.cpp
-  src/frontend/sdl/sdl_focus.cpp
   src/frontend/sdl/sdl_quit.cpp
-  src/frontend/sdl/text_fit.cpp
-  src/frontend/sdl/vulkan_check.cpp)
+  src/frontend/sdl/sdl_focus.cpp
+  src/frontend/sdl/text_fit.cpp)
 target_include_directories(rekit_launcher PUBLIC src)
-target_link_libraries(rekit_launcher PUBLIC rekit_rmlui rekit_launcher_update rekit_sdl SDL3::SDL3)
+target_link_libraries(rekit_launcher PUBLIC rekit_rmlui rekit_launcher_app rekit_sdl SDL3::SDL3)
 set_target_properties(rekit_launcher PROPERTIES CXX_STANDARD 17)
 if(WIN32)
   target_link_libraries(rekit_launcher PUBLIC ole32 uuid shell32)  # launcher_pins' shell links
@@ -105,7 +89,7 @@ function(rekit_add_launcher target)
   add_executable(${target} ${REKIT_LAUNCHER_DIR}/src/frontend/sdl/launcher_main.cpp $<TARGET_OBJECTS:${target}_family>)
   target_link_libraries(${target} PRIVATE rekit_launcher)
   set_target_properties(${target} PROPERTIES CXX_STANDARD 17 OUTPUT_NAME ${program})
-  foreach(t ${target} rekit_launcher)
+  foreach(t ${target} rekit_launcher rekit_launcher_app)
     target_compile_definitions(${t} PRIVATE REKIT_LAUNCHER_VERSION="${A_VERSION}")
     if(A_ASSETS_DIR)
       target_compile_definitions(${t} PRIVATE REKIT_LAUNCHER_ASSETS_DIR="${A_ASSETS_DIR}")
@@ -113,5 +97,6 @@ function(rekit_add_launcher target)
   endforeach()
   if(A_PACKAGE)
     target_compile_definitions(rekit_launcher PRIVATE REKIT_LAUNCHER_PACKAGE)
+    target_compile_definitions(rekit_launcher_app PRIVATE REKIT_LAUNCHER_PACKAGE)
   endif()
 endfunction()

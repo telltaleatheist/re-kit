@@ -9,6 +9,7 @@
 #include <string>
 
 #include "rekit/controls.h"
+#include "rekit/controls_file.h"
 
 namespace rekit::sdl {
 
@@ -40,9 +41,7 @@ struct InputReader {
   void pad(const SDL_Event& e, SDL_JoystickID id, SDL_Gamepad* gp, bool raw, const In& in);
 };
 
-// The settings file read whole ("" when it isn't there), and written through a .new file renamed over it.
-std::string read_controls_text(const std::string& path);
-bool write_controls_text(const std::string& path, const std::string& text);
+using rekit::read_controls_text, rekit::write_controls_text;  // rekit/controls_file.h
 // Every [gamepad_mapping] line given to SDL (an unknown joystick set up once is a gamepad from then on); `log` gets a
 // line each.
 void add_gamepad_mappings(const rekit::Toml& f, const std::function<void(const std::string&)>& log);

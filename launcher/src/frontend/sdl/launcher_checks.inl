@@ -409,3 +409,70 @@ bool Launcher::check_picker() {
 void Launcher::check_shot(const char* variable) {
   if (const char* path = sdlfe::family::sdl_env(variable)) save_frame(path);
 }
+
+// Checks (MW3_LAUNCHER_STATE, a file or a folder for one a run): a line of JSON each time something changed, the state
+// with, beside it, the question, the notes and every word and button of the screen at that moment (a tool of the family's
+// repo compares them). A player's start never fills the state.
+void Launcher::save_state() {
+  const char* to = sdlfe::family::sdl_env("LAUNCHER_STATE");
+  if (!to || !*to) return;
+  using state::json_text;
+  const auto flag = [](bool v) { return std::string(v ? "true" : "false"); };
+  const auto lines = [&](const std::vector<UiLine>& v) {
+    std::vector<std::string> out;
+    for (const UiLine& l : v) out.push_back(state::json_object({{"kind", json_text(l.kind)}, {"text", json_text(l.text)}}));
+    return state::json_array(out);
+  };
+  const auto panels = [&](const std::vector<UiPanel>& v) {
+    std::vector<std::string> out;
+    for (const UiPanel& p : v)
+      out.push_back(state::json_object({{"title", json_text(p.title)}, {"tag", json_text(p.tag)}, {"eyebrow", json_text(p.eyebrow)}, {"desc", json_text(p.desc)},
+                                        {"buttons", json_text(p.buttons)}, {"on", flag(p.on)}, {"lines", lines(p.lines)}}));
+    return state::json_array(out);
+  };
+  UiModel m = model();
+  state::State now = fill();
+  for (int n = 0; n < 3; ++n) {  // the work's thread moved on in between: both again, so they are of one moment
+    UiModel after = model();
+    if (after == m) break;
+    m = std::move(after), now = fill();
+  }
+  // The keys of the game the screen is about and of the banner's: a page keeps those itself.
+  const std::string about = header_game() >= 0 ? entry(header_game()).key : std::string();
+  const std::string picked = screen_ == kMain && sel_panel_ >= 0 ? cover_names_[static_cast<size_t>(sel_panel_)].second : std::string();
+  std::vector<std::pair<std::string, std::string>> shown, groups;
+  const std::pair<const char*, const std::string*> words[] = {
+      {"screen", &m.screen}, {"heading", &m.heading}, {"game", &m.game}, {"title", &m.title}, {"words", &m.words}, {"text", &m.text}, {"path", &m.path},
+      {"status", &m.status}, {"status_kind", &m.status_kind}, {"package", &m.package}, {"stage", &m.stage}, {"message", &m.message}, {"percent", &m.percent},
+      {"picker", &m.picker}, {"variant", &m.variant}, {"about", &about}, {"picked", &picked}, {"empty", &m.empty}, {"quit", &m.quit}, {"quit_text", &m.quit_text}, {"drop", &m.drop}};
+  for (const auto& [k, v] : words) shown.push_back({k, json_text(*v)});
+  std::vector<std::string> notes, items;
+  for (const std::string& n : m.notes) notes.push_back(json_text(n));
+  for (const UiItem& i : m.items)
+    items.push_back(state::json_object({{"name", json_text(i.name)}, {"version", json_text(i.version)}, {"state", json_text(i.state)}, {"kind", json_text(i.kind)}}));
+  for (const auto& [group, buttons] : m.buttons) {
+    std::vector<std::string> out;
+    for (const UiButton& b : buttons)
+      out.push_back(state::json_object({{"label", json_text(b.label)}, {"sub", json_text(b.sub)}, {"right", json_text(b.right)}, {"tag", json_text(b.tag)},
+                                        {"kind", json_text(b.kind)}, {"on", flag(b.on)}}));
+    groups.push_back({group, state::json_array(out)});
+  }
+  shown.push_back({"fraction", std::to_string(m.fraction)});
+  shown.push_back({"lines", lines(m.lines)}), shown.push_back({"notes", state::json_array(notes)}), shown.push_back({"items", state::json_array(items)});
+  shown.push_back({"banner", panels({m.banner})}), shown.push_back({"rows", panels(m.rows)}), shown.push_back({"files", panels(m.files)});
+  shown.push_back({"page_notes", lines(m.page_notes)}), shown.push_back({"buttons", state::json_object(groups)});
+
+  const std::optional<state::Question> asked = question();
+  const std::optional<state::Notes> read = notes_answer();
+  std::string line = state::json_object({{"interface", std::to_string(state::kInterface)}, {"state", state::to_json(now)}, {"question", asked ? state::to_json(*asked) : "null"},
+                                         {"notes", read ? state::to_json(*read) : "null"}, {"shown", state::json_object(shown)}});
+  if (line == state_saved_) return;
+  static const std::string file = [&] {
+    std::error_code ec;
+    SDL_Time now = 0;
+    SDL_GetCurrentTime(&now);
+    return fs::is_directory(to, ec) ? (fs::path(to) / (std::to_string(now) + ".jsonl")).string() : std::string(to);
+  }();
+  std::ofstream(file, std::ios::app | std::ios::binary) << line << '\n';
+  state_saved_ = std::move(line);
+}

@@ -22,6 +22,7 @@ add_library(rekit_objs OBJECT
   src/catalog.cpp
   src/code_page.cpp
   src/controls.cpp
+  src/controls_file.cpp
   src/data_folder.cpp
   src/family.cpp
   src/family_folder.cpp
@@ -164,18 +165,23 @@ if(TARGET SDL3::SDL3)
     endforeach()
   endif()
   # rekit_sdl over the whole kit (rekit), rekit_sdl_core over rekit_core: the same objects.
-  add_library(rekit_sdl_objs OBJECT src/sdl/child.cpp src/sdl/configure.cpp src/sdl/controls_input.cpp src/sdl/file_list.cpp src/sdl/game_menu.cpp src/sdl/setup_ops.cpp src/sdl/setup_original.cpp src/sdl/setup_screen.cpp src/sdl/setup_serve.cpp src/sdl/setup_text.cpp src/sdl/theme.cpp src/sdl/update.cpp src/sdl/update_serve.cpp src/sdl/uninstall_serve.cpp "${REKIT_ASSETS_CPP}")
+  # Its programs started and stopped (rekit/sdl/child.h) are a library of their own: the launcher's part with no screen
+  # needs those and nothing else of it.
+  add_library(rekit_sdl_child STATIC src/sdl/child.cpp)
+  target_link_libraries(rekit_sdl_child PUBLIC rekit_usage SDL3::SDL3)
+  set_target_properties(rekit_sdl_child PROPERTIES POSITION_INDEPENDENT_CODE ON)
+  add_library(rekit_sdl_objs OBJECT src/sdl/configure.cpp src/sdl/controls_input.cpp src/sdl/file_list.cpp src/sdl/game_menu.cpp src/sdl/setup_ops.cpp src/sdl/setup_original.cpp src/sdl/setup_screen.cpp src/sdl/setup_serve.cpp src/sdl/setup_text.cpp src/sdl/theme.cpp src/sdl/update.cpp src/sdl/update_serve.cpp src/sdl/uninstall_serve.cpp "${REKIT_ASSETS_CPP}")
   target_include_directories(rekit_sdl_objs PRIVATE src/sdl)
   target_link_libraries(rekit_sdl_objs PUBLIC rekit_usage SDL3::SDL3)
   set_target_properties(rekit_sdl_objs PROPERTIES POSITION_INDEPENDENT_CODE ON)
   add_library(rekit_sdl STATIC $<TARGET_OBJECTS:rekit_sdl_objs>)
   add_library(rekit_sdl_core STATIC $<TARGET_OBJECTS:rekit_sdl_objs>)
-  target_link_libraries(rekit_sdl_core PUBLIC rekit_core SDL3::SDL3)
+  target_link_libraries(rekit_sdl_core PUBLIC rekit_sdl_child rekit_core SDL3::SDL3)
   set_target_properties(rekit_sdl_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
   # What a game's package must ship beside its program for rekit_sdl: the built-in fonts' licence (OFL). A game's
   # packaging copies every file in this list, so all games ship the same notices (THIRD-PARTY.md).
   set(REKIT_NOTICE_FILES "${theme_notices}" CACHE INTERNAL "files a package with rekit_sdl ships")
-  target_link_libraries(rekit_sdl PUBLIC rekit SDL3::SDL3)
+  target_link_libraries(rekit_sdl PUBLIC rekit_sdl_child rekit SDL3::SDL3)
   set_target_properties(rekit_sdl PROPERTIES POSITION_INDEPENDENT_CODE ON)
   message(STATUS "rekit: SDL layer (rekit_sdl)")
 endif()
@@ -233,6 +239,9 @@ endif()
 option(REKIT_LAUNCHER "build the launcher module (a family's launcher)" OFF)
 if(REKIT_LAUNCHER OR PROJECT_IS_TOP_LEVEL)
   add_subdirectory(launcher/src/core)
+endif()
+if(PROJECT_IS_TOP_LEVEL AND TARGET rekit_sdl)
+  add_subdirectory(launcher/src/app)  # the launcher with no screen, alone: its tests link nothing that could draw
 endif()
 if(REKIT_LAUNCHER)
   if(NOT TARGET rekit_sdl)

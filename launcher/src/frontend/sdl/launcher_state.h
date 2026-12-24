@@ -1,7 +1,7 @@
 #pragma once
 // What the launcher shows and can do, as one piece of data (BT-195): the interface's types (docs/plan-launcher-pages.md,
 // 2.2, 2.4 and 2.3's notes), their JSON, and the sentences by code. No SDL, no RmlUi, no family. The launcher fills it
-// (launcher_fill.inl); only the checks read it yet. An optional is null in the JSON, an empty name left as "".
+// (app/state.cpp); only the checks read it yet. An optional is null in the JSON, an empty name left as "".
 #include <cstdint>
 #include <optional>
 #include <string>

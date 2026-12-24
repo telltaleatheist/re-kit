@@ -167,29 +167,6 @@ void InputReader::pad(const SDL_Event& e, SDL_JoystickID id, SDL_Gamepad* gp, bo
   }
 }
 
-std::string read_controls_text(const std::string& path) {
-  std::string text;
-  if (path.empty()) return text;
-  std::ifstream in(fs::path(path), std::ios::binary);
-  if (in) text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-  return text;
-}
-
-bool write_controls_text(const std::string& path, const std::string& text) {
-  if (path.empty()) return false;
-  std::error_code ec;
-  fs::create_directories(fs::path(path).parent_path(), ec);
-  const fs::path tmp = fs::path(path + ".new");
-  {
-    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-    out << text;
-    if (!out.good()) return false;
-  }
-  fs::rename(tmp, fs::path(path), ec);
-  if (ec) fs::remove(tmp, ec);
-  return !ec;
-}
-
 void add_gamepad_mappings(const rekit::Toml& f, const std::function<void(const std::string&)>& log) {
   std::vector<std::string> v;
   const std::string& text = f.text;
