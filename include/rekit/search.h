@@ -39,6 +39,10 @@ struct SearchHints {
     uint64_t size = 0;
   };
   std::vector<KnownFile> known_files;
+  // File name endings this game's own files have (any case, the dot may be left out: ".3ds"): a file with one is looked
+  // at whatever its name and size, so name only files that are quick to judge. An archive's (".zip") would have every
+  // archive there opened. None named: the search looks as it does without (BT-238).
+  std::vector<std::string> endings;
   bool scan_downloads = true;  // search_copy's look in the home folder's Downloads, Desktop and Documents
   bool scan_drives = true;     // and in mounted disc drives
   // Also on USB drives, after those (Game::file_list turns it on). Never on the Mac: reading one makes macOS ask.
@@ -61,7 +65,7 @@ std::vector<std::string> install_candidates(const SearchHints& hints, const std:
 // to OneDrive too): each folder's own files and those of its
 // folders one level down (up to 200 entries a folder, by name, no links, no hidden folders). A file is named when its
 // extension is a disc image's or an archive's (.zip .7z) and it fits `hints.known_files` by name or size (see there),
-// from the directory's entry alone: nothing is opened. A .cue is named when a .bin beside it fits, and its .bin not
+// or when it has one of `hints.endings`, from the directory's entry alone: nothing is opened. A .cue is named when a .bin beside it fits, and its .bin not
 // again; a .bin alone is named as an image. Read-only. With `hints.scan_usb` and no `home` given, then the USB drives
 // (usb_places, rekit/places.h), looked at the same way. On the Mac only Downloads, and only with
 // `hints.mac_downloads`: macOS asks the player for each protected folder read, and one question is the most the
@@ -69,8 +73,8 @@ std::vector<std::string> install_candidates(const SearchHints& hints, const std:
 std::vector<std::string> download_candidates(const SearchHints& hints, const std::string& home = {});
 
 // The first of download_candidates(hints) that `accept` takes (the caller's check of what the file holds), else "".
-// Nothing is looked at without `hints.scan_downloads`, nor when every known file is an archive (.zip .7z) and this
-// build reads none: on the Mac listing Downloads is what asks the player. A place `accept` throws on is skipped, said
+// Nothing is looked at without `hints.scan_downloads`, nor when every known file is an archive (.zip .7z), this
+// build reads none and `hints.endings` names no other: on the Mac listing Downloads is what asks the player. A place `accept` throws on is skipped, said
 // on stderr. For a game with its own search (Game::search), which skips the setup's look in Downloads (BT-103).
 std::string find_download(const SearchHints& hints, const std::function<bool(const std::string&)>& accept);
 

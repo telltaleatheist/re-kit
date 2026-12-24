@@ -69,6 +69,7 @@ SetupResult serve_setup(const Game& g, const SetupOptions& o, const std::vector<
   SetupResult result;
   load_kit_settings(o.program_dir.empty() ? std::string(SDL_GetBasePath() ? SDL_GetBasePath() : "") : o.program_dir, o.user_folder,
                     nullptr);  // the download limits (rekit/settings.h)
+  if (!g.rules.reader_extensions.empty()) clear_unpacked(g.rules.temp_dir);  // what a crash left
   SetupMessage m;
   m.done = true;
   const std::string ask = args.empty() ? std::string() : args[0];

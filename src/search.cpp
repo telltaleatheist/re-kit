@@ -77,6 +77,13 @@ bool fits(const SearchHints& h, const std::string& lname, uint64_t size) {
   return false;
 }
 
+// One of the game's own endings (SearchHints::endings).
+bool named_ending(const SearchHints& h, const std::string& lname) {
+  return std::any_of(h.endings.begin(), h.endings.end(), [&](const std::string& e) {
+    return !e.empty() && ends(lname, ((e[0] == '.' ? "" : ".") + lower(e)).c_str());
+  });
+}
+
 // A folder's files and folders, as the directory gives them: names, sizes and kinds only.
 struct Entry {
   std::string path, lname;
@@ -123,16 +130,18 @@ void candidates_in(const SearchHints& h, const fs::path& dir, std::vector<std::s
     if (ends(e.lname, ".cue")) {
       // Its .bin is the track data: it is the one whose name or size is known (a cue is a few hundred bytes).
       const Entry* bin = bin_beside(e);
-      take = bin && (h.known_files.empty() || fits(h, bin->lname, bin->size) || fits(h, e.lname, e.size));
+      take = bin && (h.known_files.empty() || fits(h, bin->lname, bin->size) || fits(h, e.lname, e.size) || named_ending(h, e.lname));
     } else if (ends(e.lname, ".bin")) {
       const bool cue_beside = std::any_of(files.begin(), files.end(), [&](const Entry& c) {
         return !c.dir && ends(c.lname, ".cue") && stem(c.lname) == stem(e.lname);
       });
-      take = !cue_beside && (h.known_files.empty() || fits(h, e.lname, e.size));
+      take = !cue_beside && (h.known_files.empty() || fits(h, e.lname, e.size) || named_ending(h, e.lname));
     } else if (image_name(e.lname)) {
-      take = h.known_files.empty() || fits(h, e.lname, e.size);
+      take = h.known_files.empty() || fits(h, e.lname, e.size) || named_ending(h, e.lname);
     } else if (ends(e.lname, ".zip") || ends(e.lname, ".7z")) {
-      take = fits(h, e.lname, e.size);
+      take = fits(h, e.lname, e.size) || named_ending(h, e.lname);
+    } else {
+      take = named_ending(h, e.lname);
     }
     if (take && std::find(out->begin(), out->end(), e.path) == out->end()) out->push_back(e.path);
   }
@@ -196,7 +205,8 @@ std::string find_download(const SearchHints& h, const std::function<bool(const s
     for (char& c : n) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     return ends(n, ".zip") || ends(n, ".7z");
   };
-  if (!archives_supported() && !h.known_files.empty() && std::all_of(h.known_files.begin(), h.known_files.end(), zipped))
+  const auto other = [&](const std::string& e) { return !e.empty() && !zipped({"x" + std::string(e[0] == '.' ? "" : ".") + e, 0}); };
+  if (!archives_supported() && !h.known_files.empty() && std::none_of(h.endings.begin(), h.endings.end(), other) && std::all_of(h.known_files.begin(), h.known_files.end(), zipped))
     return {};
   for (const std::string& place : download_candidates(h)) {
     try {

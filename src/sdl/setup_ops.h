@@ -19,15 +19,16 @@ bool offers_download(const Game& g);
 std::string found_words(const Game& g, const Found& f);
 
 // Whether the automatic search looks in Downloads (and on Windows and Linux the Desktop and Documents): only when it
-// could find something there, a disc clue or known files an archive reader opens (BT-103).
+// could find something there, a disc clue, known files an archive reader opens (BT-103) or the game's own endings.
 bool looks_in_downloads(const Game& g);
 
 // What the kit's own file list shows (Game::file_list): `folder` a folder is picked; `need` for another game's files.
 ListFilter list_filter(const Game& g, bool folder, bool need);
 
 // The automatic search: a copy found on this computer, or "".
-// The remembered single file first (`user_folder`, own_file.h).
-std::string search_copy(const Game& g, const std::string& program_dir, const std::string& user_folder = "");
+// The remembered single file first (`user_folder`, own_file.h). `found`, when given: what the search saw in it, only when
+// that holds an unpacked file (Found::unpacked), for the look that follows.
+std::string search_copy(const Game& g, const std::string& program_dir, const std::string& user_folder = "", Found* found = nullptr);
 
 // What a pick is looked at as: an image, an archive or a module's dump as it is; a folder as it is; any other file for its folder
 // (`file` the file itself when the game's find hook may know it).

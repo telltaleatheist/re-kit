@@ -26,6 +26,7 @@
 #include "rekit/sdl/setup_original.h"
 #include "rekit/settings.h"
 #include "rekit/sign.h"
+#include "rekit/sources.h"
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -895,6 +896,7 @@ StartUpdateCheck::StartUpdateCheck(UpdateSource src, std::string user_folder) : 
   }
   std::shared_ptr<State> s = state_;
   s->thread = std::thread([s, src = std::move(src), user_folder = std::move(user_folder)]() {
+    clear_unpacked();  // what a setup that crashed left (rekit/sources.h)
     std::string finished;
     bool noted = false;
     std::string unfinished = report_finished_update(src, user_folder, [s]() { return !s->stop.load(); }, &finished, &noted);

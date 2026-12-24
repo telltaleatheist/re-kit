@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -57,15 +58,41 @@ struct SourceRules {
   std::vector<SourceReader> readers;
   // File name endings (lower case, with the dot) that the readers read inside a picked folder's files and inside
   // archives. An archive entry with one is copied to a temporary file first (a reader seeks), after checking the free
-  // space, offered to the readers and deleted; a picked folder's files (and those in the folders under it, two deep) are
+  // space, offered to the readers and deleted, or kept while the game is found in it (Found::unpacked); a picked folder's files (and those in the folders under it, two deep) are
   // offered as they are. A dump picked itself is the only one looked at (Found::path the file, no steps). A module that adds a reader (register_ds_dump) names its endings here; no endings, no cost.
   std::vector<std::string> reader_extensions;
   std::string temp_dir;                // where an archive entry is copied; "" the system's temporary folder
   uint64_t temp_margin = 64ull << 20;  // free space that must be left after the copy
   std::function<uint64_t()> temp_random;  // the copy's random name part (a test's); null: std::random_device
+  std::function<uint64_t()> temp_space;   // the free space there (a test's); null: the disk's
+  std::function<bool()> temp_hold;       // asked before the copy is held (a test's: false, it can't be); null: held
   std::vector<Clue> clues;
   std::vector<std::string> programs;  // file names (lower case) whose pick means their folder ("mech3.exe")
 };
+
+// An archive's entry unpacked to a temporary file by the look (BT-238), so an install doesn't unpack it again. The file
+// goes with the last Found holding it; one a crash left goes with clear_unpacked. Held (a lock; on Windows an open
+// handle) so that no other program's clear_unpacked takes it. Read only: any number may read it at once.
+class Unpacked {
+ public:
+  Unpacked() = default;
+  ~Unpacked();
+  Unpacked(const Unpacked&) = delete;
+  Unpacked& operator=(const Unpacked&) = delete;
+  const std::string& path() const { return path_; }
+
+  struct Maker;  // the walk's own
+
+ private:
+  std::string path_;
+  int held_ = -1;
+};
+
+// Removes what programs that crashed left of Unpacked in `temp_dir` ("" the system's temporary folder): files with the
+// walk's names that nothing holds. The setup calls it as it starts (the screen and the served one, for a game with
+// reader_extensions), and StartUpdateCheck at every start of a game, for the system's folder; a game with a temp_dir of
+// its own or without that check calls it at its start. How many went.
+int clear_unpacked(const std::string& temp_dir = {});
 
 struct Found {
   enum Kind { kNothing, kInstall, kDisc } kind = kNothing;
@@ -90,6 +117,10 @@ struct Found {
   bool cancelled = false;      // the look was stopped (SourceProgress)
   std::string refused;         // a plain message for the player: a dump the kit may not read (encrypted), or no room to look inside an archive
   std::string reader;          // the module's reader that found it ("" the walk's own)
+  // The last step's entry (kDump) as a plain file, ready to read or copy: an install takes it instead of unpacking the
+  // archive again. Null when the find is no such entry, the disk had no room for it beside a copy of the same size
+  // (SourceRules::temp_margin left over) or it could not be held: then the archive is read again, by `steps`.
+  std::shared_ptr<const Unpacked> unpacked;
 };
 
 // The share of the picked file read so far (0..1, an archive's) and the

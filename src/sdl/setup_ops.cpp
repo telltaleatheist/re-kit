@@ -139,7 +139,7 @@ std::string find_sub(const Game& g) {
 }
 
 bool looks_in_downloads(const Game& g) {
-  return g.hints.scan_downloads && (has_disc_clue(g.rules) || (archives_supported() && !g.hints.known_files.empty()));
+  return g.hints.scan_downloads && (has_disc_clue(g.rules) || !g.hints.endings.empty() || (archives_supported() && !g.hints.known_files.empty()));
 }
 
 ListFilter list_filter(const Game& g, bool folder, bool need) {
@@ -157,7 +157,7 @@ ListFilter list_filter(const Game& g, bool folder, bool need) {
   return f;
 }
 
-std::string search_copy(const Game& g, const std::string& program_dir, const std::string& user_folder) {
+std::string search_copy(const Game& g, const std::string& program_dir, const std::string& user_folder, Found* found) {
   if (g.file_in_place)
     if (const OwnFile f = own_file(user_folder); f.state == OwnFile::kReady) return f.path;
   if (g.search) return g.search();
@@ -168,9 +168,11 @@ std::string search_copy(const Game& g, const std::string& program_dir, const std
   // No installed copy: a disc in a drive, then a disc image or download in Downloads, the Desktop or Documents,
   // named by the hints' file names and sizes alone (search.h). Only what could be found is looked for: a disc clue,
   // or known files an archive reader can open (BT-103: on the Mac a look in Downloads asks the player).
-  const auto ours = [&g](const std::string& place) {
+  const auto ours = [&g, found](const std::string& place) {
     const Found f = find_source(place, g.rules);
-    return f.kind != Found::kNothing && f.game == g.id;
+    if (f.kind == Found::kNothing || f.game != g.id) return false;
+    if (found && f.unpacked) *found = f;
+    return true;
   };
   if (g.hints.scan_drives && has_disc_clue(g.rules))
     for (const std::string& place : disc_drive_candidates())

@@ -148,6 +148,7 @@ class Screen {
   void activate(int id);
   void nav(int action);
   void search();
+  void look_here();
   void search_here();
   void look_at(const std::string& path, const std::string& file = {});
   std::function<InstallResult(const ProgressFn&)> settled(std::function<InstallResult(const ProgressFn&)> op) const;
@@ -229,6 +230,10 @@ class Screen {
   bool shared_tried_ = false;  // the shared copy asked for once (start_shared_copy)
   std::unique_ptr<Work> work_;
   std::shared_ptr<Found> found_;
+  // The search's find when it unpacked an archive (Found::unpacked), and the archive's size and time then: the look at
+  // it takes this and doesn't unpack it again. Dropped by any look.
+  Found searched_found_;
+  std::string searched_stamp_;
   std::string found_name_, found_sub_, words_, into_, confirm_text_, confirm_into_;
   bool copy_it_ = false;           // COPY IT INSTEAD: a single file copied, not read where it is
   std::string own_at_;              // the notice's path (own_file.h), shortened to fit
@@ -885,17 +890,23 @@ void Screen::step_nav() {
 
 // REKIT_SETUP_FIND's way (the screen before 2026-11-27): the search's copy looked at and confirmed, else the picker.
 void Screen::search() {
-  const std::string found = detail::search_copy(g_, o_.program_dir, o_.user_folder);
-  searched_ = true, found_here_ = found;
-  if (!found.empty()) return look_at(found);  // offered, to copy in or pass over
+  look_here();
+  if (!found_here_.empty()) return look_at(found_here_);  // offered, to copy in or pass over
   status_ = "Not found on this computer. Pick it: " + what_to_pick() + ".", status_good_ = true;
   screen_ = kFiles, layout();
   ask_file(kFind);
 }
 
+// The search, its find kept for the look.
+void Screen::look_here() {
+  searched_found_ = Found();
+  found_here_ = detail::search_copy(g_, o_.program_dir, o_.user_folder, &searched_found_), searched_ = true;
+  searched_stamp_ = searched_found_.unpacked ? detail::stamp(found_here_) : std::string();
+}
+
 // SEARCH AGAIN: FOUND ON THIS COMPUTER filled in, nothing else.
 void Screen::search_here() {
-  found_here_ = detail::search_copy(g_, o_.program_dir, o_.user_folder), searched_ = true;
+  look_here();
   say("search: %s", found_here_.empty() ? "none" : found_here_);
   status_ = found_here_.empty() ? "No copy of " + g_.title + " was found on this computer."
                                 : "A copy was found on this computer. USE THIS to use it.";
@@ -928,8 +939,16 @@ void Screen::look_at(const std::string& path, const std::string& file) {
   w->title = "LOOKING AT YOUR GAME";
   w->sub = downloaded_.empty() ? path : download_sub();
   auto found = found_;
+  const bool seen = searched_found_.unpacked && path == found_here_ && file.empty() && detail::stamp(path) == searched_stamp_;
+  if (seen) *found = searched_found_;
+  searched_found_ = Found();
   const Game* game = &g_;  // the caller's, kept for the whole of run_setup
-  start_work(std::move(w), settled([path, file, found, game, list = !picked_.empty()](const ProgressFn& f) {
+  start_work(std::move(w), settled([path, file, found, game, seen, list = !picked_.empty()](const ProgressFn& f) {
+    if (seen) {
+      InstallResult r;
+      r.ok = true;
+      return r;
+    }
     std::string source = path, itself = file;
     if (list) detail::pick_source(*game, path, &source, &itself);
     return detail::look(*game, source, itself, found.get(), f);
@@ -1441,6 +1460,7 @@ void Screen::finish_work() {
   const size_t work_row = work_->row;
   work_.reset();
   const bool own = own_copy_;
+  if (found_ && (kind == Work::kInstall || (kind == Work::kLook && (!r.ok || own)))) found_->unpacked.reset();
   if (kind == Work::kNeed) {
     NeedRow& row = rows_[work_row];
     const std::string& title = g_.needs[work_row].title;
@@ -1619,6 +1639,7 @@ void Screen::activate(int id) {
         else list_view(), list_shown();
       } else if (screen_ == kConfirm) {
         drop_download();
+        if (found_) found_->unpacked.reset();
         into_.clear(), copy_it_ = false, status_.clear(), screen_ = kFiles, layout();
       } else if (screen_ == kFiles) {
         if (o_.play_button && !o_.in_use.empty()) return ready(o_.in_use);
@@ -1850,7 +1871,7 @@ SetupResult Screen::run() {  // SDL's video is started (run_setup)
   // A fresh setup (no files in use, nothing to look at first, nothing to say about them): the automatic first start.
   const bool fresh = o_.in_use.empty() && o_.look_first.empty() && o_.notice.empty() && !find && preview_.empty();
   if (fresh) {
-    found_here_ = detail::search_copy(g_, o_.program_dir, o_.user_folder), searched_ = true;
+    look_here();
     say(found_here_.empty() ? "start: no copy found on this computer" : "start: a copy found at %s", found_here_);
   }
   // Only the needs (the game's own files in use and whole): none missing ends here, with no window.
@@ -2046,6 +2067,7 @@ SetupResult run_setup(const Game& game, const Theme& theme, const SetupOptions& 
   }
   load_kit_settings(options.program_dir.empty() ? std::string(SDL_GetBasePath() ? SDL_GetBasePath() : "") : options.program_dir,
                     options.user_folder, nullptr);  // the download limits (rekit/settings.h)
+  if (!game.rules.reader_extensions.empty()) clear_unpacked(game.rules.temp_dir);  // what a crash left
   // Hidden, with video not started and no driver asked for: SDL's dummy driver (a window and the software renderer
   // with no display: ssh, CI; offscreen needs GL on a Mac). A default-priority hint, so SDL_VIDEO_DRIVER still wins,
   // and reset afterwards, so the game's own start is untouched.

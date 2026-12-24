@@ -667,21 +667,24 @@ rekit::SourceRules archive_rules(const std::string& tmp, bool with_reader = true
 TEST(ds_dump_a_zip_holding_a_dump_is_found_and_the_temporary_copy_is_deleted) {
   const std::string tmp = folder("ds_zip_tmp");
   const std::string zip = temp_file("ds_in.zip", write_archive("zip", {{"readme.txt", "hi"}, {"carts/game.3ds", as_text(make_ncsd(make_ncch(Spec())))}}));
-  const rekit::Found f = rekit::find_source(zip, archive_rules(tmp));
+  rekit::Found f = rekit::find_source(zip, archive_rules(tmp));
   EXPECT(f.kind == rekit::Found::kDisc && f.game == "testgame" && !f.on_disk);
   EXPECT(f.path == zip);
   EXPECT(f.steps.size() == 1 && f.steps[0].kind == rekit::Step::kDump && f.steps[0].entry == "carts/game.3ds");
   EXPECT(f.version == "remaster version 3");
   EXPECT(f.detail.find("rekit-dump-") == std::string::npos);  // the log names the entry, not the copy
+  EXPECT(f.unpacked && copies_left(tmp) == 1);  // kept with the find (BT-238; tests/test_unpacked.cpp)
+  f = {};
   EXPECT(copies_left(tmp) == 0);
   // A CIA in a 7z, and a zip inside a zip.
   const std::string sz = temp_file("ds_in.7z", write_archive("7zip", {{"game.cia", as_text(make_cia(make_ncch(Spec())))}}));
-  const rekit::Found c = rekit::find_source(sz, archive_rules(tmp));
+  rekit::Found c = rekit::find_source(sz, archive_rules(tmp));
   EXPECT(c.kind == rekit::Found::kDisc && c.steps.size() == 1 && c.steps[0].entry == "game.cia");
   const std::string outer = temp_file("ds_outer.zip", write_archive("zip", {{"inner/pack.zip", write_archive("zip", {{"game.cxi", as_text(make_ncch(Spec()))}})}}));
-  const rekit::Found n = rekit::find_source(outer, archive_rules(tmp));
+  rekit::Found n = rekit::find_source(outer, archive_rules(tmp));
   EXPECT(n.kind == rekit::Found::kDisc && n.steps.size() == 2);
   if (n.steps.size() == 2) EXPECT(n.steps[0].kind == rekit::Step::kArchive && n.steps[0].entry == "inner/pack.zip" && n.steps[1].kind == rekit::Step::kDump && n.steps[1].entry == "game.cxi");
+  c = {}, n = {};
   EXPECT(copies_left(tmp) == 0);
   // No reader registered: nothing found and nothing copied.
   EXPECT(rekit::find_source(zip, archive_rules(tmp, false)).kind == rekit::Found::kNothing);
@@ -720,10 +723,12 @@ TEST(ds_dump_a_name_already_taken_in_the_temporary_folder_is_never_written_to) {
   size_t at = 0;
   rekit::SourceRules r = archive_rules(tmp);
   r.temp_random = [&] { return names[std::min(at++, names.size() - 1)]; };
-  const rekit::Found f = rekit::find_source(zip, r);
+  rekit::Found f = rekit::find_source(zip, r);
   EXPECT(f.kind == rekit::Found::kDisc);
   EXPECT(slurp(name(1)) == "KEEP ME");
-  EXPECT(!fs::exists(name(2)));  // the copy made under the second name is gone
+  EXPECT(fs::exists(name(2)));  // the copy made under the second name, gone with the find
+  f = {};
+  EXPECT(!fs::exists(name(2)));
   // Every name is taken: nothing is written, the dump is not found, and the log says why.
   names = {1};
   at = 0;

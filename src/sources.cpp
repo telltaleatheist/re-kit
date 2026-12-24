@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -11,6 +13,7 @@
 #include <memory>
 #include <random>
 #include <sstream>
+#include <thread>
 
 #include "rekit/archive.h"
 #include "rekit/files.h"
@@ -23,6 +26,8 @@
 #include <sys/stat.h>
 #else
 #include <fcntl.h>
+#include <sys/file.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -30,6 +35,14 @@ namespace fs = std::filesystem;
 
 namespace rekit {
 namespace {
+constexpr const char* kUnpackedName = "rekit-dump-";  // then 16 hex digits and the entry's ending
+
+// The walk's name for an unpacked entry.
+bool unpacked_name(const std::string& n) {
+  const size_t k = std::strlen(kUnpackedName);
+  return n.rfind(kUnpackedName, 0) == 0 && n.size() > k + 16 && n[k + 16] == '.' &&
+         n.find_first_not_of("0123456789abcdef", k) == k + 16;
+}
 
 std::string lower(std::string s) {
   for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -172,12 +185,12 @@ void walk_folder_for_readers(const fs::path& dir, Walk& w) {
 std::FILE* create_new_file(const fs::path& p) {
 #if defined(_WIN32)
   int fd = -1;
-  if (_wsopen_s(&fd, p.c_str(), _O_CREAT | _O_EXCL | _O_WRONLY | _O_BINARY, _SH_DENYWR, _S_IWRITE) != 0 || fd < 0) return nullptr;
+  if (_wsopen_s(&fd, p.c_str(), _O_CREAT | _O_EXCL | _O_WRONLY | _O_BINARY | _O_NOINHERIT, _SH_DENYWR, _S_IWRITE) != 0 || fd < 0) return nullptr;
   std::FILE* f = _fdopen(fd, "wb");
   if (!f) _close(fd);
   return f;
 #else
-  const int fd = ::open(p.c_str(), O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0600);
+  const int fd = ::open(p.c_str(), O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0600);
   if (fd < 0) return nullptr;
   std::FILE* f = ::fdopen(fd, "wb");
   if (!f) ::close(fd);
@@ -185,27 +198,102 @@ std::FILE* create_new_file(const fs::path& p) {
 #endif
 }
 
-// A temporary file that is gone when it goes out of scope.
-struct TempCopy {
-  fs::path path;
-  ~TempCopy() {
-    std::error_code ec;
-    if (!path.empty()) fs::remove(path, ec);
+}  // namespace
+
+struct Unpacked::Maker {
+  // A new file in `dir` under `name`; null when something is there or it can't be made.
+  static std::FILE* make(const fs::path& at, std::shared_ptr<Unpacked>* u) {
+    std::FILE* f = create_new_file(at);
+    if (!f) return nullptr;
+    auto made = std::make_shared<Unpacked>();
+    made->path_ = at.string();
+#if !defined(_WIN32)
+    // The lock outlives fclose on a second descriptor. A clear_unpacked that came between the two took the file: another
+    // name then. A file system without locks: the file can't be told from a leftover there, nor is it taken for one.
+    struct stat st{};
+    made->held_ = ::fcntl(::fileno(f), F_DUPFD_CLOEXEC, 0);
+    if (made->held_ < 0 || (::flock(made->held_, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK) || ::fstat(made->held_, &st) != 0 ||
+        st.st_nlink == 0) {
+      std::fclose(f);
+      return nullptr;
+    }
+#endif
+    *u = made;
+    return f;
+  }
+  // Written and closed: held for reading (Windows, where the open handle is what keeps it; no share to delete). A virus
+  // scanner may have a file just written open: tried for a quarter of a second. False: the file is only this look's.
+  static bool hold(Unpacked& u) {
+#if defined(_WIN32)
+    for (int i = 0; i < 10; ++i) {
+      if (i > 0) std::this_thread::sleep_for(std::chrono::milliseconds(25));
+      if (_wsopen_s(&u.held_, fs::path(u.path_).c_str(), _O_RDONLY | _O_BINARY | _O_NOINHERIT, _SH_DENYWR, 0) == 0 && u.held_ >= 0) return true;
+      u.held_ = -1;
+    }
+    return false;
+#else
+    return u.held_ >= 0;
+#endif
   }
 };
 
+Unpacked::~Unpacked() {
+#if defined(_WIN32)
+  if (held_ >= 0) _close(held_);
+#endif
+  std::error_code ec;
+  if (!path_.empty()) fs::remove(path_, ec);
+#if !defined(_WIN32)
+  if (held_ >= 0) ::close(held_);
+#endif
+}
+
+int clear_unpacked(const std::string& temp_dir) {
+  std::error_code ec;
+  const fs::path dir = temp_dir.empty() ? fs::temp_directory_path(ec) : fs::path(temp_dir);
+  std::vector<fs::path> left;
+  if (ec) return 0;
+  for (auto it = fs::directory_iterator(dir, fs::directory_options::skip_permission_denied, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+    std::string name;
+    std::error_code e;
+    if (narrow(it->path().filename(), &name) && unpacked_name(name) && !it->is_symlink(e) && it->is_regular_file(e)) left.push_back(it->path());
+  }
+  int gone = 0;
+  for (const fs::path& p : left) {
+    std::error_code e;
+#if defined(_WIN32)
+    gone += fs::remove(p, e) ? 1 : 0;  // refused while a program holds it
+#else
+    const int fd = ::open(p.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    struct stat st{};
+    if (fd < 0) continue;
+    if (::fstat(fd, &st) == 0 && st.st_uid == ::geteuid() && ::flock(fd, LOCK_EX | LOCK_NB) == 0) gone += fs::remove(p, e) ? 1 : 0;
+    ::close(fd);
+#endif
+  }
+  return gone;
+}
+
+namespace {
+
 // An archive entry a module's reader reads (a 3DS dump): copied to a temporary file (a reader seeks; the archive is
-// forward only), judged, and deleted. The free space is checked first, and every 64 MB of an entry whose size the archive
+// forward only), judged, and deleted, or kept with the find (Found::unpacked) when a copy of it still fits beside it. The free space is checked first, and every 64 MB of an entry whose size the archive
 // does not say.
 void read_entry_with_readers(ArchiveReader& r, const ArchiveReader::Entry& e, const std::string& archive, const std::vector<Step>& steps,
                              const std::string& base, Walk& w) {
   std::error_code ec;
   fs::path dir = w.rules->temp_dir.empty() ? fs::temp_directory_path(ec) : fs::path(w.rules->temp_dir);
   const uint64_t margin = w.rules->temp_margin;
-  auto room = [&](uint64_t need) {
+  auto fits = [&](uint64_t need) {
     std::error_code e2;
-    const uint64_t left = free_space(dir, e2);
+    const uint64_t left = w.rules->temp_space ? w.rules->temp_space() : free_space(dir, e2);
     return !e2 && left >= margin && left - margin >= need;
+  };
+  auto room = [&](uint64_t need) {
+    if (fits(need)) return true;
+    if (!w.best.unpacked) return false;
+    w.best.unpacked.reset();  // an earlier entry's makes way
+    return fits(need);
   };
   auto no_room = [&](uint64_t need) {
     w.detail += "  " + e.path + ": not enough free space to look inside it\n";
@@ -213,7 +301,7 @@ void read_entry_with_readers(ArchiveReader& r, const ArchiveReader::Entry& e, co
                 " MB free in the temporary folder.";
   };
   if (ec || !room(e.size > 0 ? static_cast<uint64_t>(e.size) : 0)) return no_room(e.size > 0 ? static_cast<uint64_t>(e.size) : 0);
-  TempCopy tmp;
+  std::shared_ptr<Unpacked> tmp;
   std::FILE* out = nullptr;
   {
     // An unguessable name, made exclusively: a name someone else has put there first (a link to another file) is skipped.
@@ -223,11 +311,11 @@ void read_entry_with_readers(ArchiveReader& r, const ArchiveReader::Entry& e, co
       const uint64_t n = w.rules->temp_random ? w.rules->temp_random() : (static_cast<uint64_t>(rd()) << 32 | rd());
       char hex[17];
       std::snprintf(hex, sizeof hex, "%016llx", static_cast<unsigned long long>(n));
-      const fs::path at = dir / ("rekit-dump-" + std::string(hex) + ext);
-      out = create_new_file(at);
-      if (out) tmp.path = at;
+      const fs::path at = dir / (kUnpackedName + std::string(hex) + ext);
+      out = Unpacked::Maker::make(at, &tmp);
     }
   }
+  uint64_t done = 0;
   {
     if (!out) {
       w.detail += "  " + e.path + ": a temporary file could not be made\n";
@@ -235,7 +323,6 @@ void read_entry_with_readers(ArchiveReader& r, const ArchiveReader::Entry& e, co
     }
     ArchiveReader::ReadFn stream = w.watched(r.entry_stream(), e.path);
     std::vector<uint8_t> buf(1u << 20);
-    uint64_t done = 0;
     bool ok = true;
     for (int64_t n; ok && (n = stream(buf.data(), buf.size())) > 0;) {
       ok = std::fwrite(buf.data(), 1, static_cast<size_t>(n), out) == static_cast<size_t>(n);
@@ -252,15 +339,17 @@ void read_entry_with_readers(ArchiveReader& r, const ArchiveReader::Entry& e, co
       return;
     }
   }
+  const bool held = (!w.rules->temp_hold || w.rules->temp_hold()) && Unpacked::Maker::hold(*tmp);
   Found f;
-  if (!run_readers(tmp.path.string(), w, &f)) return;
+  if (!run_readers(tmp->path(), w, &f)) return;
   // The reader's log names the temporary copy; the player's file is the entry.
-  const std::string t = tmp.path.string();
+  const std::string t = tmp->path();
   for (size_t at; (at = f.detail.find(t)) != std::string::npos;) f.detail.replace(at, t.size(), e.path);
   Step s;
   s.kind = Step::kDump, s.entry = e.path;
   f.path = archive, f.steps = steps, f.steps.push_back(s), f.on_disk = false;
   w.detail += f.detail;
+  if (held && fits(done)) f.unpacked = tmp;
   w.consider(f);
 }
 

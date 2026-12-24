@@ -104,6 +104,17 @@ it reads (`reader_extensions`); the disc module fills the walk's disc hooks
 folder, drive or image on disk). A game's own reader plugs in the same way
 (`SourceRules::readers`), so logic only one game needs lives in that game.
 
+An archive's entry a reader reads is unpacked to a temporary file, looked at, and
+kept with the find (`Found::unpacked`, BT-238) while the disk has room for a copy
+of it besides: the game's install reads that file and the archive isn't unpacked
+twice. It goes with the last `Found` holding it: installed, failed, stopped, gone
+back or closed. What a crash leaves goes at the next start (`clear_unpacked`),
+which takes no file a running program holds. A served `--look` and `--install`
+are two programs, so each unpacks once.
+
+The search looks for disc images and known files; a game names the endings of its
+own (`SearchHints::endings`, ".3ds"). None named: as before.
+
 A file a module reads that the game registered no module for (a disc image or
 cue sheet without `rekit_disc`, a 3DS dump without `rekit_3ds`) is refused:
 `Found::refused` is `kCantReadMessage`, "This game can't read that kind of
