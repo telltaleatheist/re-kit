@@ -47,6 +47,7 @@ for (;;) { window.wait(ms); window.tick(); /* its own work */ }
 | `picture <name> "<file>"` | served as `launcher://art/<name>` |
 | `begin` | every part has been given: open the page |
 | `answer <id> <JSON>`, `event <name> <JSON>` | to the page |
+| `ask <n> <question>`, `unask <n>` | a question over the page; taken back |
 | `front`, `close` | |
 
 | To the launcher | |
@@ -54,6 +55,7 @@ for (;;) { window.wait(ms); window.tick(); /* its own work */ }
 | `hello 1 <words>` | it runs |
 | `action <id> <name> <JSON>` | the page asks |
 | `error <words>` | the page's mistake, or what it was refused |
+| `answered <n> <choice>` | the question's answer; no choice: it couldn't be shown |
 | `dropped <JSON>`, `front <true or false>`, `close` | the player |
 | `failed <code> <words>` | it can't go on |
 | `log <words>` | |
@@ -99,6 +101,33 @@ A test build has `test` both ways (`cef/test_tool.h`). A package must be built w
 
 An action's name and what it takes are checked twice: by the window, and by the launcher (`check_action`), which trusts nothing the window says.
 
+## Questions, over the page
+
+`window.ask(question)` shows one of `launcher_state.h`'s questions, and `Handlers.answered(id, choice)` brings the answer.
+What a player and a launcher's stylesheet can expect is in plan-launcher-pages.md, 2.4. How it is kept:
+
+- **It is another browser**, see-through, over the whole window (`cef/over.cc`), in a process of its own, with its own
+  pages (`base/ask.html`, `ask.css`, `ask.js`) at an address the launcher's pages can't go to or load from. The page under
+  it gets no mouse and no keys, and can't take the keyboard back.
+- **Every question gets one answer.** The choice named by `back` is given too when the box can't be shown, its process ends,
+  it isn't there within 5 seconds, or the window ends. `unask()` takes a question back: then there is no answer.
+- **One at a time:** `ask()` is false while another is open.
+- **`change_folder`** is the answer of the button beside a question's folder. Pick one, then ask again.
+- **The first 0.4 seconds don't count**, nor does a key held since before. If `start_on` names a choice that can't be undone,
+  the one named by `back` is picked first instead.
+- **The style is tried out before anything is shown**, and looked at again each second and at every new size. Each word has to
+  be visible, big enough, inside the box and the window, and on top: the test asks what is at its place, so a box's own
+  border, picture or background is no cover. Otherwise the default style is used, and the log says why.
+- **What a style can break without being caught:** words in the color of what is behind them.
+
+A question's stylesheet can use only fonts and pictures of its launcher's own folder.
+
+## Dropped files
+
+With `Options.drop_words` set, a file dragged over the window brings up a box with those words and the files' names. Let go
+there, `Handlers.dropped` has the paths. The page is told nothing at any time. Taken away, or gone before the box was
+there, the box closes. While a question is open nothing can be dropped.
+
 ## Chromium's sandbox
 
 - **Windows and Mac:** always on. Where it can't start, the window doesn't open: `failed sandbox`.
@@ -136,10 +165,12 @@ Chromium's processes. Started by hand, the window program says what it is and en
   release before that has an answer.
 - **Memory given back while a game runs:** to be measured both ways, the page closed with its last picture kept, and the
   window only hidden.
-- **Never seen yet:** the visible window on the Mac and on Windows, and the Ubuntu command on a real Ubuntu.
+- **Never seen yet:** the visible window on the Mac and on Windows, with a question over the page (does the page show
+  through, are the keys the question's) and a file dropped on it; and the Ubuntu command on a real Ubuntu.
 
 ## Tests
 
 `rekit_window_tests` (built with `-DREKIT_WINDOW=ON -DCEF_ROOT=<CEF>`; on the Mac also the target `rekit_window_tests_app`).
 Hidden and silent, without the graphics card, each test in a process of its own. `REKIT_TEST=a,b` picks some.
-`window_shown` opens the real window, and only on a screen given to it: `REKIT_WINDOW_TEST_SCREEN=:97`, an Xvfb's.
+`REKIT_WINDOW_PICTURES=<folder>` saves pictures of the questions.
+`window_shown` opens the real window, with a question over it and files dragged from another program, and only on a screen given to it: `REKIT_WINDOW_TEST_SCREEN=:97`, an Xvfb's.

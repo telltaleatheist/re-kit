@@ -517,7 +517,7 @@ which are part of the interface:
 
 ```html
 <div class="ask" data-question="uninstall">
-  <h1 class="ask-title"></h1>  <p class="ask-line"></p>  <p class="ask-folder"></p>
+  <h1 class="ask-title"></h1>  <p class="ask-line"></p>  <p class="ask-folder"></p>  <!-- a button.ask-change in it -->
   <div class="ask-choices"> <button class="ask-choice" data-choice="no"></button>   <!-- more: a span.ask-more in it -->
                             <button class="ask-choice" data-choice="all" data-danger></button> </div>
 </div>

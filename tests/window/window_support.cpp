@@ -20,6 +20,7 @@
 #else
 #include <arpa/inet.h>
 #include <poll.h>
+#include <signal.h>
 #include <spawn.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
@@ -161,6 +162,14 @@ std::vector<Process> processes_of(const std::string& window_program) {
   }
 #endif
   return out;
+}
+
+void end_process(long pid) {
+#if defined(_WIN32)
+  if (const HANDLE p = OpenProcess(PROCESS_TERMINATE, FALSE, static_cast<DWORD>(pid))) TerminateProcess(p, 1), CloseHandle(p);
+#else
+  kill(static_cast<pid_t>(pid), SIGTERM);
+#endif
 }
 
 bool sandboxed(long pid) {
@@ -310,6 +319,38 @@ void x_close(unsigned long window) {
   const auto atom = [&](const char* name) { return x.get<unsigned long(void*, const char*, int)>("XInternAtom")(x.display, name, 0); };
   long event[24] = {33 /* ClientMessage */, 0, 1, 0, static_cast<long>(window), static_cast<long>(atom("WM_PROTOCOLS")), 32, static_cast<long>(atom("WM_DELETE_WINDOW"))};
   x.get<int(void*, unsigned long, int, long, void*)>("XSendEvent")(x.display, window, 0, 0, event);
+}
+
+bool x_drag(unsigned long window, const std::string& file, int at_x, int at_y, bool let_go) {
+  const X x;
+  if (!x.display) return false;
+  const auto atom = [&](const char* name) { return x.get<unsigned long(void*, const char*, int)>("XInternAtom")(x.display, name, 0); };
+  const unsigned long root = x.get<unsigned long(void*)>("XDefaultRootWindow")(x.display), selection = atom("XdndSelection");
+  const unsigned long from = x.get<unsigned long(void*, unsigned long, int, int, unsigned, unsigned, unsigned, unsigned long, unsigned long)>("XCreateSimpleWindow")(x.display, root, 0, 0, 1, 1, 0, 0, 0);
+  x.get<int(void*, unsigned long, unsigned long, unsigned long)>("XSetSelectionOwner")(x.display, selection, from, 0);
+  const auto send = [&](const char* what, long a = 0, long b = 0, long c = 0, long d = 0) {
+    long event[24] = {33, 0, 1, 0, static_cast<long>(window), static_cast<long>(atom(what)), 32, static_cast<long>(from), a, b, c, d};
+    x.get<int(void*, unsigned long, int, long, void*)>("XSendEvent")(x.display, window, 0, 0, event), x.get<int(void*)>("XFlush")(x.display);
+  };
+  const std::string uri = "file://" + file + "\r\n";
+  bool accepted = false;
+  send("XdndEnter", 5L << 24, static_cast<long>(atom("text/uri-list")));
+  for (int i = 0; i < 25; ++i) {
+    if (i < 15) send("XdndPosition", 0, static_cast<long>(at_x + i) << 16 | at_y, 0, static_cast<long>(atom("XdndActionCopy")));
+    if (i == 15) let_go ? send("XdndDrop", 0, 0) : send("XdndLeave");
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    while (x.get<int(void*)>("XPending")(x.display)) {
+      long e[24] = {};
+      x.get<int(void*, void*)>("XNextEvent")(x.display, e);
+      if (static_cast<int>(e[0]) == 33 && static_cast<unsigned long>(e[5]) == atom("XdndStatus")) accepted = e[8] & 1;
+      if (static_cast<int>(e[0]) != 30) continue;  // SelectionRequest: owner, requestor, selection, target, property, time
+      x.get<int(void*, unsigned long, unsigned long, unsigned long, int, int, const unsigned char*, int)>("XChangeProperty")(
+          x.display, static_cast<unsigned long>(e[5]), static_cast<unsigned long>(e[8]), static_cast<unsigned long>(e[7]), 8, 0, reinterpret_cast<const unsigned char*>(uri.data()), static_cast<int>(uri.size()));
+      long is[24] = {31 /* SelectionNotify */, 0, 1, 0, e[5], e[6], e[7], e[8], e[9]};
+      x.get<int(void*, unsigned long, int, long, void*)>("XSendEvent")(x.display, static_cast<unsigned long>(e[5]), 0, 0, is), x.get<int(void*)>("XFlush")(x.display);
+    }
+  }
+  return accepted;
 }
 
 int in_a_child(const std::function<int()>& f) {

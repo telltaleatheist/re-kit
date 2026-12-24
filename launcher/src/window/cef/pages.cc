@@ -1,6 +1,7 @@
 #include "window/cef/pages.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -10,7 +11,7 @@
 #include "include/cef_stream.h"
 #include "include/wrapper/cef_stream_resource_handler.h"
 #include "window/cef/host.h"
-#include "window_base.h"  // written by the build: kPageScript, from base/page.js
+#include "window_base.h"  // written by the build: base/ as text
 
 namespace fs = std::filesystem;
 
@@ -22,6 +23,12 @@ constexpr char kRules[] =
     "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' launcher://art; font-src 'self'; media-src 'self'; connect-src 'none'; "
     "frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; "
     "require-trusted-types-for 'script'; trusted-types 'none'";
+
+// The same for the box over the page: the base's own script and style, and the launcher's stylesheet, fonts and pictures.
+constexpr char kAskRules[] =
+    "default-src 'none'; script-src launcher://ask/ask.js; style-src launcher://ask/ask.css launcher://ask/launcher/; img-src launcher://ask/launcher/; "
+    "font-src launcher://ask/launcher/; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types 'none'";
+constexpr char kLauncherStyle[] = "/launcher/";
 
 // What a page may not use at all. Chromium's own reading of controllers is off: the launcher reads them.
 constexpr char kNotAllowed[] =
@@ -59,10 +66,25 @@ class Factory : public CefSchemeHandlerFactory {
     CefURLParts parts;
     const std::string url = request->GetURL();
     std::string text, type;
+    const char* rules = kRules;
     if (request->GetMethod() == "GET" && CefParseURL(url, parts)) {
       const std::string path = CefURIDecode(CefString(&parts.path), true, static_cast<cef_uri_unescape_rule_t>(UU_SPACES | UU_PATH_SEPARATORS | UU_URL_SPECIAL_CHARS_EXCEPT_PATH_SEPARATORS));
-      const bool art = url.rfind(kArt, 0) == 0;
-      if (!art && path == kStart) text = pages_->start_script(), type = "text/javascript";
+      const bool art = url.rfind(kArt, 0) == 0, ask = url.rfind(kAsk, 0) == 0;
+      if (ask) {
+        rules = kAskRules;
+        if (path == "/ask.html") text = kAskPage, type = "text/html";
+        if (path == "/ask.css") text = kAskStyle, type = "text/css";
+        if (path == "/ask.js") text = pages_->ask_script(), type = "text/javascript";
+        if (path.rfind(kLauncherStyle, 0) == 0) {
+          const std::string name = path.substr(sizeof kLauncherStyle - 1);
+          const fs::path file = inside(name);
+          const char* t = mime_type(file.extension().string());
+          const std::string kind = t ? t : "";
+          if ((name == pages_->questions() ? kind == "text/css" : kind.rfind("font/", 0) == 0 || kind.rfind("image/", 0) == 0) && read(file, &text)) type = kind;
+          if (name == pages_->questions())
+            for (const auto by = std::chrono::steady_clock::now() + std::chrono::milliseconds(pages_->slow_ms); std::chrono::steady_clock::now() < by;) {}
+        }
+      } else if (!art && path == kStart) text = pages_->start_script(), type = "text/javascript";
       else {
         const fs::path file = art ? fs::u8path(pages_->file_of(path.substr(std::min<size_t>(1, path.size())))) : inside(path);
         const char* t = mime_type(file.extension().string());
@@ -74,14 +96,15 @@ class Factory : public CefSchemeHandlerFactory {
     headers.emplace("X-Content-Type-Options", "nosniff");
     headers.emplace("Cache-Control", "no-store");  // the files are here already: no second copy
     headers.emplace("Permissions-Policy", kNotAllowed);
-    headers.emplace("Content-Security-Policy", kRules);
+    headers.emplace("Content-Security-Policy", rules);
     if (!type.empty()) return new CefStreamResourceHandler(200, "OK", type, headers, stream(text));
     Host::page_error("the page asked for a file that isn't there: " + url);
     return new CefStreamResourceHandler(404, "Not Found", "text/plain", headers, stream("Not found"));
   }
 
  private:
-  static CefRefPtr<CefStreamReader> stream(const std::string& s) { return CefStreamReader::CreateForData(const_cast<char*>(s.data()), s.size()); }  // it takes a copy
+  // It takes a copy. An empty file is served as an empty line: CEF makes no reader for nothing, then reads from it.
+  static CefRefPtr<CefStreamReader> stream(const std::string& s) { return s.empty() ? stream("\n") : CefStreamReader::CreateForData(const_cast<char*>(s.data()), s.size()); }
 
   static bool read(const fs::path& file, std::string* text) {
     std::ifstream in(file, std::ios::binary);
@@ -110,6 +133,7 @@ void register_scheme(CefRawPtr<CefSchemeRegistrar> registrar) {
 void Pages::serve() {
   CefRegisterSchemeHandlerFactory(kScheme, "ui", new Factory(this));
   CefRegisterSchemeHandlerFactory(kScheme, "art", new Factory(this));
+  CefRegisterSchemeHandlerFactory(kScheme, "ask", new Factory(this));
 }
 
 void Pages::picture(const std::string& name, const std::string& file) {
@@ -131,6 +155,16 @@ void Pages::state(const std::string& part, const std::string& json) {
 void Pages::told(int n) {
   std::lock_guard<std::mutex> l(m_);
   n_ = n;
+}
+
+void Pages::question(const std::string& json) {
+  std::lock_guard<std::mutex> l(m_);
+  question_ = json;
+}
+
+std::string Pages::ask_script() {
+  std::lock_guard<std::mutex> l(m_);
+  return "(" + std::string(kAskScript) + ")(JSON.parse(" + text_of(question_) + "), " + text_of(questions_) + ");\n";
 }
 
 std::string Pages::whole() {

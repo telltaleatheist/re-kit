@@ -11,6 +11,7 @@ namespace rekit::window {
 
 inline constexpr char kScheme[] = "launcher";
 inline constexpr char kPages[] = "launcher://ui/";
+inline constexpr char kAsk[] = "launcher://ask/";  // the base's own box over the page, and the launcher's style for it
 inline constexpr char kArt[] = "launcher://art/";
 
 void register_scheme(CefRawPtr<CefSchemeRegistrar> registrar);  // in every process, before anything else
@@ -18,7 +19,7 @@ void register_scheme(CefRawPtr<CefSchemeRegistrar> registrar);  // in every proc
 // What the pages are served from. Read on Chromium's own thread, written on the window's.
 class Pages {
  public:
-  explicit Pages(std::string folder) : folder_(std::move(folder)) {}
+  Pages(std::string folder, std::string questions) : folder_(std::move(folder)), questions_(std::move(questions)) {}
   void serve();  // once Chromium has started
 
   void picture(const std::string& name, const std::string& file);
@@ -28,16 +29,22 @@ class Pages {
   std::string all();                   // {"n":3,"all":{...}}
   std::string some(const std::set<std::string>& parts);
 
+  void question(const std::string& json);
+  std::string ask_script();  // ask.js, with the question in it
+  int slow_ms = 0;  // a test's: how long that stylesheet takes
+  const std::string& questions() const { return questions_; }  // the launcher's stylesheet for them
+
   std::string file_of(const std::string& name);  // a picture's
   std::string start_script();                    // page.js, with the state in it
   const std::string& folder() const { return folder_; }
 
  private:
   std::string whole();
-  const std::string folder_;
+  const std::string folder_, questions_;
   std::mutex m_;
   int n_ = 0;
   std::map<std::string, std::string> parts_, pictures_;
+  std::string question_ = "null";
 };
 
 }  // namespace rekit::window

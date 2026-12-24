@@ -19,6 +19,7 @@ double processor_seconds();                         // this process has used
 struct Process { long pid; bool renderer; };
 std::vector<Process> processes_of(const std::string& window_program);  // the window's and Chromium's own, from its folder
 bool sandboxed(long pid);
+void end_process(long pid);  // one of processes_of()'s
 
 class Listener {  // 127.0.0.1, TCP and UDP
  public:
@@ -39,6 +40,8 @@ bool stand_in(int argc, char** argv, int* code);
 // Of an X window: its class, as a desktop groups windows by it; and its close button, pressed.
 std::string x_class(unsigned long window);
 void x_close(unsigned long window);
+// A file dragged over a window as another program does it (XDND), then let go, or taken away again. False: not accepted.
+bool x_drag(unsigned long window, const std::string& file, int x, int y, bool let_go);
 int in_a_child(const std::function<int()>& f);
 bool refuse_namespaces(bool rights_only);  // for this process and all it starts: as a system does that refuses them, or Ubuntu's (no rights in them)
 #endif

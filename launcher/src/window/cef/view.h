@@ -1,11 +1,14 @@
 #pragma once
-// The page: its window, what it is refused, a hidden run's pixels, and its process ending.
+// One browser of the window: the page, or what is over it (over.h). What it is refused, a hidden run's pixels, its process
+// ending. The page's has the window.
+#include <functional>
 #include <string>
 #include <vector>
 
 #include "include/cef_client.h"
 #include "include/cef_focus_handler.h"
 #include "include/views/cef_browser_view.h"
+#include "include/views/cef_overlay_controller.h"
 #include "include/views/cef_window.h"
 #include "window/cef/host.h"
 
@@ -25,12 +28,19 @@ class View : public CefClient,
              public CefFocusHandler,
              public CefRenderHandler {
  public:
-  View(Host* host, std::string first);
+  // site: where its pages are, and the only place it can go
+  View(Host* host, std::string site, std::string first, CefMessageRouterBrowserSide::Handler* handler, bool over);
 
-  void open();
+  void open(CefRefPtr<View> under = nullptr);
   void show();  // the first page is drawn
   void come_to_front();
   void close();
+  void covered(bool yes);  // something is over it: the keyboard isn't its own
+  void focus();            // the keyboard is its own
+  void sized();            // the window was: what is over it follows
+  std::function<void()> on_dead;                                      // its process ended; without it the page is loaded again
+  std::function<void(const std::vector<std::string>& files)> on_files;  // dragged over it
+  bool takes_drops = false;
   CefRefPtr<CefBrowser> browser() { return browser_; }
   struct Pixels { std::vector<unsigned char> bgra; int w = 0, h = 0; };
   const Pixels& pixels() const { return pixels_; }  // a hidden run's
@@ -71,6 +81,7 @@ class View : public CefClient,
   bool OnBeforeUnloadDialog(CefRefPtr<CefBrowser>, const CefString&, bool, CefRefPtr<CefJSDialogCallback> c) override { return c->Continue(true, ""), true; }
   void OnBeforeContextMenu(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefContextMenuParams>, CefRefPtr<CefMenuModel> m) override { m->Clear(); }
   bool OnDragEnter(CefRefPtr<CefBrowser>, CefRefPtr<CefDragData> data, cef_drag_operations_mask_t) override;
+  bool OnSetFocus(CefRefPtr<CefBrowser>, FocusSource) override { return covered_; }
   void OnTakeFocus(CefRefPtr<CefBrowser> b, bool) override { b->GetHost()->SetFocus(true); }  // Tab past its last button
   void OnAddressChange(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, const CefString& url) override;
   bool OnConsoleMessage(CefRefPtr<CefBrowser>, cef_log_severity_t, const CefString& text, const CefString& source, int line) override;
@@ -79,18 +90,23 @@ class View : public CefClient,
   void OnBeforeClose(CefRefPtr<CefBrowser> b) override;
   void OnRenderProcessTerminated(CefRefPtr<CefBrowser>, TerminationStatus, int code, const CefString& text) override;
 
-  void GetViewRect(CefRefPtr<CefBrowser>, CefRect& r) override { r.Set(0, 0, host_->options().width, host_->options().height); }
+  void GetViewRect(CefRefPtr<CefBrowser>, CefRect& r) override { r.Set(0, 0, host_->width(), host_->height()); }
   void OnPaint(CefRefPtr<CefBrowser>, PaintElementType, const RectList&, const void*, int, int) override;
 
  private:
-  bool own(const std::string& url) const { return url.rfind(kPages, 0) == 0; }
+  bool own(const std::string& url) const { return url.rfind(site_, 0) == 0; }
 
   Host* const host_;
-  const std::string first_;
+  const std::string site_, first_;
+  CefMessageRouterBrowserSide::Handler* handler_;
+  const bool over_;
+  bool covered_;  // it takes no keyboard: something is over it, or it hasn't drawn yet
   CefRefPtr<CefMessageRouterBrowserSide> router_;
   CefRefPtr<CefBrowser> browser_;
   CefRefPtr<CefBrowserView> view_;
   CefRefPtr<CefWindow> window_;
+  CefRefPtr<CefOverlayController> overlay_;
+  bool closing_ = false;
   Pixels pixels_;
   std::vector<double> ended_;  // when its page's process ended
   IMPLEMENT_REFCOUNTING(View);

@@ -165,11 +165,8 @@ limit come free with 10 and 14.
 
 ## 4. What I'm not sure of
 
-- **A file dropped on a web page's window.** Chromium tells the program about a file being dragged in, but I haven't
-  checked that a drop gives the C++ the path while the page gets nothing. The prototype or BT-186 should try it. If it
-  can't, dropping goes.
-- **A second view over the page for questions.** It should work on all three systems, with the page underneath getting
-  no input. Not tried. If it doesn't, the question replaces the page while it is open.
+- **A file dropped on the window, and the second view for questions:** both work (BT-186, launcher-window.md). In a real
+  window that is tried on Linux only; Windows and the Mac have it in hidden runs.
 - **The check that a stylesheet hides nothing** should catch the real mistakes, but it is a new idea and not tried.
 - **Full screen on the Mac** (Game Mode slows the file window) and **`prefers-reduced-motion` on Linux**: to try with the
   prototype or BT-186.

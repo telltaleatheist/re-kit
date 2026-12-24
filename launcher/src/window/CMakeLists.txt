@@ -36,13 +36,16 @@ find_package(CEF REQUIRED)
 add_subdirectory(${CEF_LIBCEF_DLL_WRAPPER_PATH} libcef_dll_wrapper)
 
 # The base's scripts, built in: a page's folder can't lack them or change them.
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS base/page.js base/text_only.js)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS base/page.js base/text_only.js base/ask.html base/ask.css base/ask.js)
 file(READ base/page.js page)
 file(READ base/text_only.js text_only)
+file(READ base/ask.html ask_page)
+file(READ base/ask.css ask_style)
+file(READ base/ask.js ask_script)
 file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/gen/window_base.h
-     CONTENT "// Written by the build from base/*.js: do not edit.\n#pragma once\ninline constexpr char kPageScript[] = R\"rekit(@page@)rekit\";\ninline constexpr char kTextOnlyScript[] = R\"rekit(@text_only@)rekit\";\n" @ONLY)
+     CONTENT "// Written by the build from base/: do not edit.\n#pragma once\ninline constexpr char kPageScript[] = R\"rekit(@page@)rekit\";\ninline constexpr char kTextOnlyScript[] = R\"rekit(@text_only@)rekit\";\ninline constexpr char kAskPage[] = R\"rekit(@ask_page@)rekit\";\ninline constexpr char kAskStyle[] = R\"rekit(@ask_style@)rekit\";\ninline constexpr char kAskScript[] = R\"rekit(@ask_script@)rekit\";\n" @ONLY)
 
-set(CEF_SIDE actions.cpp lines.cpp cef/app.cc cef/host.cc cef/pages.cc cef/view.cc)
+set(CEF_SIDE actions.cpp lines.cpp cef/app.cc cef/host.cc cef/over.cc cef/pages.cc cef/view.cc)
 if(REKIT_WINDOW_TEST)
   list(APPEND CEF_SIDE cef/test_tool.cc)
 else()

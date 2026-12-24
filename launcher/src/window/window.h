@@ -22,6 +22,7 @@ struct Options {
   std::string app_id;   // whose taskbar button it is: the launcher's AppUserModelID, its app id on Linux
   std::string icon;     // a PNG
   int width = 1280, height = 720;
+  std::string drop_words;  // said in the box that takes a dragged file; "": the window takes none
   bool hidden = false;  // a test's: no window, no sound, no focus, no graphics card
 };
 
@@ -35,6 +36,10 @@ struct Handlers {  // called inside tick() alone
   std::function<void(const Action&)> action;
   std::function<void(const std::string& words)> page_error;  // the page's own mistake, or what it was refused
   std::function<void(const std::vector<std::string>& files)> dropped;
+  // A question of ask()'s: the choice's id. The one the question calls `back` also when it couldn't be shown, or the
+  // window has ended (before failed()). Each question gets one answer, or unask() takes it back.
+  // "change_folder" is the button beside a question's folder: pick one, then ask again.
+  std::function<void(const std::string& question, const std::string& choice)> answered;
   std::function<void(bool)> front;  // the window came to the front or left it
   std::function<void()> close;      // its close button: the launcher asks its question, then calls close()
   // The window can't be opened, or ended by itself. missing | version | no_answer | ended | sandbox | start | pages |
@@ -66,6 +71,10 @@ class Window {
   void picture(std::string_view name, std::string_view file);
   void answer(const std::string& id, std::string json);  // an action's; the state it changed is sent before it
   void event(std::string_view name, std::string json);   // a moment: game_started, back, ...
+  // The base's own box over the page (docs/plan-launcher-pages.md, 2.4): launcher_state.h's Question as JSON. False: it
+  // isn't one, or another is open.
+  bool ask(const std::string& question);
+  void unask();
   void front();
   void test(std::string line);
 
@@ -82,6 +91,10 @@ class Window {
   Handlers handlers_;
   std::unique_ptr<Queue> in_;
   std::unique_ptr<Link> link_;
+  struct Asked { std::string id, back; std::vector<std::string> choices; };
+  void answered(const std::string& choice);
+  Asked asked_;  // the open question; id "": none
+  int question_ = 0;
   std::string failed_code_, failed_words_;
   double hello_by_ = 0;  // when it has to have answered by; 0: it has
 };

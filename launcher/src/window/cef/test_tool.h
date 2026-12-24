@@ -10,7 +10,7 @@ class TestTool {
  public:
   virtual ~TestTool() = default;
   virtual void line(std::string_view l) = 0;
-  virtual void ready() = 0;
+  virtual void ready(bool over) = 0;
 };
 std::unique_ptr<TestTool> make_test_tool(Host* host);  // null in a shipped one
 }  // namespace rekit::window

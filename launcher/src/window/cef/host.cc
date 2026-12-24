@@ -16,6 +16,7 @@
 #include "include/wrapper/cef_closure_task.h"
 #include "include/wrapper/cef_helpers.h"
 #include "json.h"
+#include "window/cef/over.h"
 #include "window/cef/test_tool.h"
 #include "window/cef/view.h"
 #include "window/lines.h"
@@ -105,7 +106,7 @@ void Host::failed(const char* code, const std::string& words) { say(std::string(
 bool Host::hello(std::string_view rest) {
   detail::Json v;
   if (word(&rest) != "hello" || word(&rest) != std::to_string(kFace) || !read_json(std::string(rest), &v)) return failed("version", "the launcher is from another version than its window"), false;
-  o_.pages = field(v, "pages"), o_.data = field(v, "data"), o_.title = field(v, "title"), o_.app_id = field(v, "app_id"), o_.icon = field(v, "icon");
+  o_.pages = field(v, "pages"), o_.data = field(v, "data"), o_.title = field(v, "title"), o_.app_id = field(v, "app_id"), o_.icon = field(v, "icon"), o_.drop = field(v, "drop");
   o_.width = std::max(320, std::atoi(field(v, "width").c_str())), o_.height = std::max(240, std::atoi(field(v, "height").c_str()));
   o_.hidden = field(v, "hidden") == "true";
 
@@ -117,6 +118,7 @@ bool Host::hello(std::string_view rest) {
   if (!read_json(text, &page)) return failed("pages", "page.json can't be read"), false;
   if (const int i = std::atoi(field(page, "interface").c_str()); i < 1 || i > kInterface)
     return failed("pages", "the pages are written for interface " + field(page, "interface") + ", this launcher has " + std::to_string(kInterface)), false;
+  o_.questions = field(page, "questions");
   o_.start = field(page, "start").empty() ? "index.html" : field(page, "start");
 
   std::error_code ec;
@@ -125,7 +127,7 @@ bool Host::hello(std::string_view rest) {
   const auto real = std::filesystem::canonical(data, ec).u8string();
   o_.data.assign(real.begin(), real.end());
   if (ec) return failed("start", "the window has no folder to write in: " + ec.message()), false;
-  pages_ = std::make_unique<Pages>(o_.pages);
+  pages_ = std::make_unique<Pages>(o_.pages, o_.questions);
   return true;
 }
 
@@ -133,7 +135,7 @@ void Host::started() {
   pages_->serve();
   say("hello " + std::to_string(kFace) + " Chromium " + std::to_string(CHROME_VERSION_MAJOR) + "." + std::to_string(CHROME_VERSION_MINOR) + "." + std::to_string(CHROME_VERSION_BUILD) + "." +
       std::to_string(CHROME_VERSION_PATCH));
-  if (ending_) return gone();
+  if (ending_) return static_cast<void>(on_gone ? on_gone() : void());
   test_ = make_test_tool(this);
 }
 
@@ -147,7 +149,11 @@ void Host::line(const std::string& whole) {
     changed_.insert(part);
     later();
   } else if (what == "begin") {
-    if (!view_ && !ending_) view_ = new View(this, kPages + o_.start), view_->open();
+    if (!view_ && !ending_) {
+      view_ = new View(this, kPages, kPages + o_.start, this, false);
+      view_->on_files = [this](const std::vector<std::string>& files) { files_over(files); };
+      view_->open();
+    }
   } else if (what == "picture") {
     const std::string name(word(&rest));
     detail::Json v;
@@ -164,6 +170,13 @@ void Host::line(const std::string& whole) {
     flush();
     const std::string name(word(&rest));
     if (listening_.second) listening_.second->Success("{\"event\":" + text_of(name) + ",\"data\":" + (rest.empty() ? "null" : std::string(rest)) + "}");
+  } else if (what == "ask") {
+    question_ = std::string(word(&rest));
+    if (!view_ || ending_) return say("answered " + question_ + " ");
+    const std::string n = question_;
+    put_over(std::string(rest), [n](const std::string& answer) { say("answered " + n + " " + answer), get()->take_over(); });
+  } else if (what == "unask") {
+    if (!question_.empty() && word(&rest) == question_) take_over();
   } else if (what == "front") {
     if (view_) view_->come_to_front();
   } else if (what == "close") {
@@ -216,7 +229,7 @@ bool Host::OnQuery(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, int64_t id,
   } else if (what == "all") {
     callback->Success(pages_->all());
   } else if (what == "ready") {
-    ready(), callback->Success("true");
+    ready(false), callback->Success("true");
   } else if (what == "action") {
     const std::string name(word(&rest));
     const bool named = !name.empty() && name.size() <= 40 && name.find_first_not_of("abcdefghijklmnopqrstuvwxyz_") == std::string::npos;
@@ -249,20 +262,59 @@ void Host::OnQueryCanceled(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, int64_t i
 
 void Host::front(bool yes) { say(yes ? "front true" : "front false"); }
 
-void Host::ready() {
-  if (view_) view_->show();
-  if (test_) test_->ready();
+void Host::ready(bool over) {
+  if (view_ && !over) view_->show();
+  if (test_) test_->ready(over);
+}
+
+CefRefPtr<View> Host::view() const { return view_; }
+
+void Host::sized() {
+  if (over_) over_->view()->sized();
+}
+
+void Host::put_over(const std::string& json, std::function<void(const std::string& answer)> then) {
+  over_ = nullptr;
+  pages_->question(json);
+  view_->covered(true);
+  over_ = std::make_unique<Over>(this, [n = ++over_n_, then = std::move(then)](const std::string& answer) {
+    if (get() && get()->over_ && get()->over_n_ == n) then(answer);  // not one that was taken back meanwhile
+  });
+}
+
+void Host::take_over() {
+  over_ = nullptr, question_.clear();
+  if (view_) view_->covered(false);
+}
+
+// Files dragged over the page: the box that takes them, over it. A question that is open keeps its place.
+void Host::files_over(const std::vector<std::string>& files) {
+  if (o_.drop.empty() || over_ || ending_) return;
+  files_ = files;
+  std::string names;
+  for (size_t i = 0; i < files.size() && i < 4; ++i) names += (i ? "," : "") + text_of(files[i].substr(files[i].find_last_of("/\\") + 1));
+  put_over("{\"id\":\"drop\",\"title\":" + text_of(o_.drop) + ",\"lines\":[" + names + "],\"drop\":true}", [](const std::string& answer) {
+    Host* const h = get();
+    std::string all;
+    for (const std::string& f : h->files_) all += (all.empty() ? "" : ",") + text_of(f);
+    h->take_over();
+    if (answer == "drop") say("dropped [" + all + "]");
+  });
+  over_->view()->takes_drops = true;
+  over_->view()->on_files = [this](const std::vector<std::string>& now) { files_ = now; };
 }
 
 void Host::end() {
   if (ending_) return;
   ending_ = true;
   g_errors.rest(), g_logs.rest();
+  over_ = nullptr;
   if (view_) view_->close();
-  else gone();
+  if (!browsers_ && on_gone) on_gone();
 }
 
-void Host::gone() {
+void Host::closed() {
+  if (--browsers_ || !ending_) return;
   view_ = nullptr;
   if (on_gone) on_gone();
 }

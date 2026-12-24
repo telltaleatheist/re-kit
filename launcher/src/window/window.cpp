@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <utility>
 
 #include "json.h"
 #include "window/link.h"
@@ -28,6 +29,7 @@ Window::~Window() { close(); }
 
 bool Window::open(const Options& o) {
   close();
+  asked_ = {};
   failed_code_.clear(), failed_words_.clear();
   std::error_code ec;
   if (!std::filesystem::exists(std::filesystem::path(std::u8string(o.program.begin(), o.program.end())), ec)) return fail("missing", "a part of the launcher is missing: " + o.program), false;
@@ -36,7 +38,7 @@ bool Window::open(const Options& o) {
   if (!link_->start(o, in_.get(), &words)) return link_.reset(), in_->reset(), fail("start", words), false;
   hello_by_ = now() + kHelloSeconds;
   link_->send("hello " + std::to_string(kFace) + " {\"pages\":" + text_of(o.pages) + ",\"data\":" + text_of(o.data) + ",\"title\":" + text_of(o.title) + ",\"app_id\":" + text_of(o.app_id) +
-                  ",\"icon\":" + text_of(o.icon) + ",\"width\":" + std::to_string(o.width) + ",\"height\":" + std::to_string(o.height) + ",\"hidden\":" + (o.hidden ? "true" : "false") + "}",
+                  ",\"icon\":" + text_of(o.icon) + ",\"drop\":" + text_of(o.drop_words) + ",\"width\":" + std::to_string(o.width) + ",\"height\":" + std::to_string(o.height) + ",\"hidden\":" + (o.hidden ? "true" : "false") + "}",
               {});
   return true;
 }
@@ -63,6 +65,32 @@ void Window::answer(const std::string& id, std::string json) {
 void Window::event(std::string_view name, std::string json) {
   if (link_ && !link_->send("event " + std::string(name) + " " + flat(std::move(json)), {})) fail("stuck", "the window has stopped taking what it is sent");
 }
+bool Window::ask(const std::string& question) {
+  detail::Json v;
+  if (!link_ || !asked_.id.empty() || !detail::Reader(question).value(&v)) return false;
+  const auto text = [](const detail::Json& in, const char* key) { return in.at(key) && in.at(key)->type == detail::Json::kString ? in.at(key)->s : std::string(); };
+  Asked a{text(v, "id"), text(v, "back"), {}};
+  if (const detail::Json* all = v.at("choices"))
+    for (const detail::Json& c : all->items) a.choices.push_back(text(c, "id"));
+  if (!text(v, "folder").empty()) a.choices.push_back("change_folder");
+  if (a.id.empty() || std::find(a.choices.begin(), a.choices.end(), a.back) == a.choices.end()) return false;
+  asked_ = std::move(a);
+  link_->send("ask " + std::to_string(++question_) + " " + flat(question), {});
+  return true;
+}
+
+void Window::unask() {
+  if (link_ && !asked_.id.empty()) link_->send("unask " + std::to_string(question_), {});
+  asked_ = {};
+}
+
+void Window::answered(const std::string& choice) {
+  if (asked_.id.empty()) return;
+  const Asked a = std::exchange(asked_, {});
+  const bool real = std::find(a.choices.begin(), a.choices.end(), choice) != a.choices.end();
+  if (handlers_.answered) handlers_.answered(a.id, real ? choice : a.back);
+}
+
 void Window::front() {
   if (link_) link_->send("front", "front");
 }
@@ -97,6 +125,7 @@ void Window::tick() {
   if (link_) link_->failed = true;
   close();
   const std::string code = std::exchange(failed_code_, {}), words = std::exchange(failed_words_, {});
+  answered({});
   if (handlers_.log) handlers_.log("window: " + code + ": " + words);
   if (handlers_.failed) handlers_.failed(code, words);
 }
@@ -135,6 +164,8 @@ void Window::line(const std::string& whole) {
     if (detail::Reader(std::string(rest)).value(&v))
       for (const detail::Json& i : v.items) files.push_back(i.s);
     if (handlers_.dropped && !files.empty()) handlers_.dropped(files);
+  } else if (what == "answered") {
+    if (word(&rest) == std::to_string(question_)) answered(std::string(rest));  // an older one was taken back
   } else if (what == "failed") {
     const std::string code(word(&rest));
     fail(code, std::string(rest));

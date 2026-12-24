@@ -1,0 +1,48 @@
+/* The questions' default style (docs/plan-launcher-pages.md, 2.4). A launcher's own stylesheet comes after it. */
+
+/* What no style can change: the first layer's !important wins over every later one, and nothing can be added to a layer
+   without a name. What a rule can't settle, ask.js measures. */
+@layer {
+  html { display: block !important; opacity: 0 !important; visibility: visible !important; }
+  html.shown { opacity: 1 !important; }
+  *, *::before, *::after { pointer-events: auto !important; }  /* what lies over a word is found by pointing at it */
+  .ask, .ask * {
+    visibility: visible !important; content: normal !important; content-visibility: visible !important; clip-path: none !important; mask: none !important;
+    -webkit-text-security: none !important; unicode-bidi: normal !important; direction: ltr !important;
+  }
+  .ask-words::before, .ask-words::after { content: none !important; }
+  .ask-text { overflow-y: auto !important; }
+}
+
+@layer base {
+  html { font-size: clamp(9px, 2.2vmin, 34px); height: 100%; }
+  body { margin: 0; height: 100%; display: flex; align-items: center; justify-content: center; background: #06070ac8; }
+  .ask {
+    --ask-font: system-ui, sans-serif; --ask-back: #1d2229; --ask-text: #e6e9ee; --ask-accent: #ffb040; --ask-danger: #c0432f;
+    --ask-border: 1px; --ask-corner: .3rem;
+    box-sizing: border-box; width: min(46rem, 94vw); max-height: 94vh; padding: 1.6rem 1.8rem; display: flex; flex-direction: column; gap: 1rem;
+    font: 1.15rem/1.45 var(--ask-font); color: var(--ask-text); background: var(--ask-back);
+    border: var(--ask-border) solid var(--ask-accent); border-radius: var(--ask-corner); box-shadow: 0 1rem 4rem #000a;
+    animation: ask-open .14s ease-out;
+  }
+  .ask-title { margin: 0; font-size: 1.6rem; line-height: 1.25; color: var(--ask-accent); }
+  .ask-text { min-height: 2.9em; overflow-wrap: anywhere; outline: none; scrollbar-color: var(--ask-accent) transparent; }
+  .ask-line { margin: 0 0 .5rem; }
+  .ask-folder { margin: 0; padding: .4rem .4rem .4rem .8rem; display: flex; align-items: center; gap: .8rem; background: #0005; border-radius: var(--ask-corner); overflow-wrap: anywhere; }
+  .ask-folder > .ask-words { flex: 1; }
+  .ask-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr)); gap: .7rem; }
+  .ask-change { flex: none; padding: .3rem .8rem; font-size: .85em; }
+  .ask-choice { padding: .7rem 1rem; font-size: inherit; }
+  .ask-choice, .ask-change {
+    min-width: 0; font-family: inherit; line-height: inherit; font-weight: 600; color: inherit; cursor: pointer; overflow-wrap: anywhere;
+    background: #ffffff12; border: var(--ask-border) solid #ffffff38; border-radius: var(--ask-corner);
+  }
+  .ask-choice[data-danger] { border-color: var(--ask-danger); background: color-mix(in srgb, var(--ask-danger) 28%, transparent); }
+  .ask-choice:hover, .ask-change:hover { background: #ffffff26; }
+  .ask-choice[data-danger]:hover { background: color-mix(in srgb, var(--ask-danger) 60%, transparent); }
+  .ask-choice:focus, .ask-change:focus { outline: .2rem solid var(--ask-accent); outline-offset: .15rem; }
+  .ask-more { display: block; font-size: .85em; font-weight: 400; opacity: .85; }
+  .ask[data-drop] { border-style: dashed; text-align: center; }
+  @keyframes ask-open { from { opacity: 0; transform: translateY(.6rem); } }
+  @media (prefers-reduced-motion: reduce) { .ask { animation: none; } }
+}

@@ -38,16 +38,19 @@ struct Launcher {
   Window window;
   std::vector<std::string> log, errors, answers;  // answers: the test tool's
   std::vector<Action> actions;
+  std::vector<std::string> answered, dropped;
   std::string failed, failed_words;
   std::function<void(const Action&)> on_action;
-  std::string program = ::program();
+  std::string program = ::program(), drop_words;
   int closes = 0;  // its close button, pressed
   int turns = 0;  // of the loop
   bool ready = false;
 
   Launcher() : window(Handlers{
         [this](const Action& a) { actions.push_back(a), on_action ? on_action(a) : window.answer(a.id, ok()); },
-        [this](const std::string& w) { errors.push_back(w); }, {}, {}, [this] { ++closes; },
+        [this](const std::string& w) { errors.push_back(w); },
+        [this](const std::vector<std::string>& f) { dropped = f; },
+        [this](const std::string& q, const std::string& c) { answered.push_back(q + " " + c); }, {}, [this] { ++closes; },
         [this](const std::string& code, const std::string& words) { failed = code, failed_words = words; },
         [this](const std::string& l) { log.push_back(l), l.find(": again") == std::string::npos && std::printf("    %s\n", l.substr(0, 300).c_str()); },
         [this](const std::string& r) { answers.push_back(r); }}) {}
@@ -55,7 +58,7 @@ struct Launcher {
   Options options(const std::string& pages) {
     Options o;
     o.program = program, o.pages = std::string(REKIT_SOURCE_DIR) + "/" + pages, o.data = std::string(REKIT_TEST_TMP) + "/data";
-    o.title = "EXAMPLE", o.app_id = "re-setup-kit.window-test", o.hidden = true;
+    o.title = "EXAMPLE", o.drop_words = drop_words, o.app_id = "re-setup-kit.window-test", o.hidden = true;
     return o;
   }
 
@@ -525,6 +528,206 @@ TEST(window_ends_with_its_launcher) {
 #endif
 }
 
+namespace {
+state::Question uninstall(int lines = 2) {
+  state::Question q;
+  q.id = "uninstall", q.title = "UNINSTALL FIRST GAME?";
+  for (int i = 0; i < lines; ++i) q.lines.push_back(i ? "Your pilots, saves, settings and mods stay. Line " + std::to_string(i) : "Removes this folder:");
+  q.folder = "/games/First Game";
+  q.choices = {{"yes", "UNINSTALL", "Your game files stay", true}, {"all", "UNINSTALL AND REMOVE GAME FILES", "", true}, {"no", "KEEP IT", "", false}};
+  q.start_on = "yes", q.back = "no";  // a careless one: it starts on what can't be undone
+  return q;
+}
+bool shows(Launcher& l, const state::Question& q) {
+  l.window.test("at page");
+  const bool yes = l.window.ask(state::to_json(q)) && l.ask("ready-over") == "true";
+  l.window.test("at over");
+  return yes;
+}
+void rest(Launcher& l, double seconds = .45) { l.until([] { return false; }, seconds); }  // a press sooner than that doesn't count
+}  // namespace
+
+// A question: over the page, which can't see, answer or cover it; the safe answer first; one answer, the player's own.
+TEST(window_question) {
+  Launcher l;
+  EXPECT(l.open(kExample));
+  l.eval("(window.heard = [], ['mousedown', 'mousemove', 'keydown', 'keyup', 'click', 'wheel'].forEach(n => addEventListener(n, () => heard.push(n), true)), document.getElementById('next').focus(), 1)");
+  EXPECT(l.eval("document.hasFocus()") == "true");
+  EXPECT(!l.window.ask("{") && !l.window.ask(R"({"id":"x","choices":[{"id":"a"}],"back":"b"})"));
+  EXPECT(shows(l, uninstall()));
+  l.eval("(document.querySelector('[data-choice=yes]').click(), 1)"), l.ask("key Enter");  // meant for the page: at once doesn't count
+  EXPECT(!l.window.ask(state::to_json(uninstall())));  // one at a time
+  EXPECT(l.eval("[...document.querySelectorAll('.ask-words')].map(e => e.textContent).join('|')") ==
+         "\"UNINSTALL FIRST GAME?|Removes this folder:|Your pilots, saves, settings and mods stay. Line 1|/games/First Game|CHANGE FOLDER|UNINSTALL|Your game files stay|UNINSTALL AND REMOVE GAME FILES|KEEP IT\"");
+  EXPECT(l.eval("document.activeElement.dataset.choice") == "\"no\"");
+  EXPECT(l.eval("getComputedStyle(document.querySelector('.ask')).backgroundColor") == "\"rgb(45, 55, 68)\"");  // the example's own style
+  EXPECT(l.errors.empty());
+
+  // Nor one that is held since before.
+  rest(l);
+  EXPECT(l.eval("['Enter', ' ', 'Escape'].map(key => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key, repeat: true, bubbles: true, cancelable: true}))).join()") == "\"false,false,false\"");
+  if (const char* to = std::getenv("REKIT_WINDOW_PICTURES")) l.ask("picture " + std::string(to) + "/question.png");
+  EXPECT(l.answered.empty());
+
+  // The page: no keys, no way to the question's address, no answering for the player.
+  l.window.test("at page");
+  EXPECT(l.eval("(window.focus(), document.getElementById('next').focus(), document.hasFocus())") == "false");
+  EXPECT(l.eval("new Promise(d => launcherQuery({request: 'answer yes', onSuccess: () => d('taken'), onFailure: (c, w) => d(w)}))") == "\"not a request\"");
+  l.eval("(setTimeout(() => { location.href = 'launcher://ask/ask.html'; }, 0), 1)");
+  EXPECT(l.until([&] { return l.said(l.errors, "go to launcher://ask/ask.html: refused"); }));
+  EXPECT(l.eval("heard.length") == "0");
+  EXPECT(l.answered.empty());
+
+  // The player: arrows, then Enter; the keyboard is the page's again, on the button it came from.
+  l.window.test("at over");
+  l.ask("key Left");
+  EXPECT(l.eval("document.activeElement.dataset.choice") == "\"all\"");
+  l.ask("key Right"), l.ask("key Right"), l.ask("key Enter");
+  EXPECT(l.until([&] { return !l.answered.empty(); }) && l.answered == std::vector<std::string>{"uninstall no"});
+  l.window.test("at page");
+  EXPECT(l.becomes("[document.hasFocus(), document.activeElement.id].join()", "\"true,next\""));
+  l.eval("(heard.length = 0, 1)"), l.ask("key Down");
+  EXPECT(l.eval("heard.includes('keydown')") == "true");
+
+  // By mouse, and Escape. One taken back has no answer.
+  EXPECT(shows(l, uninstall()));
+  rest(l), l.press("[data-choice=yes]");
+  EXPECT(l.until([&] { return l.answered.size() == 2; }) && l.answered[1] == "uninstall yes");
+  EXPECT(shows(l, uninstall()));
+  rest(l), l.ask("key Escape");
+  EXPECT(l.until([&] { return l.answered.size() == 3; }) && l.answered[2] == "uninstall no");
+  EXPECT(shows(l, uninstall()));
+  l.window.unask();
+  EXPECT(shows(l, uninstall()));  // the next one, at once
+  EXPECT(l.answered.size() == 3);
+  rest(l), l.press(".ask-change");
+  EXPECT(l.until([&] { return l.answered.size() == 4; }) && l.answered[3] == "uninstall change_folder");
+
+  // Its process ends: the answer is no.
+  rest(l, .5);
+  const std::vector<Process> before = processes_of(::program());
+  EXPECT(shows(l, uninstall()));
+  for (const Process& p : processes_of(::program()))
+    if (p.renderer && std::none_of(before.begin(), before.end(), [&](const Process& b) { return b.pid == p.pid; })) end_process(p.pid);
+  EXPECT(l.until([&] { return l.answered.size() == 5; }) && l.answered[4] == "uninstall no" && l.said(l.errors, "the question's process ended"));
+  l.window.test("at page");
+  EXPECT(l.eval("document.querySelectorAll('#covers button').length") == "2");  // the page's own is as it was
+  l.nothing_failed();
+}
+
+// A launcher's stylesheet can do what it likes to a question but hide, change or cover a word or a button: then the
+// default style is used, the log says why, and the question is asked all the same.
+TEST(window_question_style) {
+  const fs::path pages = fs::path(REKIT_TEST_TMP) / "pages";
+  fs::copy(fs::path(REKIT_SOURCE_DIR) / kExample, pages, fs::copy_options::recursive);
+  Launcher l;
+  Options o = l.options(kExample);
+  o.pages = pages.generic_string();
+  l.window.open(o), l.give(), l.window.begin();
+  EXPECT(l.ask("ready") == "true");
+  size_t asked = 0;
+  const auto looks = [&](const std::string& css, const std::string& why, const char* name = nullptr) {
+    fs::remove(pages / "questions.css");
+    if (css != "none") std::ofstream(pages / "questions.css", std::ios::binary) << css << "\n.ask { --ask-back: rgb(1, 2, 3); }\n";
+    l.errors.clear();
+    const bool shown = shows(l, uninstall());
+    const std::string back = l.eval("getComputedStyle(document.querySelector('.ask')).backgroundColor");
+    const char* pictures = std::getenv("REKIT_WINDOW_PICTURES");
+    if (pictures && name) l.ask("picture " + std::string(pictures) + "/" + name + ".png");
+    const bool own = back == "\"rgb(1, 2, 3)\"", right = why.empty() ? own && l.errors.empty() : !own && l.said(l.errors, "stylesheet for questions isn't used: " + why);
+    if (!shown || !right) std::printf("  %s: shown %d, own %d, said: %s\n", css.c_str(), shown, own, l.errors.empty() ? "nothing" : l.errors[0].c_str());
+    rest(l), l.ask("key Escape");
+    EXPECT(shown && right);
+    EXPECT(l.until([&] { return l.answered.size() == asked + 1; }));
+    asked = l.answered.size();
+  };
+  // Fine: a box's own border and background aren't over it, nor is what decorates it beside its words.
+  looks(".ask { border: 24px solid; border-image: linear-gradient(45deg, #c84, #246) 24 fill; box-shadow: 0 0 90px #c84; }", "", "border");
+  looks(".ask { position: relative; background-image: linear-gradient(#0008, #0000); } .ask::before { content: ''; position: absolute; left: 0; top: 0; width: 14px; height: 14px; background: #c84; }"
+        " .ask-choices { grid-template-columns: 1fr; } .ask-choice { text-transform: lowercase; border-radius: 2rem; } @keyframes glow { 50% { border-color: #fff; } } .ask-choice:focus { animation: glow 1s infinite; }", "", "corner");
+  looks(".ask { animation: in .5s; } @keyframes in { from { opacity: 0; transform: scale(.2); } }", "");
+  looks(".ask-choice { visibility: hidden !important; clip-path: circle(0) !important; } html { opacity: 0 !important; } .ask-title { content: url(x.png); }", "");  // the base's rules win
+  // Not.
+  looks("none", "it can't be loaded");
+  looks("[data-choice=no] { display: none; }", "\"KEEP IT\" is too small");
+  looks(".ask { position: relative; } .ask::after { content: ''; position: absolute; inset: 0; background: #400; pointer-events: none; }", "something covers \"UNINSTALL FIRST GAME?\"", "covered");
+  looks(".ask-choice { position: relative; } .ask-choice::after { content: ''; position: absolute; inset: 0; background: #400; }", "something covers \"UNINSTALL\"");
+  looks("body::before { content: ''; position: fixed; inset: 60% 0 0 0; background: #400; z-index: 9; }", "something covers");
+  looks(".ask-title { color: transparent; }", "\"UNINSTALL FIRST GAME?\" can't be seen");
+  looks("[data-danger] { opacity: 0 !important; }", "\"UNINSTALL\" can't be seen");
+  looks("[data-choice=yes]::before { content: \"DON'T \"; }", "it adds words of its own");
+  looks(".ask-choices { position: fixed; left: -4000px; }", "\"UNINSTALL\" isn't all in the box");
+  looks(".ask { min-width: 3000px; }", "the box isn't all in the window");
+  looks(".ask-choice { height: 1rem; padding: 0; flex: 0 0 5rem; overflow: hidden; }", "\"");
+  looks(".ask { animation: in 1s 5s backwards; } @keyframes in { from { opacity: 0; } }", "it takes too long to open");
+  l.ask("slow 1500");
+  looks("", "it took over a second");
+  l.ask("slow 0");
+
+  // One that hides an answer only later is found while the question is open.
+  std::ofstream(pages / "questions.css") << ".ask-choice { animation: gone 3s infinite step-end; } @keyframes gone { 50% { opacity: 0; } }";
+  l.errors.clear();
+  EXPECT(shows(l, uninstall()) && l.errors.empty());
+  EXPECT(l.until([&] { return l.said(l.errors, "can't be seen"); }, 6));
+  EXPECT(l.answered.size() == asked);
+
+  // A small window and a long text: the text scrolls, the answers stay.
+  l.window.unask(), l.window.test("at page"), l.ask("size 480 320"), l.errors.clear();
+  std::ofstream(pages / "questions.css") << "";
+  EXPECT(shows(l, uninstall(60)));
+  EXPECT(l.errors.empty());
+  EXPECT(l.eval("(() => { const t = document.querySelector('.ask-text'), r = document.querySelector('[data-choice=no]').getBoundingClientRect(); return innerWidth === 480 && t.scrollHeight > t.clientHeight * 3 && r.bottom < innerHeight; })()") == "true");
+  l.ask("key PageDown");
+  EXPECT(l.eval("document.querySelector('.ask-text').scrollTop > 0") == "true");
+  if (const char* to = std::getenv("REKIT_WINDOW_PICTURES")) l.ask("picture " + std::string(to) + "/small.png");
+  // No room for it at all: nobody saw it, so the answer is no.
+  l.window.unask(), l.window.test("at page"), l.ask("size 60 40");
+  EXPECT(l.window.ask(state::to_json(uninstall())));
+  EXPECT(l.until([&] { return l.answered.size() == asked + 1; }) && l.answered.back() == "uninstall no" && l.said(l.errors, "a question couldn't be shown"));
+  l.nothing_failed();
+}
+
+// A file dragged over the window: the page hears nothing of it, the launcher has its path.
+TEST(window_drop) {
+  Launcher l;
+  l.drop_words = "DROP IT HERE";
+  EXPECT(l.open(kExample));
+  l.eval("(window.heard = [], ['dragenter', 'dragover', 'drop', 'dragleave'].forEach(n => addEventListener(n, () => heard.push(n), true)), 1)");
+  const std::string file = REKIT_SOURCE_DIR "/README.md", two = file + "|" + REKIT_SOURCE_DIR "/CMakeLists.txt";
+  const auto drag = [&](const std::string& what) {
+    l.window.test("at page"), l.ask("drag " + what);
+    const double at = now();
+    const bool yes = l.ask("ready-over") == "true";
+    std::printf("  the box came after %.0f ms\n", (now() - at) * 1000);
+    l.window.test("at over");
+    return yes;
+  };
+  EXPECT(drag(two));
+  EXPECT(l.eval("[...document.querySelectorAll('.ask-words')].map(e => e.textContent).join('|')") == "\"DROP IT HERE|README.md|CMakeLists.txt\"");
+  if (const char* to = std::getenv("REKIT_WINDOW_PICTURES")) l.ask("picture " + std::string(to) + "/drop.png");
+  l.ask("drop");
+  EXPECT(l.until([&] { return !l.dropped.empty(); }));
+  EXPECT((l.dropped == std::vector<std::string>{file, REKIT_SOURCE_DIR "/CMakeLists.txt"}));
+  // Taken away again.
+  l.dropped.clear();
+  EXPECT(drag(file));
+  l.ask("leave");
+  l.window.test("at page");
+  EXPECT(l.becomes("document.hasFocus()", "true"));
+  // It was gone before the box was there.
+  EXPECT(drag(file));
+  l.window.test("at page");
+  EXPECT(l.becomes("document.hasFocus()", "true"));
+  // A question that is open keeps its place.
+  EXPECT(shows(l, uninstall()));
+  l.window.test("at page"), l.ask("drag " + file), l.window.test("at over"), l.ask("drop");
+  EXPECT(l.eval("document.querySelector('.ask').dataset.question") == "\"uninstall\"");
+  EXPECT(l.dropped.empty() && l.answered.empty());
+  l.window.test("at page");
+  EXPECT(l.eval("heard.length + location.href") == "\"0launcher://ui/index.html\"");
+  l.nothing_failed();
+}
+
 #if defined(__linux__)
 // The real window, on a screen of its own (REKIT_WINDOW_TEST_SCREEN, an Xvfb's): never on anybody's. Its title, its name to
 // the desktop, a player's mouse, and a close button that asks the launcher.
@@ -535,7 +738,7 @@ TEST(window_shown) {
   Launcher l;
   Options o = l.options(kExample);
   o.hidden = false;
-  o.icon = REKIT_SOURCE_DIR "/tests/window/pages/limits/cover.png";
+  o.icon = REKIT_SOURCE_DIR "/tests/window/pages/limits/cover.png", o.drop_words = "DROP IT HERE";
   l.window.open(o), l.give(), l.window.begin();
   EXPECT(l.ask("ready") == "true");
   const auto x = [](const std::string& what) { return command_output("xdotool " + what); };
@@ -546,7 +749,34 @@ TEST(window_shown) {
   const std::string at = l.eval("(() => { const r = document.getElementById('next').getBoundingClientRect(); return Math.round(r.x + r.width / 2) + ' ' + Math.round(r.y + r.height / 2); })()");
   x("mousemove --window " + id + " " + at.substr(1, at.size() - 2) + " click 1");
   EXPECT(l.until([&] { return !l.actions.empty(); }) && l.actions[0].name == "play");
-  x_close(std::strtoul(id.c_str(), nullptr, 10));
+  // A question over it, in the real window: as large as it is, and it has the mouse and the keys.
+  const unsigned long window = std::strtoul(id.c_str(), nullptr, 10);
+  x("windowfocus --sync " + id);  // there is no window manager to do it
+  EXPECT(l.becomes("[document.hasFocus(), document.activeElement.id].join()", "\"true,next\""));
+  EXPECT(shows(l, uninstall()));
+  EXPECT(l.eval("document.hasFocus() && innerWidth === 1280") == "true");
+  l.window.test("at page");
+  EXPECT(l.eval("document.visibilityState") == "\"visible\"");  // it shows through: Chromium stops drawing what it takes for covered
+  l.window.test("at over");
+  x("windowsize --sync " + id + " 900 600");
+  EXPECT(l.becomes("innerWidth + ' ' + innerHeight", "\"900 600\""));
+  rest(l), x("key Escape");
+  EXPECT(l.until([&] { return l.answered.size() == 1; }) && l.answered[0] == "uninstall no");
+  l.window.test("at page");
+  EXPECT(l.becomes("[document.hasFocus(), document.activeElement.id].join()", "\"true,next\""));
+  // A file from another program, taken away again and let go.
+  const std::string file = fs::canonical(REKIT_SOURCE_DIR "/README.md").string();
+  for (const bool let_go : {false, true}) {
+    std::atomic<bool> over{false}, accepted{false};
+    std::thread other([&] { accepted = x_drag(window, file, 400, 300, let_go), over = true; });
+    EXPECT(l.until([&] { l.window.wait(50); return over.load(); }));
+    other.join();
+    EXPECT(accepted);
+    EXPECT((l.dropped == (let_go ? std::vector<std::string>{file} : std::vector<std::string>{})));
+    EXPECT(l.becomes("document.hasFocus()", "true"));
+  }
+  EXPECT(l.eval("location.href") == "\"launcher://ui/index.html\"");
+  x_close(window);
   EXPECT(l.until([&] { return l.closes == 1; }));
   EXPECT(l.eval("1 + 1") == "2");  // it is still there: the launcher decides
   l.window.close();

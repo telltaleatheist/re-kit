@@ -7,6 +7,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "include/cef_app.h"
 #include "include/wrapper/cef_message_router.h"
@@ -19,6 +20,7 @@ CefMessageRouterConfig router_config();   // the same in the page's process
 
 struct Hello {  // the launcher's first line
   std::string pages, data, title, app_id, icon, start;
+  std::string questions, drop;  // page.json's stylesheet for questions; what is said while a file is dragged over, "" when none is taken
   int width = 1280, height = 720;
   bool hidden = false;
 };
@@ -26,6 +28,7 @@ struct Hello {  // the launcher's first line
 // What someone who starts the window's program by hand is told.
 inline constexpr char kByHand[] = "This is the launcher's window, not a program of its own. Start the launcher instead: it opens this by itself.\n";
 
+class Over;
 class View;
 class TestTool;
 
@@ -44,7 +47,8 @@ class Host : public CefMessageRouterBrowserSide::Handler {
 
   // Chromium's (app.cc)
   void started();
-  void gone();  // the last browser
+  void opened() { ++browsers_; }
+  void closed();  // a browser
   std::function<void()> on_gone;
 
   // any thread
@@ -56,7 +60,12 @@ class Host : public CefMessageRouterBrowserSide::Handler {
 
   // the page's (view.cc)
   void front(bool yes);
-  void ready();
+  void ready(bool over);  // it has been drawn
+  void sized();
+  CefRefPtr<View> view() const;
+  Over* over() const { return over_.get(); }
+  int width() const { return size_[0] ? size_[0] : o_.width; }  // a hidden run's
+  int height() const { return size_[1] ? size_[1] : o_.height; }
   bool ending() const { return ending_; }
   bool OnQuery(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, int64_t id, const CefString& request, bool persistent, CefRefPtr<Callback> callback) override;
   void OnQueryCanceled(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, int64_t id) override;
@@ -65,6 +74,9 @@ class Host : public CefMessageRouterBrowserSide::Handler {
   friend class Tool;  // test_tool.cc
   struct Asked { int64_t query; CefRefPtr<Callback> callback; };
   void flush();
+  void put_over(const std::string& json, std::function<void(const std::string& answer)> then);
+  void take_over();
+  void files_over(const std::vector<std::string>& files);
   void later();
   bool too_much();
 
@@ -72,6 +84,10 @@ class Host : public CefMessageRouterBrowserSide::Handler {
   Hello o_;
   std::unique_ptr<Pages> pages_;
   CefRefPtr<View> view_;
+  std::unique_ptr<Over> over_;
+  std::string question_;  // its number; "" while what is over the page is a place to drop, or nothing
+  std::vector<std::string> files_;
+  int browsers_ = 0, over_n_ = 0, size_[2] = {};
   std::set<std::string> changed_;                                  // parts the page hasn't been told of
   std::pair<int64_t, CefRefPtr<Callback>> listening_{-1, nullptr};  // the page's one ear
   std::map<std::string, Asked> asked_;                             // actions without an answer yet
