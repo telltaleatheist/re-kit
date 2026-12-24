@@ -1,6 +1,7 @@
 #include "frontend/sdl/run_log.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <mutex>
 #include <system_error>
@@ -163,6 +164,12 @@ void RunLog::hand_over() {
 }
 void RunLog::take_back() {
   if (Impl::open_one) Impl::open_one->start();
+}
+
+void RunLog::end(int code) {
+  hand_over();
+  std::fflush(stdout);  // no log yet
+  std::_Exit(code);
 }
 
 }  // namespace sdlfe

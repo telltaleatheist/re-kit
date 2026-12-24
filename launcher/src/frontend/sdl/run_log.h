@@ -24,6 +24,8 @@ class RunLog {
   // Around an execv: the console's own handles back and every line in the log; taken again when the execv failed.
   static void hand_over();
   static void take_back();
+  // For a build whose own data is wrong: the lines before it in the log and on the console, then _Exit, no crash report.
+  [[noreturn]] static void end(int code);
 
  private:
   struct Impl;

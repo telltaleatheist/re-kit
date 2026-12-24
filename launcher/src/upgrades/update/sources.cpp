@@ -9,6 +9,7 @@
 #include <iterator>
 #include <mutex>
 
+#include "frontend/sdl/run_log.h"
 #include "upgrades/update/json_reader.h"
 
 namespace upgrades::update {
@@ -77,8 +78,8 @@ Sources load_sources(const std::string& path, bool allow_file, std::string* said
   }
   std::string built_why;
   if (!read_sources(builtin_sources_text(), false, &s, &built_why)) {  // a build's own data: its test stops this first
-    std::fprintf(stderr, "the built-in sources.json cannot be read: %s\n", built_why.c_str());
-    std::_Exit(1);
+    std::printf("the built-in sources.json cannot be read: %s\n", built_why.c_str());
+    sdlfe::RunLog::end(1);
   }
   *said = path.empty() ? std::string("sources: the built-in copy") : "sources: the built-in copy (" + path + ": " + why + ")";
   return s;

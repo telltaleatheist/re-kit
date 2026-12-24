@@ -20,6 +20,7 @@ add_library(rekit_launcher_update STATIC
   src/upgrades/update/whats_new.cpp
   src/upgrades/update/sources.cpp
   src/frontend/sdl/family.cpp
+  src/frontend/sdl/run_log.cpp
   src/frontend/sdl/sdl_report.cpp)
 target_include_directories(rekit_launcher_update PUBLIC src)
 target_link_libraries(rekit_launcher_update PUBLIC rekit SDL3::SDL3)  # the kit's update logic (BT-95); family.cpp's SDL_getenv
@@ -39,7 +40,6 @@ add_library(rekit_launcher STATIC
   src/frontend/sdl/sdl_update.cpp
   src/frontend/sdl/sdl_games.cpp
   src/frontend/sdl/sdl_catalog.cpp
-  src/frontend/sdl/run_log.cpp
   src/frontend/sdl/crash_report.cpp
   src/frontend/sdl/log_start.cpp
   src/frontend/sdl/sdl_child.cpp

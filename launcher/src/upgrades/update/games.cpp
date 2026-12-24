@@ -1,6 +1,7 @@
 #include "upgrades/update/games.h"
 #include "frontend/sdl/family_games.h"
 #include "frontend/sdl/family.h"
+#include "frontend/sdl/run_log.h"
 #include "upgrades/update/whats_new.h"
 
 #include <algorithm>
@@ -97,8 +98,8 @@ const Active& active() {
     std::string missing;
     const Active* a = make_active(builtin_catalog(), &missing);
     if (!a) {  // a build's own data: the catalog test stops this first
-      std::fprintf(stderr, "the built-in games catalog (games.json) has no %s\n", missing.c_str());
-      std::_Exit(1);
+      std::printf("the built-in games catalog (games.json) has no %s\n", missing.c_str());
+      sdlfe::RunLog::end(1);
     }
     g_active.store(a, std::memory_order_release);
   }
@@ -259,8 +260,8 @@ const Catalog& builtin_catalog() {
     Catalog out;
     std::string why;
     if (!parse_catalog(builtin_catalog_text(), &out, &why)) {  // a build's own data: the catalog test stops this first
-      std::fprintf(stderr, "the built-in games catalog (games.json) cannot be read: %s\n", why.c_str());
-      std::_Exit(1);
+      std::printf("the built-in games catalog (games.json) cannot be read: %s\n", why.c_str());
+      sdlfe::RunLog::end(1);
     }
     return out;
   }();
