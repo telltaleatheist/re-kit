@@ -169,8 +169,8 @@ const char* platform_package_words(Platform p) {
 }
 
 
-bool swap_in(const std::string& fresh, const std::string& target, std::string* error) {
-  return rekit::swap_in(fresh, target, "Contents/MacOS/" + sdlfe::family::get().program, error);
+bool swap_in(const std::string& fresh, const std::string& target, std::string* error, const std::string& kept) {
+  return rekit::swap_in(fresh, target, "Contents/MacOS/" + sdlfe::family::get().program, error, {}, kept);
 }
 
 std::string plain_version(const std::string& tag) {

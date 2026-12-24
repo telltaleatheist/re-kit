@@ -328,7 +328,7 @@ void list_package(const fs::path& staged) {
 std::vector<fs::path> data_of(const fs::path& old, const fs::path& folder) {
   std::error_code ec;
   std::vector<rekit::ManifestEntry> listed;
-  const bool has_list = rekit::parse_manifest(read_text(old / rekit::kFilesManifest), &listed) && !listed.empty();
+  const bool has_list = !rekit::list_made_later(old.string()) && rekit::parse_manifest(read_text(old / rekit::kFilesManifest), &listed) && !listed.empty();
   std::set<fs::path> program;
   for (const rekit::ManifestEntry& m : listed) program.insert(fs::path(m.path.substr(0, m.path.find('/'))));
   std::vector<fs::path> out;
@@ -423,7 +423,7 @@ bool remove_marked(const fs::path& d) {
 std::vector<fs::path> list_of(const fs::path& d) {
   std::vector<rekit::ManifestEntry> l;
   std::vector<fs::path> out;
-  if (rekit::parse_manifest(read_text(d / rekit::kFilesManifest), &l))
+  if (!rekit::list_made_later(d.string()) && rekit::parse_manifest(read_text(d / rekit::kFilesManifest), &l))
     for (const rekit::ManifestEntry& e : l) out.emplace_back(e.path);
   return out;
 }

@@ -6,6 +6,7 @@
 
 #include "rekit/files.h"
 #include "rekit/hash.h"
+#include "rekit/player_files.h"
 #include "rekit/update.h"  // own_traffic
 #include "rekit/sign.h"
 #include "rekit/portable.h"
@@ -632,6 +633,12 @@ bool is_our_app(const fs::path& app) {
   std::error_code ec;
   return app.extension() == ".app" && fs::is_regular_file(app / "Contents" / "MacOS" / sdlfe::family::get().program, ec);
 }
+// An old copy of our app taken away: what its seal doesn't name is the player's and goes to `dir`'s "kept files" (BT-193).
+void take_old_app(const fs::path& old, const std::string& target, const std::string& dir) {
+  std::error_code ec;
+  if (dir.empty()) fs::remove_all(old, ec);
+  else rekit::keep::drop_app(old, "Contents/MacOS/" + sdlfe::family::get().program, target, dir, fs::path(target).filename(), "mw3: launcher: update");
+}
 }  // namespace
 
 namespace {
@@ -933,7 +940,7 @@ static void clear_old_downloads(const fs::path& dl, const char* mark) {
 }
 
 // At the start of a portable copy: what an update left (a running program's old file, an unpacking stopped short).
-void clear_update_leftovers() {
+void clear_update_leftovers(const std::string& dir) {
   std::error_code ec;
   const fs::path tmp = fs::temp_directory_path(ec);
   clear_old_downloads(tmp / (sdlfe::family::get().temp_stem + "update"), nullptr);  // the launcher's own update
@@ -946,7 +953,10 @@ void clear_update_leftovers() {
       const fs::path left = target + end;
       const bool ours = fs::is_regular_file(fs::symlink_status(left, ec)) ? fs::path(target).extension() == ".AppImage"
                                                                            : fs::is_regular_file(left / "Contents" / "MacOS" / sdlfe::family::get().program, ec);
-      if (ours && fs::remove_all(left, ec) > 0) std::printf("mw3: launcher: update: the old copy %s removed\n", left.string().c_str());
+      if (!ours) continue;
+      if (fs::is_directory(left, ec)) take_old_app(left, target, dir);
+      else fs::remove(left, ec);
+      if (!fs::exists(fs::symlink_status(left, ec))) std::printf("mw3: launcher: update: the old copy %s removed\n", left.string().c_str());
     }
 #endif
   if (!portable_copy()) return;
@@ -1031,7 +1041,7 @@ std::vector<std::string> dmg_attach_args(const std::string& mount, const std::st
   return out;
 }
 
-Installed install_update(const std::string& download, bool sum_checked) {
+Installed install_update(const std::string& download, bool sum_checked, const std::string& dir) {
   (void)sum_checked;
   Installed in;
   std::error_code ec;
@@ -1085,7 +1095,7 @@ Installed install_update(const std::string& download, bool sum_checked) {
   for (const auto& e : fs::directory_iterator(mnt, ec))
     if (is_our_app(e.path())) fresh = e.path();
   std::string error;
-  const bool swapped = !fresh.empty() && upgrades::update::swap_in(fresh.string(), target, &error);
+  const bool swapped = !fresh.empty() && upgrades::update::swap_in(fresh.string(), target, &error, dir);
   sdlfe::games::detach_soon(mnt.string());  // swapped in: the restart does not wait for the detach (2.0.1)
   if (fresh.empty()) return in.words = "The downloaded disk image holds no " + sdlfe::family::get().app + " app, so nothing was installed.", in;
   if (!swapped) return in.words = "The new app could not be put in place: " + error + ".", in;
@@ -1276,6 +1286,16 @@ void clear_staged_copy(const std::string& staged) {
   if (fs::is_regular_file(st) || app || p.filename() == kPortableStaging || p.parent_path().filename() == "staged-setup") fs::remove_all(p, ec);
 }
 
+// A staged Mac app out of the way. After a stop between its two moves it is the old app, whole with its seal: not only
+// ours in it (BT-193). False: something of the player's is still in it.
+bool clear_staged_app(const std::string& staged, const std::string& target, const std::string& dir) {
+  std::error_code ec;
+  const fs::path app = fs::u8path(staged);
+  if (!fs::is_regular_file(app / "Contents" / "_CodeSignature" / "CodeResources", ec)) return clear_staged_copy(staged), true;
+  take_old_app(app, target, dir);
+  return !fs::exists(fs::symlink_status(app, ec));
+}
+
 struct StageFailed {
   std::string tag, target;
   int tries = 0;
@@ -1377,7 +1397,7 @@ bool read_stage(const std::string& dir, Stage* s) {
 void drop_stage(const std::string& dir, const std::string& why) {
   Stage s;
   std::error_code ec;
-  if (read_stage(dir, &s)) clear_staged_copy(s.staged);
+  if (read_stage(dir, &s)) clear_staged_app(s.staged, s.target, dir);
   fs::remove(stage_note(dir), ec);
   std::printf("mw3: launcher: update: the staged %s thrown away: %s\n", s.tag.empty() ? "copy" : s.tag.c_str(), why.c_str());
 }
@@ -1409,7 +1429,10 @@ bool stage_update(const std::string& dir, const upgrades::update::Release& r, co
 #if defined(__APPLE__)
     case AutoWay::kMacApp: {  // the app copied out of its image exactly (ditto: its signature, staple and attributes)
       s.staged = s.target + ".staged", s.program = "Contents/MacOS/" + sdlfe::family::get().program;
-      clear_staged_copy(s.staged);
+      if (!clear_staged_app(s.staged, s.target, dir)) {  // never over the player's files
+        fs::remove(fs::u8path(d.path), ec), note_failed(dir, r.tag, s.target);
+        return *words = "not staged: files of yours in " + s.staged + " could not be moved out", false;
+      }
       const fs::path mnt = fs::temp_directory_path(ec) / (sdlfe::family::get().temp_stem + "stage-mount-" + unique_part());
       fs::create_directories(mnt, ec);
       std::string said;
@@ -1537,9 +1560,10 @@ bool apply_stage_at_start(const std::string& dir, int argc, char** argv) {
       if (renamex_np((staged / "Contents").c_str(), (target / "Contents").c_str(), RENAME_SWAP) != 0)
         return failed(std::string("its Contents could not be exchanged: ") + std::strerror(errno));
       const fs::path old = fs::u8path(s.target + ".old");
-      if (is_our_app(old) || fs::is_regular_file(old, ec)) fs::remove_all(old, ec);
+      if (fs::is_regular_file(old, ec)) fs::remove(old, ec);
+      else if (fs::is_regular_file(old / "Contents" / "MacOS" / sdlfe::family::get().program, ec)) take_old_app(old, s.target, dir);
       fs::rename(staged, old, ec);
-      if (ec) fs::remove_all(staged, ec);
+      if (ec) take_old_app(staged, s.target, dir);
       utimes(target.c_str(), nullptr);
       restart = (target / "Contents" / "MacOS" / sdlfe::family::get().program).string();
       break;

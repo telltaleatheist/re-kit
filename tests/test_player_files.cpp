@@ -1,6 +1,7 @@
 // The player's own files through every stop of a Mac app's update, of setting the original files up again and of their
 // removal (BT-193; DESIGN.md, The player's files). A stop is a throw out of disk_step, called before each change on
 // disk: nothing after it runs, as a process stopped there.
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -19,7 +20,14 @@
 #include "rekit/sdl/setup_serve.h"
 #include "rekit/update.h"
 #include "update_world.h"
-#if !defined(_WIN32)
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <aclapi.h>
+#include <sddl.h>
+#else
 #include <unistd.h>
 #endif
 
@@ -257,6 +265,45 @@ TEST(player_files_in_a_mac_app_stay_through_update_now) {
   }
   fs::remove_all(temp, ec);
 }
+
+// A launcher's copy asked to uninstall itself (--uninstall): the app goes, what the player put in it is in the game's
+// folder's "kept files"; stopped before every change and asked again, and with each change failing.
+TEST(player_files_in_a_mac_app_stay_when_it_uninstalls_itself) {
+  update_world::Env env;
+  env.set("RE_KIT_TEST", nullptr);
+  update_world::World w("uninstall-app", "Demo-{tag}-mac.dmg", "unused");
+  const fs::path folder = w.root / "games" / "Demo Game", app = folder / "Demo.app", kept = folder / "kept files" / "Demo app";
+  Files old_app = kOldApp;
+  const std::string program = "Contents/MacOS/" + fs::path(rekit::self_path()).filename().string();
+  old_app[program] = old_app[kMarker], old_app.erase(kMarker);
+  std::error_code ec;
+  const auto lay = [&] {
+    fs::remove_all(folder, ec);
+    put_all(app, old_app), put_all(app, kInApp), put(folder / rekit::kInstalledMark, "game=demo\n"), put(folder / "notes.txt", "beside it");
+  };
+  w.src.target = app.string(), w.src.marker = program;
+  std::string helper, why;
+  bool ok = false;
+  const auto uninstall = [&] { ok = rekit::sdl::uninstall_copy(w.src, rekit::InstallKind::kMacApp, (w.root / "user").string(), false, &helper, &why); };
+  const auto done = [&] { return ok && !fs::exists(app) && !fs::exists(folder / rekit::kInstalledMark) && has_all(kept, kInApp) && tree(folder).size() == kInApp.size() + 1; };
+  lay();
+  const int all = run(uninstall, -1);
+  if (!done()) show(why, folder);
+  EXPECT(all > 10 && done());
+  int bad = 0;
+  for (const int way : {0, 1, 2})  // stopped; failing alone; with all after it
+    for (int k = 0; k < all && bad < 3; ++k) {
+      lay();
+      if (way == 0) run(uninstall, k);
+      else run(uninstall, -1, k, way == 1 ? k : 1 << 30);
+      // Not all gone: said, and its record stays, so it can be asked again.
+      const bool now = each_once(folder, kInApp) && fs::exists(app) && fs::exists(folder / rekit::kInstalledMark) && (way == 0 || !ok);
+      run(uninstall, -1);
+      if (!now || !done()) ++bad, show("uninstall, way " + std::to_string(way) + " at " + std::to_string(k), folder);
+    }
+  EXPECT(bad == 0);
+  std::printf("a Mac app uninstalls itself: %d changes\n", all);
+}
 #endif
 
 // Setting the original files up again (--install, as the launcher asks a game): stopped before every change, then the
@@ -317,6 +364,163 @@ TEST(player_files_in_install_stay_when_it_is_set_up_again) {
   }
   if (!check::failures) fs::remove_all(dir, ec);
 }
+
+// A list CHECK MY FILES made later, of whatever was in install, a mod with it: it still checks, but says of no file that it
+// is the game's. The removal is refused, a second setup (stopped before every change) keeps every file that differs from
+// the new copy; one with no mark, from before there was one, is told by its time.
+TEST(player_files_in_install_stay_where_the_list_was_made_later) {
+  const fs::path dir = base("later"), user = dir / "user", out = user / "install", copy = dir / "copy";
+  put_all(copy, kNewGame);
+  std::error_code ec;
+  std::string why;
+  int count = 0;
+  rekit::sdl::SetupResult r;
+  const rekit::sdl::Game g = demo(false);
+  rekit::sdl::SetupOptions o;
+  o.user_folder = user.string(), o.default_out = out.string();
+  const auto setup = [&] { r = rekit::sdl::serve_setup(g, o, {"--install", copy.string()}); };
+  for (const bool marked : {true, false}) {
+    const auto lay = [&] {
+      old_install(out, List::kNone);
+      EXPECT(marked ? rekit::write_later_manifest(out.string(), {}, nullptr, &why) : rekit::write_manifest(out.string(), {}, nullptr, &why));
+      if (!marked) fs::last_write_time(out / kSetupMark, fs::last_write_time(out / rekit::kFilesManifest) - std::chrono::hours(2));
+    };
+    lay();
+    const rekit::FilesCheck c = rekit::check_files(out.string(), {}, nullptr);
+    EXPECT(c.ok() && c.checked == 7);  // the game's 4 with the setup's own, and the player's 3
+    EXPECT(!rekit::install_files(out.string(), kSetupMark).listed);
+    const Files before = tree(user);
+    EXPECT(!rekit::remove_install(out.string(), kSetupMark, &count, &why) && why.find("no list") != std::string::npos && tree(user) == before);
+    const int all = run(setup, -1);
+    const auto done = [&] {
+      return r.exit == rekit::kSetupReady && new_whole(out) && each_once(user, kMods) && has_all(out / "kept files", kMods) && no_fill_names(out) &&
+             read(out / "kept files/DATA/ONLYOLD.DAT") == "only the old one's" && lists_none_of(out, kMods) && !rekit::list_made_later(out.string(), kSetupMark);
+    };
+    EXPECT(all > 10 && done());
+    int bad = 0;
+    for (int k = 0; k < all && bad < 3; ++k) {
+      lay();
+      run(setup, k), run(setup, -1);
+      if (!done()) ++bad, show("a later list, stopped at " + std::to_string(k), user);
+    }
+    EXPECT(bad == 0);
+    std::printf("a list made later%s: %d changes\n", marked ? "" : ", told by its time", all);
+  }
+  // A setup's own list, written right after its files: trusted, wherever the copy went.
+  old_install(out);
+  EXPECT(!rekit::list_made_later(out.string(), kSetupMark) && rekit::install_files(out.string(), kSetupMark).listed);
+}
+
+// The player's file and folder with names no Windows code page has: back in their places after a second setup and a
+// third, never in the game's list, and in "kept files" once the game's files are removed.
+TEST(player_files_in_install_stay_whatever_their_names) {
+  const fs::path dir = base("names"), user = dir / "user", out = user / "install", copy = dir / "copy";
+  const fs::path in = fs::path(u8"DATA") / fs::path(u8"\u5730\u56f3 \u041a\u0430\u0440\u0442\u0430") / fs::path(u8"\u2603 map.dat"), top = fs::path(u8"\u6210\u7ee9.txt");
+  put_all(copy, kNewGame);
+  std::error_code ec;
+  std::string why;
+  old_install(out);
+  fs::create_directories((out / in).parent_path(), ec);
+  std::ofstream(out / in, std::ios::binary) << "a map", std::ofstream(out / top, std::ios::binary) << "scores";
+  const rekit::sdl::Game g = demo(false);
+  rekit::sdl::SetupOptions o;
+  o.user_folder = user.string(), o.default_out = out.string();
+  for (int n = 0; n < 2; ++n) {
+    const rekit::sdl::SetupResult r = rekit::sdl::serve_setup(g, o, {"--install", copy.string()});
+    EXPECT(r.exit == rekit::kSetupReady && new_whole(out) && has_all(out, kMods));
+    EXPECT(read(out / in) == "a map" && read(out / top) == "scores" && no_fill_names(out));
+    std::vector<rekit::ManifestEntry> l;
+    EXPECT(rekit::parse_manifest(read(out / rekit::kFilesManifest), &l) && l.size() == kNewGame.size() + 1);
+  }
+  EXPECT(rekit::install_files(out.string(), kSetupMark).others.size() == kMods.size() + 2);
+  int count = 0;
+  EXPECT(rekit::remove_install(out.string(), kSetupMark, &count, &why) && !fs::exists(out) && count == static_cast<int>(kMods.size()) + 2);
+  EXPECT(read(user / "kept files" / "install" / in) == "a map" && read(user / "kept files" / "install" / top) == "scores");
+}
+
+#if defined(_WIN32)
+namespace {
+std::string rights(const fs::path& p) {  // the discretionary list, inherited marks and all
+  PSECURITY_DESCRIPTOR sd = nullptr;
+  LPSTR text = nullptr;
+  std::string out;
+  if (GetNamedSecurityInfoW(p.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, nullptr, nullptr, &sd) == ERROR_SUCCESS &&
+      ConvertSecurityDescriptorToStringSecurityDescriptorA(sd, SDDL_REVISION_1, DACL_SECURITY_INFORMATION, &text, nullptr))
+    out = text, LocalFree(text);
+  if (sd) LocalFree(sd);
+  return out;
+}
+bool users_modify(const fs::path& p) {  // the right every account gets from an all-users Setup's install
+  const std::string r = rights(p);
+  for (size_t at = 0; (at = r.find('(', at)) != std::string::npos; ++at) {
+    const std::string ace = r.substr(at, r.find(')', at) - at);
+    if (ace.rfind("(A;", 0) == 0 && ace.find("ID") != std::string::npos && ace.find("0x1301bf") != std::string::npos && ace.size() > 3 && ace.substr(ace.size() - 3) == ";BU") return true;
+  }
+  return false;
+}
+}  // namespace
+
+// Windows: a file of the game's or the player's held open by another program during a second setup, in the two ways one
+// can be (it can't move; it can, but goes only once closed). Nothing of the player's is lost, and with it closed the
+// next setup leaves all as it should be.
+TEST(player_files_in_install_stay_with_a_file_held_open) {
+  const fs::path dir = base("held"), user = dir / "user", out = user / "install", copy = dir / "copy";
+  put_all(copy, kNewGame);
+  const rekit::sdl::Game g = demo(false);
+  rekit::sdl::SetupOptions o;
+  o.user_folder = user.string(), o.default_out = out.string();
+  for (const char* file : {"DATA/MAP.DAT", "DATA/ONLYOLD.DAT", "DEMO.EXE", "DATA/patch.dll", "mods/big/map.dat"})
+    for (const DWORD share : {DWORD(FILE_SHARE_READ), DWORD(FILE_SHARE_READ | FILE_SHARE_DELETE)}) {
+      old_install(out);
+      const HANDLE h = CreateFileW((out / file).c_str(), GENERIC_READ, share, nullptr, OPEN_EXISTING, 0, nullptr);
+      EXPECT(h != INVALID_HANDLE_VALUE);
+      const rekit::sdl::SetupResult r = rekit::sdl::serve_setup(g, o, {"--install", copy.string()});
+      const bool ready = r.exit == rekit::kSetupReady;
+      const bool now = each_once(user, kMods) && (ready ? new_whole(out) : old_whole(out) && has_all(out, kMods));
+      if (!now) show(std::string(file) + (share & FILE_SHARE_DELETE ? ", can move: " : ", can't move: ") + r.error, user);
+      EXPECT(now);
+      std::printf("held open, %s, %s: %s\n", file, share & FILE_SHARE_DELETE ? "can move" : "can't move", ready ? "set up" : r.error.c_str());
+      CloseHandle(h);
+      const rekit::sdl::SetupResult again = rekit::sdl::serve_setup(g, o, {"--install", copy.string()});
+      const bool after = again.exit == rekit::kSetupReady && new_whole(out) && has_all(out, kMods) && each_once(user, kMods) && no_fill_names(out) && lists_none_of(out, kMods);
+      if (!after) show("after it was closed: " + again.error, user);
+      EXPECT(after);
+    }
+}
+
+// Windows: an all-users Setup's install, whose rights let every account change what is in it: the folder keeps them
+// through a second setup, and the new copy's files, the player's given back and "kept files" have them too.
+TEST(player_files_in_install_keep_an_all_users_folders_rights) {
+  const fs::path dir = base("rights"), user = dir / "user", out = user / "install", copy = dir / "copy";
+  put_all(copy, kNewGame);
+  std::error_code ec;
+  fs::create_directories(out, ec);
+  PSECURITY_DESCRIPTOR sd = nullptr;
+  EXPECT(ConvertStringSecurityDescriptorToSecurityDescriptorA("D:(A;OICI;0x1301bf;;;BU)(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)", SDDL_REVISION_1, &sd, nullptr));
+  PACL acl = nullptr;
+  BOOL present = FALSE, by_default = FALSE;
+  EXPECT(GetSecurityDescriptorDacl(sd, &present, &acl, &by_default) && present);
+  std::wstring at = out.wstring();
+  EXPECT(SetNamedSecurityInfoW(at.data(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, acl, nullptr) == ERROR_SUCCESS);
+  LocalFree(sd);
+  const std::string before = rights(out);
+  put_all(out, kOldGame), put(out / kSetupMark, "made by the setup");
+  std::string why;
+  EXPECT(rekit::write_manifest(out.string(), {}, nullptr, &why));
+  put_all(out, kMods), put(out / "DATA/MAP.DAT", "my changed map");
+  const rekit::sdl::Game g = demo(false);
+  rekit::sdl::SetupOptions o;
+  o.user_folder = user.string(), o.default_out = out.string();
+  EXPECT(rekit::sdl::serve_setup(g, o, {"--install", copy.string()}).exit == rekit::kSetupReady && new_whole(out) && has_all(out, kMods));
+  EXPECT(read(out / "kept files/DATA/MAP.DAT") == "my changed map");
+  EXPECT(!before.empty() && rights(out) == before);
+  for (const char* p : {"DATA", "DATA/MAP.DAT", "DATA/SUB/NEW.DAT", "README.TXT", "DATA/patch.dll", "mods/big", "kept files", "kept files/DATA/MAP.DAT", "rebuild-files.sha256", "demo-install.txt"}) {
+    const bool has = users_modify(out / p);
+    if (!has) std::printf("  %s: %s\n", p, rights(out / p).c_str());
+    EXPECT(has);
+  }
+}
+#endif
 
 // The original files removed at the player's word (remove_install): stopped before every change and finished at the next
 // start, only the game's go, and the player's are in "kept files" beside it; one with no list stays whole.

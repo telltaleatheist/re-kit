@@ -14,6 +14,9 @@
 namespace rekit {
 
 inline constexpr const char* kFilesManifest = "rebuild-files.sha256";
+// Beside a list CHECK MY FILES made later, of whatever was there: good for checking, never for telling the player's
+// files from the game's (rekit/player_files.h).
+inline constexpr const char* kListMadeLater = "rekit-list-made-later.txt";
 
 struct ManifestEntry {
   std::string sha256;  // lower case
@@ -28,6 +31,12 @@ using FilesProgress = std::function<bool(int done, int total, const std::string&
 // sorted by path, written whole or not at all. False with `error` (or cancelled).
 bool write_manifest(const std::string& root, const std::vector<LeaveOut>& leave_out, const FilesProgress& progress,
                     std::string* error, bool* cancelled = nullptr);
+
+// The same for files no list was made of when they were installed (CHECK MY FILES): kListMadeLater first.
+bool write_later_manifest(const std::string& root, const std::vector<LeaveOut>& leave_out, const FilesProgress& progress, std::string* error);
+// `root`'s list was made later: its mark, or (one from before there was a mark) written over an hour after `marker`,
+// the file the setup put at its top last ("": not asked).
+bool list_made_later(const std::string& root, const std::string& marker = "");
 
 // A manifest's lines; false when a line is not one (nothing kept then).
 bool parse_manifest(const std::string& text, std::vector<ManifestEntry>* out);

@@ -250,14 +250,15 @@ bool kit_file(const fs::path& f, const std::string& marker) {
   if (*f.begin() == fs::path(kFillStage)) return true;  // a copy that was being put together
   if (f.has_parent_path()) return false;
   for (const std::string& n : {std::string(kFilesManifest), std::string(kSourceRecord), std::string(kFilesManifest) + ".part", std::string(kSourceRecord) + ".part",
-                               std::string(kSharedCopyMark), std::string(kUsersRecord), std::string(kPlayerList), std::string(kPlayerList) + ".part", std::string(kFillMark), std::string(kFillLock), marker})
+                               std::string(kSharedCopyMark), std::string(kUsersRecord), std::string(kPlayerList), std::string(kPlayerList) + ".part", std::string(kListMadeLater), std::string(kFillMark), std::string(kFillLock), marker})
     if (!n.empty() && f == fs::path(n)) return true;
   return false;
 }
 
 struct Listed {
   std::map<std::string, std::string> sums;  // folded name, SHA-256
-  explicit Listed(const fs::path& d) {
+  Listed(const fs::path& d, const std::string& marker) {
+    if (list_made_later(d.string(), marker)) return;  // it may name the player's
     std::vector<ManifestEntry> l;
     if (parse_manifest(read_text(d / kFilesManifest), &l))
       for (const ManifestEntry& e : l) sums[folded(fs::path(e.path))] = e.sha256;
@@ -296,7 +297,7 @@ bool drop_old_install(const fs::path& d, const fs::path& out, const std::string&
   std::error_code ec;
   if (!there(d)) return true;
   if (!fs::is_directory(fs::symlink_status(d, ec))) return remove_one(d, ec);
-  const Listed list(d);
+  const Listed list(d, marker);
   // Their own places first, listed as the player's before any is there: a setup's list must never name them.
   std::vector<fs::path> files, folders;
   walk(d, &files, &folders);
@@ -318,14 +319,14 @@ bool drop_old_install(const fs::path& d, const fs::path& out, const std::string&
   return drop(d, [&](const fs::path& f) { return own.count(f) > 0; }, [&](const fs::path& f) {
     const fs::path kept = kept_place(out, in_kept(f) ? f.lexically_relative(kKeptFolder) : f);
     return give_back(d / f, home.count(f) ? out / f : kept, kept, kInstallSays);
-  }, marker.empty() ? std::vector<fs::path>{kPlayerList, kFilesManifest} : std::vector<fs::path>{kPlayerList, kFilesManifest, marker});
+  }, marker.empty() ? std::vector<fs::path>{kPlayerList, kFilesManifest, kListMadeLater} : std::vector<fs::path>{kPlayerList, kFilesManifest, kListMadeLater, marker});
 }
 
 }  // namespace keep
 
 InstallFiles install_files(const std::string& install, const std::string& marker) {
   InstallFiles r;
-  const keep::Listed list{fs::path(install)};
+  const keep::Listed list(fs::path(install), marker);
   r.listed = list.any();
   std::vector<fs::path> files, folders;
   if (r.listed) keep::walk(install, &files, &folders);
@@ -339,7 +340,7 @@ namespace {
 // `d`, an install renamed aside in `dir`, taken away by its list; the files given to "kept files" counted.
 bool drop_removed(const fs::path& d, const fs::path& dir, const std::string& marker, int* kept) {
   using namespace keep;
-  const Listed list(d);
+  const Listed list(d, "");  // asked of the setup's own file before it was renamed
   const bool all = drop(d, [&](const fs::path& f) { return kit_file(f, marker) || list.as_listed(d, f); }, [&](const fs::path& f) {
     const fs::path to = kept_place(dir, "install" / (in_kept(f) ? f.lexically_relative(kKeptFolder) : f));
     const bool ok = give_back(d / f, to, to, kInstallSays);
@@ -358,7 +359,7 @@ bool remove_install(const std::string& install, const std::string& marker, int* 
   if (!fs::is_directory(fs::symlink_status(at, ec))) return *why = "it is not a folder of its own", false;
   stage_folder(install);  // a put in place stopped part way finished, an old stage cleared
   if (filling(install)) return *why = "its files were being put in place and that could not be finished", false;
-  if (!keep::Listed(at).any()) return *why = "it has no list of which files are the game's", false;
+  if (!keep::Listed(at, marker).any()) return *why = "it has no list of which files are the game's", false;
   fs::path going = dir / kInstallGoing;
   for (int n = 2; keep::there(going); ++n) going = dir / (kInstallGoing + ("-" + std::to_string(n)));
   if (!keep::move_to(at, going, ec)) return *why = ec.message(), false;
@@ -377,7 +378,7 @@ void finish_install_removals(const std::string& dir, const std::string& marker) 
   for (const fs::path& d : found) {
     int kept = 0;
     if (fs::is_empty(d, ec)) keep::remove_one(d, ec);
-    else if (keep::Listed(d).any()) drop_removed(d, dir, marker, &kept);  // one with no list: an older launcher's, left alone
+    else if (keep::Listed(d, "").any()) drop_removed(d, dir, marker, &kept);  // one with no list: an older launcher's, left alone
   }
 }
 

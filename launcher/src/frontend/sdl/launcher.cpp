@@ -5787,7 +5787,7 @@ void Launcher::activate(int id) {
       }
       work_->job_key = "launcher";
       Work* w = work_.get();
-      work_->start("DOWNLOADING THE UPDATE", [release, dir, file, from_github, w](const own::ProgressFn& f) {
+      work_->start("DOWNLOADING THE UPDATE", [release, dir, file, from_github, w, wd = o_.write_dir](const own::ProgressFn& f) {
         const Downloaded d = download_update(release, dir, [&](double x, uint64_t got, bool checking) {
           w->got = got, w->phase = checking ? 2 : 1;
           return f(own::Progress{checking ? std::string("Checking the download")
@@ -5801,7 +5801,7 @@ void Launcher::activate(int id) {
         *from_github = d.github;
         std::printf("mw3: launcher: update: %s\n", d.words.c_str());
         f(own::Progress{"Installing", 0.95, ""});  // sitting 4: the platform's own way
-        const Installed in = install_update(d.path, true);
+        const Installed in = install_update(d.path, true, wd);
         r.ok = in.ok, r.summary = in.words;
         *file = in.restart;
         return r;

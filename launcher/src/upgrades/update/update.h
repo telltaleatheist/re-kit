@@ -108,8 +108,8 @@ const char* platform_package_words(Platform p);  // "the Windows Setup", for the
 using rekit::sums_line;
 
 // The kit's rekit::swap_in (BT-95), a leftover .new or .old folder counted ours when it holds the family's Mac app
-// program (Contents/MacOS/<program>).
-bool swap_in(const std::string& fresh, const std::string& target, std::string* error);
+// program (Contents/MacOS/<program>). `kept`: where what the player put in the old app goes, "kept files" in it.
+bool swap_in(const std::string& fresh, const std::string& target, std::string* error, const std::string& kept = "");
 
 // The version as a player reads it: "1.2.0" from "v1.2.0".
 std::string plain_version(const std::string& tag);

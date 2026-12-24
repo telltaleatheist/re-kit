@@ -128,8 +128,9 @@ struct Installed {
   bool ok = false;
   std::string words, restart;
 };
+// `dir`: the settings folder, whose "kept files" takes what the player put in the old Mac app (BT-193).
 // `sum_checked`: the download's SHA-256 matched sums the launcher trusts (download_update), so hdiutil's own check is skipped.
-Installed install_update(const std::string& download, bool sum_checked);
+Installed install_update(const std::string& download, bool sum_checked, const std::string& dir = "");
 // hdiutil attach's arguments for a disk image, read-only and unseen (BT-98, docs/launcher.md, Installing a game):
 // -noverify only for a file whose SHA-256 the launcher checked against sums it trusts.
 std::vector<std::string> dmg_attach_args(const std::string& mount, const std::string& file, bool sum_checked);
@@ -147,7 +148,7 @@ const upgrades::update::Asset* self_asset_in(const upgrades::update::Release& r,
 // program be renamed, never deleted), the new one moved in, everything undone on any failure. The launcher is started
 // again from the same place; what the old files left is removed at the next start (clear_update_leftovers).
 Installed install_portable(const std::string& zip, const std::string& dir);
-void clear_update_leftovers();
+void clear_update_leftovers(const std::string& dir = "");
 // The new launcher (or the new Setup) started on its own (no stdio of ours), with `args`; false when it could not be.
 bool start_detached(const std::string& program, const std::vector<std::string>& args = {});
 // A program run to its end, its arguments as an array: its exit code (-1 not

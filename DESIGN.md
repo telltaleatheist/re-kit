@@ -1221,7 +1221,13 @@ stop or fail each one (`tests/test_player_files.cpp`).
   folder, else in the user folder. Told by name only: a file of the app's
   that the player changed is replaced. The new copy's program and seal are
   written first and an old copy's go last, so a copy left by a stop is told
-  apart and cleared by the next update.
+  apart and cleared by the next update. The launcher's own update does the
+  same, clicked or put in place at a start: its settings folder's
+  `kept files` takes them.
+- **A Mac copy the launcher installed, asked to uninstall itself**
+  (`uninstall_copy`): the app goes the same way, its player's files to
+  `kept files` in the game's folder. The launcher's record goes only once the
+  app is gone, so one that stopped can be asked again.
 - **The original files set up again** (`put_in_folder`, `swap_in_folder`:
   `drop_old_install`). `install`'s `rebuild-files.sha256` names the game's
   files. A file it doesn't name goes back to its own place in the new copy.
@@ -1237,6 +1243,16 @@ stop or fail each one (`tests/test_player_files.cpp`).
   `.install.removing`, then its game files go and the rest goes to
   `kept files/install` beside it. A later start finishes one that stopped
   (`finish_install_removals`). With no list it is refused.
+- **A list made later** (`write_later_manifest`). CHECK MY FILES makes the
+  first list of an `install` that has none from whatever is there, a mod
+  included. It is good for checking, and counts as no list for all of the
+  above. `rekit-list-made-later.txt` beside it says so, written before the
+  list and deleted after it. Lists made before there was that file are told by
+  their time: over an hour after the setup's own marker file's
+  (`list_made_later`). Where that can't tell (an `install` copied since, whose
+  files all have the copy's time, or one checked within the hour) the list is
+  taken for the setup's, and a mod that was there when it was made still
+  counts as the game's.
 
 **A mark never licenses a delete.** It decides where a game's files go and
 which folder `game_location` names, nothing more. Removal code deletes only

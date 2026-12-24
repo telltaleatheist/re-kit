@@ -492,7 +492,7 @@ UninstallPlan uninstall_plan(const UpdateSource& src, InstallKind kind) {
   if (target.empty()) return p.why = "This copy's files could not be found.", p;
   if (fs::weakly_canonical(target, ec) == fs::weakly_canonical(folder, ec)) {  // the folder is the copy: its manifest's files
     std::vector<ManifestEntry> files;
-    if (!parse_manifest(read_text(folder / kFilesManifest), &files) || files.empty())
+    if (list_made_later(folder.string()) || !parse_manifest(read_text(folder / kFilesManifest), &files) || files.empty())
       return p.why = "This copy has no record of its files (" + std::string(kFilesManifest) + "), so its folder can't be told from yours: remove it yourself.", p;
     for (const ManifestEntry& e : files) {
       const fs::path f = (folder / fs::u8path(e.path)).make_preferred();  // "data/a.txt" as Windows' del takes it
@@ -541,7 +541,14 @@ bool uninstall_copy(const UpdateSource& src, InstallKind kind, const std::string
 #else
   for (const std::string& r : p.remove) {
     const fs::path f(r);
-    fs::remove_all(f, ec);
+#if defined(__APPLE__)
+    if (f.extension() == ".app" && fs::is_directory(f / "Contents", ec)) {  // the player's files in it to the folder's "kept files"
+      const fs::path in = fs::weakly_canonical(self_path(), ec).lexically_relative(fs::weakly_canonical(f, ec));
+      const std::string program = !in.empty() && *in.begin() != fs::path("..") ? in.generic_string() : "Contents/MacOS/" + fs::path(self_path()).filename().string();
+      keep::drop_app(f, program, {}, p.folder, f.filename(), "rekit: uninstall");
+    } else
+#endif
+      fs::remove_all(f, ec);
     if (ec || fs::exists(fs::symlink_status(f, ec))) return *why = r + " could not be removed: close the game and try again.", false;
     for (fs::path up = f.parent_path(); !p.folder.empty() && up.string().size() > p.folder.size() && fs::is_empty(up, ec); up = up.parent_path())
       fs::remove(up, ec);  // a folder its files left empty

@@ -207,7 +207,7 @@ int main(int argc, char** argv) {
     return 0;
   }
   // After the stage (BT-199): a portable copy's is a folder this clears, so it never got its own update by itself.
-  sdlfe::clear_update_leftovers();
+  sdlfe::clear_update_leftovers(o.write_dir);
   sdlfe::hold_running_mutex();  // BT-136: a Setup a launcher started waits for this process to end
   // Windowed always (2026-11-20): on the Mac a fullscreen launcher is a fullscreen game to macOS (the bundle's
   // games category), so Game Mode slowed the file picker to 7-12 s (docs/launcher.md). The games keep fullscreen.

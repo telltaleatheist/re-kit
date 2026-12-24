@@ -386,7 +386,7 @@ std::vector<std::string> foreign_files(const std::string& folder, const std::vec
   const fs::path root(folder);
   std::ifstream f(root / kFilesManifest, std::ios::binary);
   std::vector<ManifestEntry> entries;
-  if (!f || !parse_manifest(std::string(std::istreambuf_iterator<char>(f), {}), &entries) || entries.empty()) {
+  if (!f || list_made_later(folder) || !parse_manifest(std::string(std::istreambuf_iterator<char>(f), {}), &entries) || entries.empty()) {
     *no_manifest = true;
     return out;
   }

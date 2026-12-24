@@ -804,7 +804,7 @@ TEST(game_menu_check_without_a_record_asks_the_game) {
   enter(m);
   until_checked(host, m);
   EXPECT(asked == 2 && host.logged("menu: check: The game files: the game's own check, problems: 0, record written") &&
-         fs::exists(files + "/" + rekit::kFilesManifest));
+         fs::exists(files + "/" + rekit::kFilesManifest) && rekit::list_made_later(files));  // never says whose a file is (BT-193)
   // From now on the record: the hook is not asked; the score table the game rewrites is not damage.
   put(files + "/SCORES.DAT", "99");
   host.log.clear();

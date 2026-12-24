@@ -1354,7 +1354,7 @@ struct GameMenu::Impl {
         if (!one.r.has_manifest && own && label == "The game files" && !c->cancel) {
           one.by_game = true, one.problems = own();
           std::string why;
-          if (one.problems.empty() && !c->cancel) one.recorded = write_manifest(root, leave, progress, &why);
+          if (one.problems.empty() && !c->cancel) one.recorded = write_later_manifest(root, leave, progress, &why);
         }
         std::lock_guard<std::mutex> g(c->m);
         c->results.push_back(std::move(one));

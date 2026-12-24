@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <set>
@@ -52,7 +53,7 @@ bool write_manifest(const std::string& root, const std::vector<LeaveOut>& leave_
     if (!narrow(fs::relative(it->path(), fs::path(root), ec), &rel)) continue;
     std::replace(rel.begin(), rel.end(), '\\', '/');
     if (ec || rel.empty() || rel == kFilesManifest || rel == std::string(kFilesManifest) + ".part") continue;
-    if (rel == kPlayerList || rel.rfind(std::string(kKeptFolder) + "/", 0) == 0 || players.count(keep::folded(fs::path(rel)))) continue;
+    if (rel == kPlayerList || rel == kListMadeLater || rel.rfind(std::string(kKeptFolder) + "/", 0) == 0 || players.count(keep::folded(fs::path(rel)))) continue;
     files.push_back(rel);
   }
   if (ec) return *error = "Could not list " + root + ": " + ec.message(), false;
@@ -86,6 +87,29 @@ bool write_manifest(const std::string& root, const std::vector<LeaveOut>& leave_
     return *error = "Could not write " + out.string(), false;
   }
   return true;
+}
+
+bool write_later_manifest(const std::string& root, const std::vector<LeaveOut>& leave_out, const FilesProgress& progress, std::string* error) {
+  std::error_code ec;
+  const fs::path mark = fs::path(root) / kListMadeLater;
+  std::ofstream f(mark, std::ios::binary | std::ios::trunc);
+  f << "The list here (" << kFilesManifest << ") was made by CHECK MY FILES, not when the files were installed: it may name the player's own.\n";
+  f.close();
+  if (!f) return fs::remove(mark, ec), *error = "Could not write " + mark.string(), false;
+  if (write_manifest(root, leave_out, progress, error)) return true;
+  fs::remove(mark, ec);
+  return false;
+}
+
+bool list_made_later(const std::string& root, const std::string& marker) {
+  std::error_code ec;
+  const fs::path d(root);
+  if (fs::exists(fs::symlink_status(d / kListMadeLater, ec))) return true;
+  if (marker.empty() || !fs::is_regular_file(d / marker, ec)) return false;
+  const auto setup = fs::last_write_time(d / marker, ec);
+  if (ec) return false;
+  const auto list = fs::last_write_time(d / kFilesManifest, ec);
+  return !ec && list > setup + std::chrono::hours(1);
 }
 
 bool parse_manifest(const std::string& text, std::vector<ManifestEntry>* out) {
