@@ -38,8 +38,8 @@ runs there, so there are no locks in the logic.
 | **Finder** | One search for the player's own copy: whose, its words, the copies found, what is offered, why a pick was no good | `core/finder.h`; still in the launcher: `known_copy` (what it knows of the older games' files), `served_installed`, `disc_added` |
 | **Questions** | The one open question and what it was asked about | `confirm_go_`, `ask_needs`, `ask_place`, `notes_once`, `Launcher::moved`'s ask |
 | **Runs** | A game each: its process, first frame, own words, log, how it ended; the day it was last played | `core/runs.h`, `core/played.h`; still in the launcher: what must be true before a start (`run_kit`, `play`, `start_pm`), and its files offered after a failed one (`game_ended`) |
-| **Own update** | The launcher's newer version, a staged one | `start_self_check`, `start_bg_stage`, `kUpdateGo`'s work, sdl_update |
-| **Kept** | Settings, notes seen, a page's store, mw3.cfg's keys, the data folder and its move | launcher_settings, `seen`, `keep_notes`, `ask_move`, `start_move`, own:: |
+| **Own update** | The launcher's newer version, a staged one | `core/own_update.h`; the asking, the download and putting it in place: sdl_update, called through `OwnUpdateWork` |
+| **Kept** | Settings, notes seen, a page's store, mw3.cfg's keys, the data folder and its move | launcher_settings, `seen`, `keep_notes`, `core/data_move.h`, own:: |
 | **Controllers** | One device being set up | `open_controls`, `ctl_start`, `ctl_event`, `ctl_step_done` |
 | **Counts** | What is still to send | `count_update`, `report_start_try`, `report_play` |
 
@@ -207,7 +207,7 @@ in the hub); log lines stay.
 | 9 | **Needed games, original files, UPDATE ALL and background updates (BT-213)** as groups in the two lines, behind step 8's events | installs_what_a_game_needs, fetches_missing_original_files, updates_all, updates_games_in_the_background, uninstall_stops_a_background_update | High: the most timing. BT-175's rules are the test | 5 |
 | 10 | **Finder (BT-214):** search, copies, picks, adding from a disc | launcher_game_files_screens_go_in_their_order, sets_a_kit_game_up, gets_a_games_original_files, says_the_picker_is_opening | Medium | 5 |
 | 11 | **Runs (BT-214):** play, configure, watching and how a game ended; `last_played` | starts_mw3_as_its_own_program, stays_when_the_game_fails_or_is_slow, says_why_*, waits_for_the_game_in_an_appimage, tells_a_game_its_update, `launcher_configure_*` | Medium: the Linux package's mount | 3 |
-| 12 | **The launcher's own update and the data folder's move.** The old update screen goes (`kUpdateScreen`, `kSelfUpdate`, `kUpdateNotNow`, `show_update`, the "update" shot): no player reaches it, but the end of the launcher's own update still falls back on it | `sdl_update_*`, updates_all | Medium: a broken own update strands players. sdl_update isn't changed | 3 |
+| 12 | **The launcher's own update and the data folder's move (BT-214).** The old update screen went (`kUpdateScreen`, `kSelfUpdate`, `kUpdateNotNow`, `show_update`, the "update" shot): no player reached it; an own update that fails outside UPDATE ALL's box ends on the main screen | `sdl_update_*`, updates_all | Medium: a broken own update strands players. sdl_update isn't changed | 3 |
 | 13 | **Controllers,** and A and B by their printed letter, with the kit's setup screen and in-game menu | `launcher_controllers_page_*`, `launcher_pad_*`. New: a virtual controller with a Switch Pro's numbers | Low; players with a Nintendo controller must be told in the release notes | 3 |
 | 14 | **The core stands alone.** Its own library that links no RmlUi, actions by name, the windowless test program with a test for every action. `activate()` is a table from button to action; launcher.cpp is only the RmlUi screens | The new tests, all pictures | Medium: whatever still reaches across shows here, as link errors | 5 |
 | 15 | **Locks,** and an open launcher seeing what another changed | New: two copies at once, one killed while it holds a lock | Medium: on Windows and network folders | 3 |
@@ -252,7 +252,7 @@ starts no game after it (`Ended::alone`).
 | 2 | The press's bar: the work's parts marked done | shows_one_bar_for_a_download |
 | 3 | The job gone, the log line. Before all that follows, because each thing that starts work refuses while there is some, and an end may start the next | installs_what_a_game_needs, `launcher_core_jobs_an_end_may_begin_the_next` |
 | 4 | Old data removed: the words, back to the games | moves_the_data_folder_and_goes_on_there * |
-| 5 | Data moved (`moved`): this run goes on in the new folder. Pirate's Moon: `pm_install=` follows, its data folder. MechWarrior 3: its install, MechWarrior 1's, the data folder and the games' `--write-dir`. Then the status asked again, and KEEP or REMOVE. Failed: said on the data screen, nothing changed | moves_the_data_folder_and_goes_on_there * (the copying itself: the kit's `data_folder_*`) |
+| 5 | Data moved (`moved`): this run goes on in the new folder. Pirate's Moon: `pm_install=` follows, its data folder. MechWarrior 3: its install, MechWarrior 1's, the data folder and the games' `--write-dir`. Then the status asked again, and KEEP or REMOVE. Failed: said on the data screen, nothing changed | moves_the_data_folder_and_goes_on_there *, a_data_move_stopped_changes_nothing * (the copying itself: the kit's `data_folder_*`) |
 | 6 | A kit game's look: in use as it is, or the question; nothing found opens the picker | sets_a_kit_game_up |
 | 7 | A kit game's files in (`kit_ready`): back to its page, or on to the game it was for. Failed: said on the find screen | sets_a_kit_game_up, page_lists_its_game_files, sets_its_game_up_and_plays_it |
 | 8 | Uninstalled: `install=` or `pm_install=` emptied, only if the game files went too and all went well; then the game looked for again (after the emptying); its page | page_after_an_uninstall; the settings: uninstall_forgets_only_the_files_it_removed * |
@@ -266,7 +266,7 @@ starts no game after it (`Ended::alone`).
 | 10g | From a file: counted now, its game and version known only since 10f | counts_updates |
 | 10h | First install: its original files next, before the waiting downloads; else the next one (`after_game_work`: UPDATE ALL's row, or the queue, emptied after a failure) | gets_a_games_original_files, installs_what_a_game_needs, updates_all |
 | 11 | A file checked (`file_checked`): matches, installed; doesn't, refused; no sums, asked | counts_updates, downloads_go_where_asked, asks_before_a_file_it_cannot_check * |
-| 12 | The launcher's update: the note for the new one written before it is started; UPDATE ALL's row or its screen; the new one started, this one done | takes_a_catalog_while_open, updates_all, `sdl_update_*` |
+| 12 | The launcher's update: the note for the new one written before it is started; UPDATE ALL's row or the main screen; the new one started, this one done | takes_a_catalog_while_open, updates_all, its_own_update_canceled *, its_own_update_fails_on_the_main_screen, `sdl_update_*` |
 | 13 | Movies converted: on to what waited for them | launcher_game_files_screens_go_in_their_order * |
 | 14 | Added from the disc (`disc_added`): words, notes read again, NO MUSIC, the new movies converted, then back | launcher_game_files_screens_go_in_their_order * |
 | 15 | MechWarrior 3's or Pirate's Moon's look: in use as it is, or the question | the question: puts_the_players_own_copy_in_use * |
@@ -274,7 +274,8 @@ starts no game after it (`Ended::alone`).
 
 **Several at once since step 9 (BT-213):**
 - **Two lines.** `core::Jobs` runs one job for the player and one in the background (`Job::kBackground`), which neither
-  shows on the bar nor hears CANCEL. The launcher's own quiet download stays beside them until step 12.
+  shows on the bar nor hears CANCEL. The launcher's own quiet download has a line to itself since step 12
+  (`Job::kOwnDownload`): in the background's it would wait behind a game's update that waits for its game to close.
 - **One press, one group.** `core::GroupRun` begins a group's jobs one after another: UPDATE ALL's games and the launcher
   (`kEach`: a failure stops none), or a game's needs and the game (`kNeeded`: a failure leaves out the rest). A new
   game's original files belong to its own turn; if only they fail, the group goes on. The states are

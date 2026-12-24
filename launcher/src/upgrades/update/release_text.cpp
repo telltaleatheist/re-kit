@@ -135,4 +135,8 @@ std::string game_version(const std::string& tag) {
 // compare_versions reads from the first digit, which in "mw1-v" is mw1's own "1".
 int compare_game(const std::string& a, const std::string& b) { return compare_versions(game_version(a), game_version(b)); }
 
+std::string plain_version(const std::string& tag) {
+  return tag.size() > 1 && tag[0] == 'v' && std::isdigit(static_cast<unsigned char>(tag[1])) ? tag.substr(1) : tag;
+}
+
 }  // namespace upgrades::update

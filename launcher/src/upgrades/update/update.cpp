@@ -139,10 +139,6 @@ bool swap_in(const std::string& fresh, const std::string& target, std::string* e
   return rekit::swap_in(fresh, target, "Contents/MacOS/" + sdlfe::family::get().program, error, {}, kept);
 }
 
-std::string plain_version(const std::string& tag) {
-  return tag.size() > 1 && tag[0] == 'v' && std::isdigit(static_cast<unsigned char>(tag[1])) ? tag.substr(1) : tag;
-}
-
 Verdict judge(const std::string& current, const std::string& json, const std::string& fetch_error) {
   return judge(current, std::vector<Answer>{{json, fetch_error}}, this_platform());
 }

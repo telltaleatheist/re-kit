@@ -1,5 +1,5 @@
-// The work under way (docs/plan-launcher-core.md, 1.1, steps 7 and 9): two lines, the player's and the background's, one
-// job at a time in each, on a thread of its own, and what follows it. Each job is given its own end where it starts,
+// The work under way (docs/plan-launcher-core.md, 1.1, steps 7, 9 and 12): the player's line, the background's and the
+// launcher's own download, one job at a time in each, on a thread of its own, and what follows it. Each job is given its own end where it starts,
 // with all that end needs. One thread owns all of it but what a job's thread writes (its progress, its result, the atomics).
 #pragma once
 #include <atomic>
@@ -17,8 +17,10 @@
 namespace sdlfe::core {
 
 struct Job {
-  enum Line { kPlayer, kBackground };  // the background's says nothing of itself: its end does
-  enum Kind { kOther, kLook, kInstallIt, kAddDisc, kConvert, kMoveData, kRemoveData, kUpdateDownload, kGameInstall, kGameFileCheck, kUninstall, kKitLook, kKitInstall, kOriginal };
+  // The background's and the own download's (the launcher's newer version, which waits for no game and no game for it) say
+  // nothing of themselves: their ends do.
+  enum Line { kPlayer, kBackground, kOwnDownload, kLines };
+  enum Kind { kOther, kLook, kInstallIt, kAddDisc, kConvert, kMoveData, kRemoveData, kUpdateDownload, kGameInstall, kGameFileCheck, kUninstall, kKitLook, kKitInstall, kOriginal, kUpdateStage };
   struct Ended {
     own::Result r;
     bool closing = false;  // the launcher closes: what the job did is kept, nothing said, shown, asked or started
@@ -94,7 +96,7 @@ class Jobs {
   Job* now(Job::Line line = Job::kPlayer) const { return now_[line].get(); }  // null: none
   // The line's job done and its game's answer in: its end run. False: not yet.
   bool finish(Job::Line line = Job::kPlayer);
-  // The launcher closes. leave: both told to stop. close: waited for, the player's first; one that ended well all the
+  // The launcher closes. leave: all told to stop. close: waited for, the player's first; one that ended well all the
   // same runs its end, closing.
   void leave();
   void close();
@@ -121,7 +123,7 @@ class Jobs {
   Games* games_;
   std::function<void(int)> ask_;
   std::function<void(const Job&, const own::Result&)> ending_;
-  std::shared_ptr<Job> now_[2];
+  std::shared_ptr<Job> now_[Job::kLines];
   std::vector<std::shared_ptr<Job>> given_up_;
   int last_ = 0;
 };

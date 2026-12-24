@@ -37,6 +37,7 @@
 #include <thread>
 
 #include "core/counts.h"
+#include "core/data_move.h"
 #include "core/finder.h"
 #include "core/games.h"
 #include "core/group.h"
@@ -44,6 +45,7 @@
 #include "core/jobs.h"
 #include "core/newest.h"
 #include "core/notes.h"
+#include "core/own_update.h"
 #include "frontend/sdl/launcher_own.h"
 #include "rekit/name_kept.h"
 #include "rekit/portable.h"
@@ -255,11 +257,9 @@ enum Id {
   kNeedsGo,              // ours (2.0.1): INSTALL ALL, a DOWNLOAD's games it needs first
   kData = 40, kDataPick, kDataUsual, kMoveGo, kRemoveOld, kKeepOld,
   kUpdates = 49,
-  kSelfUpdate = 50,  // the update's notes and question (a shot's; UPDATE ALL's box replaced its press, 2026-11-30)
   kSettings = 60,     // the top bar's gear: the launcher's settings dropped down over the games, or put away (BT-152)
   kSettingsRow = 61,  // + the row: a switch (settings_list.h), flipped and saved
   kUpdateLauncher = 78, kUpdateAll,  // UPDATE ALL's box (2026-11-30): UPDATE LAUNCHER after a failure; UPDATE ALL
-  kUpdateGo = 80, kUpdateNotNow,  // the UPDATE screen: UPDATE and BACK (2026-11-23: no paging arrows)
   kUpdateCancel = 82, kUpdateClose,  // UPDATE ALL's box: CANCEL (asking: closed; at work: the download stopped), CLOSE
   kVulkanAgain = 90,  // ours: the Vulkan check again (docs/linux.md)
   kInstallFile = 130, kInstallFileGo,  // INSTALL FROM A DOWNLOADED FILE; its ADD ANYWAY for a file without SHA256SUMS
@@ -363,13 +363,13 @@ class Launcher {
   }
   ~Launcher() {
     // A quit never waits on the network (lead 2026-11-23): the checks' curls stopped before their threads are
-    // joined (checks_, self_check_), else a home that hangs held the quit for its timeouts.
+    // joined (checks_, own_update_), else a home that hangs held the quit for its timeouts.
     sdlfe::stop_asking();
     catalog_.stop();  // its curl stopped above: at once
     games_.close(1000);  // a status still being asked: its program stopped in moments, never waited for longer than this
     checks_.stop();
-    self_check_.reset();
-    bg_stage_.reset();  // its download stopped above (stop_asking) or by its own flag
+    own_update_.stop();
+    if (core::Job* j = jobs_.now(core::Job::kOwnDownload)) j->stop();  // a picture never waits for it
     SDL_RemoveEventWatch(&Launcher::exposed, this);
     ui_.detach();
     if (ren_) SDL_DestroyRenderer(ren_);
@@ -495,13 +495,8 @@ class Launcher {
   void use_install(const std::string& dir, const std::string& version, const std::string& summary);
   bool data_elsewhere();
   void ask_move(const std::string& to);
-  void start_move();
-  struct Move {
-    std::string from, to;
-    bool pm = false;
-    std::vector<std::string> copied;
-  };
-  void moved(const core::Job::Ended& e, const Move& m);
+  void moved(const core::DataMoved& m, bool closing);
+  core::DataMoveEvents data_events();
   void play();
   void convert_movies(std::function<void()> then);
   void show_vulkan(const std::string& game);  // ours: what to install for Vulkan so `game` starts, TRY AGAIN and BACK
@@ -542,7 +537,7 @@ class Launcher {
   LauncherUi ui_;
   Text text_{&ui_, false};
   Text body_{&ui_, true};  // the panels' small lines (font_body.ttf)
-  enum Screen { kMain, kSetupScreen, kConfirm, kWorking, kNotes, kDataScreen, kUpdateScreen, kCopies, kGamePage, kControls } screen_ = kMain;
+  enum Screen { kMain, kSetupScreen, kConfirm, kWorking, kNotes, kDataScreen, kCopies, kGamePage, kControls } screen_ = kMain;
   std::vector<std::string> notes_;  // the first start's (launcher_notes)
   std::vector<Button> buttons_;
   int hot_ = -1, focus_ = -1;
@@ -556,11 +551,8 @@ class Launcher {
   std::string pm_found_;  // the search's Pirate's Moon, not taken: offered when PIRATE'S MOON is chosen
   bool files_pm_ = false;  // GAME FILES' screens are Pirate's Moon's 
   bool pm_lacks_music_ = false, pm_lacks_sounds_ = false;  // pm_refresh
-  std::shared_ptr<upgrades::update::Verdict> update_;  // the last CHECK FOR UPDATES' verdict
-  std::vector<std::string> update_lines_;  // its release's notes wrapped to the screen (show_update)
   static constexpr int kUpdateWidth = 500;
-  void show_update();
-  void read_update_notes();
+  void log_update_notes(const upgrades::update::Verdict& v);
   // Ours, games on demand (docs/launcher.md, Games on demand): each game's program beside this one (a package or
   // build that carries it), else the one the launcher installed under games_root_; each repo's answer on its card.
   void resolve_games();
@@ -605,9 +597,6 @@ class Launcher {
   // count; MW3_LAUNCHER_OFFLINE in checks). Only the installed games and those coming are listed; with none, the status says what to do.
   std::string empty_words_;  // the list's place, when it has no panel
   void offline_words();
-  upgrades::update::Verdict::Kind self_kind_ = upgrades::update::Verdict::kFailed;  // the last answer about the launcher
-  std::string self_words_ = "Could not check for updates";
-  std::string self_too_old_;  // the next launcher needs a newer system than this one
   std::vector<int> game_updates() const;  // the games whose UPDATE is there
   // A DOWNLOAD whose game needs others not installed (2.0.1, docs/launcher.md, A game's needs): asked once
   // (core::Needs), then each need installed as its own DOWNLOAD would be, then the game, one group with one bar.
@@ -910,38 +899,15 @@ class Launcher {
   int job_count_ = 0;        // the presses so far: its group's id in the state
   std::string job_said_;     // its last logged part line
   Uint64 job_logged_ms_ = 0;
-  // The launcher's own update, asked at every start (2026-11-23): check_for_updates on a thread, both homes,
-  // never a prompt; a newer one turns the bottom left's CHECK FOR UPDATES into UPDATE AVAILABLE <v>, pulsing
-  // (2026-11-29; header pill before), which opens the UPDATE screen (kSelfUpdate). Nothing downloads until the
-  // player presses UPDATE there.
-  struct SelfCheck {
-    std::thread th;
-    std::atomic<bool> done{false};
-    upgrades::update::Verdict verdict;
-    ~SelfCheck() {
-      if (th.joinable()) th.join();
-    }
-  };
-  std::unique_ptr<SelfCheck> self_check_;
-  // BT-136: a newer launcher downloaded and staged in the background (stage_update), put in place at the next start.
-  struct BgStage {
-    std::thread th;
-    std::atomic<bool> done{false}, stop{false}, staged{false};
-    ~BgStage() {
-      stop = true;
-      if (th.joinable()) th.join();
-    }
-  };
-  std::unique_ptr<BgStage> bg_stage_;
   // BT-136: one game's update downloaded in the background while PLAY stays live, put in place once the game isn't
   // running (core::Installs::update_by_itself). Tried once for each game, again after work that stopped it.
   core::PerGame<bool> auto_tried_;
   void auto_update_games();
-  void start_bg_stage(const upgrades::update::Verdict& v);
-  std::shared_ptr<upgrades::update::Verdict> self_update_;  // the start's verdict when it is kNewer, else null
+  // The launcher's own newer version, asked for at every start (core/own_update.h).
   void start_self_check();
   void take_self_check();
-  void self_verdict(const upgrades::update::Verdict& v);
+  core::OwnUpdateWork own_work();
+  core::OwnUpdateEvents own_events();
   std::string pm_data_;                  // ... its data's version ("1.0", "unknown", "incomplete")
   std::vector<std::string> mw3_check_notes_;  // start_check's for MW3, part of notes_ (notes_refresh)
   std::string mw3_program_, pm_program_, mw1_program_;  // each game's program's version (--version), once at the start
@@ -981,6 +947,8 @@ class Launcher {
   core::InstallEvents install_events();
   core::Installs installs_{&games_, &jobs_, sdlfe::games::file_work(), install_events()};
   core::Finder finder_{&jobs_, setup_work(), finder_events()};
+  core::OwnUpdate own_update_{&jobs_, sdlfe::family::get().product, own_work(), own_events()};
+  core::DataMove data_move_{&games_, &jobs_, own::data_game(), data_events()};
   Pick pick_;
   bool asking_ = false;
   Uint64 ask_at_ = 0;      // when the picker was asked for (its timing in the log)
@@ -991,8 +959,6 @@ class Launcher {
   bool ask_link_ = false;  // a game page's LINK: the picker starts where its copy likely is (launcher_pick_start.h)
   const SDL_DialogFileFilter* ask_filters_ = nullptr;
   int ask_filter_count_ = 0;
-  std::string move_from_;  // the data folder just moved: its old copy, and what of it was copied (RemoveOldData)
-  std::vector<std::string> move_copied_;
   std::string shot_words_, shot_ask_;  // MW3_LAUNCHER_SHOT_WORDS (checks): a screen's, a question's
   bool play_after_notes_ = false;  // the notes after an install: their OK starts the game
   bool pm_after_notes_ = false;    // ... Pirate's Moon (its notes, start_pm)
@@ -1025,7 +991,6 @@ class Launcher {
   bool check_pick_other();
   void check_notes_ok();
   void check_play(int id);
-  void check_update_go();
   void check_move_old();
   void check_install_anyway();
   void check_dialog_keys();
@@ -1620,56 +1585,71 @@ void Launcher::start_self_check() {
     return;
   }
   if (!o_.shot.empty()) {
-    self_verdict(check_for_updates(REKIT_LAUNCHER_VERSION));
+    own_update_.check_now(rechecking_);
+    if (!rechecking_ && status_.empty()) status_ = own_update_.too_old(), status_good_ = true;
     return;
   }
-  self_check_ = std::make_unique<SelfCheck>();
-  SelfCheck* sc = self_check_.get();
-  sc->th = std::thread([sc] {
-    sc->verdict = check_for_updates(REKIT_LAUNCHER_VERSION);
-    sc->done = true;
-  });
+  own_update_.check();
 }
 
 void Launcher::take_self_check() {
-  if (!self_check_ || !self_check_->done) return;
-  self_check_->th.join();
-  const upgrades::update::Verdict v = self_check_->verdict;
-  self_check_.reset();
-  self_verdict(v);
+  if (!own_update_.look(rechecking_)) return;
+  if (!rechecking_ && status_.empty()) status_ = own_update_.too_old(), status_good_ = true;  // CHECK FOR UPDATES': in recheck_done
   if (screen_ == kMain) layout();
   recheck_done();
 }
 
-void Launcher::self_verdict(const upgrades::update::Verdict& v) {
-  self_kind_ = v.kind, self_words_ = v.words;
-  self_too_old_ = sdlfe::too_old_said(o_.write_dir, v, rechecking_);  // BT-206; CHECK FOR UPDATES' in recheck_done
-  if (!self_too_old_.empty()) std::printf("mw3: launcher: update: %s\n", self_too_old_.c_str());
-  if (!rechecking_ && status_.empty()) status_ = self_too_old_, status_good_ = true;
-  std::printf("mw3: launcher: update%s: %s\n", rechecking_ ? "" : " check at the start", v.words.c_str());  // at the start a failure is in the log only
-  if (v.kind != upgrades::update::Verdict::kNewer) return;
-  self_update_ = std::make_shared<upgrades::update::Verdict>(v);
-  std::printf("mw3: launcher: UPDATE AVAILABLE %s (in UPDATE ALL, bottom left)\n", upgrades::update::plain_version(v.release.tag).c_str());
-  start_bg_stage(v);
+core::OwnUpdateWork Launcher::own_work() {
+  using W = core::OwnUpdateWork;
+  W w;
+  w.check = [] { return check_for_updates(REKIT_LAUNCHER_VERSION); };
+  w.stage = [](const std::string& dir, const W::Release& r, const std::function<bool()>& go_on, std::string* words) { return sdlfe::stage_update(dir, r, go_on, words); };
+  w.download = [](const std::string& data, const W::Release& r, const std::function<bool(double, uint64_t, bool)>& progress) {
+    std::error_code ec;
+    const std::string dir = (fs::temp_directory_path(ec) / (sdlfe::family::get().temp_stem + "update")).string();  // ours alone, never a settings folder
+    const Downloaded d = download_update(r, dir, progress, data);
+    return W::Got{d.ok, d.cancelled, d.github, d.path, d.words};
+  };
+  w.forget = [](const std::string& dir) { forget_download(dir); };
+  w.install = [](const std::string& dir, const std::string& path) {
+    const Installed in = install_update(path, true, dir);
+    return W::In{in.ok, in.words, in.restart};
+  };
+  w.folder = [this] { return o_.write_dir; };
+  w.too_old = [this](const W::Verdict& v, bool asked) { return sdlfe::too_old_said(o_.write_dir, v, asked); };
+  w.taken_back = [](const W::Release& r) { return sdlfe::next_withdrawn(r); };
+  w.note = [this](const W::Release& r, bool github) {
+    sdlfe::write_update_note(o_.write_dir, sdlfe::own_version(), upgrades::update::plain_version(r.tag), github);
+  };
+  w.start = [](const std::string& program) { return start_detached(program); };
+  return w;
 }
 
-void Launcher::start_bg_stage(const upgrades::update::Verdict& v) {
-  if (bg_stage_ || o_.write_dir.empty()) return;
-  if (!settings::on(settings::kAutoUpdateLauncher)) {
-    std::printf("mw3: launcher: update: not staged (update_launcher_automatically is off)\n");
-    return;
-  }
-  if ((o_.hidden || !o_.shot.empty()) && !sdlfe::family::sdl_env("UPDATE_STAGE")) return;  // checks: MW3_UPDATE_STAGE
-  bg_stage_ = std::make_unique<BgStage>();
-  BgStage* b = bg_stage_.get();
-  const std::string dir = o_.write_dir;
-  const upgrades::update::Release r = v.release;
-  b->th = std::thread([b, dir, r] {
-    std::string words;
-    b->staged = sdlfe::stage_update(dir, r, [b] { return !b->stop; }, &words);
-    std::printf("mw3: launcher: update: %s\n", words.c_str());
-    b->done = true;
-  });
+core::OwnUpdateEvents Launcher::own_events() {
+  core::OwnUpdateEvents on;
+  on.may_stage = [this] {
+    if (o_.write_dir.empty()) return false;
+    if (!settings::on(settings::kAutoUpdateLauncher)) return std::printf("mw3: launcher: update: not staged (update_launcher_automatically is off)\n"), false;
+    return (!o_.hidden && o_.shot.empty()) || sdlfe::family::sdl_env("UPDATE_STAGE");  // checks: MW3_UPDATE_STAGE
+  };
+  on.begins = [this](const upgrades::update::Release& r) {
+    log_update_notes(*own_update_.newer());
+    if (job_ && job_->has("launcher")) return;
+    const upgrades::update::Asset* a = sdlfe::self_asset(r);
+    start_job("The " + sdlfe::family::get().launcher, {{"launcher", "the launcher's update", a ? static_cast<uint64_t>(a->size) : 0}});
+  };
+  on.work_begins = [this] { screen_ = upd_box_ == kRunBox ? kMain : kWorking, layout(); };  // UPDATE ALL's: its box shows it
+  on.ended = [this](const own::Result& r) {
+    status_ = r.summary, status_good_ = r.ok || r.cancelled;
+    if (upd_box_ == kRunBox) group_.ended(r.ok, r.cancelled, r.summary);  // UPDATE ALL's last: its row
+    else screen_ = kMain, layout();
+  };
+  on.may_restart = [] { return !sdlfe::family::sdl_env("UPDATE_NO_RESTART"); };  // checks keep this launcher
+  on.leave = [this](bool started) {
+    if (started) done_ = true;
+    else status_ = "Installed. Start the " + sdlfe::family::get().launcher + " again.";
+  };
+  return on;
 }
 
 // How often the catalog is fetched again while open: the settings' (every 4 hours, never under 4; 0 never),
@@ -1718,12 +1698,9 @@ void Launcher::take_catalog() {
   const bool applied = catalog::apply_newer(here_);
   counts_start(true);
   if (!applied) return;
-  if (self_update_ && sdlfe::next_withdrawn(self_update_->release)) {  // BT-206: no longer offered; asked again
-    std::printf("mw3: launcher: update: %s was taken back\n", self_update_->release.tag.c_str());
-    self_update_.reset();
-    if (bg_stage_ && bg_stage_->done) bg_stage_.reset();
+  if (own_update_.taken_back()) {  // BT-206: no longer offered; asked again
     if (upd_box_ == kAskBox) upd_box_ = kNoBox, upd_rows_.clear();
-    if (!self_check_) start_self_check();
+    if (!own_update_.checking()) start_self_check();
   }
   for (int i = before; i < upgrades::update::game_count(); ++i) {  // the new games looked up as at the start
     if (!o_.write_dir.empty()) read_places(i);
@@ -1874,7 +1851,7 @@ void Launcher::recheck() {
   start_catalog_fetch("CHECK FOR UPDATES");  // the list too, fresh (the owner, 2026-11-27)
   status_ = "Checking for updates...", status_good_ = true;
   if (!checks_.asking()) start_games_check();  // the start's own still out: its answer is this one's
-  if (!self_check_) start_self_check();
+  if (!own_update_.checking()) start_self_check();
   layout();
   recheck_done();
 }
@@ -1895,7 +1872,7 @@ void Launcher::offline_words() {
 }
 
 void Launcher::recheck_done() {
-  if (!rechecking_ || checks_.asking() || self_check_) return;
+  if (!rechecking_ || checks_.asking() || own_update_.checking()) return;
   rechecking_ = false;
   std::string games, unasked;
   for (int i : game_updates())
@@ -1904,12 +1881,12 @@ void Launcher::recheck_done() {
   for (int i = 0; i < upgrades::update::game_count(); ++i)
     if (!games_[i].beside && games_[i].source != kNoCopy && checks_[i].kind == upgrades::update::GameCheck::kFailed)
       unasked += (unasked.empty() ? "" : ", ") + std::string(upgrades::update::game_info(upgrades::update::game_at(i)).name);
-  if (self_kind_ == upgrades::update::Verdict::kFailed) unasked = unasked.empty() ? "the launcher" : "the launcher, " + unasked;
-  if (self_update_) games += (games.empty() ? "the " + sdlfe::family::get().launcher + " " : ", the " + sdlfe::family::get().launcher + " ") + upgrades::update::plain_version(self_update_->release.tag);
+  if (own_update_.failed()) unasked = unasked.empty() ? "the launcher" : "the launcher, " + unasked;
+  if (own_update_.newer()) games += (games.empty() ? "the " + sdlfe::family::get().launcher + " " : ", the " + sdlfe::family::get().launcher + " ") + upgrades::update::plain_version(own_update_.newer()->release.tag);
   if (!games.empty()) status_ = "Ready to update: " + games + ".", status_good_ = true;
   else if (unasked.empty()) status_ = "Everything is up to date.", status_good_ = true;
   else status_ = "Couldn't check " + unasked + ". Check your connection and try again.", status_good_ = false;
-  if (!self_too_old_.empty()) status_ += " " + self_too_old_;
+  if (!own_update_.too_old().empty()) status_ += " " + own_update_.too_old();
   offline_words();  // offline with nothing installed: that, not "up to date"
   std::printf("mw3: launcher: updates: %s\n", status_.c_str());
   if (screen_ != kMain || work() || upd_box_ != kNoBox) return;
@@ -1917,7 +1894,7 @@ void Launcher::recheck_done() {
   if (std::exchange(upd_open_after_check_, false) && update_count() > 0) open_update_box();  // a shot's (updatebox)
 }
 
-int Launcher::update_count() const { return static_cast<int>(game_updates().size()) + (self_update_ ? 1 : 0); }
+int Launcher::update_count() const { return static_cast<int>(game_updates().size()) + (own_update_.newer() ? 1 : 0); }
 
 // UPDATE ALL (N) pressed: the box asks which. Each game with an update, ticked unless it is running; the launcher last.
 void Launcher::open_update_box() {
@@ -1929,9 +1906,9 @@ void Launcher::open_update_box() {
     r.running = running(i), r.alone = by_setup(i) && setup_copy_[i].all_users, r.ticked = r.can_tick();
     upd_rows_.push_back(r);
   }
-  if (self_update_) {
+  if (own_update_.newer()) {
     UpdateRow r;
-    r.name = sdlfe::family::get().launcher, r.from = sdlfe::own_version(), r.to = plain_version(self_update_->release.tag);
+    r.name = sdlfe::family::get().launcher, r.from = sdlfe::own_version(), r.to = plain_version(own_update_.newer()->release.tag);
     r.from = r.from.substr(0, r.from.find('-'));  // a development build's "2.3.3-1-g2b9e90c53": its X.Y.Z
     upd_rows_.push_back(r);
   }
@@ -1952,14 +1929,14 @@ void Launcher::update_all_go() {
     games.push_back(r.game);
     if (r.game >= 0) {
       parts.push_back(game_part(r.game, upgrades::update::game_info(upgrades::update::game_at(r.game)).name));
-    } else if (self_update_) {
-      const upgrades::update::Asset* a = sdlfe::self_asset(self_update_->release);
+    } else if (own_update_.newer()) {
+      const upgrades::update::Asset* a = sdlfe::self_asset(own_update_.newer()->release);
       parts.push_back({"launcher", "the launcher", a ? static_cast<uint64_t>(a->size) : 0});
     }
   }
   if (parts.empty()) return;
   upd_box_ = kRunBox;
-  if (parts.size() > 1 || parts[0].key != "launcher") start_job("Updates", std::move(parts));  // the launcher alone: its own (kUpdateGo)
+  if (parts.size() > 1 || parts[0].key != "launcher") start_job("Updates", std::move(parts));  // the launcher alone: its own (own_events)
   group_.begin(core::Group::kEach, games);
 }
 
@@ -1981,7 +1958,7 @@ core::GroupRun::On Launcher::group_events() {
   };
   on.start = [this](int i) {
     if (i != core::Group::kLauncher) install_game_now(i);
-    else if (self_update_) update_ = self_update_, read_update_notes(), activate(kUpdateGo);
+    else own_update_.install();
     if (work() && upd_box_ == kRunBox) layout();
     return work() != nullptr;
   };
@@ -2032,7 +2009,7 @@ std::string Launcher::update_words(const UpdateRow& r) const {
       if (!work()) return "starting";
       const int phase = work()->phase;
       if (phase == 1) {  // the bytes in, of the release's file
-        const upgrades::update::Asset* a = r.game < 0 ? (self_update_ ? sdlfe::self_asset(self_update_->release) : nullptr) : update_asset(r.game);
+        const upgrades::update::Asset* a = r.game < 0 ? (own_update_.newer() ? sdlfe::self_asset(own_update_.newer()->release) : nullptr) : update_asset(r.game);
         const uint64_t size = a && a->size > 0 ? static_cast<uint64_t>(a->size) : 0;
         return size ? "downloading " + std::to_string(std::min<uint64_t>(99, work()->got * 100 / size)) + "%" : std::string("downloading");
       }
@@ -4008,12 +3985,6 @@ void Launcher::layout() {
     case kWorking:
       add(kCancel, "foot", "CANCEL");
       break;
-    case kUpdateScreen: {
-      // Two buttons (2026-11-23: "just a back and an update button"); long notes scroll with the wheel.
-      add(kUpdateGo, "foot", "UPDATE");
-      add(kUpdateNotNow, "foot", "BACK");
-      break;
-    }
     case kNotes: {
       // Placed after the notes' measured height (notes_layout): the status line and the buttons never land on them.
       const NotesLayout n = notes_layout();
@@ -4033,7 +4004,7 @@ void Launcher::layout() {
     quit_from_ = -1;
   }
   {  // the screen and its plates (the checks follow them)
-    static const char* const kNames[] = {"main", "find", "confirm", "work", "notes", "data", "update", "copies", "game", "controls"};
+    static const char* const kNames[] = {"main", "find", "confirm", "work", "notes", "data", "copies", "game", "controls"};
     std::string labels;
     for (const Button& b : buttons_) labels += (labels.empty() ? "" : ", ") + b.log_name();
     std::printf("mw3: launcher: screen %s: %s\n", kNames[screen_], labels.c_str());
@@ -4066,7 +4037,6 @@ void Launcher::layout() {
 int Launcher::header_game() const {
   switch (screen_) {
     case kMain:
-    case kUpdateScreen: return -1;
     case kGamePage: return page_game_;
     case kControls: return ctl_game_;
     case kConfirm:
@@ -4127,7 +4097,7 @@ std::string Launcher::original_line() {
 
 // What the screens show now (assets/launcher/ui/launcher.rml places it).
 UiModel Launcher::model() {
-  static const char* const kNames[] = {"main", "find", "confirm", "work", "notes", "data", "update", "copies", "game", "controls"};
+  static const char* const kNames[] = {"main", "find", "confirm", "work", "notes", "data", "copies", "game", "controls"};
   UiModel m;
   m.screen = kNames[screen_];
   // Every message has an area of its own and never runs under a button (2026-11-28): wrapped there, and cut with
@@ -4166,10 +4136,6 @@ UiModel Launcher::model() {
     const upgrades::update::CatalogGame& e = upgrades::update::catalog_game(upgrades::update::game_at(game));
     if (!e.cover.empty()) m.badge = e.cover + "?66";
   }
-  auto upper = [](std::string n) {
-    for (char& ch : n) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
-    return n;
-  };
   switch (screen_) {
     case kMain:
       m.package = package_words();  // the package's own version (the games' are on their panels)
@@ -4243,14 +4209,6 @@ UiModel Launcher::model() {
       if (q->id != "where") m.status.clear();
       for (const std::string& l : q->lines) m.words += (m.words.empty() ? "" : q->id == "where" ? " " : "\n\n") + l;
       if (q->folder) m.path = (q->id == "use_files" ? "Into " : "") + text_.fit(*q->folder, 14, 440, 3);  // on a line of its own
-      break;
-    }
-    case kUpdateScreen: {  // the newer release's notes (the wheel scrolls them) and the question
-      const std::string version = update_ ? upgrades::update::plain_version(update_->release.tag) : std::string();
-      m.title = upper(sdlfe::family::get().launcher) + " " + version;
-      m.notes = update_lines_;
-      m.words = !status_.empty() ? cut(status_, 13, 500, 2, "update") : "Update the launcher to " + version + "? Your games, mods, " + sdlfe::family::get().saves_words + " and settings are kept.";
-      if (status_.empty()) m.status_kind = "good";
       break;
     }
     case kControls: {
@@ -4577,31 +4535,18 @@ std::string Launcher::in_use() const {
   return s;
 }
 
-// A newer release found: its notes as plain lines wrapped to the screen, the first page, the question.
-void Launcher::show_update() {
-  read_update_notes();
-  status_.clear();
-  screen_ = kUpdateScreen, layout();
-  check_update_go();
-}
-
-void Launcher::read_update_notes() {
-  update_lines_.clear();
-  // 2.2.0: every version after this one up to the newest, newest first, each under its version (WHAT'S NEW's lines).
+// Every version after this one up to the newest, newest first, in the log as its update begins (2.2.0).
+void Launcher::log_update_notes(const upgrades::update::Verdict& v) {
   using namespace upgrades::update;
-  std::vector<Notes> show = notes_to_show(update_->notes, REKIT_LAUNCHER_VERSION, update_->release.tag);
-  if (show.empty()) show.push_back({update_->release.tag, update_->release.notes});
+  std::vector<Notes> show = notes_to_show(v.notes, REKIT_LAUNCHER_VERSION, v.release.tag);
+  if (show.empty()) show.push_back({v.release.tag, v.release.notes});
+  const auto say = [this](const std::string& line) {
+    for (const std::string& w : text_.wrap(line, 13, kUpdateWidth)) std::printf("mw3: launcher: update notes: %s\n", w.c_str());
+  };
   for (const Notes& n : show) {
-    std::vector<std::string> lines;
-    if (!update_lines_.empty()) lines.emplace_back();
-    if (show.size() > 1) lines.push_back("VERSION " + plain_version(n.tag));
-    for (const NoteLine& l : whats_new_lines(n.text)) lines.push_back(l.text);
-    for (const std::string& line : lines) {
-      update_lines_.push_back(line);
-      for (const std::string& w : text_.wrap(line, 13, kUpdateWidth)) std::printf("mw3: launcher: update notes: %s\n", w.c_str());
-    }
+    if (show.size() > 1) say("VERSION " + plain_version(n.tag));
+    for (const NoteLine& l : whats_new_lines(n.text)) say(l.text);
   }
-  if (update_lines_.empty()) update_lines_.push_back("(No notes with this release.)");
 }
 
 // Ours (docs/linux.md, Vulkan): the game cannot draw without Vulkan on Linux; this screen says what
@@ -4665,60 +4610,51 @@ bool Launcher::data_elsewhere() {
 // The player's folder to `to` (docs/program.md, The data folder): asked first,
 // with the sizes; a move that cannot be done is said and nothing starts.
 void Launcher::ask_move(const std::string& to) {
-  const rekit::data_folder::Plan p = rekit::data_folder::plan(files_wd(), to, files_usual(), own::data_game());
-  if (!p.error.empty()) {
-    status_ = p.error, status_good_ = false;
+  core::MoveData q;
+  if (const auto no = data_move_.look(own_files_game(), to, &q)) {
+    status_ = no->words, status_good_ = false;
     screen_ = kDataScreen, layout();
     return;
   }
-  ask(core::MoveData{to, p.files, p.bytes, p.free}), layout();
+  ask(std::move(q)), layout();
 }
 
-void Launcher::start_move() {
-  const auto* m = asked<core::MoveData>();
-  if (!m) return;
-  const std::string from = files_wd(), to = m->to, usual = files_usual();
-  auto copied = std::make_shared<std::vector<std::string>>();
-  const int i = own_files_game();
-  core::Job& job = jobs_.begin(core::Job::kMoveData, i);
-  job.end = [this, from, to, pm = files_pm_, copied](const core::Job::Ended& e) { moved(e, Move{from, to, pm, *copied}); };
-  job.start("MOVING YOUR DATA", [from, to, usual, copied, ending = hold_for_work(i), stuck = work_stuck(i)](const own::ProgressFn& f) {
-    own::Result r;
-    if (!ending.wait(kAskEndMs)) return r.summary = stuck, r;
-    const rekit::data_folder::Moved m = rekit::data_folder::move_data(from, to, usual, own::data_game(), [&](double at, const std::string& name) {
-      return f(own::Progress{"Copying and checking", at, name});
-    });
-    *copied = m.copied;
-    r.ok = m.ok, r.cancelled = m.cancelled;
-    r.summary = m.ok ? "Your data is now in " + to + "." : m.cancelled ? "Stopped. Nothing was changed." : m.error;
-    return r;
-  });
-  screen_ = kWorking, layout();
+core::DataMoveEvents Launcher::data_events() {
+  core::DataMoveEvents on;
+  on.about = [this](int i) {
+    const bool pm = i == kPmAt;
+    return core::DataFolder{pm ? pm_wd() : o_.write_dir, pm ? pm_usual() : own::usual_folder(), asked_name(i), running(i), work_stuck(i)};
+  };
+  on.files_will_change = [this](int i) { return finder_.ends_first(i); };
+  on.work_begins = [this] { screen_ = kWorking, layout(); };
+  on.not_moved = [this](int, const own::Result& r) {
+    status_ = r.summary, status_good_ = r.cancelled;
+    screen_ = kDataScreen, layout();
+  };
+  on.moved = [this](const core::DataMoved& m, bool closing) { moved(m, closing); };
+  on.removed = [this](const own::Result& r) {
+    status_ = r.summary, status_good_ = r.ok;
+    from_files_ = false, screen_ = kMain, layout();
+  };
+  return on;
 }
 
 // The move done: this run goes on with the new folder (its own log stays in
 // the old one until the next start), and the old copy is the player's to remove.
-void Launcher::moved(const core::Job::Ended& e, const Move& m) {
-  const own::Result& r = e.r;
-  if (!r.ok) {
-    status_ = r.summary, status_good_ = r.cancelled;
-    screen_ = kDataScreen, layout();
-    return;
-  }
-  move_from_ = m.from, move_copied_ = m.copied;
+void Launcher::moved(const core::DataMoved& m, bool closing) {
   using rekit::data_folder::moved_path;
   const std::string &from = m.from, &to = m.to;
-  if (m.pm) {  // Pirate's Moon's: its install inside it follows; mw3pm finds the folder by its pointer
+  if (m.game == kPmAt) {  // Pirate's Moon's: its install inside it follows; mw3pm finds the folder by its pointer
     const std::string dir = moved_path(pm_dir_, from, to);
     if (dir != pm_dir_) pm_dir_ = o_.cfg_pm_install = dir, own::save_config_value(o_.write_dir, "pm_install", dir);
-    if (e.closing) return;
+    if (closing) return;
     o_.pm_write_dir = to;
     kit_ask(kPmAt, kReadNotes);
-    ask(core::RemoveOldData{r.summary, from}), layout();
+    ask(core::RemoveOldData{m.words, from}), layout();
     check_move_old();
     return;
   }
-  if (e.closing) return;  // its mw3.cfg follows by itself (data_folder.h)
+  if (closing) return;  // its mw3.cfg follows by itself (data_folder.h)
   if (install_.ok) install_.dir = moved_path(install_.dir, from, to);
   o_.cfg_install = moved_path(o_.cfg_install, from, to);
   mw1_game_ = moved_path(mw1_game_, from, to);
@@ -4728,7 +4664,7 @@ void Launcher::moved(const core::Job::Ended& e, const Move& m) {
     if (o_.game_args[i] == "--write-dir") o_.game_args[i + 1] = to, named = true;
   if (!named) o_.game_args.push_back("--write-dir"), o_.game_args.push_back(to);
   kit_ask(kMw3At, kReadNotes);
-  ask(core::RemoveOldData{r.summary, from}), layout();
+  ask(core::RemoveOldData{m.words, from}), layout();
   check_move_old();
 }
 
@@ -5007,28 +4943,10 @@ void Launcher::activate(int id) {
       break;
     case kDataPick: ask_folder(kDataPick); break;
     case kDataUsual: ask_move(files_usual()); break;
-    case kMoveGo: start_move(); break;
-    case kRemoveOld: {
-      core::Job& job = jobs_.begin(core::Job::kRemoveData, own_files_game());
-      job.end = [this](const core::Job::Ended& e) {
-        if (e.closing) return;
-        status_ = e.r.summary, status_good_ = e.r.ok;
-        from_files_ = false, screen_ = kMain, layout();
-      };
-      const std::string old = move_from_, now = files_wd(), usual = files_usual();
-      const std::vector<std::string> copied = move_copied_;
-      job.start("REMOVING THE OLD COPY", [old, now, usual, copied](const own::ProgressFn&) {
-        own::Result r;
-        const rekit::data_folder::Removed d = rekit::data_folder::remove_old(old, now, copied, usual, own::data_game());
-        r.ok = d.error.empty() && d.failed.empty();
-        r.summary = !d.error.empty()     ? d.error
-                    : d.failed.empty()   ? "The old copy is removed."
-                                         : std::to_string(d.failed.size()) + " files of the old copy could not be removed, in " + old + ".";
-        return r;
-      });
-      screen_ = kWorking, layout();
+    case kMoveGo:
+      if (const auto* m = asked<core::MoveData>()) told(data_move_.move(own_files_game(), std::string(m->to)));
       break;
-    }
+    case kRemoveOld: told(data_move_.remove_old()); break;
     case kVulkanAgain:
       vulkan_ = vulkan_check();
       std::printf("mw3: launcher: Vulkan checked again: %s\n", vulkan_ == Vulkan::kOk ? "found" : "still missing");
@@ -5040,66 +4958,8 @@ void Launcher::activate(int id) {
       screen_ = kMain, layout();
       break;
     case kKeepOld:
-      status_ = "The old copy stays in " + move_from_ + ".", status_good_ = true;
+      status_ = "The old copy stays in " + data_move_.old() + ".", status_good_ = true;
       from_files_ = false, screen_ = kMain, layout();
-      break;
-    case kUpdateNotNow:
-      status_.clear(), screen_ = kMain, layout();
-      break;
-    case kUpdateGo: {  // the platform's package and SHA256SUMS on the worker, the package checked against its line
-      if (!update_) break;
-      core::Job& job = jobs_.begin(core::Job::kUpdateDownload);
-      const upgrades::update::Release release = update_->release;
-      auto file = std::make_shared<std::string>();  // the program to start next (empty: none)
-      auto from_github = std::make_shared<bool>(false);
-      job.end = [this, release, file, from_github](const core::Job::Ended& e) {  // installed: the new launcher started and this one gone; else why, on the screen
-        const own::Result& r = e.r;
-        std::printf("mw3: launcher: update: %s\n", r.summary.c_str());
-        if (r.ok)  // counted by the new launcher at its first start (counts_.own), never by this one
-          sdlfe::write_update_note(o_.write_dir, sdlfe::own_version(), upgrades::update::plain_version(release.tag), *from_github);
-        if (e.closing) return;
-        status_ = r.summary, status_good_ = r.ok || r.cancelled;
-        if (upd_box_ == kRunBox) group_.ended(r.ok, r.cancelled, r.summary);  // UPDATE ALL's last: its row
-        else screen_ = kUpdateScreen, layout();
-        if (!r.ok || sdlfe::family::sdl_env("UPDATE_NO_RESTART")) return;  // checks keep this launcher
-        if (!file->empty() && !start_detached(*file)) status_ = "Installed. Start the " + sdlfe::family::get().launcher + " again.";
-        else done_ = true;  // Windows: the Setup replaces this program once it is gone
-      };
-      std::error_code ec;
-      const std::string dir = (fs::temp_directory_path(ec) / (sdlfe::family::get().temp_stem + "update")).string();  // ours alone, never a settings folder
-      if (!job_ || !job_->has("launcher")) {
-        const upgrades::update::Asset* a = sdlfe::self_asset(release);
-        start_job("The " + sdlfe::family::get().launcher, {{"launcher", "the launcher's update", a ? static_cast<uint64_t>(a->size) : 0}});
-      }
-      job.job_key = "launcher";
-      core::Job* w = &job;
-      job.start("DOWNLOADING THE UPDATE", [release, dir, file, from_github, w, wd = o_.write_dir](const own::ProgressFn& f) {
-        const Downloaded d = download_update(release, dir, [&](double x, uint64_t got, bool checking) {
-          w->got = got, w->phase = checking ? 2 : 1;
-          return f(own::Progress{checking ? std::string("Checking the download")
-                                          : "Downloading " + sdlfe::family::get().product + " " + upgrades::update::plain_version(release.tag),
-                                 x * 0.9, ""});
-        }, wd);
-        if (d.cancelled && !w->quitting) forget_download(wd);
-        w->phase = 2;
-        own::Result r;
-        r.ok = d.ok, r.cancelled = d.cancelled, r.summary = d.words;
-        if (!d.ok) return r;
-        *from_github = d.github;
-        std::printf("mw3: launcher: update: %s\n", d.words.c_str());
-        f(own::Progress{"Installing", 0.95, ""});  // sitting 4: the platform's own way
-        const Installed in = install_update(d.path, true, wd);
-        r.ok = in.ok, r.summary = in.words;
-        *file = in.restart;
-        return r;
-      });
-      screen_ = upd_box_ == kRunBox ? kMain : kWorking, layout();  // UPDATE ALL's: its box shows it
-      break;
-    }
-    case kSelfUpdate:  // the start's newer release: its notes and the question, as UPDATES would show them
-      if (!self_update_ || work()) break;
-      update_ = self_update_;
-      show_update();
       break;
     case kSettings:  // the gear (BT-152): its panel dropped down, or put away (a click outside, Escape, B)
       if (upd_box_ != kNoBox) break;
@@ -5117,10 +4977,10 @@ void Launcher::activate(int id) {
       update_all_go();
       break;
     case kUpdateLauncher:  // after a failure, the launcher's update on its own
-      if (upd_box_ != kEndBox || work() || !self_update_) break;
+      if (upd_box_ != kEndBox || work() || !own_update_.newer()) break;
       upd_launcher_go_ = true, upd_box_ = kRunBox;
       if (!job_) {
-        const upgrades::update::Asset* a = sdlfe::self_asset(self_update_->release);
+        const upgrades::update::Asset* a = sdlfe::self_asset(own_update_.newer()->release);
         start_job("The " + sdlfe::family::get().launcher, {{"launcher", "the launcher's update", a ? static_cast<uint64_t>(a->size) : 0}});
       }
       group_.launcher_go();
@@ -5785,10 +5645,6 @@ LauncherChoice Launcher::run() {
     if (o_.screen == "nomusic") {
       files_pm_ = true, ask(core::NoMusic{"That disc image has no CD audio tracks, so there is no music in it."});
     }
-    if (o_.screen == "update") {  // the check (MW3_UPDATE_API in shots) and a newer release's screen
-      update_ = std::make_shared<upgrades::update::Verdict>(check_for_updates(REKIT_LAUNCHER_VERSION));
-      if (update_->kind == upgrades::update::Verdict::kNewer) show_update();
-    }
     if (o_.screen == "settings") settings_open_ = true;  // the top bar's gear's panel (BT-152)
     if (o_.screen == "updatebox") upd_open_after_check_ = true, recheck();  // CHECK FOR UPDATES, then UPDATE ALL (N) pressed (MW3_UPDATE_API)
     if (o_.screen == "disc") status_ = "No disc in a drive. Pick its image (.cue .iso), a download (.zip) or any file of the disc.";
@@ -6024,7 +5880,7 @@ LauncherChoice Launcher::run() {
     if (!done_) jobs_.finish();  // closing: jobs_.close
     take_games_check();
     take_self_check();
-    if (!done_) jobs_.finish(core::Job::kBackground);
+    if (!done_) jobs_.finish(core::Job::kBackground), jobs_.finish(core::Job::kOwnDownload);
     group_.look();
     if (quit_box_ && !quit_loses_work()) close_quit_box("the work ended: the launcher stays open");
     if (quit_box_ && quit_by_itself_ != goes_on_by_itself()) {  // handed over (or UPDATE ALL's next) under the question

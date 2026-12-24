@@ -125,7 +125,7 @@ void Jobs::leave() {
 }
 
 void Jobs::close() {
-  for (const Job::Line line : {Job::kPlayer, Job::kBackground}) {
+  for (const Job::Line line : {Job::kPlayer, Job::kBackground, Job::kOwnDownload}) {
     if (!now_[line]) continue;
     if (now_[line]->th_.joinable()) now_[line]->th_.join();
     if (now_[line]->result().ok) run_end(line, true);

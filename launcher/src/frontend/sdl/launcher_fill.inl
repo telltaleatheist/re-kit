@@ -182,7 +182,7 @@ void Launcher::fill_jobs(state::State* s) {
     s->jobs.push_back(std::move(j));
   };
   if (const core::Job* j = jobs_.now(core::Job::kBackground); j && !j->done && jobs_.updating(j->game)) background("update", j->game, entry(j->game).name, j->held);
-  if (bg_stage_ && !bg_stage_->done) background("launcher_update", -1, "The " + s->name, false);
+  if (own_update_.staging()) background("launcher_update", -1, "The " + s->name, false);
   for (int i = 0; i < upgrades::update::game_count(); ++i)
     if (installs_.waits(i) && running(i)) background("update", i, entry(i).name, true), s->jobs.back().background = false;
 }
@@ -278,10 +278,10 @@ state::State Launcher::fill() {
   for (const GC& c : checks_)
     if (!c.from_catalog && (c.kind == GC::kNewer || c.kind == GC::kUpToDate || c.kind == GC::kNoRelease)) s.online = true;
   if (checks_.offline()) s.online = false;
-  s.checking = rechecking_ || checks_.asking() || self_check_;
-  if (self_update_) {
-    s.update = state::Game::Update{upgrades::update::plain_version(self_update_->release.tag), false};
-    s.update_status = !bg_stage_ ? "available" : !bg_stage_->done ? "downloading" : bg_stage_->staged ? "restart" : "available";
+  s.checking = rechecking_ || checks_.asking() || own_update_.checking();
+  if (own_update_.newer()) {
+    s.update = state::Game::Update{upgrades::update::plain_version(own_update_.newer()->release.tag), false};
+    s.update_status = own_update_.status();
   }
   const auto elsewhere = [](const std::string& in, const std::string& usual) {  // data_elsewhere's rule
     std::error_code ec;

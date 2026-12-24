@@ -210,7 +210,7 @@ Every value of `enum Id` in launcher.cpp. The right column is section 2's action
 | `kUpdates` | `check_updates`, or the page's own box, then `update_all` |
 | `kUpdateTick`, `kUpdateClose` | the page's own |
 | `kUpdateAll`, `kUpdateLauncher`, `kUpdateCancel` | `update_all`, `update_launcher`, `cancel` |
-| `kSelfUpdate`, `kUpdateGo`, `kUpdateNotNow` | dropped with the update screen; `update_launcher` |
+| `kSelfUpdate`, `kUpdateGo`, `kUpdateNotNow` | gone with the update screen (BT-214); `update_launcher` |
 | `kSettings` | the page's own |
 | `kSettingsRow` | `setting_set` |
 | `kVulkanAgain` | `play` again (error `graphics`) |
@@ -462,9 +462,9 @@ so a page that only draws the state still shows it.
 | `notes_get` | game | | `offline`. Answers `{notes: [{version, installed, lines: [{kind, text}]}], credit, words}` and marks them read. `words`: said when there are none |
 | `setting_set`, `setting_reset` | key, value, game? | the file window for a `folder`: no value is taken | `bad_input` |
 | `controls_open`, `controls_start`, `controls_cancel`, `controls_close` | game; device | | `running`, `no_answer` |
-| `data_move` | to ("pick" or "usual") | the file window, `move_data`, then `remove_old_data` | `running`, `disk_full` |
+| `data_move` | to ("pick" or "usual") | the file window, `move_data`, then `remove_old_data` | `running` (a game that writes there), `disk_full`, `busy`, `bad_input` (the folder can't be used: the words say why) |
 | `check_updates` | | | `offline` |
-| `update_launcher` | | | |
+| `update_launcher` | | | `no_release` (nothing newer known), `busy` |
 | `open_link` | item (a game, a banner item or "launcher"), link (its name) | | `no_link` |
 | `banner_hide` | hidden, item? (left out: all of it) | | |
 | `message_close` | id | | |

@@ -82,7 +82,7 @@ void Launcher::check_presses() {
           break;
         }
   }
-  if (const char* late = sdlfe::family::sdl_env("LAUNCHER_NAV_LATE"); late && !checks_.asking() && !self_check_ && !nav_late_) {  // checks: the steps once the start's checks have answered (a path: and that file is there)
+  if (const char* late = sdlfe::family::sdl_env("LAUNCHER_NAV_LATE"); late && !checks_.asking() && !own_update_.checking() && !nav_late_) {  // checks: the steps once the start's checks have answered (a path: and that file is there)
     std::error_code ec;
     std::fflush(stdout);  // the check reads it as it goes
     if (late[0] != '/' || fs::exists(late, ec)) nav_late_ = true, nav_steps(sdlfe::family::sdl_env("LAUNCHER_NAV"));
@@ -108,8 +108,8 @@ bool Launcher::check_frames_over() {
     const std::string h = std::string(",") + hold + ",";
     return h.find(std::string(",") + what + ",") != std::string::npos;
   };
-  const bool holding = (holds("checks") && (self_check_ || checks_.asking() || work() || job_)) || (holds("running") && runs_.any()) ||
-                       (holds("background") && (jobs_.now(core::Job::kBackground) || (bg_stage_ && !bg_stage_->done)));  // BT-136
+  const bool holding = (holds("checks") && (own_update_.checking() || checks_.asking() || work() || job_)) || (holds("running") && runs_.any()) ||
+                       (holds("background") && (jobs_.now(core::Job::kBackground) || own_update_.staging()));  // BT-136
   return quit_after_ > 0 && frames_ >= quit_after_ && !games_.any_asking() && !notes_ask_ && !pressing && !holding;
 }
 
@@ -136,8 +136,8 @@ void Launcher::nav_steps(const char* steps) {
 // it); MW3_LAUNCHER_UPDATE_GO the same with only the launcher ticked (its own update, as before 2026-11-30).
 // MW3_LAUNCHER_UPDATE_LAUNCHER presses the end's UPDATE LAUNCHER (after a failure).
 void Launcher::update_hooks() {
-  if (screen_ != kMain || work() || checks_.asking() || self_check_ || rechecking_) return;
-  const bool all = sdlfe::family::sdl_env("LAUNCHER_UPDATE_ALL"), go = sdlfe::family::sdl_env("LAUNCHER_UPDATE_GO") && self_update_;
+  if (screen_ != kMain || work() || checks_.asking() || own_update_.checking() || rechecking_) return;
+  const bool all = sdlfe::family::sdl_env("LAUNCHER_UPDATE_ALL"), go = sdlfe::family::sdl_env("LAUNCHER_UPDATE_GO") && own_update_.newer();
   const char* when = sdlfe::family::sdl_env("LAUNCHER_UPDATE_WHEN");
   std::error_code ec;
   if ((all || go) && upd_box_ == kNoBox && update_count() > 0 && (!when || fs::exists(when, ec)) && !std::exchange(upd_hooked_, true)) {
@@ -151,6 +151,7 @@ void Launcher::update_hooks() {
     std::printf("mw3: launcher: pressed UPDATE ALL (the box's)\n");
     activate(kUpdateAll);
   }
+  if (sdlfe::family::sdl_env("LAUNCHER_UPDATE_ALONE") && own_update_.newer() && !std::exchange(upd_hooked_, true)) return told(own_update_.install());  // as a page asks
   if (sdlfe::family::sdl_env("LAUNCHER_UPDATE_LAUNCHER") && upd_box_ == kEndBox && !upd_launcher_go_)
     for (const Button& b : buttons_)
       if (b.id == kUpdateLauncher && b.enabled) return std::printf("mw3: launcher: pressed UPDATE LAUNCHER\n"), activate(kUpdateLauncher);
@@ -382,10 +383,6 @@ void Launcher::check_notes_ok() {
 // The game's button on the games screen, as a player would.
 void Launcher::check_play(int id) {
   if (std::exchange(auto_play_, false)) activate(id);
-}
-
-void Launcher::check_update_go() {
-  if (sdlfe::family::sdl_env("LAUNCHER_UPDATE_GO")) activate(kUpdateGo);
 }
 
 void Launcher::check_move_old() {

@@ -297,12 +297,12 @@ struct LauncherUi::Impl {
   void widen(UiModel& m) {
     auto w = [&](std::string& s, int size) { s = wide(face("title", static_cast<int>(static_cast<float>(size) * renderer.scale + 0.5f)), s); };
     // The words' size on each screen (launcher.rcss).
-    const bool small = m.screen == "find" || m.screen == "update" || m.screen == "copies";
+    const bool small = m.screen == "find" || m.screen == "copies";
     w(m.words, small ? 13 : m.variant == "found" || m.variant == "place" ? 14 : m.variant == "nomusic" ? 15 : 16), w(m.path, 14), w(m.status, m.screen == "main" ? 12 : 13), w(m.package, 12);
     w(m.stage, 13), w(m.message, 10), w(m.picker, 13), w(m.quit, 20);
     for (UiLine& l : m.lines) w(l.text, 13);
     for (UiItem& l : m.items) w(l.name, 14), w(l.version, 14);
-    for (std::string& n : m.notes) w(n, m.screen == "update" ? 13 : m.notes_size);
+    for (std::string& n : m.notes) w(n, m.notes_size);
   }
   bool bind() {
     Rml::DataModelConstructor c = context->CreateDataModel("launcher");
@@ -649,10 +649,9 @@ bool LauncherUi::update() {
     for (const auto& [id, on] : {std::pair<const char*, bool>{"more_up", at > 0.5f}, {"more_down", at < most - 0.5f}})
       if (Rml::Element* e = p_->doc->GetElementById(id)) e->SetClass("on", on);
   }
-  for (const auto& [notes, more] : {std::pair<const char*, const char*>{"update_notes", "update_more"}, {"page_notes", "page_more"}})
-    if (Rml::Element* n = p_->doc->GetElementById(notes))
-      if (Rml::Element* e = p_->doc->GetElementById(more))
-        e->SetClass("on", n->GetScrollTop() < n->GetScrollHeight() - n->GetClientHeight() - 0.5f);
+  if (Rml::Element* n = p_->doc->GetElementById("page_notes"))
+    if (Rml::Element* e = p_->doc->GetElementById("page_more"))
+      e->SetClass("on", n->GetScrollTop() < n->GetScrollHeight() - n->GetClientHeight() - 0.5f);
   return p_->rescaled;
 }
 
