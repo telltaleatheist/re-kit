@@ -1953,7 +1953,7 @@ void Launcher::count_update(const std::string& kind, const std::string& game, co
     std::printf("mw3: launcher: counts: %s %s %s to %s not sent (a check run)\n", kind.c_str(), game.c_str(), from.c_str(), to.c_str());
     return;
   }
-  counts_th_.emplace_back([url = sdlfe::count_url(base, kind, game, from, to, via, src)] { sdlfe::send_count(url); });
+  counts_th_.emplace_back([url = sdlfe::count_url(base, sdlfe::family::get().report_name, kind, game, from, to, via, src)] { sdlfe::send_count(url); });
 }
 
 void Launcher::self_count_try(bool final) {

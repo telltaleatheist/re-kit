@@ -454,7 +454,8 @@ TEST(update_choices_note_and_count) {
          "https://s.example/c?x=1&kind=update&game=de_mo&from=unknown&to=1.4&launcher=game&via=game&src=github");
 }
 
-// The counts (docs/counts.md): every field in its place, an install's from= empty, who did it (via) from the agent;
+// The counts (docs/counts.md): every field in its place, an install's from= empty, who did it (via) from the agent, a
+// launcher's name before the rest and nothing else changed by it (BT-218);
 // what a start counts (an install only after a fresh setup with no earlier start, in a copy the launcher did not
 // install; an update by hand only from an older recorded version the launcher's mark does not name); the last
 // version kept with the prefs; the fresh setup's note taken once.
@@ -465,6 +466,10 @@ TEST(counts_fields_rules_and_records) {
          "https://s.example/hit?kind=update&game=mw3&from=1.8.5&to=1.8.6&launcher=game&via=hand&src=none");
   EXPECT(rekit::update_count_url("https://s.example/c", "pm", "1.4.5", "1.4.6", true, "launcher") ==
          "https://s.example/c?kind=update&game=pm&from=1.4.5&to=1.4.6&launcher=launcher&via=launcher&src=github");
+  EXPECT(rekit::count_url("https://s.example/hit", "self", "launcher", "2.6.2", "2.7.0", "2.7.0", "launcher", "github", "retro-re") ==
+         "https://s.example/hit?f=retro-re&kind=self&game=launcher&from=2.6.2&to=2.7.0&launcher=2.7.0&via=launcher&src=github");
+  EXPECT(rekit::count_url("https://s.example/hit?x=1", "install", "pm", "", "1.9.0", "2.7.0", "launcher", "mirror", "a b") ==
+         "https://s.example/hit?x=1&f=a_b&kind=install&game=pm&from=&to=1.9.0&launcher=2.7.0&via=launcher&src=mirror");
   using rekit::StartCount;
   EXPECT(rekit::start_count("", "1.8.6", true, "") == StartCount::kInstall);
   EXPECT(rekit::start_count("", "1.8.6", false, "") == StartCount::kNone);           // the first start after the counts came

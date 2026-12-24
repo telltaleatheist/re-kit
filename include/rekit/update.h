@@ -168,9 +168,11 @@ bool start_check_due(const UpdatePrefs& prefs, int64_t now);
 // work, never in the work's path. `kind` install|update|self; `game` the catalog key; the versions as players read
 // them (`from` "" for an install); `agent` the launcher= value (the launcher's version, "launcher" for a --update it
 // asked for, "game"); `via` launcher|game|hand (who did it); `src` github|mirror (where the file came from) or none
-// (nothing downloaded by the sender). Each value is cut to the site's [A-Za-z0-9._-]{1,40}.
+// (nothing downloaded by the sender). Each value is cut to the site's [A-Za-z0-9._-]{1,40}. `family` the launcher's name
+// (its family.json's report_name, BT-218): f=, before the rest; "" none, which the site counts as BattleTech's.
 std::string count_url(const std::string& base, const std::string& kind, const std::string& game, const std::string& from,
-                      const std::string& to, const std::string& agent, const std::string& via, const std::string& src);
+                      const std::string& to, const std::string& agent, const std::string& via, const std::string& src,
+                      const std::string& family = "");
 
 // BT-143: a run of ours (REKIT_OWN_TRAFFIC=1 in the environment): its counts and reports carry own=1, its fetches of
 // the catalog a user agent ending in " own", so the site counts them apart (docs/counts.md).

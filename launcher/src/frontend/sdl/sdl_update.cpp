@@ -1364,20 +1364,9 @@ std::string user_agent() {
   return rekit::own_traffic() ? a + " own" : a;  // BT-143
 }
 
-namespace {
-// A value as the site takes it, [A-Za-z0-9._-]{1,40} (anything else is counted as rejected): another letter becomes _.
-std::string query_part(const std::string& s) {
-  std::string out;
-  for (unsigned char c : s.substr(0, 40)) out += std::isalnum(c) || c == '-' || c == '.' || c == '_' ? static_cast<char>(c) : '_';
-  return out.empty() ? std::string("unknown") : out;
-}
-}  // namespace
-
-std::string count_url(const std::string& base, const std::string& kind, const std::string& game, const std::string& from,
-                      const std::string& to, const std::string& via, const std::string& src) {
-  return base + (base.find('?') == std::string::npos ? "?" : "&") + "kind=" + query_part(kind) + "&game=" + query_part(game) +
-         "&from=" + (kind == "install" ? std::string() : query_part(from)) + "&to=" + query_part(to) + "&launcher=" +
-         query_part(own_version()) + "&via=" + query_part(via) + "&src=" + query_part(src) + (rekit::own_traffic() ? "&own=1" : "");
+std::string count_url(const std::string& base, const std::string& family, const std::string& kind, const std::string& game,
+                      const std::string& from, const std::string& to, const std::string& via, const std::string& src) {
+  return rekit::count_url(base, kind, game, from, to, own_version(), via, src, family);
 }
 
 LauncherStart launcher_start(const std::string& dir, bool seen, bool noted, const std::string& version, std::string* last) {

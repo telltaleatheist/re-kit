@@ -574,11 +574,12 @@ std::string query_part(const std::string& s) {
 bool github_home(const std::string& key) { return key == "gh" || key == "github"; }
 
 std::string count_url(const std::string& base, const std::string& kind, const std::string& game, const std::string& from,
-                      const std::string& to, const std::string& agent, const std::string& via, const std::string& src) {
+                      const std::string& to, const std::string& agent, const std::string& via, const std::string& src,
+                      const std::string& family) {
   // An install's from= is empty (nothing was there before); any other empty value is "unknown", as ever.
-  return base + (base.find('?') == std::string::npos ? "?" : "&") + "kind=" + query_part(kind) + "&game=" + query_part(game) +
-         "&from=" + (kind == "install" ? std::string() : query_part(from)) + "&to=" + query_part(to) + "&launcher=" + query_part(agent) +
-         "&via=" + query_part(via) + "&src=" + query_part(src) + (own_traffic() ? "&own=1" : "");
+  return base + (base.find('?') == std::string::npos ? "?" : "&") + (family.empty() ? "" : "f=" + query_part(family) + "&") +
+         "kind=" + query_part(kind) + "&game=" + query_part(game) + "&from=" + (kind == "install" ? std::string() : query_part(from)) +
+         "&to=" + query_part(to) + "&launcher=" + query_part(agent) + "&via=" + query_part(via) + "&src=" + query_part(src) + (own_traffic() ? "&own=1" : "");
 }
 
 bool own_traffic() {

@@ -185,9 +185,10 @@ std::string user_agent();
 // "launcher"); the versions as players read them; src "github" or "mirror" (where the package came from).
 // Installs too (docs/launcher.md, Counts): `kind` install|update|self, `via` who did it (launcher, or hand: a newer
 // launcher put in place by hand), `src` github|mirror (where the package came from) or none (nothing downloaded). An
-// install's from= is empty; any other empty value is "unknown".
-std::string count_url(const std::string& base, const std::string& kind, const std::string& game, const std::string& from,
-                      const std::string& to, const std::string& via, const std::string& src);
+// install's from= is empty; any other empty value is "unknown". `family` (family.h's report_name) names the launcher
+// (BT-218), as in its report.
+std::string count_url(const std::string& base, const std::string& family, const std::string& kind, const std::string& game,
+                      const std::string& from, const std::string& to, const std::string& via, const std::string& src);
 // The launcher's own install or hand update, from its version record in `dir` (kVersionRecord: the highest version
 // started here, never lowered), this one's written when higher. kInstall: no record, no launcher ran here before
 // (`seen` false) and no self-update note was taken (`noted`); kHand: an older version recorded and no note; `last` the
