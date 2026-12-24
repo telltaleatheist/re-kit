@@ -35,6 +35,9 @@ struct FileWork {
   using Done = games::Done;
   using Progress = games::Progress;
   std::function<Done(const std::string& root, Game, const Release&, const Progress&, const games::Meter*, bool folder)> install_release;
+  // In the game's folder, once `may_put` says so: its files downloaded and checked by then, nothing put in place.
+  std::function<Done(const std::string& root, Game, const Release&, const Progress&, const std::function<bool()>& may_put)> install_when;
+  std::function<bool(const std::string& root, Game)> installed;  // a copy of the launcher's is there
   std::function<games::FileCheck(const std::string& file)> check_file;
   std::function<Done(const std::string& root, const std::function<std::string(Game)>& folder_of, const std::string& file, const std::string& sha256, const Progress&,
                      const std::string& stage_in)> install_file;
@@ -111,6 +114,7 @@ struct InstallEvents {
   std::function<void(const FilePicked&, const games::FileCheck&)> file_checked;
   std::function<void(int)> game_files_gone;   // removed with the game
   std::function<void(int, const own::Result&)> uninstall_ended;
+  std::function<void(int, const std::string& version)> updated_by_itself;  // in the background, no work of the player's in its way
   std::vector<std::string> missing() const;
 };
 
@@ -124,6 +128,9 @@ class Installs {
   // `placed`: the question's answer, its folder claimed already (games::claim_game_folder); none, the game's usual one.
   Started install(int game, const std::optional<Where>& placed);  // its newest release, in the folder it was given
   Started update(int game) { return install(game, std::nullopt); }  // where its copy is
+  // The same in the background's line: downloaded at once, put in place when nothing has the game (Jobs::give). The
+  // launcher's own copy, in its folder, alone. Its words are the log's.
+  Started update_by_itself(int game);
   Started uninstall(const UninstallAsk& ask);
   Started check_file(const FilePicked& file);  // before install_file: InstallEvents::file_checked says how it is
   // `folders`: each game's own, by its place in the list, as the file says which game it is.

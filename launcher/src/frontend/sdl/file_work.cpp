@@ -20,6 +20,10 @@ core::FileWork file_work() {
   w.install_release = [](const std::string& root, u::Game g, const u::Release& r, const Progress& p, const Meter* m, bool folder) {
     return install_release(root, g, r, p, m, folder);
   };
+  w.install_when = [](const std::string& root, u::Game g, const u::Release& r, const Progress& p, const std::function<bool()>& may_put) {
+    return install_release(root, g, r, p, nullptr, true, may_put);
+  };
+  w.installed = [](const std::string& root, u::Game g) { return installed(root, g, nullptr, nullptr); };
   w.check_file = check_file;
   w.install_file = install_file;
   w.fetch_update_file = [](u::Game g, const u::Release& r, const Progress& p, const Meter* m, bool setup) {

@@ -140,7 +140,7 @@ struct Lines : World {
   Job& update(int game) {
     Job& j = jobs.begin(Job::kGameInstall, game, Job::kBackground);
     j.end = [this, game](const Job::Ended& e) {
-      said.push_back("background " + std::to_string(game) + (e.r.ok ? " in" : " not in") + (e.closing ? " closing" : ""));
+      said.push_back("background " + std::to_string(game) + (e.r.ok ? " in" : " not in") + (e.closing ? " closing" : "") + (e.taken ? " taken" : ""));
     };
     j.start("Update", [this, &j](const own::ProgressFn&) {
       put = j.wait_to_put([this] { return gone ? Job::kGone : runs ? Job::kRuns : Job::kClosed; }, [this] { ++waited; });
@@ -217,15 +217,20 @@ TEST(launcher_core_jobs_work_that_takes_a_game_ends_its_background_job_first) {
   int times = 0;
   Lines w;  // still waiting for its game: told to, and gone at once
   w.runs = true, w.update(1);
-  EXPECT(!w.jobs.take(2) && w.jobs.now(Job::kBackground));  // another game's work leaves it alone
+  EXPECT(w.jobs.updating(1) && !w.jobs.updating(2) && !w.jobs.take(1));  // only work of the player's takes it
+  w.begin(true);
+  EXPECT(!w.jobs.take(2) && w.jobs.updating(1));  // another game's work leaves it alone
   std::shared_ptr<Job> bg = w.jobs.take(1);
-  EXPECT(bg && !w.jobs.now(Job::kBackground) && bg->end_first(asks(&times, 0)) && w.put == Job::kStopped);
-  EXPECT(!w.jobs.take(-1) && !w.jobs.finish(Job::kBackground) && w.said.empty());
+  EXPECT(bg && !w.jobs.updating(1) && w.jobs.changing(1) && bg->end_first(asks(&times, 0)) && w.put == Job::kStopped);
+  w.done();
+  EXPECT(!w.jobs.finish(Job::kBackground) && w.finish() && w.finish_bg() && !w.jobs.changing(1));  // its end after the other's
+  EXPECT(w.said == (Said{"Work went well", "end ok", "background 1 not in taken"}) && !w.jobs.take(-1));
 
   for (const int cancel_at : {0, 2}) {  // its files half in, under a picked file, which may be of any game
     Lines h;
     h.update(1);
     EXPECT(h.until([&] { return h.putting.load(); }) && h.games.held(1));
+    h.begin(false);
     bg = h.jobs.take(-1);
     EXPECT(bg && bg->cancel && bg->see_out && !h.games.held(1));  // the work that took it holds the game now
     times = 0;
@@ -237,6 +242,8 @@ TEST(launcher_core_jobs_work_that_takes_a_game_ends_its_background_job_first) {
     h.may_end = true;
     t.join();
     EXPECT(on == (cancel_at == 0) && bg->done && !h.putting && h.said.empty());
+    h.done();  // canceled, or failed: the game was updated all the same, and that is heard
+    EXPECT(h.finish() && h.finish_bg() && h.said == (Said{"Work failed", "end", "background 1 in taken"}));
   }
 }
 
@@ -259,4 +266,20 @@ TEST(launcher_core_jobs_closing_sees_a_background_job_out_once_its_files_go_in) 
   t.join();
   EXPECT(!w.jobs.now() && !w.jobs.now(Job::kBackground) && !w.putting);
   EXPECT(w.said == (Said{"Work went well", "end ok closing", "background 1 in closing"}));
+}
+
+TEST(launcher_core_jobs_one_replaced_gives_its_game_back) {
+  World w;
+  Job& j = w.jobs.begin(Job::kGameInstall, 1);
+  j.end = [&w](const Job::Ended&) { w.said.push_back("replaced one's end"); };
+  j.start("Work", [](const own::ProgressFn& f) {
+    while (f(own::Progress{})) nap(1);  // until it is told to stop
+    return own::Result();
+  });
+  w.games.hold(j.holds = 1);
+  w.begin(true);
+  EXPECT(!w.games.held(1) && w.said.empty());  // its end never ran
+  w.games.hold(w.jobs.now()->holds = 1), w.go = true;
+  w.jobs.drop();
+  EXPECT(!w.games.held(1) && !w.jobs.now());
 }

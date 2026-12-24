@@ -39,8 +39,10 @@ struct World {
   std::atomic<bool> held{false}, at_it{false};  // the file code waits half way; it is there
   bool ok = true;                               // how it ends
   PerGame<About> games_now;
+  std::atomic<bool> held_in{false}, putting{false}, gone{false}, outside{false};  // the background's files going in; a copy started elsewhere
   std::optional<std::string> runs;  // the name of a game that runs
   bool coming = false;    // an update of it in the background
+  bool hands_over = false;  // a copy that updates itself leaves the rest to its helper
   bool stops_update = true, has_background = false;
   Games games{[](const Question&, const std::atomic<bool>&) { return Answer(); }};
   Jobs jobs{&games, [](int) {}, [](const Job&, const own::Result&) {}};
@@ -61,6 +63,15 @@ struct World {
     w.install_release = [this](const std::string& root, u::Game g, const u::Release& r, const games_ns::Progress& p, const games_ns::Meter*, bool folder) {
       return work("install " + r.tag + " into " + root + (folder ? "" : " (games folder)"), g, p);
     };
+    w.install_when = [this](const std::string& root, u::Game g, const u::Release& r, const games_ns::Progress& p, const std::function<bool()>& may_put) {
+      Done d = work("download " + r.tag, g, p);
+      if (!d.ok) return d;
+      if (!may_put()) return d.ok = false, d.cancelled = true, d.words = "Not put in.", d;
+      did.push_back("put into " + root), putting = true;
+      while (held_in) nap(1);
+      return putting = false, d;
+    };
+    w.installed = [this](const std::string&, u::Game) { return !gone; };
     w.check_file = [this](const std::string& f) {
       did.push_back("check " + f);
       games_ns::FileCheck c;
@@ -77,7 +88,8 @@ struct World {
       f.cancelled = !p(0.5, "Downloading"), f.path = "file", f.args = {"--from", "file"};
       return f;
     };
-    w.ask_update = [this](const std::string& bin, u::Game g, const std::string& tag, const std::vector<std::string>& more, const games_ns::Progress& p, std::atomic<bool>*) {
+    w.ask_update = [this](const std::string& bin, u::Game g, const std::string& tag, const std::vector<std::string>& more, const games_ns::Progress& p, std::atomic<bool>* by_itself) {
+      if (hands_over && by_itself) *by_itself = true;
       std::string all;
       for (const std::string& a : more) all += " " + a;
       return work(bin + " updates itself to " + tag + all, g, p);
@@ -101,7 +113,7 @@ struct World {
     };
     w.copy_dir = [](const std::string& place, u::Game) { return place; };
     w.can_place = [](const std::string& folder, u::Game, std::string* why) { return folder.find("theirs") == std::string::npos || (*why = "it holds other files", false); };
-    w.program_running = [](const std::string& bin) { return bin == "open"; };
+    w.program_running = [this](const std::string& bin) { return bin == "open" || outside; };
     w.program_of_pick = [](const std::string& pick, u::Game) { return pick; };
     w.identify = [](const std::string& program, u::Game) { return program == "letter" ? std::string() : std::string("k-v3.0.0"); };
     w.launchers_own = [](const std::string& program) { return program == "ours"; };
@@ -115,10 +127,11 @@ struct World {
       return a;
     };
     on.running = [this](int) { return runs; };
-    on.comes_by_itself = [this](int) { return coming; };
+    on.comes_by_itself = [this](int i) { return coming || jobs.updating(i); };
     on.answer_needed = [this](int i) { heard.push_back("asked " + std::to_string(i)), games.set_status(i, {}); };
     on.files_will_change = [this](int i) -> std::function<bool(const own::ProgressFn&)> {
       heard.push_back("files of " + std::to_string(i) + " will change");
+      if (const auto bg = jobs.take(i)) return [bg](const own::ProgressFn& f) { return bg->end_first(f); };
       if (!has_background) return nullptr;
       return [this](const own::ProgressFn&) { return stops_update; };
     };
@@ -139,6 +152,7 @@ struct World {
     on.file_checked = [this](const FilePicked& f, const games_ns::FileCheck&) { heard.push_back("checked " + f.path + " for " + std::to_string(f.game) + ": " + f.sha256); };
     on.game_files_gone = [this](int i) { heard.push_back("game files of " + std::to_string(i) + " gone"); };
     on.uninstall_ended = [this](int i, const own::Result& r) { heard.push_back("uninstall of " + std::to_string(i) + ": " + r.summary); };
+    on.updated_by_itself = [this](int i, const std::string& v) { heard.push_back(std::to_string(i) + " is updated to " + v); };
     return on;
   }
   Installs installs{&games, &jobs, files(), events()};
@@ -172,6 +186,16 @@ struct World {
     for (int k = 0; k < 5000 && jobs.now(); ++k, nap(1)) jobs.finish();
     EXPECT(!jobs.now());
   }
+  bool until(const std::function<bool()>& f, int ms = 5000) {  // the launcher's loop, for the background
+    for (int k = 0; k < ms; ++k, nap(1)) {
+      jobs.give([this](int) { return runs.has_value(); }, [](int) { return false; });
+      if (f()) return true;
+    }
+    return false;
+  }
+  bool finish_bg() {
+    return until([this] { return jobs.finish(Job::kBackground); });
+  }
   void clear() { did.clear(), heard.clear(), at_it = false; }
 };
 Where to(int game, const std::string& folder) {
@@ -195,7 +219,7 @@ TEST(launcher_core_installs_nothing_starts_with_a_function_missing) {
   EXPECT(code(broken.check_file({"f", "", -1})) == "failed" && code(broken.install_file({"f", "", -1}, {}, "games", {})) == "failed");
   EXPECT(broken.locate(0, "theirs", nullptr)->code == "failed" && broken.unlink(1)->code == "failed");
   EXPECT(!w.jobs.now() && w.did.empty() && w.heard.empty());
-  EXPECT(FileWork().missing().size() == 18 && InstallEvents().missing().size() == 18);
+  EXPECT(FileWork().missing().size() == 20 && InstallEvents().missing().size() == 19);
 }
 
 // Everything an action was asked with is its own: the next question, another game and a new list change nothing of it.
@@ -390,4 +414,79 @@ TEST(launcher_core_installs_link_and_unlink) {
   w.clear(), w.link(0, "theirs", 0);
   EXPECT(!w.installs.unlink(0) && w.heard == (Said{"link_otter=", "unlinked_otter=theirs", "look again at 0"}));
   EXPECT(w.did.empty() && !w.jobs.now());
+}
+
+TEST(launcher_core_installs_an_update_by_itself) {
+  World w;
+  EXPECT(code(w.installs.update_by_itself(0)) == "no_release" && code(w.installs.update_by_itself(-1)) == "bad_input");  // not there
+  w.have(0, "otter");
+  EXPECT(code(w.installs.update_by_itself(0)) == "started" && code(w.installs.update_by_itself(1)) == "busy" && w.finish_bg());
+  EXPECT(w.did == (Said{"download k-v2.0.0", "put into Family/Otter"}));
+  EXPECT(w.heard == (Said{"in: 0", "count update otter 1.0.0>2.0.0 mirror", "0 is updated to 2.0.0"}));
+  World a;  // a copy that takes updates itself does, once closed; it counts itself
+  a.have(1, "kite", 2), a.outside = true;
+  EXPECT(code(a.installs.update_by_itself(1)) == "started" && a.until([&] { return a.jobs.updating(1)->held.load(); }));
+  EXPECT(a.did == Said{"fetch k-v2.0.0"} && code(a.installs.install(1, {})) == "busy");  // an UPDATE: it comes by itself
+  a.outside = false;
+  EXPECT(a.finish_bg() && a.did == (Said{"fetch k-v2.0.0", "kite updates itself to k-v2.0.0 --from file"}));
+  EXPECT(a.heard == (Said{"look again at 1", "1 is updated to 2.0.0"}));
+  World g;  // its game went meanwhile, or it failed: nothing is heard but by the log
+  g.have(0, "otter"), g.gone = true, g.installs.update_by_itself(0);
+  EXPECT(g.finish_bg() && g.did == Said{"download k-v2.0.0"} && g.heard.empty());
+}
+
+// LOCATE and UNLINK while the background's update of the same game only downloads: allowed. Once it has the game: refused.
+TEST(launcher_core_installs_no_link_while_an_update_goes_in) {
+  World w;
+  w.have(0, "otter"), w.held = true, w.held_in = true;
+  w.installs.update_by_itself(0), w.half_way();
+  EXPECT(!w.installs.locate(0, "mine", nullptr));
+  w.held = false;
+  EXPECT(w.until([&] { return w.putting.load(); }));
+  std::optional<sdlfe::core::Refused> no = w.installs.locate(0, "mine", nullptr);
+  EXPECT(no && no->code == "busy" && !w.installs.locate(1, "mine", nullptr));
+  w.link(1, "mine", 0);
+  EXPECT(!w.installs.unlink(1));  // another game's
+  w.held_in = false;
+  EXPECT(w.finish_bg() && !w.installs.locate(0, "mine", nullptr));
+}
+
+// Work of the player's that took the background's update over, and then stopped: the update that went in all the same is
+// looked at and counted.
+TEST(launcher_core_installs_an_update_taken_over_that_went_in) {
+  for (const bool cancel : {true, false}) {
+    World w;
+    w.have(0, "otter"), w.held_in = true, w.installs.update_by_itself(0);
+    EXPECT(w.until([&] { return w.putting.load(); }));
+    w.clear(), w.ok = false;
+    FilePicked f;
+    f.path = "k.zip", f.sha256 = "sum";
+    EXPECT(code(w.installs.install_file(f, {}, "games", {"", ""})) == "started");
+    if (cancel) w.jobs.now()->stop();
+    nap(60);
+    EXPECT(w.did.empty() && !w.jobs.now()->done);  // it waits for the files to be in
+    w.held_in = false;
+    w.finish();
+    EXPECT(w.did.size() == (cancel ? 0u : 1u) && w.finish_bg());
+    EXPECT(w.heard.size() >= 2 && w.heard[w.heard.size() - 2] == "look again at 0" && w.heard.back() == "count update otter 1.0.0>2.0.0 mirror");
+  }
+  World w;  // it never got to its files: nothing to look at
+  w.have(0, "otter"), w.held = true, w.installs.update_by_itself(0), w.half_way();
+  EXPECT(code(w.installs.uninstall({0, ""})) == "started");
+  w.finish();
+  EXPECT(w.finish_bg() && w.did == (Said{"download k-v2.0.0", "remove Family/Otter"}));
+  EXPECT(w.heard.size() == 3 && w.heard[1] == "look again at 0" && w.heard[2].rfind("uninstall of 0: ", 0) == 0);  // the uninstall's own look, no other
+}
+
+// The same with a copy whose helper goes on without us once CANCEL ends the waiting.
+TEST(launcher_core_installs_an_update_taken_over_that_its_helper_finishes) {
+  World w;
+  w.have(0, "otter", 2), w.held = true, w.hands_over = true, w.installs.update_by_itself(0);
+  EXPECT(w.until([&] { return w.at_it.load(); }));
+  FilePicked f;
+  f.path = "k.zip";
+  w.installs.install_file(f, {}, "games", {"", ""});
+  w.jobs.now()->stop();
+  w.finish();
+  EXPECT(w.finish_bg() && w.heard.back() == "look again at 0");
 }

@@ -22,6 +22,7 @@ struct Job {
     own::Result r;
     bool closing = false;  // the launcher closes: what the job did is kept, nothing said, shown, asked or started
     bool alone = false;    // CANCEL came once it was done: kept, and nothing started after it
+    bool taken = false;    // the background's, taken over by the player's work, which has ended (Jobs::take)
   };
 
   Job(int id, Kind kind, int game, Line line = kPlayer) : id(id), kind(kind), game(game), line(line) {}
@@ -78,6 +79,7 @@ struct Job {
   bool alone_ = false, settling_ = false;
   int asks_ = -1;
   std::atomic<bool> wants_{false}, busy_{false}, given_{false};  // given_: ending_ set before it
+  int taken_by_ = 0;  // the player's job
   Ending ending_;
 };
 
@@ -95,23 +97,26 @@ class Jobs {
   // same runs its end, closing.
   void leave();
   void close();
-  void drop() { now_[Job::kPlayer].reset(); }  // stopped, its end never run
+  void drop() { let_go(Job::kPlayer); }  // stopped, its end never run
 
   // Whether a job changes this game's files now: the player's from its start, the background's once it is given the game.
   bool changing(int game) const;
   // The background's job gets its game, once it wants it: `running`, a run of the launcher's; `spoken_for`, anything else
   // that needs the game as it is (a PLAY that waits). Never while the player's job has that game. Each time round the loop.
   void give(const std::function<bool(int)>& running, const std::function<bool(int)>& spoken_for);
-  // The background's job on `game` (-1: any) told to stop, and taken out of its line, for work that changes that game:
-  // that work's thread calls end_first before it touches a file. Its end never runs. Null: none.
+  // The background's job on `game` (-1: any) told to stop for the player's job, which changes that game: its thread
+  // calls end_first before it touches a file. The taken one may have gone in all the same: its end (Ended::taken) runs
+  // once the player's job has ended, however that went. Null: none.
   std::shared_ptr<Job> take(int game);
+  const Job* updating(int game) const;  // the background's job on it, not taken over; null: none
 
  private:
   void run_end(Job::Line line, bool closing);
+  void let_go(Job::Line line);
   Games* games_;
   std::function<void(int)> ask_;
   std::function<void(const Job&, const own::Result&)> ending_;
-  std::unique_ptr<Job> now_[2];
+  std::shared_ptr<Job> now_[2];
   int last_ = 0;
 };
 

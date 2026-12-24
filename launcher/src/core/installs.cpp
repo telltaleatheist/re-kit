@@ -38,7 +38,7 @@ std::vector<std::string> FileWork::missing() const {
     if (!set) none.push_back(name);
   };
 #define LOOK(f) look(#f, static_cast<bool>(f))
-  LOOK(install_release), LOOK(check_file), LOOK(install_file), LOOK(fetch_update_file), LOOK(ask_update), LOOK(run_setup), LOOK(ask_uninstall), LOOK(uninstall);
+  LOOK(install_release), LOOK(install_when), LOOK(installed), LOOK(check_file), LOOK(install_file), LOOK(fetch_update_file), LOOK(ask_update), LOOK(run_setup), LOOK(ask_uninstall), LOOK(uninstall);
   LOOK(remove_game_files), LOOK(removable), LOOK(drop_folder_if_bare), LOOK(finish_move), LOOK(copy_dir), LOOK(can_place), LOOK(program_running);
   LOOK(program_of_pick), LOOK(identify), LOOK(launchers_own);
   return none;
@@ -51,7 +51,7 @@ std::vector<std::string> InstallEvents::missing() const {
   };
   LOOK(about), LOOK(running), LOOK(comes_by_itself), LOOK(answer_needed), LOOK(files_will_change), LOOK(work_begins), LOOK(keep), LOOK(keep_entry), LOOK(look_again);
   LOOK(install_ended), LOOK(list_may_be_newer), LOOK(counted), LOOK(game_is_in), LOOK(new_game_goes_on), LOOK(goes_on), LOOK(file_checked), LOOK(game_files_gone);
-  LOOK(uninstall_ended);
+  LOOK(uninstall_ended), LOOK(updated_by_itself);
 #undef LOOK
   return none;
 }
@@ -173,6 +173,57 @@ void Installs::ended(const Job::Ended& e, const Work& w) {
     if (first && on_.new_game_goes_on(g)) return;  // its original files first; the queue after them
   }
   on_.goes_on(r);
+}
+
+// BT-136 (docs/launcher.md, Updates on their own). A copy that takes updates itself ("update": 2, BT-99) does it once
+// closed, from the launcher's download (BT-151).
+Started Installs::update_by_itself(int game) {
+  if (!missing_.empty()) return {0, unfit(), ""};
+  if (game < 0) return refuse("bad_input");
+  if (jobs_->now(Job::kBackground) || changing(game)) return refuse("busy");
+  const About a = on_.about(game);
+  const Game& at = (*games_)[game];
+  if (!a.newer || !at.has_own || at.source != Game::kOwnCopy) return refuse("no_release");
+  const bool asks = at.known && at.status.update >= rekit::kServedUpdateLauncherCopy;
+  const std::string from = u::game_version(at.tag()), to = u::game_version(a.release.tag);
+  Job& job = jobs_->begin(Job::kGameInstall, game, Job::kBackground);
+  auto done = std::make_shared<games::Done>();
+  job.end = [this, game, key = a.key, asks, from, to, done, w = &job](const Job::Ended& e) {
+    if (e.closing || (e.taken && !e.r.ok && !w->by_itself)) return;
+    std::printf("mw3: launcher: games: %s: background update: %s\n", key.c_str(), e.r.summary.c_str());
+    if (e.taken && !e.r.ok) return on_.look_again(game);  // its helper has it, and nobody waits for that
+    if (!e.r.ok) return;
+    // Taken over, it went in all the same; the player's work may have changed the game since, so it is read again.
+    if (asks || e.taken) on_.look_again(game);
+    else on_.game_is_in(*done, std::nullopt, false, false);
+    if (!asks) on_.counted({"update", key, from, to, done->github ? "github" : "mirror"});  // else the game counted itself
+    if (!e.taken) on_.updated_by_itself(game, to);
+  };
+  std::printf("mw3: launcher: games: %s: %s downloads in the background (%s)\n", a.key.c_str(), a.release.tag.c_str(),
+              asks ? "the game updates itself once it is closed" : "put in place once it is closed");
+  job.start("UPDATING " + upper(a.name), [files = files_, a, done, w = &job, asks, bin = at.bin](const own::ProgressFn&) {
+    Job::Put put = Job::kStopped;
+    const auto may_put = [&] {
+      put = w->wait_to_put([&] { return !files.installed(a.place, a.id) ? Job::kGone : !bin.empty() && files.program_running(bin) ? Job::kRuns : Job::kClosed; },
+                           [&] { std::printf("mw3: launcher: games: %s: its update waits for the game to be closed\n", a.key.c_str()); });
+      return put == Job::kGo;
+    };
+    const auto progress = [&](double, const std::string&) { return !w->cancel; };
+    if (asks) {
+      const Fetched got = files.fetch_update_file(a.id, a.release, progress, nullptr, false);
+      std::vector<std::string> with = a.args;
+      for (const std::string& arg : got.args) with.push_back(arg);
+      if (got.cancelled || !may_put()) done->cancelled = true, done->words = "the launcher closed first";
+      else *done = files.ask_update(bin, a.id, a.release.tag, with, [&](double, const std::string&) { return !w->cancel || w->see_out; }, &w->by_itself);
+    } else {
+      *done = files.install_when(a.place, a.id, a.release, progress, may_put);
+    }
+    done->game = a.id;
+    if (put == Job::kStuck) done->words = a.stuck;
+    if (put == Job::kNoGame) done->words = "the game has gone, so nothing was put in place";
+    return result_of(*done);
+  });
+  return {job.id, std::nullopt, ""};
 }
 
 // UNINSTALL: the launcher's copy (only its marked folder), and, when asked and allowed, its game files.

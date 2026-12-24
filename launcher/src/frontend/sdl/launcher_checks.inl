@@ -109,7 +109,7 @@ bool Launcher::check_frames_over() {
     return h.find(std::string(",") + what + ",") != std::string::npos;
   };
   const bool holding = (holds("checks") && (self_check_ || checks_.asking() || work() || job_)) || (holds("running") && any_running()) ||
-                       (holds("background") && (bg_game_ || (bg_stage_ && !bg_stage_->done)));  // BT-136
+                       (holds("background") && (jobs_.now(core::Job::kBackground) || (bg_stage_ && !bg_stage_->done)));  // BT-136
   return quit_after_ > 0 && frames_ >= quit_after_ && !games_.any_asking() && !notes_ask_ && !pressing && !holding;
 }
 

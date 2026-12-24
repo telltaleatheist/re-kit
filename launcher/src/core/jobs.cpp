@@ -74,13 +74,23 @@ bool Job::end_first(const own::ProgressFn& f) {
 }
 
 Job& Jobs::begin(Job::Kind kind, int game, Job::Line line) {
-  now_[line] = std::make_unique<Job>(++last_, kind, game, line);
+  let_go(line);
+  now_[line] = std::make_shared<Job>(++last_, kind, game, line);
   return *now_[line];
+}
+
+void Jobs::let_go(Job::Line line) {
+  const std::shared_ptr<Job> j = std::move(now_[line]);
+  if (!j) return;
+  j->cancel = true;
+  if (j->th_.joinable()) j->th_.join();
+  if (j->holds != Job::kNothing) games_->release(j->holds);
 }
 
 bool Jobs::finish(Job::Line line) {
   if (!now_[line] || !now_[line]->done) return false;
   Job& j = *now_[line];
+  if (j.taken_by_ && now_[Job::kPlayer] && now_[Job::kPlayer]->id == j.taken_by_) return false;
   if (!j.settling_) {
     j.settling_ = true;
     if (j.holds != Job::kNothing) games_->release(j.holds), j.holds = Job::kNothing;
@@ -108,30 +118,37 @@ void Jobs::close() {
 bool Jobs::changing(int game) const {
   const auto holds = [game](const Job* j) { return j && (j->holds == game || j->holds == -1); };  // -1: any game's
   const Job* mine = now(Job::kPlayer);
-  return (mine && mine->game == game) || holds(mine) || holds(now(Job::kBackground));
+  const Job* bg = now(Job::kBackground);
+  return (mine && mine->game == game) || holds(mine) || holds(bg) || (bg && bg->taken_by_ && bg->game == game);
 }
 
 void Jobs::give(const std::function<bool(int)>& running, const std::function<bool(int)>& spoken_for) {
   Job* j = now(Job::kBackground);
-  if (!j || j->given_) return;
+  if (!j || j->given_ || j->taken_by_) return;
   j->busy_ = running(j->game);
   if (!j->wants_ || j->busy_ || j->cancel || spoken_for(j->game) || changing(j->game)) return;
   j->ending_ = games_->hold(j->holds = j->game), j->given_ = true;
 }
 
 std::shared_ptr<Job> Jobs::take(int game) {
-  std::unique_ptr<Job>& j = now_[Job::kBackground];
-  if (!j || (game >= 0 && j->game != game)) return nullptr;
-  j->see_out = true, j->cancel = true;
+  const std::shared_ptr<Job>& j = now_[Job::kBackground];
+  const Job* mine = now(Job::kPlayer);
+  if (!mine || !j || (game >= 0 && j->game != game)) return nullptr;
+  j->taken_by_ = mine->id, j->see_out = true, j->cancel = true;
   if (j->holds != Job::kNothing) games_->release(j->holds), j->holds = Job::kNothing;  // the work holds it from here
-  return std::shared_ptr<Job>(std::move(j));
+  return j;
+}
+
+const Job* Jobs::updating(int game) const {
+  const Job* j = now(Job::kBackground);
+  return j && j->game == game && !j->taken_by_ ? j : nullptr;
 }
 
 // The job is gone before its end runs: an end may begin the next one.
 void Jobs::run_end(Job::Line line, bool closing) {
   if (now_[line]->th_.joinable()) now_[line]->th_.join();
-  const std::unique_ptr<Job> j = std::move(now_[line]);
-  const Job::Ended e{j->result(), closing, j->alone_};
+  const std::shared_ptr<Job> j = std::move(now_[line]);
+  const Job::Ended e{j->result(), closing, j->alone_, j->taken_by_ != 0};
   if (line == Job::kPlayer) {
     if (ending_) ending_(*j, e.r);
     std::printf("mw3: launcher: %s%s%s\n", e.r.summary.c_str(), e.r.detail.empty() ? "" : " | ", e.r.detail.c_str());

@@ -63,7 +63,7 @@ state::Game Launcher::fill_game(int i, const std::string& featured) {
     if (const upgrades::update::Asset* a = check.asset(); a && a->size > 0) g.newest->bytes = static_cast<double>(a->size);
   }
   if (here && !games_[i].beside && check.kind == GC::kNewer)
-    g.update = state::Game::Update{upgrades::update::game_version(check.release.tag), bg_game_ && bg_game_->game == i && bg_game_->held};
+    g.update = state::Game::Update{upgrades::update::game_version(check.release.tag), jobs_.updating(i) && jobs_.updating(i)->held};
 
   // Its status, and what a player can do first.
   const Blocked b = blocked(i);
@@ -180,7 +180,7 @@ void Launcher::fill_jobs(state::State* s) {
     j.status = held ? "waiting" : "working", j.title = name, j.code = held ? "held" : "background", j.words = state::sentence(j.code, {{"name", name}});
     s->jobs.push_back(std::move(j));
   };
-  if (bg_game_ && !bg_game_->done) background("update", bg_game_->game, entry(bg_game_->game).name, bg_game_->held);
+  if (const core::Job* j = jobs_.now(core::Job::kBackground); j && !j->done && jobs_.updating(j->game)) background("update", j->game, entry(j->game).name, j->held);
   if (bg_stage_ && !bg_stage_->done) background("launcher_update", -1, "The " + s->name, false);
   for (int i = 0; i < upgrades::update::game_count(); ++i)
     if (installs_.waits(i) && running(i)) background("update", i, entry(i).name, true), s->jobs.back().background = false;
