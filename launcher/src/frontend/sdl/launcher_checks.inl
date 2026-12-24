@@ -30,7 +30,7 @@ void Launcher::check_start() {
     if (pick && mw1_served() && !kit_set_up(kMw1At)) auto_go_ = true;
     activate(kMw1);
     if (pick && kit_files_ == kMw1At && screen_ == kSetupScreen) kit_look(pick);
-    done_ = !asking_ && !work_ && !games_.any_asking();
+    done_ = !asking_ && !work() && !games_.any_asking();
     quit_after_mw1_ = !done_;  // a pick, an install or its status still to come: ended once done (the loop below)
   }
   if (o_.play_pm && !pm_pick) {  // never the picker: a check has nobody to answer it
@@ -56,13 +56,13 @@ void Launcher::check_presses() {
           picked_ = key, std::printf("mw3: launcher: picked %s for %s\n", key.c_str(), name), layout();
     if (id >= 0 && (!when || fs::exists(when, ec))) {
       press_done_ = true;
-      if (original_auto_ && work_) std::printf("mw3: launcher: pressed %s (its card: %s)\n", name, original_line().c_str());
+      if (original_auto_ && work()) std::printf("mw3: launcher: pressed %s (its card: %s)\n", name, original_line().c_str());
       else std::printf("mw3: launcher: pressed %s\n", name);
       activate(id);
     }
   }
   // checks (BT-112): after MW3_LAUNCHER_PRESS, these names ("|" between) pressed in turn on any screen, once each can be
-  if (const char* then = sdlfe::family::sdl_env("LAUNCHER_PRESS_THEN"); then && press_done_ && !work_) {
+  if (const char* then = sdlfe::family::sdl_env("LAUNCHER_PRESS_THEN"); then && press_done_ && !work()) {
     std::vector<std::string> names;
     for (std::string s = then; !s.empty();) {
       const size_t bar = s.find('|');
@@ -87,9 +87,9 @@ void Launcher::check_presses() {
     std::fflush(stdout);  // the check reads it as it goes
     if (late[0] != '/' || fs::exists(late, ec)) nav_late_ = true, nav_steps(sdlfe::family::sdl_env("LAUNCHER_NAV"));
   }
-  if (!install_file_asked_ && sdlfe::family::sdl_env("LAUNCHER_INSTALL_FILE") && screen_ == kMain && !work_)
+  if (!install_file_asked_ && sdlfe::family::sdl_env("LAUNCHER_INSTALL_FILE") && screen_ == kMain && !work())
     install_file_asked_ = true, activate(kInstallFile);  // checks: INSTALL FROM A DOWNLOADED FILE pressed (the picker's MW3_LAUNCHER_PICKER)
-  if (quit_after_mw1_ && !asking_ && !ask_pending_ && !work_ && !any_running() && !games_.any_asking()) done_ = true;
+  if (quit_after_mw1_ && !asking_ && !ask_pending_ && !work() && !any_running() && !games_.any_asking()) done_ = true;
 }
 
 // Whether a run of so many frames is over.
@@ -98,8 +98,8 @@ bool Launcher::check_frames_over() {
   // (2026-11-28: under load a mirror download outlasted 300 frames and the run ended mid-update, nothing installed).
   // MW3_LAUNCHER_FRAMES_HOLD=checks (checks that read a check's answer; mech3-re's launcher reads it alike): also not
   // while the start checks run (the launcher's own, the games') or work they started. Off, a stalled check is quit on.
-  const bool pressing = (sdlfe::family::sdl_env("LAUNCHER_GAME_INSTALL") && ((!game_install_pressed_ && checks_.asking()) || work_ || job_)) ||
-                        (sdlfe::family::sdl_env("LAUNCHER_UPDATE_ALL") && (work_ || upd_box_ == kRunBox || (!upd_hooked_ && update_count() > 0)));  // UPDATE ALL's run, to its end
+  const bool pressing = (sdlfe::family::sdl_env("LAUNCHER_GAME_INSTALL") && ((!game_install_pressed_ && checks_.asking()) || work() || job_)) ||
+                        (sdlfe::family::sdl_env("LAUNCHER_UPDATE_ALL") && (work() || upd_box_ == kRunBox || (!upd_hooked_ && update_count() > 0)));  // UPDATE ALL's run, to its end
   // MW3_LAUNCHER_FRAMES_HOLD=running (checks that read a started game's end, 2026-11-30): also not while a game it
   // started runs; under load one outlived the frames and its end went unlogged. A comma joins the two ("checks,running").
   const char* hold = sdlfe::family::sdl_env("LAUNCHER_FRAMES_HOLD");
@@ -108,7 +108,7 @@ bool Launcher::check_frames_over() {
     const std::string h = std::string(",") + hold + ",";
     return h.find(std::string(",") + what + ",") != std::string::npos;
   };
-  const bool holding = (holds("checks") && (self_check_ || checks_.asking() || work_ || job_)) || (holds("running") && any_running()) ||
+  const bool holding = (holds("checks") && (self_check_ || checks_.asking() || work() || job_)) || (holds("running") && any_running()) ||
                        (holds("background") && (bg_game_ || (bg_stage_ && !bg_stage_->done)));  // BT-136
   return quit_after_ > 0 && frames_ >= quit_after_ && !games_.any_asking() && !notes_ask_ && !pressing && !holding;
 }
@@ -136,7 +136,7 @@ void Launcher::nav_steps(const char* steps) {
 // it); MW3_LAUNCHER_UPDATE_GO the same with only the launcher ticked (its own update, as before 2026-11-30).
 // MW3_LAUNCHER_UPDATE_LAUNCHER presses the end's UPDATE LAUNCHER (after a failure).
 void Launcher::update_hooks() {
-  if (screen_ != kMain || work_ || checks_.asking() || self_check_ || rechecking_) return;
+  if (screen_ != kMain || work() || checks_.asking() || self_check_ || rechecking_) return;
   const bool all = sdlfe::family::sdl_env("LAUNCHER_UPDATE_ALL"), go = sdlfe::family::sdl_env("LAUNCHER_UPDATE_GO") && self_update_;
   const char* when = sdlfe::family::sdl_env("LAUNCHER_UPDATE_WHEN");
   std::error_code ec;
@@ -313,7 +313,7 @@ void Launcher::check_game_install() {
 
 // CANCEL pressed once that part's bytes come.
 void Launcher::check_cancel_at(int phase) {
-  if (const char* at = sdlfe::family::sdl_env("LAUNCHER_CANCEL_AT"); at && phase == 1 && work_->got > 0 && work_->job_key == at &&
+  if (const char* at = sdlfe::family::sdl_env("LAUNCHER_CANCEL_AT"); at && phase == 1 && work()->got > 0 && work()->job_key == at &&
       !std::exchange(job_cancel_pressed_, true)) {
     std::printf("mw3: launcher: CANCEL pressed during %s\n", at);
     activate(kCancel);

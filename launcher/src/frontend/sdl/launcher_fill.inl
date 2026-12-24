@@ -22,7 +22,7 @@ state::Game Launcher::fill_game(int i, const std::string& featured) {
   if (!e.banner.empty()) g.scene = "launcher://art/" + e.key + "/scene";
 
   const std::string& bin = game_bin(i);
-  const bool here = !bin.empty(), work = work_ != nullptr;
+  const bool here = !bin.empty(), at_work = work() != nullptr;
   if (running(i)) g.running = runs_[i].ready ? "running" : "starting";
   const FilesRow own = files_row(i, true);
   g.files.push_back(own.set);
@@ -83,13 +83,13 @@ state::Game Launcher::fill_game(int i, const std::string& featured) {
   for (const std::string& m : b.missing) missing += (missing.empty() ? "" : ", ") + m;
   const std::string busy = state::sentence("busy", {}), runs = state::sentence("running", name);
   // While something is at work no action waits its turn yet, but for MechWarrior 3's and Pirate's Moon's PLAY (step 7).
-  const std::string play_why = running(i) ? runs : work && !own_path(i) ? busy : needs ? state::sentence("needs_games", {{"name", e.name}, {"missing", missing}})
+  const std::string play_why = running(i) ? runs : at_work && !own_path(i) ? busy : needs ? state::sentence("needs_games", {{"name", e.name}, {"missing", missing}})
                                : g.status == "needs_files" ? state::sentence("needs_files", name) : std::string();
   const auto can = [&](const char* action, bool applies, const std::string& why = {}) { g.can.push_back({action, applies && why.empty(), applies ? why : std::string()}); };
-  const std::string held = work ? busy : running(i) ? runs : std::string();  // none under a running game, nor beside other work
+  const std::string held = at_work ? busy : running(i) ? runs : std::string();  // none under a running game, nor beside other work
   can("play", here, play_why);
-  can("install", !here && g.status != "coming", g.problem ? g.problem->words : g.status == "checking" ? state::sentence("checking", name) : work ? busy : std::string());
-  can("update", g.update.has_value(), work ? busy : update_after_[i] ? state::sentence("held", name) : std::string());
+  can("install", !here && g.status != "coming", g.problem ? g.problem->words : g.status == "checking" ? state::sentence("checking", name) : at_work ? busy : std::string());
+  can("update", g.update.has_value(), at_work ? busy : update_after_[i] ? state::sentence("held", name) : std::string());
   std::string stays;
   if (games_[i].source == kLinked) {
     stays = sdlfe::games::removal_of(games_[i].linked, upgrades::update::game_at(i)).why;
@@ -106,9 +106,9 @@ state::Game Launcher::fill_game(int i, const std::string& featured) {
   can("open_folder", here), can("repair", false), can("notes_get", true);
 
   state::Game::Next& next = g.next;
-  next.missing = b.missing, next.why = running(i) ? runs : work && (!here || !own_path(i)) ? busy : std::string();
-  if (original_auto_ && work_ && work_->kind == Work::kOriginal && work_game_ == i) {
-    next.action = "cancel", next.input = {{"job", "j" + std::to_string(work_->id)}}, next.why.clear();
+  next.missing = b.missing, next.why = running(i) ? runs : at_work && (!here || !own_path(i)) ? busy : std::string();
+  if (original_auto_ && work() && work()->kind == core::Job::kOriginal && work()->game == i) {
+    next.action = "cancel", next.input = {{"job", "j" + std::to_string(work()->id)}}, next.why.clear();
   } else if (running(i)) {
   } else if (!here) {
     if (g.status == "available") next.action = "install";
@@ -148,27 +148,27 @@ void Launcher::fill_jobs(state::State* s) {
     if (r.state == UpdateRow::kFailed) j.error = state::Error{"", {}, r.why, {}};
     s->jobs.push_back(std::move(j));
   }
-  if (work_ && !(rows && upd_at_ >= 0)) {
+  if (work() && !(rows && upd_at_ >= 0)) {
     static const std::map<int, const char*> kKinds = {
-        {Work::kLook, "files_look"}, {Work::kKitLook, "files_look"}, {Work::kInstallIt, "files_install"}, {Work::kKitInstall, "files_install"},
-        {Work::kAddDisc, "files_add"}, {Work::kConvert, "movies_convert"}, {Work::kMoveData, "data_move"}, {Work::kRemoveData, "data_remove_old"},
-        {Work::kUpdateDownload, "launcher_update"}, {Work::kGameFileCheck, "file_check"}, {Work::kUninstall, "uninstall"}, {Work::kOriginal, "files_download"}};
+        {core::Job::kLook, "files_look"}, {core::Job::kKitLook, "files_look"}, {core::Job::kInstallIt, "files_install"}, {core::Job::kKitInstall, "files_install"},
+        {core::Job::kAddDisc, "files_add"}, {core::Job::kConvert, "movies_convert"}, {core::Job::kMoveData, "data_move"}, {core::Job::kRemoveData, "data_remove_old"},
+        {core::Job::kUpdateDownload, "launcher_update"}, {core::Job::kGameFileCheck, "file_check"}, {core::Job::kUninstall, "uninstall"}, {core::Job::kOriginal, "files_download"}};
     state::Job j;
-    j.id = "j" + std::to_string(work_->id);
-    const bool update = work_->kind == Work::kGameInstall && work_game_ >= 0 && !game_bin(work_game_).empty();
-    const auto kind = kKinds.find(work_->kind);
+    j.id = "j" + std::to_string(work()->id);
+    const bool update = work()->kind == core::Job::kGameInstall && work()->game >= 0 && !game_bin(work()->game).empty();
+    const auto kind = kKinds.find(work()->kind);
     j.kind = kind != kKinds.end() ? kind->second : update ? "update" : "install";
-    switch (work_->kind) {
-      case Work::kGameInstall:
-      case Work::kOriginal: j.game = key(work_game_); break;
-      case Work::kUninstall: j.game = key(page_game_); break;
-      case Work::kUpdateDownload:
-      case Work::kGameFileCheck: break;
+    switch (work()->kind) {
+      case core::Job::kGameInstall:
+      case core::Job::kOriginal:
+      case core::Job::kUninstall: j.game = key(work()->game); break;
+      case core::Job::kUpdateDownload:
+      case core::Job::kGameFileCheck: break;
       default: j.game = key(files_game()); break;
     }
     if (job_) j.group = press;
-    std::lock_guard<std::mutex> lock(work_->m);
-    j.title = work_->title, j.words = work_->progress.stage, j.part = work_->progress.message, j.fraction = std::clamp(work_->progress.fraction, 0.0, 1.0);
+    const own::Progress p = work()->progress();
+    j.title = work()->title, j.words = p.stage, j.part = p.message, j.fraction = std::clamp(p.fraction, 0.0, 1.0);
     s->jobs.push_back(std::move(j));
   }
   for (const int i : update_queue_) {  // a needed game's turn, or the game's after them
@@ -189,7 +189,7 @@ void Launcher::fill_jobs(state::State* s) {
 }
 
 std::optional<state::Finder> Launcher::fill_finder() {
-  const bool looks = work_ && (work_->kind == Work::kLook || work_->kind == Work::kKitLook);
+  const bool looks = work() && (work()->kind == core::Job::kLook || work()->kind == core::Job::kKitLook);
   const auto* offered = asked<core::UseFiles>();
   if (screen_ != kSetupScreen && screen_ != kCopies && !offered && !looks) return {};
   const int i = files_game();

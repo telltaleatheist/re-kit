@@ -33,7 +33,7 @@ runs there, so there are no locks in the logic.
 | **State** | The numbered snapshot, who listens | new; takes over what `model()` works out |
 | **Games** | For each game: where its copy is, its record, what its program said, linked or ours, what blocks it | `resolve_games`, `find_link`, `gone`, `kit_refresh`, `ask_later`, `asks_collect`, `blocked`, `need_where`; `installed_`, `linked_`, `source_`, `kit_status_`, `later_`, `games_place_`, `files_place_` |
 | **Catalog** | The catalog in use, a fetched one that waits, newest versions, online or not | `start_catalog_fetch`, `take_catalog`, `start_games_check`, `take_games_check`, `recheck`, sdl_catalog; `checks_`, `self_check_`, `offline_` |
-| **Jobs** | The two lines, groups, progress, results | `Work`, `finish_work`, `job::Job`, `update_queue_`, `upd_rows_`, `next_update`, `BgGame`, `auto_original` |
+| **Jobs** | The two lines, groups, progress, results | `core/jobs.h`, `job::Job`, `update_queue_`, `upd_rows_`, `next_update`, `BgGame`, `auto_original` |
 | **Installs** | Nothing of its own: the jobs that change a game | `install_game_now`, `install_file_go`, `uninstall_go`, `get_original`, `needs_go`, `game_installed`, sdl_games |
 | **Finder** | One search for the player's own copy | `open_kit_files`, `kit_look`, `kit_looked`, `kit_install`, `find_copies_served`, `search`, `add_disc`; `kit_files_`, `kit_ask_`, `copies_`, `files_into_` |
 | **Questions** | The one open question and what it was asked about | `confirm_go_`, `ask_needs`, `ask_place`, `notes_once`, `Launcher::moved`'s ask |
@@ -161,7 +161,7 @@ in the hub); log lines stay.
 | 4 | **Games.** What is installed and what each game says, with asks through the inbox. No fixed number of games | family_cards, page_lists_its_game_files, never_plays_an_unread_status, sees_a_game_removed_while_open, asks_together, says_an_unknown_status_is_not_older | Medium: many functions read these arrays | 5 |
 | 5 | **Catalog and newest versions** | takes_a_fetched_catalog, takes_only_a_signed_catalog, takes_a_catalog_while_open, rechecks_while_open, checks_for_updates | Medium: signed data. The reader and its checks don't change | 3 |
 | 6 | **Questions.** `confirm_go_`'s numbers become named questions with choices, `quit` (BT-196) among them; the confirm screen draws any of them. `ask_where` | downloads_go_where_asked, installs_what_a_game_needs, says_what_vulkan_needs, page_after_an_uninstall | Low | 3 |
-| 7 | **Jobs.** `Work` becomes a list of jobs with ids; each branch of `finish_work` becomes that job's own end. Still one at a time, on the same work screen | shows_one_bar_for_a_download, `launcher_job_*`, quits_without_waiting_on_the_network | High: everything ends in `finish_work`, and the order it sets things in matters | 5 |
+| 7 | **Jobs (BT-212).** `Work` becomes a job with an id; each branch of `finish_work` becomes that job's own end (2.1). Still one at a time, on the same work screen; the lines come with step 9 | shows_one_bar_for_a_download, `launcher_job_*`, quits_without_waiting_on_the_network | High: everything ends in `finish_work`, and the order it sets things in matters | 5 |
 | 8 | **Install, update, uninstall, from a file, link** as actions with jobs | installs_*, asks_its_own_copy_to_*, asks_a_linked_copy_to_update, moves_its_copies_into_the_game_folder, `sdl_games_*` | High: the player's files. BT-174's code in sdl_games is called, not changed | 5 |
 | 9 | **Needed games, original files, UPDATE ALL and background updates** as groups in the two lines | installs_what_a_game_needs, fetches_missing_original_files, updates_all, updates_games_in_the_background, uninstall_stops_a_background_update | High: the most timing. BT-175's rules are the test | 5 |
 | 10 | **Finder:** search, copies, picks, adding from a disc | sets_a_kit_game_up, gets_a_games_original_files, says_the_picker_is_opening | Medium | 5 |
@@ -191,56 +191,58 @@ limit come free with 10 and 14.
 
 **The RmlUi screens go** when BattleTech's pages have replaced them, not before.
 
-### 2.1 What `finish_work` does today
+### 2.1 What follows each job
 
-The list step 7 starts from. In this order; "held by" names the test that fails without the step, tried by breaking
-each (hub names without `sdl_program_launcher_` or `launcher_`, the made-up family's without `one_family_launcher_`).
-The ones marked * were written for this, on the code as it was before step 7.
+The list step 7 started from (`finish_work`, one function until then), with where each step is now. In the order they
+stood in; "held by" names the test that fails without the step, tried by breaking each (hub names without
+`sdl_program_launcher_` or `launcher_`, the made-up family's without `one_family_launcher_`). The ones marked * were
+written for this, on the code as it was before step 7, and pass on both sides of it.
 
-**Before it.** `work_settled` gives the game back to be asked (`games_.release`) and asks the one the work changed; the
-end waits for that answer, and never comes when the launcher is closing (Closing, below). It is called from the run loop, and from QUIT AND STOP
-when the work ended as it was pressed.
+**Since step 7** (`core/jobs.h`): `Jobs` holds the job under way, one still. Each is given its end where it starts
+(`Job::end`), with all that end needs: the game, the folder picked for it, what is to be counted, the answer it waits
+for. So an end reads nothing that another job may have changed. `Jobs::finish` gives the job's game back to be asked,
+asks the one it changed (`Job::changed`) and waits for the answer; then 1 to 3, and the job's own end. The run loop calls
+it, and QUIT AND STOP when the work ended as it was pressed. CANCEL once a job is done keeps what it did, and its end
+starts no game after it (`Ended::alone`).
 
 | No. | Step | Held by |
 |---|---|---|
-| 1 | The result copied, the thread joined, the kind kept | everything |
+| 1 | The result copied, the thread joined (1 to 3: `Jobs::run_end`) | everything |
 | 2 | The press's bar: the work's parts marked done | shows_one_bar_for_a_download |
-| 3 | `work_` emptied, `served_work_` taken, the log line. Before all that follows, because each thing that starts work refuses while there is some, and an end may start the next | installs_what_a_game_needs (the emptying); nothing (`served_work_`) |
+| 3 | The job gone, the log line. Before all that follows, because each thing that starts work refuses while there is some, and an end may start the next | installs_what_a_game_needs, `launcher_core_jobs_an_end_may_begin_the_next` |
 | 4 | Old data removed: the words, back to the games | moves_the_data_folder_and_goes_on_there * |
 | 5 | Data moved (`moved`): this run goes on in the new folder. Pirate's Moon: `pm_install=` follows, its data folder. MechWarrior 3: its install, MechWarrior 1's, the data folder and the games' `--write-dir`. Then the status asked again, and KEEP or REMOVE. Failed: said on the data screen, nothing changed | moves_the_data_folder_and_goes_on_there * (the copying itself: the kit's `data_folder_*`) |
-| 6 | A kit game's look: in use as it is, or the question; nothing found opens the picker | sets_a_kit_game_up |
-| 7 | A kit game's files in: back to its page, or on to the game it was for. Failed: said on the find screen | sets_a_kit_game_up, page_lists_its_game_files, sets_its_game_up_and_plays_it |
+| 6 | A kit game's look (`kit_looked`): in use as it is, or the question; nothing found opens the picker | sets_a_kit_game_up |
+| 7 | A kit game's files in (`kit_ready`): back to its page, or on to the game it was for. Failed: said on the find screen | sets_a_kit_game_up, page_lists_its_game_files, sets_its_game_up_and_plays_it |
 | 8 | Uninstalled: `install=` or `pm_install=` emptied, only if the game files went too and all went well; then the game looked for again (after the emptying); its page | page_after_an_uninstall; the settings: uninstall_forgets_only_the_files_it_removed * |
 | 9 | Original files (`got_original`): the main screen; failed: kept on the card with why, CANCEL ends the waiting downloads; in: where they came from is noted, MechWarrior 3's and Pirate's Moon's put in use; then the next waiting download | gets_a_games_original_files, fetches_missing_original_files, installs_what_a_game_needs. The note and the two games' own way: nothing |
-| 10a | Game installed or updated: words, main screen, the catalog asked for again | the words; not the catalog |
-| 10b | Counted: only when it went well, by what was noted at its start. Before those notes are emptied | counts_updates, updates_all (one that failed isn't) |
-| 10c | Failed: the folder picked for it forgotten | asks_for_the_download_after_a_file_that_failed |
+| 10a | Game installed or updated (`game_work_ended`): words, main screen, the catalog asked for again | the words; not the catalog |
+| 10b | Counted: only when it went well, by what its start noted | counts_updates, updates_all (one that failed isn't) |
+| 10c | Failed: the folder picked for it forgotten (its job took it with it, so the next DOWNLOAD asks) | asks_for_the_download_after_a_file_that_failed |
 | 10d | The game updated itself: looked for again, the next one, and no more | asks_a_linked_copy_to_update_itself, asks_its_own_copy_to_update_itself |
 | 10e | Whether it is a first install, worked out before 10f makes it look installed | gets_a_games_original_files |
 | 10f | `game_installed`: the picked folder kept (`games_<key>=`), the record read, an older copy's move told, asked again | downloads_go_where_asked, moves_its_copies_into_the_game_folder. A file installed from the settings forgets the folder kept before: nothing |
 | 10g | From a file: counted now, its game and version known only since 10f | counts_updates |
 | 10h | First install: its original files next, before the waiting downloads; else the next one (`after_game_work`: UPDATE ALL's row, or the queue, emptied after a failure) | gets_a_games_original_files, installs_what_a_game_needs, updates_all |
-| 11 | A file checked: matches, installed; doesn't, refused; no sums, asked | counts_updates, downloads_go_where_asked, asks_before_a_file_it_cannot_check * |
+| 11 | A file checked (`file_checked`): matches, installed; doesn't, refused; no sums, asked | counts_updates, downloads_go_where_asked, asks_before_a_file_it_cannot_check * |
 | 12 | The launcher's update: the note for the new one written before it is started; UPDATE ALL's row or its screen; the new one started, this one done | takes_a_catalog_while_open, updates_all, `sdl_update_*` |
-| 13 | Movies converted: what waited for them, taken out before it is called because it may ask for more | nothing |
-| 14 | Added from the disc: words, notes read again, NO MUSIC, the new movies converted, then back | nothing (NO MUSIC's picture only) |
-| 15 | MechWarrior 3's or Pirate's Moon's look: in use as it is, or the question | the question: puts_the_players_own_copy_in_use * |
-| 16 | Their own files installed: `install=` or `pm_install=` saved before the copies are looked for, then in use | puts_the_players_own_copy_in_use * |
+| 13 | Movies converted: on to what waited for them | nothing |
+| 14 | Added from the disc (`disc_added`): words, notes read again, NO MUSIC, the new movies converted, then back | nothing (NO MUSIC's picture only) |
+| 15 | MechWarrior 3's or Pirate's Moon's look (`served_looked`): in use as it is, or the question | the question: puts_the_players_own_copy_in_use * |
+| 16 | Their own files installed (`served_installed`): `install=` or `pm_install=` saved before the copies are looked for, then in use | puts_the_players_own_copy_in_use * |
 
-**The folder marks** (`expect_claim`, `keep_claim`, `undo_claim`) are not in `finish_work` but on the work's thread, at
+**The folder marks** (`expect_claim`, `keep_claim`, `undo_claim`) are not in the ends but on the job's thread, at
 the end of each: leaves_a_stopped_installs_folder_as_it_was (a game's release, a kit game's own copy),
 leaves_the_folder_of_stopped_game_files_as_it_was * (9), puts_the_players_own_copy_in_use * (16).
 
-**What the ends read that isn't theirs.** `work_game_`, `game_done_`, `placed_`, `count_*`, `asked_update_`,
-`page_game_`, `uninstall_files_`, `files_pm_`, `kit_files_`, `kit_play_`, `kit_found_`, `pending_source_`,
-`served_said_`, `served_game_`, `disc_back_`, `disc_music_`, `move_*`, `update_*`, `after_convert_`, `original_auto_`:
-set when the work starts and right at its end only because the work screen lets nobody change them meanwhile. Each has to
-go into its job before two can run.
+**Still read at an end from outside its job:** the screen it goes back to and what that screen is for (`disc_back_`,
+`from_files_`, `original_auto_`, and `files_pm_` in 15), UPDATE ALL's rows and the waiting downloads. They belong to the
+one work screen and to the groups (step 9).
 
-**Closing.** Work still going when the run loop ends is told to stop and waited for (`finish_closing`). If it went well
+**Closing.** Work still going when the run loop ends is told to stop and waited for (`Jobs::close`). If it went well
 all the same, its end runs up to where it would show, ask or start something: 5, 8, 9, 10f, 12 and 16 keep what they
 write. The count (10b, 10g) is left out: it would hold the quit up for the network, and nothing keeps one for the next
-start. Held by closing_keeps_an_install_that_ended_well. Until this change such an end was skipped: a game installed in a
+start. Held by closing_keeps_an_install_that_ended_well and `launcher_core_jobs_closing_keeps_only_what_ended_well`. Until this change such an end was skipped: a game installed in a
 folder of the player's picking was "Not installed" at the next start, and mw3.cfg didn't name the files just copied in.
 
 ## 3. Decided, and open
@@ -263,5 +265,4 @@ folder of the player's picking was "Not installed" at the next start, and mw3.cf
 - **Windows and the terminal.** The launcher is a window program, so the command prompt doesn't wait for it and its
   output arrives after the next prompt. A tiny second program beside it may be needed there. BT-192 has to settle it.
 - **Locks on network folders** (a data folder on a shared drive) may not hold. No worse than today, which has none.
-- **Steps 7 to 9** are the ones most likely to grow. `finish_work` sets about ten members in a certain order, and
-  some of that order may be there for reasons only the tests know.
+- **Steps 8 and 9** are the ones most likely to grow: the order in 2.1 has to hold with two jobs at once.
