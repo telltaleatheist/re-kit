@@ -146,6 +146,12 @@ tags in a `git bundle`.
    or user name, and no version ending in `-dirty`. If a platform fails, fix
    it on the repo's main, move the local tag, and rebuild every platform from
    the new tags. Tags are pushed only once all three platforms build.
+
+   **Whenever a game's Windows installer changed,** the Windows package is
+   also installed for all users and played as a normal user before it is
+   published: this repo's `tools/windows/normal_user.ps1`, for each such game
+   (its `setup_cases/<key>.psd1` has a `Normal` entry), from the last release
+   to this one.
 5. **Gather and sum:** all twelve files in one folder, each checked against
    its platform's `SHA256SUMS`, then `python3 -I tools/package/sums.py <folder>`
    writes the release's `SHA256SUMS`.
