@@ -82,7 +82,7 @@ void Launcher::check_presses() {
           break;
         }
   }
-  if (const char* late = sdlfe::family::sdl_env("LAUNCHER_NAV_LATE"); late && !games_check_ && !self_check_ && !nav_late_) {  // checks: the steps once the start's checks have answered (a path: and that file is there)
+  if (const char* late = sdlfe::family::sdl_env("LAUNCHER_NAV_LATE"); late && !checks_.asking() && !self_check_ && !nav_late_) {  // checks: the steps once the start's checks have answered (a path: and that file is there)
     std::error_code ec;
     std::fflush(stdout);  // the check reads it as it goes
     if (late[0] != '/' || fs::exists(late, ec)) nav_late_ = true, nav_steps(sdlfe::family::sdl_env("LAUNCHER_NAV"));
@@ -98,7 +98,7 @@ bool Launcher::check_frames_over() {
   // (2026-11-28: under load a mirror download outlasted 300 frames and the run ended mid-update, nothing installed).
   // MW3_LAUNCHER_FRAMES_HOLD=checks (checks that read a check's answer; mech3-re's launcher reads it alike): also not
   // while the start checks run (the launcher's own, the games') or work they started. Off, a stalled check is quit on.
-  const bool pressing = (sdlfe::family::sdl_env("LAUNCHER_GAME_INSTALL") && ((!game_install_pressed_ && games_check_) || work_ || job_)) ||
+  const bool pressing = (sdlfe::family::sdl_env("LAUNCHER_GAME_INSTALL") && ((!game_install_pressed_ && checks_.asking()) || work_ || job_)) ||
                         (sdlfe::family::sdl_env("LAUNCHER_UPDATE_ALL") && (work_ || upd_box_ == kRunBox || (!upd_hooked_ && update_count() > 0)));  // UPDATE ALL's run, to its end
   // MW3_LAUNCHER_FRAMES_HOLD=running (checks that read a started game's end, 2026-11-30): also not while a game it
   // started runs; under load one outlived the frames and its end went unlogged. A comma joins the two ("checks,running").
@@ -108,7 +108,7 @@ bool Launcher::check_frames_over() {
     const std::string h = std::string(",") + hold + ",";
     return h.find(std::string(",") + what + ",") != std::string::npos;
   };
-  const bool holding = (holds("checks") && (self_check_ || games_check_ || work_ || job_)) || (holds("running") && any_running()) ||
+  const bool holding = (holds("checks") && (self_check_ || checks_.asking() || work_ || job_)) || (holds("running") && any_running()) ||
                        (holds("background") && (bg_game_ || (bg_stage_ && !bg_stage_->done)));  // BT-136
   return quit_after_ > 0 && frames_ >= quit_after_ && !games_.any_asking() && !notes_ask_ && !pressing && !holding;
 }
@@ -136,7 +136,7 @@ void Launcher::nav_steps(const char* steps) {
 // it); MW3_LAUNCHER_UPDATE_GO the same with only the launcher ticked (its own update, as before 2026-11-30).
 // MW3_LAUNCHER_UPDATE_LAUNCHER presses the end's UPDATE LAUNCHER (after a failure).
 void Launcher::update_hooks() {
-  if (screen_ != kMain || work_ || games_check_ || self_check_ || rechecking_) return;
+  if (screen_ != kMain || work_ || checks_.asking() || self_check_ || rechecking_) return;
   const bool all = sdlfe::family::sdl_env("LAUNCHER_UPDATE_ALL"), go = sdlfe::family::sdl_env("LAUNCHER_UPDATE_GO") && self_update_;
   const char* when = sdlfe::family::sdl_env("LAUNCHER_UPDATE_WHEN");
   std::error_code ec;

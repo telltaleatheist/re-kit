@@ -40,16 +40,6 @@ const Release* newest_package(const std::vector<Release>& releases, Platform p) 
   return best;
 }
 
-Platform this_platform() {
-#if defined(_WIN32)
-  return Platform::kWindows;
-#elif defined(__APPLE__)
-  return Platform::kMac;
-#else
-  return Platform::kLinux;
-#endif
-}
-
 namespace {
 // The launcher's own downloads: BattleTech-Launcher-<v>-... from 2.3.0, MW3-Rebuild-<v>-... before (2.3.0 carries
 // both, so 2.2.0 finds its update); the new name first.

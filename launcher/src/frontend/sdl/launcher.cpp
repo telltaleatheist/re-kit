@@ -35,6 +35,7 @@
 
 #include "core/counts.h"
 #include "core/games.h"
+#include "core/newest.h"
 #include "core/notes.h"
 #include "frontend/sdl/launcher_own.h"
 #include "rekit/name_kept.h"
@@ -252,31 +253,34 @@ enum Id {
   kUpdateGo = 80, kUpdateNotNow,  // the UPDATE screen: UPDATE and BACK (2026-11-23: no paging arrows)
   kUpdateCancel = 82, kUpdateClose,  // UPDATE ALL's box: CANCEL (asking: closed; at work: the download stopped), CLOSE
   kVulkanAgain = 90,  // ours: the Vulkan check again (docs/linux.md)
-  kGameInstall = 110,  // ours, games on demand (sdl_games.h): + the game (upgrades::update::Game), INSTALL
-  kGameUpdate = 120,   // + the game: UPDATE
   kInstallFile = 130, kInstallFileGo,  // INSTALL FROM A DOWNLOADED FILE; its ADD ANYWAY for a file without SHA256SUMS
-  kKitPlay = 150,  // + the game: PLAY for a game on the setup kit's contract (MW1 Rebuild, Inception's two)
   kCopy = 160,      // + the row (up to kCopyRows): GAME FILES' list of the copies on this computer (2026-11-24), one taken
-  kCopyPick = 168,
+  kCopyPick = 168,  // its PICK A FILE: the one picker (1.3.4 had it at kCopy + 1, the second row's id: that row opened the picker)
   kPageTabGame = 200, kPageTabNotes,  // a game's page's tabs (2.2.0): SETTINGS, WHAT'S NEW
-  kGear = 170,       // + the game: a panel's gear, its game's page (2026-11-24, docs/launcher.md, A game's page)
   kGameLink = 180,   // the page's LINK AN INSTALL (a picker), UNLINK, UNINSTALL, BACK
   kGameUnlink, kGameUninstall,
   kGameLocate,  // the rebuild row's LOCATE (BT-117): a copy already installed (linked), or a release's file (installed)
-  kFixGet = 210,     // + the needed game: a blocked card's GET <GAME> (2026-11-28): its DOWNLOAD, the needs question first
-  kFixSetUp = 220,   // + the needed game: SET UP <GAME>, its files screen (its game files are not set up)
-  kFixFiles = 230,   // + the game: GET GAME FILES, its catalog's original files fetched now (after a failure: its files screen)
-  kPageFiles = 300,  // + the game: a page's GAME FILES row's FIND YOUR COPY / CHANGE (BT-112): that game's find screen, back here
   kGameControls = 320,  // a game's page's CONTROLLERS (BT-164): a kit game whose status says `controls`
   kQuitStay = 360, kQuitStop,  // the box on every way out while something installs (BT-196): KEEP GOING, QUIT AND STOP
   kGameConfigure = 321, // a game's page's CONFIGURE (BT-133): a kit game whose status says `configure`
   kCtlSetUp = 330,      // + the device (0 the keyboard, then each controller): CONTROLLERS' SET UP
   kCtlCancel = 352,     // its CANCEL while one is set up
-  kPageOpen = 310,   // + the game: a needed game's row's OPEN ITS PAGE (BT-112): that game not installed
   kGetOriginal = 240,  // the files screen's DOWNLOAD THE GAME FILES (RETRY THE DOWNLOAD after a failure)
-  kUninstallGo, kUninstallAll, kUninstallBack,
-  kCover = 260,  // + the game: its cover on the main screen (2.5.0, BT-102): shown in the banner; double-clicked, its button
-  kUpdateTick = 250,  // + the row: UPDATE ALL's box, a row ticked or unticked (up to kMaxGames + 1 rows)  // UNINSTALL's confirm: the program, the program and its game files, KEEP IT  // its PICK A FILE: the one picker (1.3.4 had it at kCopy + 1, the second row's id: that row opened the picker)
+  kUninstallGo, kUninstallAll, kUninstallBack,  // UNINSTALL's confirm: the program, the program and its game files, KEEP IT
+  // One for each game: + the game (upgrades::update::Game). Room for a million of each, more than any list holds.
+  kEach = 1 << 20,
+  kGameInstall = 1 * kEach,  // ours, games on demand (sdl_games.h): INSTALL
+  kGameUpdate = 2 * kEach,   // UPDATE
+  kKitPlay = 3 * kEach,   // PLAY for a game on the setup kit's contract (MW1 Rebuild, Inception's two)
+  kGear = 4 * kEach,      // a panel's gear, its game's page (2026-11-24, docs/launcher.md, A game's page)
+  kFixGet = 5 * kEach,    // + the needed game: a blocked card's GET <GAME> (2026-11-28): its DOWNLOAD, the needs question first
+  kFixSetUp = 6 * kEach,  // + the needed game: SET UP <GAME>, its files screen (its game files are not set up)
+  kFixFiles = 7 * kEach,  // GET GAME FILES, its catalog's original files fetched now (after a failure: its files screen)
+  kFixEnd = 8 * kEach,
+  kPageFiles = 8 * kEach,  // a page's GAME FILES row's FIND YOUR COPY / CHANGE (BT-112): that game's find screen, back here
+  kPageOpen = 9 * kEach,   // a needed game's row's OPEN ITS PAGE (BT-112): that game not installed
+  kCover = 10 * kEach,     // its cover on the main screen (2.5.0, BT-102): shown in the banner; double-clicked, its button
+  kUpdateTick = 11 * kEach,  // + the row: UPDATE ALL's box, a row ticked or unticked
 };
 
 // A copy of a game's files on this computer, as GAME FILES lists them (2026-11-24: "the user should be able to pick
@@ -365,11 +369,11 @@ class Launcher {
   }
   ~Launcher() {
     // A quit never waits on the network (lead 2026-11-23): the checks' curls stopped before their threads are
-    // joined (games_check_, self_check_), else a home that hangs held the quit for its timeouts.
+    // joined (checks_, self_check_), else a home that hangs held the quit for its timeouts.
     sdlfe::stop_asking();
-    if (catalog_th_.joinable()) catalog_th_.join();  // its curl stopped above: at once
+    catalog_.stop();  // its curl stopped above: at once
     games_.close(1000);  // a status still being asked: its program stopped in moments, never waited for longer than this
-    games_check_.reset();
+    checks_.stop();
     self_check_.reset();
     bg_stage_.reset();  // its download stopped above (stop_asking) or by its own flag
     bg_game_.reset();   // the same; one waiting for its game to close stops waiting
@@ -604,9 +608,8 @@ class Launcher {
   void after_game_work(const own::Result& r);  // a game's install or update ended: the box's next, or the queue's
   std::string update_words(const UpdateRow& r) const;
   const char* update_kind(const UpdateRow& r) const;
-  // Offline (2026-11-27): every game's repo asked and none answered (a check run's unasked ones never count;
-  // MW3_LAUNCHER_OFFLINE in checks). Only the installed games are listed; with none, the status says what to do.
-  bool offline_ = false;
+  // Offline (2026-11-27, checks_.offline()): every game's repo asked and none answered (a check run's unasked ones never
+  // count; MW3_LAUNCHER_OFFLINE in checks). Only the installed games are listed; with none, the status says what to do.
   std::string empty_words_;  // the list's place, when it has no panel
   void offline_words();
   upgrades::update::Verdict::Kind self_kind_ = upgrades::update::Verdict::kFailed;  // the last answer about the launcher
@@ -639,8 +642,8 @@ class Launcher {
   // missing gets them from its catalog's source without a press, once for each state (docs/launcher.md, Original files
   // on their own). A failure is kept until the player acts or the next start; never tried again in a loop.
   bool auto_original();
-  bool original_tried_[upgrades::update::kMaxGames] = {};
-  std::string original_failed_[upgrades::update::kMaxGames];
+  core::PerGame<bool> original_tried_;
+  core::PerGame<std::string> original_failed_;
   bool original_auto_ = false;  // the kOriginal work is shown on its card (no DOWNLOAD screen around it)
   int original_panel_ = -1;     // that card's place in panels_ (its progress line, model())
   bool can_fetch_original(int i) const;  // its catalog lists a source for the version it is
@@ -654,7 +657,7 @@ class Launcher {
   };
   Blocked blocked(int i);
   int setup_game() const;
-  std::string card_logged_[upgrades::update::kMaxGames];  // each card's button as last logged (the checks read it)
+  core::PerGame<std::string> card_logged_;  // each card's button as last logged (the checks read it)
   bool needs_play_ = false;  // the needs question came from a card's GET <GAME>: the card's own game stays as it is
   int needs_wait_ = -1;      // a press whose needs' checks are still asking: asked again once they answer
   bool needs_wait_play_ = false;
@@ -807,8 +810,8 @@ class Launcher {
   bool page_confirm_ = false;    // its UNINSTALL asked: the confirm in its place
   rekit::InstallFiles own_rest_;  // what in its game files is not the game's, for that question
   bool asked_update_ = false;    // the running UPDATE is the game's own (--update, G3): a linked copy updated in place
-  sdlfe::games::SetupCopy setup_copy_[upgrades::update::kMaxGames];  // the linked copy's Setup install (BT-223)
-  sdlfe::games::Removal removal_[upgrades::update::kMaxGames];  // why the linked copy is not the launcher's to remove (its row)
+  core::PerGame<sdlfe::games::SetupCopy> setup_copy_;  // the linked copy's Setup install (BT-223)
+  core::PerGame<sdlfe::games::Removal> removal_;  // why the linked copy is not the launcher's to remove (its row)
   std::vector<UiPanel> rows_;    // the page's rows
   bool page_notes_ = false;  // the page's tab: WHAT'S NEW (2.2.0, docs/launcher.md, A game's page)
   core::Notes whats_new_;    // each game's notes, and which were seen
@@ -826,7 +829,7 @@ class Launcher {
     }
   };
   std::unique_ptr<NotesAsk> notes_ask_;
-  bool notes_asked_[upgrades::update::kMaxGames] = {};
+  core::PerGame<bool> notes_asked_;
   void start_notes_ask(int i);
   void take_notes_ask();
   std::vector<UiLine> page_notes_lines(int i);
@@ -900,32 +903,18 @@ class Launcher {
   bool gone(int i);
   void clear_old_files(const std::string& own, const char* what);
   std::string own_files(int i);  // the game files UNINSTALL may remove with the program (see its definition)
-  upgrades::update::GameCheck checks_[upgrades::update::kMaxGames];
-  struct GamesCheck {
-    std::thread th;
-    std::atomic<bool> done{false};
-    upgrades::update::GameCheck result[upgrades::update::kMaxGames];
-    ~GamesCheck() {
-      if (th.joinable()) th.join();
-    }
-  };
-  std::unique_ptr<GamesCheck> games_check_;
+  core::Newest checks_;
   // The catalog fetched while open (2026-11-27, docs/launcher.md, A catalog fetched while open): one fetch at a time on
   // its thread; what it cached put in use at the next idle moment (catalog_waits_for), never one start later.
   catalog::Here here_;
   bool check_run_ = false;
-  std::thread catalog_th_;
-  std::atomic<bool> catalog_done_{false}, catalog_new_{false};
-  bool catalog_asking_ = false, catalog_pending_ = false;
-  bool catalog_start_wait_ = false;  // the start's fetch is not yet in use: no original files from a cached, older catalog (BT-63)
+  core::CatalogFetch catalog_;
   // One bar for a press (2026-11-27, docs/launcher.md, One bar for a press): DOWNLOAD (the game, its original files,
   // their setup), UPDATE, UPDATE ALL, the launcher's own update; its parts' bytes one total.
   std::unique_ptr<job::Job> job_;
   int job_count_ = 0;        // the presses so far: its group's id in the state
   std::string job_said_;     // its last logged part line
   Uint64 job_logged_ms_ = 0;
-  std::string catalog_waiting_;  // what the newer one waits for, said once
-  Uint64 catalog_next_ms_ = 0;   // the next fetch every few hours (MW3_CATALOG_EVERY_S, checks; 4 h)
   // The launcher's own update, asked at every start (2026-11-23): check_for_updates on a thread, both homes,
   // never a prompt; a newer one turns the bottom left's CHECK FOR UPDATES into UPDATE AVAILABLE <v>, pulsing
   // (2026-11-29; header pill before), which opens the UPDATE screen (kSelfUpdate). Nothing downloads until the
@@ -979,7 +968,7 @@ class Launcher {
     }
   };
   std::unique_ptr<BgGame> bg_game_;
-  bool auto_tried_[upgrades::update::kMaxGames] = {};
+  core::PerGame<bool> auto_tried_;
   void auto_update_games();
   // The background update of game i (-1: any) told to stop, for work that changes the game's folder: that work's
   // thread ends it before it touches the folder. Null when there is none (BT-174).
@@ -1021,11 +1010,11 @@ class Launcher {
     std::string log;      // MechWarrior 3's or Pirate's Moon's mw3.log, its last line read if it fails at its start
     std::filesystem::file_time_type since{};  // its start, by the files' clock: a log older than it is not this run's
   };
-  Run runs_[upgrades::update::kMaxGames];
-  bool running(int i) const { return i >= 0 && i < upgrades::update::kMaxGames && runs_[i].p; }
+  core::PerGame<Run> runs_;
+  bool running(int i) const { return i >= 0 && runs_[i].p; }
   bool any_running() const;
   bool any_starting() const;  // a game before its first frame: the launcher waits for it, as it always has
-  bool update_after_[upgrades::update::kMaxGames] = {};  // an UPDATE pressed while its game ran: done when it exits
+  core::PerGame<bool> update_after_;  // an UPDATE pressed while its game ran: done when it exits
   void track(int i, SDL_Process* p, const std::string& name, bool kit);
   void game_exited(int i, int code);
   void mount_wait(Run& r);
@@ -1287,10 +1276,7 @@ void Launcher::resolve_game(int i, bool refresh) {
   if (refresh && i == kMw1At) find_mw1(), mw1_program_ = mw1_remake_ ? program_tag(i) : std::string();
   kit_ask(i, refresh ? kFindCopy : kNoMore);
   if (!refresh) return;
-  using GC = upgrades::update::GameCheck;
-  GC& c = checks_[i];
-  if ((c.kind == GC::kNewer || c.kind == GC::kUpToDate) && !c.release.tag.empty())
-    c.kind = tag_of(i).empty() || upgrades::update::compare_game(c.release.tag, tag_of(i)) > 0 ? GC::kNewer : GC::kUpToDate;
+  checks_.installed(i, tag_of(i));
 }
 
 // Game i's program records itself here (mw3 and mw3pm since 1.3.5; MechWarrior 1 Remake since its 1.1.0, in
@@ -1723,9 +1709,9 @@ void Launcher::uninstall_go(bool files) {
 // asks only a stand-in (MW3_GAMES_API), never GitHub or git.owenmorgan.com, unless it is a live check (MW3_LIVE_CHECK).
 void Launcher::start_games_check() {
   if ((o_.hidden || !o_.shot.empty()) && !sdlfe::family::sdl_env("GAMES_API") && !sdlfe::live_check()) {  // a shot is a check run too
-    for (auto& c : checks_) c.kind = upgrades::update::GameCheck::kFailed, c.words = "not asked in a check run";
+    for (int i = 0; i < upgrades::update::game_count(); ++i) checks_[i].kind = upgrades::update::GameCheck::kFailed, checks_[i].words = "not asked in a check run";
     std::printf("mw3: launcher: games: not asked in a check run\n");
-    if (sdlfe::family::sdl_env("LAUNCHER_OFFLINE")) offline_ = true, offline_words(), std::printf("mw3: launcher: offline: only the installed games listed\n");  // checks
+    if (sdlfe::family::sdl_env("LAUNCHER_OFFLINE")) checks_.set_offline(true), offline_words(), std::printf("mw3: launcher: offline: only the installed games listed\n");  // checks
     return;
   }
   if (!o_.shot.empty()) {  // a shot is drawn once: its answers first
@@ -1733,18 +1719,10 @@ void Launcher::start_games_check() {
       if (!games_[i].beside && !removed_away(i)) checks_[i] = sdlfe::games::check(upgrades::update::game_at(i), tag_of(i)), keep_notes(i, checks_[i].notes, checks_[i].from_catalog);
     return;
   }
-  games_check_ = std::make_unique<GamesCheck>();
-  GamesCheck* gc = games_check_.get();
-  std::string tags[upgrades::update::kMaxGames];
-  bool ask[upgrades::update::kMaxGames];
-  for (int i = 0; i < upgrades::update::game_count(); ++i) tags[i] = tag_of(i), ask[i] = !games_[i].beside && !removed_away(i);
-  gc->th = std::thread([gc, tags = std::vector<std::string>(tags, tags + upgrades::update::game_count()), asks = std::vector<bool>(ask, ask + upgrades::update::game_count())] {
-    std::vector<std::thread> each;  // every game at once (BT-96)
-    for (int i = 0; i < upgrades::update::game_count(); ++i)
-      if (asks[i]) each.emplace_back([gc, i, tag = tags[i]] { gc->result[i] = sdlfe::games::check(upgrades::update::game_at(i), tag); });
-    for (std::thread& t : each) t.join();
-    gc->done = true;
-  });
+  std::vector<core::Newest::Ask> asks;
+  for (int i = 0; i < upgrades::update::game_count(); ++i)
+    if (!games_[i].beside) asks.push_back({i, tag_of(i), !removed_away(i)});
+  checks_.ask(std::move(asks), [](int i, const std::string& tag) { return sdlfe::games::check(upgrades::update::game_at(i), tag); });
 }
 
 // The launcher's own update asked at the start (2026-11-23), quietly: a thread, the main screen never waiting
@@ -1823,14 +1801,12 @@ static Uint64 catalog_every_ms() {
 // FOR UPDATES, after an install or update, and every few hours. What it caches is put in use by take_catalog.
 void Launcher::start_catalog_fetch(const char* why) {
   bool allow_file = false;
-  if (catalog_asking_ || here_.write_dir.empty() || !catalog::may_fetch(check_run_, &allow_file)) return;
-  catalog_next_ms_ = SDL_GetTicks() + catalog_every_ms();
-  catalog_asking_ = true, catalog_done_ = false, catalog_new_ = false;
+  if (catalog_.asking() || here_.write_dir.empty() || !catalog::may_fetch(check_run_, &allow_file)) return;
+  catalog_.next_at(SDL_GetTicks() + catalog_every_ms());
   std::printf("mw3: launcher: catalog: fetched again (%s)\n", why);
-  catalog_th_ = std::thread([this, h = here_, allow_file] {
-    if (const char* d = check_run_ ? sdlfe::family::sdl_env("CATALOG_FETCH_DELAY_MS") : nullptr) SDL_Delay(static_cast<Uint32>(std::atoi(d)));  // checks: a slow fetch
-    catalog_new_ = catalog::fetch(h, allow_file);
-    catalog_done_ = true;
+  catalog_.begin([check_run = check_run_, h = here_, allow_file] {
+    if (const char* d = check_run ? sdlfe::family::sdl_env("CATALOG_FETCH_DELAY_MS") : nullptr) SDL_Delay(static_cast<Uint32>(std::atoi(d)));  // checks: a slow fetch
+    return catalog::fetch(h, allow_file);
   });
 }
 
@@ -1838,26 +1814,21 @@ void Launcher::start_catalog_fetch(const char* why) {
 // and CHECK FOR UPDATES' asks answered, the list on screen. Null: now.
 const char* Launcher::catalog_waits_for() const {
   if (work_ || !update_queue_.empty() || upd_box_ == kRunBox) return "an install, an update or a setup is running";
-  if (games_check_) return "the games' releases are being asked";
+  if (checks_.asking()) return "the games' releases are being asked";
   if (screen_ != kMain) return "another screen is open";
   return nullptr;
 }
 
 void Launcher::take_catalog() {
-  if (catalog_asking_ && catalog_done_) {
-    catalog_th_.join();
-    catalog_asking_ = false;
-    catalog_pending_ = catalog_pending_ || catalog_new_;
-  }
-  if (!catalog_asking_ && !catalog_pending_) catalog_start_wait_ = false;
-  if (!catalog_asking_ && catalog_next_ms_ && SDL_GetTicks() >= catalog_next_ms_) start_catalog_fetch("every few hours");
-  if (!catalog_asking_ && !catalog_pending_) counts_start(true);  // the fetched catalog nothing newer: the one in use
-  if (!catalog_pending_) return;
+  catalog_.collect();
+  if (catalog_.due(SDL_GetTicks())) start_catalog_fetch("every few hours");
+  if (!catalog_.asking() && !catalog_.pending()) counts_start(true);  // the fetched catalog nothing newer: the one in use
+  if (!catalog_.pending()) return;
   if (const char* w = catalog_waits_for()) {
-    if (catalog_waiting_ != w) catalog_waiting_ = w, std::printf("mw3: launcher: catalog: a newer one waits: %s\n", w);
+    if (catalog_.waits(w)) std::printf("mw3: launcher: catalog: a newer one waits: %s\n", w);
     return;
   }
-  catalog_pending_ = false, catalog_start_wait_ = false, catalog_waiting_.clear();
+  catalog_.used();
   const int before = upgrades::update::game_count();
   const bool applied = catalog::apply_newer(here_);
   counts_start(true);
@@ -1995,31 +1966,13 @@ void Launcher::job_tick() {
 }
 
 void Launcher::take_games_check() {
-  if (!games_check_ || !games_check_->done) return;
-  games_check_->th.join();
-  for (int i = 0; i < upgrades::update::game_count(); ++i) {
-    if (games_[i].beside) continue;
-    using GC = upgrades::update::GameCheck;
-    const GC& now = games_check_->result[i];
-    if (now.kind == GC::kFailed && (checks_[i].kind == GC::kNewer || checks_[i].kind == GC::kUpToDate)) continue;  // asked again, not answered: as known
-    checks_[i] = now;
-    keep_notes(i, now.notes, now.from_catalog);
-    if ((now.kind == GC::kNewer || now.kind == GC::kUpToDate) && !now.release.tag.empty())  // installed or updated while it was asked
-      checks_[i].kind = tag_of(i).empty() || upgrades::update::compare_game(now.release.tag, tag_of(i)) > 0 ? GC::kNewer : GC::kUpToDate;
-    std::printf("mw3: launcher: games: %s: %s\n", upgrades::update::game_info(upgrades::update::game_at(i)).key, checks_[i].words.c_str());
-  }
-  {
-    bool any = false, answered = false;
-    for (int i = 0; i < upgrades::update::game_count(); ++i) {
-      if (games_[i].beside) continue;
-      any = true;
-      answered = answered || checks_[i].kind != upgrades::update::GameCheck::kFailed;
-    }
-    const bool was = offline_;
-    offline_ = any && !answered;
-    if (offline_ != was) std::printf("mw3: launcher: %s\n", offline_ ? "offline: only the installed games listed" : "online again: every game listed");
-  }
-  games_check_.reset();
+  const bool was = checks_.offline();
+  if (!checks_.take([this](int i) { return tag_of(i); }, [this](int i, const upgrades::update::GameCheck& c) {
+        keep_notes(i, c.notes, c.from_catalog);
+        std::printf("mw3: launcher: games: %s: %s\n", upgrades::update::game_info(upgrades::update::game_at(i)).key, c.words.c_str());
+      }))
+    return;
+  if (checks_.offline() != was) std::printf("mw3: launcher: %s\n", was ? "online again: every game listed" : "offline: only the installed games listed");
   offline_words();
   if (screen_ == kMain) layout();
   recheck_done();
@@ -2038,7 +1991,7 @@ void Launcher::recheck() {
   rechecking_ = true;
   start_catalog_fetch("CHECK FOR UPDATES");  // the list too, fresh (the owner, 2026-11-27)
   status_ = "Checking for updates...", status_good_ = true;
-  if (!games_check_) start_games_check();  // the start's own still out: its answer is this one's
+  if (!checks_.asking()) start_games_check();  // the start's own still out: its answer is this one's
   if (!self_check_) start_self_check();
   layout();
   recheck_done();
@@ -2051,13 +2004,13 @@ void Launcher::offline_words() {
   bool installed = false;
   for (int i = 0; i < upgrades::update::game_count(); ++i) installed = installed || !game_bin(i).empty();
   const std::string was = empty_words_;
-  empty_words_ = offline_ && !installed ? kOffline : "";
+  empty_words_ = checks_.offline() && !installed ? kOffline : "";
   if (empty_words_ != was && !empty_words_.empty()) std::printf("mw3: launcher: %s\n", kOffline);
-  if (offline_ && !installed && status_.rfind("Couldn't check", 0) == 0) status_.clear();  // said once, in the middle
+  if (checks_.offline() && !installed && status_.rfind("Couldn't check", 0) == 0) status_.clear();  // said once, in the middle
 }
 
 void Launcher::recheck_done() {
-  if (!rechecking_ || games_check_ || self_check_) return;
+  if (!rechecking_ || checks_.asking() || self_check_) return;
   rechecking_ = false;
   std::string games, unasked;
   for (int i : game_updates())
@@ -2722,7 +2675,7 @@ bool Launcher::get_original(int i) {
   if (i < 0 || i >= game_count() || game_bin(i).empty()) return false;
   const CatalogGame& e = catalog_game(game_at(i));
   if (e.original.empty() && e.compact.empty()) return false;
-  if (catalog_start_wait_) {  // a cached catalog may still list sources the live one no longer does
+  if (catalog_.start_waits()) {  // a cached catalog may still list sources the live one no longer does
     std::printf("mw3: launcher: original: %s: not fetched yet: the start's catalog fetch has not finished\n", e.key.c_str());
     return false;
   }
@@ -2838,7 +2791,7 @@ bool Launcher::can_fetch_original(int i) const {
 }
 
 void Launcher::original_state_changed(int i) {
-  if (i < 0 || i >= upgrades::update::kMaxGames) return;
+  if (i < 0) return;
   original_tried_[i] = false, original_failed_[i].clear();
 }
 
@@ -2846,7 +2799,7 @@ void Launcher::original_state_changed(int i) {
 // are missing and whose catalog lists a source gets them, on its card. A check run (hidden, a shot) only with
 // MW3_LAUNCHER_AUTO_ORIGINAL=1 (checks) or a live check, so no other check fetches anything it did not ask for.
 bool Launcher::auto_original() {
-  if (catalog_start_wait_) return false;
+  if (catalog_.start_waits()) return false;
   if (work_ || wait_.on() || screen_ != kMain || asking_ || ask_pending_ || upd_box_ != kNoBox || !update_queue_.empty()) return false;
   if (o_.check && !sdlfe::family::sdl_env("LAUNCHER_AUTO_ORIGINAL") && !live_check()) return false;
   for (int i = 0; i < upgrades::update::game_count(); ++i) {
@@ -3869,10 +3822,10 @@ std::vector<int> Launcher::shown_games() const {
   std::vector<int> out;
   for (const upgrades::update::CatalogGame& e : upgrades::update::active_catalog().games) {
     upgrades::update::Game g;
-    if (!upgrades::update::game_of_key(e.key, &g)) continue;  // past kMaxGames
+    if (!upgrades::update::game_of_key(e.key, &g)) continue;
     const int i = static_cast<int>(g);
     const bool here = !game_bin(i).empty(), out_now = checks_[i].kind == GC::kNewer || checks_[i].kind == GC::kUpToDate;
-    if (!here && (offline_ || e.state == upgrades::update::CatalogGame::kRemoved)) continue;
+    if (!here && (checks_.offline() || e.state == upgrades::update::CatalogGame::kRemoved)) continue;
     if (!here && !out_now && e.state == upgrades::update::CatalogGame::kComingSoon && !e.panel_before_release) continue;
     out.push_back(i);
   }
@@ -3947,7 +3900,7 @@ void Launcher::layout() {
         int upd = -1;                  // the game whose UPDATE splits the button
         std::string tip;               // a blocked card's list of what is missing (the status line, under the mouse)
       };
-      Panel pn[upgrades::update::kMaxGames];
+      core::PerGame<Panel> pn;
       auto fix_keep = [](Panel& p) { p.keep.resize(p.lines.size(), 0); };
       auto button = [](int i) { return upgrades::update::catalog_game(upgrades::update::game_at(i)).button.c_str(); };
       auto update_line = [&](Panel& p, int i) {  // the split's version, on the card (the segment says UPDATE)
@@ -4167,7 +4120,7 @@ void Launcher::layout() {
           b.kind = "amber", b.name = p.name + " CANCEL";
         } else {
           // One word (BT-110): what blocks it (GET <GAME>, SET UP <GAME>, GET GAME FILES) is SET UP; its tip says what.
-          const bool fix = !run && p.id >= kFixGet && p.id < kFixFiles + upgrades::update::kMaxGames;
+          const bool fix = !run && p.id >= kFixGet && p.id < kFixEnd;
           Button& b = add(p.id, "banner", fix ? std::string("SET UP") : label, "", p.on && !run);
           b.kind = split ? "amber split" : "amber", b.name = p.name, b.tip = p.tip;
         }
@@ -4518,7 +4471,7 @@ void Launcher::layout() {
       std::printf("mw3: launcher: game files: %s | %s | %s | %s\n", f.title.c_str(), f.tag.c_str(), f.desc.c_str(), said.c_str());
     }
     for (const Button& b : buttons_)
-      if (screen_ == kGamePage && b.id >= kGameInstall && b.id < kGameInstall + upgrades::update::kMaxGames && b.log_name() == "DOWNLOAD") std::printf("mw3: launcher: game files: DOWNLOAD %s\n", b.enabled ? "lit" : "dim");
+      if (screen_ == kGamePage && b.id >= kGameInstall && b.id < kGameInstall + kEach && b.log_name() == "DOWNLOAD") std::printf("mw3: launcher: game files: DOWNLOAD %s\n", b.enabled ? "lit" : "dim");
     for (const UiPanel& r : screen_ == kGamePage ? rows_ : std::vector<UiPanel>()) {  // BT-117: THE REBUILD
       std::string said;
       for (const Button& b : buttons_)
@@ -6518,11 +6471,11 @@ LauncherChoice Launcher::run() {
     const char* start = sdlfe::family::sdl_env("CATALOG_START");
     if ((!check_run_ && settings::on(settings::kCatalogAtStart)) || (start && std::strcmp(start, "late") == 0)) {
       start_catalog_fetch("the start");
-      catalog_start_wait_ = catalog_asking_;
+      catalog_.begun_at_start();
     }
-    else catalog_next_ms_ = SDL_GetTicks() + catalog_every_ms();
+    else catalog_.next_at(SDL_GetTicks() + catalog_every_ms());
   }
-  counts_start(!catalog_asking_);  // the catalog in use names its addresses now, or no fetch will come
+  counts_start(!catalog_.asking());  // the catalog in use names its addresses now, or no fetch will come
   std::printf("mw3: launcher: art %.0f ms, font %.0f ms, the statuses and the install search %.0f ms\n", ms(t0, t_art),
               ms(t_art, t_font), ms(t_font, t_install));
   // The first start's notes (no install= in mw3.cfg yet: PLAY saves one),
@@ -6812,7 +6765,7 @@ LauncherChoice Launcher::run() {
     take_notes_ask();
     take_catalog();
     job_tick();
-    for (int i = 0; i < upgrades::update::kMaxGames && !work_; ++i)  // an UPDATE that waited for its game's end
+    for (int i = 0; i < upgrades::update::game_count() && !work_; ++i)  // an UPDATE that waited for its game's end
       if (update_after_[i] && !running(i)) update_after_[i] = false, install_game(i);
     if (needs_wait_ >= 0 && !work_ && screen_ == kMain && !needs_asking(needs_wait_)) {  // a DOWNLOAD that waited for a need's check
       const int g = needs_wait_;

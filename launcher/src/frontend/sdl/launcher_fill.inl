@@ -342,8 +342,8 @@ state::State Launcher::fill() {
 #endif
   for (const GC& c : checks_)
     if (!c.from_catalog && (c.kind == GC::kNewer || c.kind == GC::kUpToDate || c.kind == GC::kNoRelease)) s.online = true;
-  if (offline_) s.online = false;
-  s.checking = rechecking_ || games_check_ || self_check_;
+  if (checks_.offline()) s.online = false;
+  s.checking = rechecking_ || checks_.asking() || self_check_;
   if (self_update_) {
     s.update = state::Game::Update{upgrades::update::plain_version(self_update_->release.tag), false};
     s.update_status = !bg_stage_ ? "available" : !bg_stage_->done ? "downloading" : bg_stage_->staged ? "restart" : "available";

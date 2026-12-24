@@ -10,6 +10,11 @@
 #include "rekit/catalog.h"
 #include "upgrades/update/update.h"
 
+namespace sdlfe::core {  // core/catalog.h
+struct ListRules;
+class UsableCatalog;
+}  // namespace sdlfe::core
+
 namespace upgrades::update {
 
 // A game by its place in the catalog in use (game_at): the family's known games first (family_games.h), then the
@@ -44,20 +49,19 @@ const Catalog& builtin_catalog();
 // The catalog in use this run (b7, 2026-11-26): the built-in one unless the launcher's start set another (the fetched
 // one cached, merged over it) before any game was looked up. A later use_catalog is refused (false): the catalog's
 // strings stay put for the run (GameInfo points into them).
-bool use_catalog(const Catalog& c);
+bool use_catalog(const sdlfe::core::UsableCatalog& c);
 // A newer catalog put in use while the launcher is open (2026-11-27): every game keeps its Game (its index), a game
-// the new one lacks keeps its last entry (catalogs never drop one), and new games follow, up to kMaxGames. The
+// the new one lacks keeps its last entry (catalogs never drop one), and new games follow. The
 // catalog it replaces stays alive (a thread may still hold its entries). False when `c` lacks one of the six known.
-bool replace_catalog(const Catalog& c);
+bool replace_catalog(const sdlfe::core::UsableCatalog& c);
 const Catalog& active_catalog();
 // The homes in use this run (the catalog in use's), by order: what the releases lists and the catalog fetch ask
 // before GitHub, and so what a download falls back on (other_homes).
 const std::vector<CatalogHome>& active_homes();
 // The family's GitHub owner (family.json's "owner", held as its address: check_paths.py).
 std::string catalog_owner();
-// Its games this run, kMaxGames at most: the family's known games (family_games.h, in that order), then the
+// Its games this run: the family's known games (family_games.h, in that order), then the
 // catalog's others (a fetched catalog's new games, on the setup kit's contract: their Game is their place, 6 and up).
-constexpr int kMaxGames = 10;  // the launcher's per-game button ids leave room for ten
 int game_count();
 Game game_at(int i);
 // The catalog's entry of a game this run; every one of game_count()'s has one.
@@ -72,9 +76,10 @@ bool game_of_key(const std::string& key, Game* g);
 // JSON, no lists, a newer format).
 bool read_fetched_catalog(const std::string& json, const std::string& launcher_version, Catalog* out,
                           std::vector<std::string>* ignored, std::string* why);
+sdlfe::core::ListRules list_rules(const std::string& launcher_version);  // that reading's, for the core's
 // `fetched` over `builtin` when its revision is higher, else `builtin` as it is: a family or game by its key
 // replaced, a new one added, the rest the built-in's. A game whose family neither lists is left out (in `ignored`).
-// (A fetched one need list only what it changes; the games past kMaxGames are left out when it is put in use.)
+// (A fetched one need list only what it changes.)
 Catalog merged_catalog(const Catalog& builtin, const Catalog& fetched, std::vector<std::string>* ignored = nullptr);
 
 // The catalog's entry as the code's older shape (its strings the catalog in use's, alive for the program's run).
@@ -160,6 +165,9 @@ std::string next_id(const LauncherNext& n);  // its tag and its files' sums: ano
 std::string game_version(const std::string& tag);
 // Two of a game's tags (or versions) by their numbers: <0, 0, >0.
 int compare_game(const std::string& a, const std::string& b);
+// A release's version ("v1.5.2", "v1.5.2-16-gHASH-dirty", "1.5.2"); a build's "unknown" or bare commit is not one,
+// and takes every entry (a development build).
+bool release_version(const std::string& v);
 
 // The sources a download of a game's original files tries, in order: every "original", then each "compact" the game
 // sets up: no game_min, or `installed` (the game's own version, its status's: "v1.7.0", "pm-v1.2.12") known and not
@@ -170,3 +178,7 @@ std::vector<CatalogGame::Original> original_sources(const CatalogGame& g, const 
 std::string size_words(uint64_t bytes);
 
 }  // namespace upgrades::update
+
+#ifdef REKIT_TEST_BUILD  // any list put in use, for test programs
+#include "core/catalog.h"
+#endif

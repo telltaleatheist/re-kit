@@ -242,7 +242,7 @@ Every value of `enum Id` in launcher.cpp. The right column is section 2's action
 | Work covers the whole launcher: nothing else can be looked at during a 600 MB download | No. The page shows jobs where it likes |
 | One status line, so a second message hides the first | No. The last five are kept, and a game's failure stays with the game |
 | A failed search opens the file window by itself | No on a page: it says "Not found on this computer" beside the pick buttons. It surprises on a controller |
-| Four copies listed at most, ten games at most (`kMaxGames`) | No limit |
+| Four copies listed at most | No limit |
 | The picked game forgotten at the next start | No. The page stores it (2.8) |
 | Some asks stop the picture for up to 60 s (a game's `--describe`, `--copies`, `--search`; `--controls`) | No. They become jobs |
 | Escape or B on the main screen quits | The page's choice; the event is only `back` |

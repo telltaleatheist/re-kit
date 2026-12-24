@@ -63,7 +63,14 @@ the start. The player can move the folder while the launcher is open, and a kept
 
 **Where a part lives:** `launcher/src/core`. Its library links the kit alone, no SDL, and so does its test program, so a
 call to a window, a drawing or a family's name fails the link. In it since step 3 (BT-210): Clock, Counts, Notes, the
-settings with their rows, and Store. Since step 4 (BT-211): Games (`core/games.h`) and the asks (`core/asks.h`).
+settings with their rows, and Store. Since steps 4 and 5 (BT-211): Games (`core/games.h`), the asks (`core/asks.h`), the
+games list (`core/catalog.h`) and the newest versions (`core/newest.h`).
+
+**Which games list may be used since step 5 (BT-211):** the types say it, so an unchecked one doesn't compile.
+`signed_list` is the one place a list's signature is checked, and the only one that makes a `SignedList`. What is put in
+use is a `UsableCatalog`, made of the launcher's own list and signed ones. The one exception has its name in the code:
+`KeptEntry::from_disk_without_a_signature`, the entry of a game still on this computer that later lists dropped. Test
+programs alone (`REKIT_TEST_BUILD`) can put any list in use. There is no fixed number of games.
 
 ### 1.3 Threads
 
@@ -123,7 +130,6 @@ BT-177 and BT-178 own these. BT-177's are done: gone, from family.json, or only 
 | Fixed names left: MW3_LAUNCHER_WATCHES (MechWarrior 3 reads it), MW3_RESTARTED_FROM (MechWarrior 3's own restart sets it), "mw3:" before log lines | several | BT-178; the others are done (BT-177, BT-227) |
 | Only games 0 and 1 have files the launcher copied itself, a data folder that moves, and no `--status` when old | `own_files`, `files_pm_`, `older_game` | not listed: add to BT-177's hook |
 | "on GitHub" in a game page's words | `layout` | not listed; a family may publish elsewhere. The words go to the page |
-| Ten games at most | `kMaxGames`, the button ids' ranges | not listed; step 4 here |
 
 ## 2. The steps
 

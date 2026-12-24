@@ -49,6 +49,25 @@ int compare_versions(const std::string& a, const std::string& b) {
   return 0;
 }
 
+Platform this_platform() {
+#if defined(_WIN32)
+  return Platform::kWindows;
+#elif defined(__APPLE__)
+  return Platform::kMac;
+#else
+  return Platform::kLinux;
+#endif
+}
+
+bool release_version(const std::string& v) {
+  const size_t d = !v.empty() && v[0] == 'v' ? 1 : 0;
+  const size_t dot = v.find('.', d);
+  if (dot == std::string::npos || dot == d) return false;
+  for (size_t i = d; i < dot; ++i)
+    if (!std::isdigit(static_cast<unsigned char>(v[i]))) return false;
+  return dot + 1 < v.size() && std::isdigit(static_cast<unsigned char>(v[dot + 1]));
+}
+
 std::vector<std::string> notes_lines(const std::string& markdown) {
   std::vector<std::string> out;
   const auto inline_marks = [](std::string s) {

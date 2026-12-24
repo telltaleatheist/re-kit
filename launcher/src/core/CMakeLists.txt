@@ -2,8 +2,10 @@
 # drawing, no family's names. A call that needs one of those stops rekit_launcher_core_tests' link.
 add_library(rekit_launcher_core STATIC
   asks.cpp
+  catalog.cpp
   counts.cpp
   games.cpp
+  newest.cpp
   notes.cpp
   setting_rows.cpp
   store.cpp
@@ -19,8 +21,8 @@ set_target_properties(rekit_launcher_core PROPERTIES CXX_STANDARD 17)
 if(PROJECT_IS_TOP_LEVEL)
   set(kit ${CMAKE_CURRENT_SOURCE_DIR}/../../..)
   set(tests ${kit}/launcher/tests/core)
-  add_executable(rekit_launcher_core_tests ${kit}/tests/main.cpp ${tests}/test_core_counts.cpp ${tests}/test_core_games.cpp ${tests}/test_core_notes.cpp
-                 ${tests}/test_core_settings.cpp ${tests}/test_core_store.cpp)
+  add_executable(rekit_launcher_core_tests ${kit}/tests/main.cpp ${tests}/test_core_catalog.cpp ${tests}/test_core_counts.cpp ${tests}/test_core_games.cpp
+                 ${tests}/test_core_newest.cpp ${tests}/test_core_notes.cpp ${tests}/test_core_settings.cpp ${tests}/test_core_store.cpp)
   target_include_directories(rekit_launcher_core_tests PRIVATE ${kit}/tests)
   target_compile_definitions(rekit_launcher_core_tests PRIVATE REKIT_TEST_TMP_ROOT="${CMAKE_BINARY_DIR}")
   target_link_libraries(rekit_launcher_core_tests PRIVATE rekit_launcher_core rekit_test_build)

@@ -1,19 +1,16 @@
 #include "upgrades/update/games.h"
+#include "core/catalog.h"
 #include "frontend/sdl/family_games.h"
 #include "frontend/sdl/family.h"
 #include "frontend/sdl/run_log.h"
 #include "upgrades/update/whats_new.h"
 
 #include <algorithm>
-#include <atomic>
-#include <cctype>
 #include <fstream>
 #include <iterator>
-#include <mutex>
 #include <tuple>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
 #include <ctime>
 
 #include "upgrades/update/json_reader.h"
@@ -35,75 +32,19 @@ std::vector<std::string> known_keys() {
   return k;
 }
 
-
-// A file name the launcher may fetch and keep beside the catalog: letters, digits, '_', '-', '.', ending .png.
-bool plain_png(const std::string& n) {
-  if (n.size() < 5 || n.size() > 64 || n.compare(n.size() - 4, 4, ".png") != 0 || n.find("..") != std::string::npos) return false;
-  for (char c : n)
-    if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_' && c != '-' && c != '.') return false;
-  return true;
+// Never destroyed: a thread may still read it as the program ends.
+sdlfe::core::CatalogInUse& in_use() {
+  static auto& c = *new sdlfe::core::CatalogInUse;
+  return c;
 }
 
-// A name a fetched entry puts in a path (its key, its program, its assets): letters, digits and `extra`, no "..".
-bool plain_name(const std::string& n, const char* extra) {
-  if (n.empty() || n.size() > 96 || n.find("..") != std::string::npos) return false;
-  for (char c : n)
-    if (!std::isalnum(static_cast<unsigned char>(c)) && !std::strchr(extra, c)) return false;
-  return true;
-}
-
-// A release's version ("v1.5.2", "v1.5.2-16-gHASH-dirty", "1.5.2"); a build's "unknown" or bare commit is not one,
-// and takes every entry (a development build).
-bool release_version(const std::string& v) {
-  const size_t d = !v.empty() && v[0] == 'v' ? 1 : 0;
-  const size_t dot = v.find('.', d);
-  if (dot == std::string::npos || dot == d) return false;
-  for (size_t i = d; i < dot; ++i)
-    if (!std::isdigit(static_cast<unsigned char>(v[i]))) return false;
-  return dot + 1 < v.size() && std::isdigit(static_cast<unsigned char>(v[dot + 1]));
-}
-
-// The catalog in use this run, made once: its games by Game (the six known, then its others), their GameInfo.
-struct Active {
-  Catalog cat;
-  std::vector<const CatalogGame*> by_game;
-  std::vector<GameInfo> info;
-};
-std::mutex g_active_mutex;
-std::atomic<const Active*> g_active{nullptr};
-
-// Null when `c` lacks one of the known games.
-const Active* make_active(const Catalog& c, std::string* missing) {
-  auto* a = new Active{c, {}, {}};  // kept for the run: GameInfo points into it
-  const std::vector<std::string> kKeys = known_keys();
-  for (const std::string& k : kKeys) {
-    const CatalogGame* e = nullptr;
-    for (const CatalogGame& g : a->cat.games)
-      if (g.key == k) e = &g;
-    if (!e) return *missing = k, delete a, nullptr;
-    a->by_game.push_back(e);
+const sdlfe::core::CatalogInUse::Now& active() {
+  std::string missing;
+  if (!in_use().now() && !in_use().start(sdlfe::core::UsableCatalog(builtin_list()), known_keys(), &missing) && !missing.empty()) {
+    std::printf("the built-in games catalog (games.json) has no %s\n", missing.c_str());  // a build's own data: the catalog test stops this first
+    sdlfe::RunLog::end(1);
   }
-  for (const CatalogGame& g : a->cat.games) {
-    if (a->by_game.size() >= static_cast<size_t>(kMaxGames)) break;
-    if (std::find(std::begin(kKeys), std::end(kKeys), g.key) == std::end(kKeys)) a->by_game.push_back(&g);
-  }
-  for (const CatalogGame* e : a->by_game) a->info.push_back({e->key.c_str(), e->name.c_str(), e->repo.c_str(), e->tag_prefix.c_str(), e->program.c_str()});
-  return a;
-}
-
-const Active& active() {
-  if (const Active* a = g_active.load(std::memory_order_acquire)) return *a;
-  std::lock_guard<std::mutex> lock(g_active_mutex);
-  if (!g_active.load(std::memory_order_relaxed)) {
-    std::string missing;
-    const Active* a = make_active(builtin_catalog(), &missing);
-    if (!a) {  // a build's own data: the catalog test stops this first
-      std::printf("the built-in games catalog (games.json) has no %s\n", missing.c_str());
-      sdlfe::RunLog::end(1);
-    }
-    g_active.store(a, std::memory_order_release);
-  }
-  return *g_active.load(std::memory_order_relaxed);
+  return *in_use().now();
 }
 
 }  // namespace
@@ -119,62 +60,15 @@ static rekit::CatalogChecks catalog_checks() {
 
 bool parse_catalog(const std::string& json, Catalog* out, std::string* why) { return rekit::read_catalog(json, out, why, nullptr, catalog_checks()); }
 
-// A repo of the family's own owner, "<owner>/name" or its name alone: cut to its name.
-static bool own_repo(std::string* repo, const std::string& owner) {
-  const size_t slash = repo->find('/');
-  if (slash != std::string::npos && repo->substr(0, slash) != owner) return false;
-  if (slash != std::string::npos) *repo = repo->substr(slash + 1);
-  bool plain = !repo->empty() && repo->find("..") == std::string::npos;
-  for (char c : *repo) plain = plain && (std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' || c == '.');
-  return plain;
-}
+sdlfe::core::ListRules list_rules(const std::string& launcher_version) { return {catalog_owner(), launcher_version, catalog_checks()}; }
 
 bool read_fetched_catalog(const std::string& json, const std::string& launcher_version, Catalog* out,
                           std::vector<std::string>* ignored, std::string* why) {
-  ignored->clear();
-  if (!rekit::read_catalog(json, out, why, ignored, catalog_checks())) return false;
-  std::vector<CatalogGame> kept;
-  const std::string owner = catalog_owner();
-  if (std::string& repo = out->launcher_next.repo; !repo.empty()) {  // BT-206: the same rule as a game's repo
-    const std::string said = repo;
-    if (!own_repo(&repo, owner)) {
-      ignored->push_back("launcher next: its repo " + said + " is not a repo under " + owner + " (left out)");
-      out->launcher_next = {};
-    }
-  }
-  for (CatalogGame& g : out->games) {
-    const std::string where = "games (" + g.key + "): ";
-    if (const std::string said = g.repo; !own_repo(&g.repo, owner)) {
-      ignored->push_back(where + "its repo " + said + (said.find('/') != std::string::npos && said.rfind(owner + "/", 0) != 0 ? " is not under " + owner : " is not a repo's name"));
-      continue;
-    }
-    bool plain = plain_name(g.key, "_-") && plain_name(g.program, "_-") && plain_name(g.tag_prefix, "_-.");
-    for (const std::string& asset : g.asset) plain = plain && plain_name(asset, "_-.{}");
-    if (!plain) {
-      ignored->push_back(where + "its key, program, tag prefix or an asset is not a plain name");
-      continue;
-    }
-    if (release_version(launcher_version) && compare_versions(g.min_launcher, launcher_version) > 0) {
-      ignored->push_back(where + "it needs launcher " + g.min_launcher + " or newer (this is " + launcher_version + ")");
-      continue;
-    }
-    if (!plain_png(g.badge) || (!g.heading_badge.empty() && !plain_png(g.heading_badge)) || (!g.card.empty() && !plain_png(g.card)) ||
-        (!g.cover.empty() && !plain_png(g.cover)) || (!g.banner.empty() && !plain_png(g.banner))) {
-      ignored->push_back(where + "its art is not a plain .png name");
-      continue;
-    }
-    bool sums = true;
-    for (const auto& [art, sum] : {std::pair<const std::string*, std::string*>{&g.badge, &g.badge_sha256}, {&g.heading_badge, &g.heading_badge_sha256},
-                                   {&g.card, &g.card_sha256}, {&g.cover, &g.cover_sha256}, {&g.banner, &g.banner_sha256}})
-      if (!sum->empty() && (art->empty() || !is_key_hex(sum))) sums = false;  // 64 hex digits, lower-cased
-    if (!sums) {
-      ignored->push_back(where + "an art's sha256 is not 64 hex digits, or names no art");
-      continue;
-    }
-    kept.push_back(std::move(g));
-  }
-  out->games = std::move(kept);
-  return true;
+  return sdlfe::core::read_entries(json, list_rules(launcher_version), out, ignored, why);
+}
+
+Catalog merged_catalog(const Catalog& builtin, const Catalog& fetched, std::vector<std::string>* ignored) {
+  return sdlfe::core::merge_lists(builtin, fetched, ignored);
 }
 
 std::string featured_key(const std::vector<Catalog::Featured>& featured, const std::string& today,
@@ -202,43 +96,6 @@ std::string catalog_owner() {
   return sdlfe::family::get().owner;
 }
 
-Catalog merged_catalog(const Catalog& builtin, const Catalog& fetched, std::vector<std::string>* ignored) {
-  if (fetched.revision < builtin.revision) return builtin;
-  Catalog out = builtin;
-  out.launcher_next = fetched.launcher_next;
-  out.launcher_latest = fetched.launcher_latest;  // the newest releases (BT-97): a fetched one's, the built-in has none
-  if (fetched.revision == builtin.revision) {  // the built-in is the live one less its latest entries (check_catalog.py)
-    for (CatalogGame& g : out.games)
-      for (const CatalogGame& f : fetched.games)
-        if (f.key == g.key && f.tag_prefix == g.tag_prefix && f.repo == g.repo) g.latest = f.latest;
-    return out;
-  }
-  out.revision = fetched.revision;
-  if (fetched.has_homes) out.has_homes = true, out.homes = fetched.homes;
-  out.catalog_sources = fetched.catalog_sources, out.next_keys = fetched.next_keys, out.revoked_keys = fetched.revoked_keys;
-  out.counts = fetched.counts;
-  out.report = fetched.report;
-  out.featured = fetched.featured;
-  for (const CatalogFamily& f : fetched.families) {
-    auto at = std::find_if(out.families.begin(), out.families.end(), [&](const CatalogFamily& o) { return o.key == f.key; });
-    if (at != out.families.end()) *at = f;
-    else out.families.push_back(f);
-  }
-  for (const CatalogGame& g : fetched.games) {
-    const bool family = std::any_of(out.families.begin(), out.families.end(), [&](const CatalogFamily& o) { return o.key == g.family; });
-    if (!family) {
-      if (ignored) ignored->push_back("games (" + g.key + "): its family " + g.family + " is not listed");
-      continue;
-    }
-    auto at = std::find_if(out.games.begin(), out.games.end(), [&](const CatalogGame& o) { return o.key == g.key; });
-    if (at == out.games.end()) out.games.push_back(g);
-    else if (const std::string folder = at->folder; (*at = g).folder.empty()) at->folder = folder;  // a list that gives none: this launcher's own (BT-204)
-  }
-  std::stable_sort(out.games.begin(), out.games.end(), [](const CatalogGame& a, const CatalogGame& b) { return a.order < b.order; });
-  std::stable_sort(out.families.begin(), out.families.end(), [](const CatalogFamily& a, const CatalogFamily& b) { return a.order < b.order; });
-  return out;
-}
-
 // MW3_BUILTIN_CATALOG_FILE (checks): a fixed built-in read from that file in place of the shipped one, so the checks
 // do not follow the live catalog the shipped copy is refreshed from at each release (tests/fixtures).
 const std::string& builtin_catalog_text() {
@@ -255,8 +112,8 @@ const std::string& builtin_catalog_text() {
 
 const char* shipped_catalog_text() { return kBuiltinCatalog; }
 
-const Catalog& builtin_catalog() {
-  static const Catalog c = [] {
+const sdlfe::core::BuiltInList& builtin_list() {
+  static const sdlfe::core::BuiltInList c([] {
     Catalog out;
     std::string why;
     if (!parse_catalog(builtin_catalog_text(), &out, &why)) {  // a build's own data: the catalog test stops this first
@@ -264,65 +121,28 @@ const Catalog& builtin_catalog() {
       sdlfe::RunLog::end(1);
     }
     return out;
-  }();
+  }());
   return c;
 }
+const Catalog& builtin_catalog() { return builtin_list().catalog(); }
 
-bool replace_catalog(const Catalog& c) {
-  std::lock_guard<std::mutex> lock(g_active_mutex);
-  const Active* old = g_active.load(std::memory_order_relaxed);
-  if (!old) {
-    std::string missing;
-    const Active* a = make_active(c, &missing);
-    if (!a) return false;
-    g_active.store(a, std::memory_order_release);
-    return true;
-  }
-  Catalog cat = c;
-  for (const CatalogGame* e : old->by_game) {  // one it lacks: its last entry kept
-    bool there = false;
-    for (const CatalogGame& g : cat.games) there = there || g.key == e->key;
-    if (!there) cat.games.push_back(*e);
-  }
-  std::stable_sort(cat.games.begin(), cat.games.end(), [](const CatalogGame& x, const CatalogGame& y) { return x.order < y.order; });
-  auto* a = new Active{std::move(cat), {}, {}};  // kept for the run: GameInfo points into it
-  for (const CatalogGame* e : old->by_game)  // the games known keep their places
-    for (const CatalogGame& g : a->cat.games)
-      if (g.key == e->key) a->by_game.push_back(&g);
-  if (a->by_game.size() != old->by_game.size()) return delete a, false;
-  for (const CatalogGame& g : a->cat.games) {  // then the new ones
-    if (a->by_game.size() >= static_cast<size_t>(kMaxGames)) break;
-    if (std::find(a->by_game.begin(), a->by_game.end(), &g) == a->by_game.end()) a->by_game.push_back(&g);
-  }
-  for (const CatalogGame* e : a->by_game) a->info.push_back({e->key.c_str(), e->name.c_str(), e->repo.c_str(), e->tag_prefix.c_str(), e->program.c_str()});
-  g_active.store(a, std::memory_order_release);  // the old one never freed: a thread may still read it
-  return true;
-}
+bool use_catalog(const sdlfe::core::UsableCatalog& c) { return in_use().start(c, known_keys()); }
+bool replace_catalog(const sdlfe::core::UsableCatalog& c) { return in_use().replace(c, known_keys()); }
 
-bool use_catalog(const Catalog& c) {
-  std::lock_guard<std::mutex> lock(g_active_mutex);
-  if (g_active.load(std::memory_order_relaxed)) return false;
-  std::string missing;
-  const Active* a = make_active(c, &missing);
-  if (!a) return false;
-  g_active.store(a, std::memory_order_release);
-  return true;
-}
-
-const Catalog& active_catalog() { return active().cat; }
-const std::vector<CatalogHome>& active_homes() { return active().cat.homes; }
+const Catalog& active_catalog() { return active().catalog; }
+const std::vector<CatalogHome>& active_homes() { return active().catalog.homes; }
 int game_count() { return static_cast<int>(active().by_game.size()); }
 Game game_at(int i) { return static_cast<Game>(i); }
 
 bool game_of_key(const std::string& key, Game* g) {
-  const Active& a = active();
+  const auto& a = active();
   for (size_t i = 0; i < a.by_game.size(); ++i)
     if (a.by_game[i]->key == key) return *g = static_cast<Game>(i), true;
   return false;
 }
 
 const CatalogGame& catalog_game(Game g) {
-  const Active& a = active();
+  const auto& a = active();
   const size_t i = static_cast<size_t>(g);
   if (i >= a.by_game.size()) {
     std::fprintf(stderr, "games catalog: no game %zu this run (%zu)\n", i, a.by_game.size());

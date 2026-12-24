@@ -13,13 +13,14 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
 
+#include "core/catalog.h"
 #include "frontend/sdl/sdl_update.h"
 #include "rekit/hash.h"
-#include "rekit/sign.h"
 #include "rekit/portable.h"
 #include "upgrades/update/games.h"
 #include "upgrades/update/sources.h"
@@ -33,16 +34,25 @@ namespace {
 
 std::string read_file(const fs::path& p);
 
-// The cached catalog's text when its stored games.json.sig checks against the keys in use (shipped and learned, less
-// the revoked), else empty: a cache an older launcher fetched unsigned (1.7.1 and before), or one signed by a key
+// The cached catalog when its stored games.json.sig checks against the keys in use (shipped and learned, less
+// the revoked), else nothing: a cache an older launcher fetched unsigned (1.7.1 and before), or one signed by a key
 // since revoked, counts as no cache.
-std::string signed_cache(const std::string& write_dir, bool* unsigned_there = nullptr) {
+std::optional<core::SignedList> signed_cache(const std::string& write_dir, bool* unsigned_there = nullptr) {
+  if (unsigned_there) *unsigned_there = false;
+  if (write_dir.empty()) return std::nullopt;
   const fs::path dir = cache_dir(write_dir);  // where fetch() writes it (portable: the launcher's own folder)
   std::string text = read_file(dir / "games.json");
-  if (unsigned_there) *unsigned_there = false;
-  if (text.empty() || !rekit::signed_by(text, read_file(dir / "games.json.sig"), u::signing_keys()).empty()) return text;
-  if (unsigned_there) *unsigned_there = true;
-  return std::string();
+  if (text.empty()) return std::nullopt;
+  std::optional<core::SignedList> l = core::signed_list(std::move(text), read_file(dir / "games.json.sig"), u::signing_keys());
+  if (unsigned_there) *unsigned_there = !l;
+  return l;
+}
+
+// A signed list read, what is wrong with it not said (read() says it).
+std::optional<core::FetchedList> read_quietly(const std::optional<core::SignedList>& l, const std::string& version) {
+  std::vector<std::string> ignored;
+  std::string why;
+  return l ? core::FetchedList::read(*l, u::list_rules(version), &ignored, &why) : std::nullopt;
 }
 
 // The catalog's addresses in the order asked: MW3_CATALOG_URL's in checks ("A|B"), else the cached catalog's own
@@ -55,12 +65,8 @@ std::vector<std::string> sources(const std::string& write_dir) {
     if (bar == std::string::npos) return {s};
     return {s.substr(0, bar), s.substr(bar + 1)};
   }
-  u::Catalog cached;
-  std::vector<std::string> ignored;
-  std::string why;
-  const std::string text = write_dir.empty() ? std::string() : signed_cache(write_dir);
-  if (text.empty() || !u::read_fetched_catalog(text, "unknown", &cached, &ignored, &why)) cached.catalog_sources.clear();
-  return addresses(cached.catalog_sources, u::active_sources().catalog);
+  const std::optional<core::FetchedList> cached = read_quietly(signed_cache(write_dir), "unknown");
+  return addresses(cached ? cached->catalog().catalog_sources : std::vector<std::string>(), u::active_sources().catalog);
 }
 
 // The catalog in use, said: its homes and addresses, and each game's original download.
@@ -92,7 +98,8 @@ void read_learned(const std::string& write_dir) {
   u::learn_keys(keys);
 }
 // A taken catalog's revoked_keys honored, then its next_keys learned (a revoked one is not), and keys.txt rewritten.
-void write_learned(const std::string& write_dir, const std::vector<std::string>& next, const std::vector<std::string>& revoked) {
+void write_learned(const std::string& write_dir, const core::FetchedList& taken) {
+  const std::vector<std::string> &next = taken.catalog().next_keys, &revoked = taken.catalog().revoked_keys;
   if (next.empty() && revoked.empty()) return;
   u::revoke_keys(revoked);
   u::learn_keys(next);
@@ -113,16 +120,19 @@ std::string read_file(const fs::path& p) {
   return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
 }
 
-// A catalog's text read as a fetched one; its ignored entries said in the log under `log`.
-bool read(const std::string& text, const std::string& version, const std::string& log, u::Catalog* out) {
+void say_left_out(const std::string& log, const std::vector<std::string>& ignored) {
+  for (const std::string& i : ignored) std::printf("mw3: launcher: catalog: %s: left out: %s\n", log.c_str(), i.c_str());
+}
+void say_not_used(const std::string& log, const std::string& why) { std::printf("mw3: launcher: catalog: %s: not used: %s\n", log.c_str(), why.c_str()); }
+
+// A signed list read; its ignored entries said in the log under `log`.
+std::optional<core::FetchedList> read(const core::SignedList& l, const std::string& version, const std::string& log) {
   std::vector<std::string> ignored;
   std::string why;
-  if (!u::read_fetched_catalog(text, version, out, &ignored, &why)) {
-    std::printf("mw3: launcher: catalog: %s: not used: %s\n", log.c_str(), why.c_str());
-    return false;
-  }
-  for (const std::string& i : ignored) std::printf("mw3: launcher: catalog: %s: left out: %s\n", log.c_str(), i.c_str());
-  return true;
+  std::optional<core::FetchedList> f = core::FetchedList::read(l, u::list_rules(version), &ignored, &why);
+  if (f) say_left_out(log, ignored);
+  else say_not_used(log, why);
+  return f;
 }
 
 // A PNG's first bytes.
@@ -136,12 +146,12 @@ std::vector<std::pair<std::string, std::string>> art_of(const u::CatalogGame& g)
   return {{g.cover, g.cover_sha256}, {g.banner, g.banner_sha256}};
 }
 
-void fetch_art(const u::Catalog& c, const std::string& url, const fs::path& dir, const std::string& carried_dir, bool allow_file) {
+void fetch_art(const core::FetchedList& l, const std::string& url, const fs::path& dir, const std::string& carried_dir, bool allow_file) {
   const size_t slash = url.rfind('/');
   if (slash == std::string::npos) return;
   const std::string base = url.substr(0, slash + 1) + "art/";
   const fs::path carried = carried_dir;
-  for (const u::CatalogGame& g : c.games)
+  for (const u::CatalogGame& g : l.catalog().games)
     for (const auto& [name, sum] : art_of(g)) {
       std::error_code ec;
       if (name.empty() || fs::exists(carried / name, ec)) continue;
@@ -166,10 +176,9 @@ void fetch_art(const u::Catalog& c, const std::string& url, const fs::path& dir,
     }
 }
 
-std::atomic<int> g_in_use{0};  // the revision in use (the built-in one's, or the cache's put in use)
-std::atomic<bool> g_same_used{false};  // the built-in's own revision, fetched: its newest releases are in use (BT-176)
+core::Revisions g_revisions;
 std::mutex g_used_mutex;
-std::string g_used_text;  // the fetched catalog put in use at the start, as cached: what keep() copies
+std::optional<core::SignedList> g_used;  // the fetched catalog put in use, as cached: what keep() copies
 
 fs::path kept_dir(const std::string& write_dir) { return fs::path(cache_dir(write_dir)) / "kept"; }
 
@@ -184,9 +193,10 @@ bool plain_key(const std::string& key) {
   });
 }
 
-// `text` (a fetched catalog that holds `key`) as <kept>/<key>.json, when not so already.
-void write_kept(const std::string& write_dir, const std::string& key, const std::string& text) {
+// `l` (a fetched catalog that holds `key`) as <kept>/<key>.json, when not so already: its text alone (core::KeptEntry).
+void write_kept(const std::string& write_dir, const std::string& key, const core::SignedList& l) {
   if (!plain_key(key)) return;
+  const std::string& text = l.text();
   const fs::path dir = kept_dir(write_dir), file = dir / (key + ".json");
   if (read_file(file) == text) return;
   std::error_code ec;
@@ -200,7 +210,7 @@ void write_kept(const std::string& write_dir, const std::string& key, const std:
 
 // The kept entries of games still here put back in `c` where it lacks their key (their family too, when missing);
 // those of games gone forgotten. True when one was put back.
-bool put_back_kept(const Here& h, u::Catalog* c) {
+bool put_back_kept(const Here& h, core::UsableCatalog* c) {
   bool added = false;
   std::error_code ec;
   const fs::path dir = kept_dir(h.write_dir);
@@ -211,55 +221,47 @@ bool put_back_kept(const Here& h, u::Catalog* c) {
   std::sort(files.begin(), files.end());
   for (const fs::path& f : files) {
     const std::string key = f.stem().string();
-    if (holds(*c, key)) continue;
+    if (c->holds(key)) continue;
     const std::string why = h.here ? h.here(key) : std::string();
     if (why.empty()) {
       fs::remove(f, ec);
       std::printf("mw3: launcher: catalog: %s forgotten: not in the catalog, and not installed or linked here\n", key.c_str());
       continue;
     }
-    u::Catalog k;
-    if (!read(read_file(f), h.version, "kept " + key, &k)) continue;
-    const auto g = std::find_if(k.games.begin(), k.games.end(), [&](const u::CatalogGame& x) { return x.key == key; });
-    if (g == k.games.end()) continue;
-    const bool family = std::any_of(c->families.begin(), c->families.end(), [&](const u::CatalogFamily& x) { return x.key == g->family; });
-    if (!family) {
-      const auto fam = std::find_if(k.families.begin(), k.families.end(), [&](const u::CatalogFamily& x) { return x.key == g->family; });
-      if (fam == k.families.end()) continue;
-      c->families.push_back(*fam);
+    std::vector<std::string> ignored;
+    std::string bad;
+    const auto k = core::KeptEntry::from_disk_without_a_signature(key, read_file(f), u::list_rules(h.version), &ignored, &bad);
+    if (!bad.empty()) {
+      say_not_used("kept " + key, bad);
+      continue;
     }
-    c->games.push_back(*g);
+    say_left_out("kept " + key, ignored);
+    if (!k || !c->put_back(*k)) continue;
     added = true;
     std::printf("mw3: launcher: catalog: %s kept: %s\n", key.c_str(), why.c_str());
-  }
-  if (added) {
-    std::stable_sort(c->games.begin(), c->games.end(), [](const u::CatalogGame& a, const u::CatalogGame& b) { return a.order < b.order; });
-    std::stable_sort(c->families.begin(), c->families.end(), [](const u::CatalogFamily& a, const u::CatalogFamily& b) { return a.order < b.order; });
   }
   return added;
 }
 
 // The fetched catalog in use copied for each of its own games (not the built-in's) installed or linked here.
-void refresh_kept(const Here& h, const u::Catalog& fetched, const std::string& text) {
+void refresh_kept(const Here& h, const core::FetchedList& fetched) {
   if (h.write_dir.empty() || !h.here) return;
-  for (const u::CatalogGame& g : fetched.games)
-    if (!holds(u::builtin_catalog(), g.key) && !h.here(g.key).empty()) write_kept(h.write_dir, g.key, text);
+  for (const u::CatalogGame& g : fetched.catalog().games)
+    if (!holds(u::builtin_catalog(), g.key) && !h.here(g.key).empty()) write_kept(h.write_dir, g.key, fetched.list());
 }
 
 }  // namespace
 
 void keep(const std::string& write_dir, const std::string& key) {
   if (write_dir.empty() || holds(u::builtin_catalog(), key)) return;
-  std::string text;
+  std::optional<core::SignedList> used;
   {
     std::lock_guard<std::mutex> lock(g_used_mutex);
-    text = g_used_text;
+    used = g_used;
   }
-  u::Catalog c;
-  std::vector<std::string> ignored;
-  std::string why;
-  if (text.empty() || !u::read_fetched_catalog(text, "unknown", &c, &ignored, &why) || !holds(c, key)) return;  // kept already
-  write_kept(write_dir, key, text);
+  const std::optional<core::FetchedList> f = read_quietly(used, "unknown");
+  if (!f || !holds(f->catalog(), key)) return;  // kept already
+  write_kept(write_dir, key, f->list());
 }
 
 std::string cache_dir(const std::string& write_dir) {
@@ -270,21 +272,13 @@ std::string cache_dir(const std::string& write_dir) {
 bool fetch(const Here& h, bool allow_file) {
   if (h.write_dir.empty()) return false;
   const fs::path dir = cache_dir(h.write_dir);
-  u::Catalog best;
-  std::string best_text, best_url;
-  bool got = false;
-  std::string best_sig;
+  std::optional<core::FetchedList> best;
+  std::string best_url;
   const std::vector<std::string> keys = u::signing_keys();
   // A signed cache's revision: the first signed answer at least it ends the asking, the other addresses not waited
   // for. No signed cache (a first start): every address waited for, the newest winning (BT-96).
-  int floor = -1;
-  {
-    u::Catalog had;
-    std::vector<std::string> ignored;
-    std::string why;
-    const std::string text = signed_cache(h.write_dir);
-    if (!text.empty() && u::read_fetched_catalog(text, h.version, &had, &ignored, &why)) floor = had.revision;
-  }
+  const std::optional<core::FetchedList> had = read_quietly(signed_cache(h.write_dir), h.version);
+  const int floor = had ? had->revision() : -1;
   // Every address asked at once, its text and .sig together (BT-96); each said in the addresses' order.
   struct Asked {
     std::string url, text, sig, error, sig_error, said;
@@ -332,16 +326,17 @@ bool fetch(const Here& h, bool allow_file) {
           a.said = "not used: no signature (" + a.sig_error + ")";
           continue;
         }
-        if (rekit::signed_by(a.text, a.sig, keys).empty()) {
+        const std::optional<core::SignedList> l = core::signed_list(a.text, a.sig, keys);
+        if (!l) {
           a.said = "not used: its signature does not check against the launcher's keys";
           continue;
         }
         a.said = "answered, signed";
-        u::Catalog c;
-        if (!read(a.text, h.version, a.url, &c)) continue;
-        if (!got || c.revision > best.revision || (c.revision == best.revision && i < best_at))  // the first on a tie
-          best = std::move(c), best_text = a.text, best_sig = a.sig, best_url = a.url, best_at = i, got = true;
-        if (floor >= 0 && best.revision >= floor) enough = true;
+        std::optional<core::FetchedList> f = read(*l, h.version, a.url);
+        if (!f) continue;
+        if (!best || f->revision() > best->revision() || (f->revision() == best->revision() && i < best_at))  // the first on a tie
+          best = std::move(f), best_url = a.url, best_at = i;
+        if (floor >= 0 && best->revision() >= floor) enough = true;
       }
       if (std::all_of(asked.begin(), asked.end(), [](const Asked& a) { return a.done; }) &&
           std::all_of(asked.begin(), asked.end(), [](const Asked& a) { return a.handled; }))
@@ -352,29 +347,26 @@ bool fetch(const Here& h, bool allow_file) {
   for (std::thread& t : asks) t.join();
   for (const Asked& a : asked)
     std::printf("mw3: launcher: catalog at %s: %s\n", a.url.c_str(),
-                a.handled ? a.said.c_str() : ("not waited for: " + best_url + " answered with revision " + std::to_string(best.revision) + ", the cache's " + std::to_string(floor)).c_str());
-  if (!got) return false;
+                a.handled ? a.said.c_str() : ("not waited for: " + best_url + " answered with revision " + std::to_string(best ? best->revision() : 0) + ", the cache's " + std::to_string(floor)).c_str());
+  if (!best) return false;
   std::error_code ec;
   fs::create_directories(dir, ec);
-  u::Catalog cached;
-  const std::string had = signed_cache(h.write_dir);  // an unsigned cache is replaced by a signed catalog of any revision
-  std::vector<std::string> ignored;
-  std::string why;
-  if (!had.empty() && u::read_fetched_catalog(had, h.version, &cached, &ignored, &why) && cached.revision >= best.revision) {
-    std::printf("mw3: launcher: catalog: revision %d, the cache's is %d: kept\n", best.revision, cached.revision);
-    fetch_art(cached, best_url, dir, h.carried, allow_file);  // art a failed fetch missed
+  // An unsigned cache is replaced by a signed catalog of any revision.
+  if (const auto cached = read_quietly(signed_cache(h.write_dir), h.version); cached && cached->revision() >= best->revision()) {
+    std::printf("mw3: launcher: catalog: revision %d, the cache's is %d: kept\n", best->revision(), cached->revision());
+    fetch_art(*cached, best_url, dir, h.carried, allow_file);  // art a failed fetch missed
     return false;
   }
-  fetch_art(best, best_url, dir, h.carried, allow_file);
-  for (const auto& [name, body] : {std::pair<const char*, const std::string*>{"games.json.sig", &best_sig}, {"games.json", &best_text}}) {
+  fetch_art(*best, best_url, dir, h.carried, allow_file);
+  for (const auto& [name, body] : {std::pair<const char*, const std::string*>{"games.json.sig", &best->list().signature()}, {"games.json", &best->list().text()}}) {
     const fs::path part = dir / (std::string(name) + ".part");
     { std::ofstream(part, std::ios::binary) << *body; }
     fs::rename(part, dir / name, ec);
     if (ec) return fs::remove(part, ec), false;
   }
-  sdlfe::note_next(u::next_id(best.launcher_next));
-  write_learned(h.write_dir, best.next_keys, best.revoked_keys);
-  std::printf("mw3: launcher: catalog: revision %d cached\n", best.revision);
+  sdlfe::note_next(u::next_id(best->catalog().launcher_next));
+  write_learned(h.write_dir, *best);
+  std::printf("mw3: launcher: catalog: revision %d cached\n", best->revision());
   return true;
 }
 
@@ -413,38 +405,39 @@ void at_start(const Here& h, bool check_run) {
   } else if (check_run) {
     std::printf("mw3: launcher: catalog: not asked in a check run\n");
   }
-  const u::Catalog& builtin = u::builtin_catalog();
+  const core::BuiltInList& builtin = u::builtin_list();
+  const int mine = builtin.catalog().revision;
   bool not_signed = false;
-  const std::string text = h.write_dir.empty() ? std::string() : signed_cache(h.write_dir, &not_signed);
+  const std::optional<core::SignedList> cached = signed_cache(h.write_dir, &not_signed);
   if (not_signed) std::printf("mw3: launcher: catalog: the cache is not signed: not used\n");
-  u::Catalog fetched, c = builtin;
-  bool from_cache = false, same = false;
-  if (text.empty() || !read(text, h.version, "the cache", &fetched)) {
-    std::printf("mw3: launcher: catalog: the built-in one (revision %d)\n", builtin.revision);
-  } else if (fetched.revision < builtin.revision) {
-    std::printf("mw3: launcher: catalog: the cache's revision %d is not newer than the built-in %d: the built-in one\n", fetched.revision, builtin.revision);
-  } else if (fetched.revision == builtin.revision) {
-    c = u::merged_catalog(builtin, fetched), same = true;
-    std::printf("mw3: launcher: catalog: the built-in one (revision %d), with the fetched one's newest releases\n", builtin.revision);
+  const std::optional<core::FetchedList> fetched = cached ? read(*cached, h.version, "the cache") : std::nullopt;
+  const core::Revisions::Kind kind = g_revisions.at_start(fetched ? &*fetched : nullptr, builtin);
+  const bool from_cache = kind == core::Revisions::kNewer, same = kind == core::Revisions::kSame;
+  core::UsableCatalog c(builtin);
+  if (!fetched) {
+    std::printf("mw3: launcher: catalog: the built-in one (revision %d)\n", mine);
+  } else if (same) {
+    c = core::UsableCatalog(builtin, *fetched);
+    std::printf("mw3: launcher: catalog: the built-in one (revision %d), with the fetched one's newest releases\n", mine);
+  } else if (!from_cache) {
+    std::printf("mw3: launcher: catalog: the cache's revision %d is not newer than the built-in %d: the built-in one\n", fetched->revision(), mine);
   } else {
     std::vector<std::string> ignored;
-    c = u::merged_catalog(builtin, fetched, &ignored);
-    for (const std::string& i : ignored) std::printf("mw3: launcher: catalog: the cache: left out: %s\n", i.c_str());
-    from_cache = true;
+    c = core::UsableCatalog(builtin, *fetched, &ignored);
+    say_left_out("the cache", ignored);
+    refresh_kept(h, *fetched);
   }
-  if (from_cache) refresh_kept(h, fetched, text);
-  g_in_use = from_cache ? fetched.revision : builtin.revision;
   const bool put_back = put_back_kept(h, &c);
   if (!from_cache && !same && !put_back) {
   } else if (!u::use_catalog(c)) {
     std::printf("mw3: launcher: catalog: the built-in one (the games were looked up already)\n");
   } else {
-    g_same_used = same;
+    if (same) g_revisions.same_taken();
     if (from_cache) {
       std::lock_guard<std::mutex> lock(g_used_mutex);
-      g_used_text = text;
+      g_used = cached;
     }
-    if (from_cache) std::printf("mw3: launcher: catalog: revision %d, fetched (%d games)\n", fetched.revision, u::game_count());
+    if (from_cache) std::printf("mw3: launcher: catalog: revision %d, fetched (%d games)\n", fetched->revision(), u::game_count());
     else if (put_back) std::printf("mw3: launcher: catalog: the built-in one and the kept entries (%d games)\n", u::game_count());
   }
   if (!h.write_dir.empty()) check_cached_art(h);
@@ -457,33 +450,26 @@ bool may_fetch(bool check_run, bool* allow_file) {
   return !check_run || sdlfe::live_check() || stand_in;
 }
 
-int in_use_revision() { return g_in_use; }
+int in_use_revision() { return g_revisions.in_use(); }
 
 bool apply_newer(const Here& h) {
-  if (h.write_dir.empty()) return false;
-  const std::string text = signed_cache(h.write_dir);
-  u::Catalog fetched;
-  if (text.empty() || !read(text, h.version, "the cache", &fetched)) return false;
-  const u::Catalog& builtin = u::builtin_catalog();
-  const bool same = fetched.revision == builtin.revision && g_in_use == builtin.revision && !g_same_used;
-  if (!same && (fetched.revision <= g_in_use || fetched.revision <= builtin.revision)) return false;
-  if (same) g_same_used = true;  // once
+  const std::optional<core::SignedList> cached = signed_cache(h.write_dir);
+  const std::optional<core::FetchedList> fetched = cached ? read(*cached, h.version, "the cache") : std::nullopt;
+  if (!fetched || !g_revisions.while_open(*fetched, u::builtin_list())) return false;  // tried once, whatever comes of it
   std::vector<std::string> ignored;
-  u::Catalog c = u::merged_catalog(builtin, fetched, &ignored);
-  for (const std::string& i : ignored) std::printf("mw3: launcher: catalog: the cache: left out: %s\n", i.c_str());
-  refresh_kept(h, fetched, text);
+  core::UsableCatalog c(u::builtin_list(), *fetched, &ignored);
+  say_left_out("the cache", ignored);
+  refresh_kept(h, *fetched);
   put_back_kept(h, &c);
   if (!u::replace_catalog(c)) {
-    std::printf("mw3: launcher: catalog: revision %d not put in use: it lacks a game the launcher knows\n", fetched.revision);
-    g_in_use = fetched.revision;  // not tried again
+    std::printf("mw3: launcher: catalog: revision %d not put in use: it lacks a game the launcher knows\n", fetched->revision());
     return false;
   }
   {
     std::lock_guard<std::mutex> lock(g_used_mutex);
-    g_used_text = text;
+    g_used = cached;
   }
-  g_in_use = fetched.revision;
-  std::printf("mw3: launcher: catalog: revision %d in use (fetched while open, %d games)\n", fetched.revision, u::game_count());
+  std::printf("mw3: launcher: catalog: revision %d in use (fetched while open, %d games)\n", fetched->revision(), u::game_count());
   check_cached_art(h);
   say_in_use(h.write_dir);
   return true;
