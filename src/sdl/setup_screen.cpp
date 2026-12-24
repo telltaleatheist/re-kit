@@ -17,6 +17,7 @@
 #include "rekit/archive.h"
 #include "rekit/game_folder.h"
 #include "rekit/needs.h"
+#include "rekit/own_file.h"
 #include "rekit/sdl/child.h"
 #include "rekit/sdl/controls_input.h"
 #include "rekit/sdl/pickers.h"
@@ -41,7 +42,7 @@ constexpr int kHeadH = 72, kNavW = 180, kCx = 204, kCw = W - 24 - kCx;
 constexpr int kListY = 184, kRowH = 28, kListRows = 10;
 constexpr Uint64 kHoldFirst = 400000000, kHoldNext = 70000000;  // a direction held: its second move, then each next
 
-enum Id { kFind = 10, kDownload, kBack, kUseFound, kPickFile, kPickFolder, kSearch, kOwnCopy, kGo = 30, kCancel, kPickOther = 33, kInstallTo, kListClose,
+enum Id { kFind = 10, kDownload, kBack, kUseFound, kPickFile, kPickFolder, kSearch, kOwnCopy, kGo = 30, kCancel, kPickOther = 33, kInstallTo, kListClose, kCopyIt,
           kNeedGet = 40, kNeedLater, kNeedPlay, kNeedLauncher, kNeedRow = 100 };  // a need's row: kNeedRow + row * 8 + action
 enum NeedAction { kRowGet, kRowSearch, kRowFolder, kRowFile };
 enum Style { kPlain, kPrimary, kLink };
@@ -218,6 +219,8 @@ class Screen {
   std::unique_ptr<Work> work_;
   std::shared_ptr<Found> found_;
   std::string found_name_, found_sub_, words_, into_, confirm_text_, confirm_into_;
+  bool copy_it_ = false;           // COPY IT INSTEAD: a single file copied, not read where it is
+  std::string own_at_;              // the notice's path (own_file.h), shortened to fit
   bool confirm_in_place_ = false;  // the confirm's copy is played where it is (Game::in_place)
   Pick pick_;
   bool asking_ = false, ask_pending_ = false, ask_folder_ = false;
@@ -303,15 +306,16 @@ std::string Screen::out_dir() const {
 }
 
 void Screen::confirm_text() {
-  const std::string own = found_ ? detail::in_place_dir(g_, *found_, into_, o_, !downloaded_.empty()) : std::string();
+  const std::string own = found_ ? detail::in_place_dir(g_, *found_, into_, o_, copy_it_ || !downloaded_.empty()) : std::string();
   confirm_in_place_ = !own.empty();
+  const std::string file = found_ ? detail::file_words(g_, *found_, own) : std::string();
   if (confirm_in_place_) {
-    confirm_text_ = words_ + " It is played where it is: nothing is copied, and nothing is written into it.";
+    confirm_text_ = !file.empty() ? words_ + file : words_ + " It is played where it is: nothing is copied, and nothing is written into it.";
     confirm_into_ = own;
     say("game files read where they are, %s", confirm_into_);
     return;
   }
-  confirm_text_ = words_ + " Your own files are only read, and may be deleted afterwards.";
+  confirm_text_ = words_ + file + " Your own files are only read, and may be deleted afterwards.";
   confirm_into_ = out_dir();
   say("game files into %s", confirm_into_);
 }
@@ -345,8 +349,9 @@ void Screen::layout() {
       case kConfirm:
         name = "confirm";
         add(kPickOther, {kCx, 136, 520, 56}, found_name_, kPlain, found_sub_);
-        add(kGo, {kCx, 330, 150, 40}, "INSTALL", kPrimary);
-        add(kInstallTo, {kCx + 162, 330, 180, 40}, "CHANGE FOLDER");
+        add(kGo, {kCx, 330, 150, 40}, g_.file_in_place && confirm_in_place_ ? "USE THIS FILE" : "INSTALL", kPrimary);
+        if (g_.file_in_place && confirm_in_place_ && g_.install) add(kCopyIt, {kCx + 162, 330, 180, 40}, "COPY IT INSTEAD");
+        else add(kInstallTo, {kCx + 162, 330, 180, 40}, "CHANGE FOLDER");
         add(kBack, {kCx + 354, 330, 130, 40}, "BACK");
         break;
       case kWorking:
@@ -501,7 +506,10 @@ void Screen::draw_files() {
                                                                                         : "This game offers no download.",
                15, t_.dim, kCx + 16, 436, -1);
   }
-  if (!o_.notice.empty()) body_.draw_wrapped(ren_, o_.notice, 14, t_.bad, kCx, 500, kCw, -1);
+  std::string notice = o_.notice;
+  if (const size_t at = own_at_.empty() ? std::string::npos : notice.find(own_at_); at != std::string::npos)
+    notice.replace(at, own_at_.size(), body_.fit(own_at_, 14, 400, 3));  // two lines are left for it
+  if (!notice.empty()) body_.draw_wrapped(ren_, notice, 14, t_.bad, kCx, 500, kCw, -1);
 }
 
 // A work's title, what it works on, the bar and its percent, the stage and the file.
@@ -593,7 +601,7 @@ void Screen::draw() {
       case kConfirm: {
         title_.draw(ren_, "USE THESE GAME FILES?", 22, t_.accent, kCx, 108, -1);
         const int th = body_.draw_wrapped(ren_, confirm_text_, 15, t_.text, kCx, 216, kCw, -1);
-        body_.draw(ren_, (confirm_in_place_ ? "Played from " : "Into ") + body_.fit(confirm_into_, 15, kCw - 40, 3), 15, t_.accent, kCx,
+        body_.draw(ren_, (confirm_in_place_ ? "Played from " : "Into ") + body_.fit(confirm_into_, 15, kCw - (g_.file_in_place ? 90 : 40), 3), 15, t_.accent, kCx,
                    std::min(216 + th + 10, 312), -1);
         if (!status_.empty()) body_.draw_wrapped(ren_, status_, 15, status_good_ ? t_.good : t_.bad, kCx, 396, kCw, -1);
         break;
@@ -829,7 +837,7 @@ void Screen::step_nav() {
 
 // REKIT_SETUP_FIND's way (the screen before 2026-11-27): the search's copy looked at and confirmed, else the picker.
 void Screen::search() {
-  const std::string found = detail::search_copy(g_, o_.program_dir);
+  const std::string found = detail::search_copy(g_, o_.program_dir, o_.user_folder);
   searched_ = true, found_here_ = found;
   if (!found.empty()) return look_at(found);  // offered, to copy in or pass over
   status_ = "Not found on this computer. Pick it: " + what_to_pick() + ".", status_good_ = true;
@@ -839,7 +847,7 @@ void Screen::search() {
 
 // SEARCH AGAIN: FOUND ON THIS COMPUTER filled in, nothing else.
 void Screen::search_here() {
-  found_here_ = detail::search_copy(g_, o_.program_dir), searched_ = true;
+  found_here_ = detail::search_copy(g_, o_.program_dir, o_.user_folder), searched_ = true;
   say("search: %s", found_here_.empty() ? "none" : found_here_);
   status_ = found_here_.empty() ? "No copy of " + g_.title + " was found on this computer."
                                 : "A copy was found on this computer. USE THIS to use it.";
@@ -866,7 +874,7 @@ void Screen::start_work(std::unique_ptr<Work> w, std::function<InstallResult(con
 
 // `file`: the picked file itself when `path` is the folder standing for it (only with the game's find hook).
 void Screen::look_at(const std::string& path, const std::string& file) {
-  found_ = std::make_shared<Found>();
+  found_ = std::make_shared<Found>(), copy_it_ = false;
   auto w = std::make_unique<Work>();
   w->kind = Work::kLook;
   w->title = "LOOKING AT YOUR GAME";
@@ -1415,6 +1423,8 @@ void Screen::finish_work() {
   picked_.clear();
   if (f.kind == Found::kInstall && f.on_disk && !o_.default_out.empty() && fs::equivalent(f.path, o_.default_out, same)) {
     // The game's own copy, set up already: used where it is.
+    std::string why;
+    detail::settle_own_file(g_, f.path, o_, &why);
     return ready(f.path);
   }
   words_ = found_words(f);
@@ -1487,6 +1497,10 @@ void Screen::activate(int id) {
       status_good_ = true;
       ask_folder(kInstallTo);
       break;
+    case kCopyIt:
+      copy_it_ = true;
+      confirm_text(), layout();
+      break;
     case kGo: {
       if (!into_.empty()) {  // the game's own folder, made the game's before anything goes in
         std::string error;
@@ -1497,7 +1511,7 @@ void Screen::activate(int id) {
           break;
         }
       }
-      if (!g_.install) {
+      if (!g_.install && !(g_.file_in_place && confirm_in_place_)) {
         say("%s", "Nothing was copied: this game cannot install from here.");
         to_full("Nothing was copied: this game cannot install from here.", false);
         break;
@@ -1508,7 +1522,7 @@ void Screen::activate(int id) {
       const auto found = found_;
       w->sub = !downloaded_.empty() ? download_sub() : "From " + found->path;
       // The same install as --serve's (setup_ops.cpp): the recipe into out_dir, then the record of the files.
-      start_work(std::move(w), [found, g = g_, into = into_, o = o_, downloaded = !downloaded_.empty()](const ProgressFn& f) {
+      start_work(std::move(w), [found, g = g_, into = into_, o = o_, downloaded = copy_it_ || !downloaded_.empty()](const ProgressFn& f) {
         return detail::install(g, *found, into, o, f, downloaded);
       });
       break;
@@ -1525,7 +1539,7 @@ void Screen::activate(int id) {
         else list_view(), list_shown();
       } else if (screen_ == kConfirm) {
         drop_download();
-        into_.clear(), status_.clear(), screen_ = kFiles, layout();
+        into_.clear(), copy_it_ = false, status_.clear(), screen_ = kFiles, layout();
       } else if (screen_ == kFiles) {
         if (o_.play_button && !o_.in_use.empty()) return ready(o_.in_use);
         done_ = true;
@@ -1735,10 +1749,16 @@ SetupResult Screen::run() {  // SDL's video is started (run_setup)
       all.erase(0, std::min(c + 1, all.size()));
     }
   const bool find = SDL_getenv("REKIT_SETUP_FIND") != nullptr;
+  if (g_.file_in_place && (o_.program_dir.empty() || o_.user_folder.empty()))
+    say("%s", "file_in_place is off: it needs SetupOptions::program_dir and user_folder, so a file is copied");
+  // The player's own file gone, replaced or on a drive that is away (own_file.h): said, and asked for, not replaced by
+  // whatever the search or a download finds.
+  if (g_.file_in_place && o_.notice.empty() && !o_.needs_only && preview_.empty())
+    if (const OwnFile f = own_file(o_.user_folder); !f.words.empty()) o_.notice = f.words, own_at_ = fs::path(f.path).make_preferred().string();
   // A fresh setup (no files in use, nothing to look at first, nothing to say about them): the automatic first start.
   const bool fresh = o_.in_use.empty() && o_.look_first.empty() && o_.notice.empty() && !find && preview_.empty();
   if (fresh) {
-    found_here_ = detail::search_copy(g_, o_.program_dir), searched_ = true;
+    found_here_ = detail::search_copy(g_, o_.program_dir, o_.user_folder), searched_ = true;
     say(found_here_.empty() ? "start: no copy found on this computer" : "start: a copy found at %s", found_here_);
   }
   // Only the needs (the game's own files in use and whole): none missing ends here, with no window.

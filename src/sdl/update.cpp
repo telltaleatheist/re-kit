@@ -20,6 +20,7 @@
 #include "rekit/hash.h"
 #include "rekit/manifest.h"
 #include "rekit/original.h"
+#include "rekit/own_file.h"
 #include "rekit/player_files.h"
 #include "rekit/program_record.h"
 #include "rekit/sdl/setup_original.h"
@@ -512,6 +513,16 @@ bool uninstall_copy(const UpdateSource& src, InstallKind kind, const std::string
   std::error_code ec;
   const UninstallPlan p = uninstall_plan(src, kind);
   if (!p.why.empty()) return *why = p.why, false;
+  if (const std::string own = own_file_path(user_folder); !own.empty() && fs::exists(own, ec)) {  // the player's, read where it is
+    std::vector<std::string> gone = p.remove;
+    if (remove_saves)
+      for (const std::string& k : src.keep_now ? src.keep_now() : src.keep) gone.push_back(k);
+    for (const std::string& g : gone) {
+      const fs::path rel = fs::weakly_canonical(own, ec).lexically_relative(fs::weakly_canonical(g, ec));
+      if (!rel.empty() && *rel.begin() != fs::path(".."))
+        return *why = "Your own game file is in a folder that would be removed: " + own + ". Move it somewhere else first, then uninstall.", false;
+    }
+  }
   if (!user_folder.empty()) {
     const ProgramRecord rec = read_program_record(user_folder);
     const std::string self = self_path();

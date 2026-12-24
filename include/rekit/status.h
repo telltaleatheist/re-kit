@@ -17,6 +17,10 @@ struct Status {
   std::string version;  // the program's ("1.2.2")
   enum State { kMissing, kReady, kIncomplete } state = kMissing;
   std::string where;    // the game's files' folder, when found
+  // Optional (BT-197): the files in use are the player's own, read where they are and never copied or written; `where` is
+  // their folder, or the file for a game that is one file. Never said to be deletable, nor removed by an uninstall. Left
+  // out when false. rekit/own_file.h fills it for a file.
+  bool in_place = false;
   std::string data;     // their version ("1.2"), "" unknown
   std::vector<std::string> missing;  // kIncomplete: what is not there, in plain words
   // Optional (2026-11-26): kReady, what the files in use lack yet play without, in the words a --copies row's

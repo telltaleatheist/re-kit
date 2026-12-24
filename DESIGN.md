@@ -203,15 +203,14 @@ Each game program answers:
     without, in the words a `--copies` row's `missing` uses ("music",
     "movies", ...), which a game fills from the same code. `missing` stays
     what keeps a game from being ready; the two are never mixed.
-  - **(planned, BT-184; nothing reads or writes it yet)** the status's `files.in_place`: `true` when the files in use
+  - (BT-197) the status's `files.in_place`: `true` when the files in use
     are the player's own, read where they are and never copied or written (A player's own copy is read where it is).
     `where` is then that folder, or the file itself for a game that is one file (a 750 MB dump, say). A launcher shows
     the file's name, never says the player may delete it, and never offers to remove it with an uninstall. If it is
     moved or deleted the state is `missing`, and `notes` says where it was. Left out means false. It is for a status
-    only: `--look` answers `in_place` and `where` for a pick already, and then nothing is asked or copied. With it, the
-    kit asks `Game::in_place` for a single file too; today it asks only for an installed copy (`Found::kInstall`), and a
-    dump counts as a disc. An older launcher ignores the field and shows `where` as for any files; an older game never
-    sends it.
+    only: `--look` answers `in_place` and `where` for a pick already, and then nothing is asked or copied. The kit fills
+    it for a single file (`own_file_status`, below); a game that reads a player's folder in place sets it itself. An
+    older launcher ignores the field and shows `where` as for any files; an older game never sends it.
   `kStatusVersion` stays 1: no field changes meaning, and a launcher that knows
   none of these reads a game that sets them as before.
 - `game --update --to <tag>` (2026-11-28, G3; `rekit/sdl/update_serve.h`): a
@@ -1256,6 +1255,41 @@ temporary folder) or when the player picked a folder to copy into. The game's
 own copy (`default_out`) is always used where it is, as before. A copy read in
 place is not claimed and gets no record (`rebuild-files.sha256`) from the kit:
 nothing is written into it.
+
+#### A single file read where it is (BT-197)
+
+A game that is one file (a console dump, a disc image) can ask for the same: `Game::file_in_place`. Off, a file is copied
+as ever. On, a picked file is remembered, `install_dir` and `where` are the file's own path, and nothing is copied.
+
+- **What counts:** one plain file on disk, found as a disc (`Found::kDisc`, `on_disk`), or one in a picked folder.
+  `Game::in_place`, when set, is asked too and can say no. Copied instead: a file inside an archive (it is unpacked, and
+  the words say so), a `.cue` (its tracks are other files), a disc in a drive, a download, and a file where the kit or
+  the launcher deletes: a download's folder, the install, the user folder, the program's folder.
+- **What the game must give:** `SetupOptions::program_dir` and `user_folder`. A file in the program's folder would be
+  lost at an update, and only `program_dir` tells the kit where that is. With either empty the flag does nothing: every
+  file is copied, and the setup screen's log says why.
+- **What is remembered** (`rekit/own_file.h`): `setup-kit-own-file.txt` in the user folder, with the path, size, time,
+  the SHA-256 of about 190 KB of samples, and the drive's name with the path on it. Written when the setup ends with a
+  file, or by `--look` (the launcher asks nothing after it); removed when files are copied in instead.
+- **At each start** the game asks `own_file(user_folder)` and opens the `path` it gives. In `--status` it asks with
+  `OwnFileLook::kStatus` (a file with the same size and time is not opened, nothing is written) and passes the answer to
+  `own_file_status`. Not ready: it opens the setup, which says why on GAME FILES and takes nothing by itself.
+- **Moved, renamed, deleted or replaced:** said, with where it was, and asked for again. The record stays, so a file put
+  back is ready again. A change outside the samples that keeps the size is not noticed.
+- **On a drive that is away:** said, naming the drive. Back in, it is ready at the next start or SEARCH AGAIN. The drive
+  letter or mount name may change: the same path is tried on each drive there, and only a file with the same size and
+  samples is taken. The other drives are looked at only when the file isn't at its path. Moved to another folder of the
+  drive, it is asked for.
+- **Never deleted or moved:** a second setup leaves the earlier file alone. An uninstall that would remove a folder
+  holding it is refused, naming the file. No words say it may be deleted; COPY IT INSTEAD, on the confirm screen, copies it.
+- **On a Mac,** Downloads, the Desktop, Documents and other drives are guarded. Apple's documentation (Information
+  Property List, `NSDownloadsFolderUsageDescription` and `NSRemovableVolumesUsageDescription`): a file picked in the
+  system's file window may be read "right away and any time in the future"; without that, macOS asks once for the
+  folder and remembers the answer. The pick counts for the program that showed the window. So a file picked in the
+  launcher, in the kit's own list or found by the search can bring that one question when the game first reads it.
+  Remembering needs a stable signature: an unsigned or ad hoc signed build is asked again after each update. Refused,
+  the game says so, and picking the file again in its own window settles it. A game that reads files there should
+  give those two keys its reason.
 
 ### The mark (2026-11-28)
 

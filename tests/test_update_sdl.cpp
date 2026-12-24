@@ -33,6 +33,7 @@
 #include <vector>
 
 #include "check.h"
+#include "rekit/own_file.h"
 #include "rekit/hash.h"
 #include "rekit/manifest.h"
 #include "rekit/program_record.h"
@@ -904,6 +905,28 @@ TEST(uninstall_serve_removes_the_launchers_copy_and_keeps_the_saves) {
   fs::remove(folder / "notes.txt");
   a = ask_uninstall(w.src, rekit::InstallKind::kAppImage, user, {"--remove-saves"});
   EXPECT(a.exit == 0 && a.last.ok && !fs::exists(folder) && !fs::exists(user / "saves"));
+#endif
+}
+
+// The player's own game file, read where it is (rekit/own_file.h): never removed, not even with the saves' folder.
+TEST(uninstall_leaves_the_players_own_game_file) {
+  Env env;
+  env.set("RE_KIT_TEST", nullptr);
+  World w("uninstall-own-file", "Demo-{tag}.AppImage", "unused");
+  const fs::path user = w.root / "user", folder = w.root / "games" / "demo", app = folder / "Demo.AppImage", in = user / "saves" / "game.dump",
+                 out = folder / "game.dump";
+  put(app, "the program"), put(folder / rekit::kInstalledMark, "game=demo\ntag=v1.2.0\n"), put(user / "saves" / "one.sav", "progress");
+  put(in, "the player's dump"), put(out, "the player's dump");
+  w.src.target = app.string(), w.src.keep = {(user / "saves").string()};
+  std::string why;
+  EXPECT(rekit::remember_own_file(user.string(), in.string(), &why));
+  Asked a = ask_uninstall(w.src, rekit::InstallKind::kAppImage, user, {"--remove-saves"});
+  EXPECT(a.exit == 2 && !a.last.ok && a.last.why.find("Your own game file is in a folder that would be removed") == 0);
+  EXPECT(fs::exists(app) && read(in) == "the player's dump" && read(user / "saves" / "one.sav") == "progress");
+#if !defined(_WIN32)  // a helper's work there
+  EXPECT(rekit::remember_own_file(user.string(), out.string(), &why));  // beside the program: no folder that goes
+  a = ask_uninstall(w.src, rekit::InstallKind::kAppImage, user, {"--remove-saves"});
+  EXPECT(a.exit == 0 && a.last.ok && !fs::exists(app) && !fs::exists(user / "saves") && read(out) == "the player's dump");
 #endif
 }
 

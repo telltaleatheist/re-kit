@@ -23,7 +23,8 @@ bool looks_in_downloads(const Game& g);
 ListFilter list_filter(const Game& g, bool folder, bool need);
 
 // The automatic search: a copy found on this computer, or "".
-std::string search_copy(const Game& g, const std::string& program_dir);
+// The remembered single file first (`user_folder`, own_file.h).
+std::string search_copy(const Game& g, const std::string& program_dir, const std::string& user_folder = "");
 
 // What a pick is looked at as: an image or an archive as it is; a folder as it is; any other file for its folder
 // (`file` the file itself when the game's find hook may know it).
@@ -38,6 +39,14 @@ std::string out_dir(const std::string& folder, const std::string& default_out);
 // Where `found` is played from where it is (Game::in_place; the game's own copy, default_out, always), or "" when it
 // is copied: always "" for a download's find (`downloaded`) or when the player picked `folder` to copy into.
 std::string in_place_dir(const Game& g, const Found& found, const std::string& folder, const SetupOptions& o, bool downloaded = false);
+
+// The one plain file `found` is ("" when it is anything else, or Game::file_in_place is off).
+std::string single_file(const Game& g, const Found& found);
+// What becomes of a pick, after found_words, for a game with file_in_place: `own` in_place_dir's answer. "" for others.
+std::string file_words(const Game& g, const Found& found, const std::string& own);
+// The files in use are now `dir`: a single file remembered (own_file.h), anything else forgets an earlier one. False and
+// `why` when it can't be. Nothing without file_in_place.
+bool settle_own_file(const Game& g, const std::string& dir, const SetupOptions& o, std::string* why);
 
 // Installs `found` (the folder claimed for the game first when one was picked); a copy read in place (in_place_dir)
 // is used as it is: nothing copied, claimed or recorded.

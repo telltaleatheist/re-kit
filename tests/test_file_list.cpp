@@ -214,6 +214,7 @@ SetupResult go(Hands& h, const Game& g, const fs::path& user, const std::functio
   rekit::sdl::picker_possible() = [desktop] { return desktop; };
   SetupOptions o;
   o.user_folder = user.string(), o.default_out = (user / "install").string(), o.hidden = true, o.look_first = look;
+  o.program_dir = (user.parent_path() / "program").string();
   o.log = [&h](const std::string& l) {
     std::lock_guard<std::mutex> g2(h.m);
     h.log.push_back(l);
@@ -313,6 +314,39 @@ TEST(file_list_goes_by_the_letters_printed) {
     std::printf("  %s: %s\n", p.name, h.ok ? hint.c_str() : "failed");
     EXPECT(h.ok && h.count("hint ") == 1 && h.count("work: ") == 0);
   }
+}
+
+// BT-197 with any controller: a game file from the list, COPY IT INSTEAD, then INSTALL; and used where it is.
+TEST(file_list_a_file_used_where_it_is_or_copied_instead) {
+  const fs::path root = tmp("own-file"), at = root / "places" / "home" / "game.dump";
+  put(at, "DEMO v2");
+  ProcessEnv places("REKIT_PLACES", (root / "places").string());
+  for (const rekit_test::Printed& p : rekit_test::kPrinted)
+    for (const bool copy : {true, false}) {
+      Hands h;
+      Game g = demo(h);
+      g.file_in_place = true, g.file_list.extensions = {".dump"}, g.rules.reader_extensions = {".dump"};
+      g.rules.readers.push_back([](const std::string& path, const rekit::SourceRules&, rekit::Found* f, std::string*) {
+        if (read(path).rfind("DEMO", 0) != 0) return false;
+        return f->kind = rekit::Found::kDisc, f->game = "demo", f->version = "2", f->rank = 3, f->path = path, f->on_disk = true;
+      });
+      const fs::path user = root / (std::string(p.name) + (copy ? " copy" : " in place"));
+      const SetupResult r = go(h, g, user, [&] {
+        h.wait("status No copy"), h.pad(kDown), h.wait("focus PICK A FILE"), h.pad(p.accept);
+        h.wait("list places: Home"), h.pad(p.accept), h.wait("list " + at.parent_path().string() + ": game.dump"), h.pad(p.accept);
+        h.wait("screen confirm: game.dump, USE THIS FILE, COPY IT INSTEAD, BACK");
+        h.pad(kDown), h.pad(kDown), h.wait("focus USE THIS FILE");
+        if (copy) {
+          h.pad(kDown), h.wait("focus COPY IT INSTEAD"), h.pad(p.accept), h.wait("screen confirm: game.dump, INSTALL, CHANGE FOLDER, BACK");
+          h.pad(kDown), h.pad(kDown), h.wait("focus INSTALL");
+        }
+        h.pad(p.accept);
+        for (int i = 0; i < 2500 && !h.over; ++i) std::this_thread::sleep_for(2ms);
+      }, false, false, "", p);
+      EXPECT(h.ok && r.exit == rekit::kSetupReady && h.installs == (copy ? 1 : 0));
+      EXPECT(r.install_dir == (copy ? user / "install" : at).string() && read(at) == "DEMO v2");
+      if (!h.ok) return std::printf("  stopped at %s\n", p.name), void();  // each one that fails waits 10 s and more
+    }
 }
 
 // CHANGE FOLDER by the list: a folder picked with USE THIS FOLDER; no files are shown.

@@ -142,6 +142,12 @@ struct Game {
   // --look's in_place, the screen's words and the install. Never asked for a download's find, nor when the player
   // picked a folder to copy into. The game's own copy (default_out) is always used where it is. Null: only that one.
   std::function<std::string(const Found&)> in_place;
+  // The game can read a single plain file (a dump, a disc image) where it is: a pick of one is remembered instead of
+  // copied, and `install_dir` is the file (DESIGN.md, A single file read where it is; the game's side is
+  // rekit/own_file.h). `in_place`, when set, is asked too and "" copies it. A file in an archive, a .cue's tracks, a
+  // disc in a drive and a file in a folder the kit clears are copied as without it. Needs SetupOptions::user_folder and
+  // program_dir: with either empty, every file is copied.
+  bool file_in_place = false;
   // Where music and converted movies go for an install; null: media_dir() (game_folder.h).
   std::function<std::string(const std::string& install, const std::string& user_folder)> media;
   // A launcher's extras, served only (setup_serve.h; 2026-11-25). Null: the game does not answer that ask. Each runs on
@@ -192,7 +198,7 @@ struct SetupOptions {
   std::string same_words;
   std::string look_first;   // a find to offer at once ("USE THESE GAME FILES?")
   std::string temp_dir;     // where DOWNLOAD THE GAME FILES puts its folder; "": the system's temp folder
-  std::string program_dir;  // this program's folder, for the kit's search
+  std::string program_dir;  // this program's folder, for the kit's search and for file_in_place
   bool play_button = false; // PLAY in QUIT's place (choosing again at a start): goes on with in_use
   // The game's own files are in_use and whole: only its needs are set up (none missing: no window at all).
   bool needs_only = false;

@@ -175,6 +175,7 @@ std::string status_json(const Status& s) {
   std::string o = "{\"kit\": " + std::to_string(kStatusVersion) + ", \"game\": " + quoted(s.game) +
                   ", \"version\": " + quoted(s.version) + ", \"files\": {\"state\": " + quoted(state_name(s.state));
   if (!s.where.empty()) o += ", \"where\": " + quoted(s.where);
+  if (s.in_place) o += ", \"in_place\": true";
   if (!s.data.empty()) o += ", \"data\": " + quoted(s.data);
   if (!s.missing.empty()) o += ", \"missing\": " + list(s.missing);
   if (!s.lacks.empty()) o += ", \"lacks\": " + list(s.lacks);
@@ -296,6 +297,7 @@ bool parse_status(const std::string& json, Status* out, std::string* error) {
   if (std::atoi(kit.c_str()) > kStatusVersion) return bad("a newer kit (" + kit + ")");
   Status s;
   s.game = get("game"), s.version = get("version"), s.where = get("files.where"), s.data = get("files.data");
+  s.in_place = get("files.in_place") == "true";
   s.note = get("note"), s.setup = std::atoi(get("setup").c_str());
   s.user = get("user"), s.play = std::atoi(get("play").c_str()), s.notes = r.lists["notes"];
   const std::string st = get("files.state");

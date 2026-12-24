@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 
@@ -10,7 +11,10 @@
 #include "rekit/game_folder.h"
 #include "rekit/hash.h"
 #include "rekit/manifest.h"
+#include "rekit/own_file.h"
 #include "rekit/player_files.h"
+#include "rekit/sdl/setup_original.h"
+#include "../narrow.h"
 
 namespace fs = std::filesystem;
 
@@ -45,6 +49,36 @@ size_t kept_files(const std::string& out) {
   return files.size();
 }
 
+bool in_archive(const Found& f) {
+  return std::any_of(f.steps.begin(), f.steps.end(), [](const Step& s) { return s.kind == Step::kArchive; }) || (!f.on_disk && !f.steps.empty());
+}
+
+// Whether `file` is where the kit or the launcher deletes: a download's folder, the install, the user folder (an
+// uninstall with its saves) or the program's own (an update). Never read in place there.
+bool cleared_place(const std::string& file, const SetupOptions& o) {
+  std::error_code ec;
+  const fs::path in = fs::path(file).parent_path();
+  for (const char* mark : {kOriginalMark, "rebuild-original-download.txt"})  // the kit's, the launcher's (sdl_games.h)
+    if (fs::exists(in / mark, ec)) return true;
+  const fs::path at = fs::weakly_canonical(file, ec);
+  for (const std::string& dir : {o.default_out, o.user_folder, o.program_dir}) {
+    if (dir.empty()) continue;  // no default_out; the other two are asked for by in_place_dir
+    const fs::path rel = at.lexically_relative(fs::weakly_canonical(dir, ec));
+    if (!rel.empty() && *rel.begin() != fs::path("..")) return true;
+  }
+  return false;
+}
+
+#if defined(__APPLE__)
+// In a folder macOS guards: Downloads, the Desktop, Documents, or another drive.
+bool mac_guards(const std::string& file) {
+  const char* h = std::getenv("HOME");
+  for (const char* d : {"Downloads", "Desktop", "Documents"})
+    if (h && *h && file.rfind(std::string(h) + "/" + d + "/", 0) == 0) return true;
+  return file.rfind("/Volumes/", 0) == 0;
+}
+#endif
+
 }  // namespace
 
 std::string what_to_pick(const Game& g) {
@@ -62,6 +96,9 @@ std::string find_words(const Game& g) {
                            : (downloads ? "a download (.zip, .7z) or the folder where it is installed" : "the folder where it is installed");
   if (!g.find_show.empty()) show = g.find_show;
   // Public words name no "we" or "us" (2026-11-27).
+  if (g.file_in_place)
+    return g.title + " needs your own copy of the game. Pick " + show + ". A plain game file is used where it is and never changed, so keep it there" +
+           (downloads ? "; one inside a download is unpacked into your user folder." : ".");
   return g.title + " needs your own copy of the game. Pick " + show +
          ". What the game needs is copied into your user folder; your own copy is left untouched.";
 }
@@ -107,7 +144,9 @@ ListFilter list_filter(const Game& g, bool folder, bool need) {
   return f;
 }
 
-std::string search_copy(const Game& g, const std::string& program_dir) {
+std::string search_copy(const Game& g, const std::string& program_dir, const std::string& user_folder) {
+  if (g.file_in_place)
+    if (const OwnFile f = own_file(user_folder); f.state == OwnFile::kReady) return f.path;
   if (g.search) return g.search();
   for (const std::string& place : install_candidates(g.hints, program_dir)) {
     const Found f = find_source(place, g.rules);
@@ -138,6 +177,10 @@ void pick_source(const Game& g, const std::string& path, std::string* source, st
                                          name.compare(name.size() - 4, 4, ".bin") == 0 || name.compare(name.size() - 4, 4, ".img") == 0 ||
                                          name.compare(name.size() - 4, 4, ".nrg") == 0);
   if (program || image || archive_name(name)) return;
+  // A dump that may be read where it is: itself, not the best one in its folder (which on the Mac would be asked about).
+  if (g.file_in_place)
+    for (const std::string& e : g.rules.reader_extensions)
+      if (name.size() > e.size() && name.compare(name.size() - e.size(), e.size(), e) == 0) return;
   *source = fs::path(path).parent_path().string();  // find_source takes the recipe's programs as their folder already
   if (g.find) *file = path;
 }
@@ -188,10 +231,42 @@ std::string out_dir(const std::string& folder, const std::string& default_out) {
 
 std::string in_place_dir(const Game& g, const Found& found, const std::string& folder, const SetupOptions& o, bool downloaded) {
   std::error_code ec;
+  if (const std::string file = single_file(g, found); !file.empty())
+    return downloaded || !folder.empty() || o.user_folder.empty() || o.program_dir.empty() || cleared_place(file, o) || (g.in_place && g.in_place(found).empty()) ? "" : file;
   if (found.kind != Found::kInstall) return "";
   if (found.on_disk && !o.default_out.empty() && fs::equivalent(found.path, o.default_out, ec)) return found.path;
   if (downloaded || !folder.empty() || !g.in_place) return "";
   return g.in_place(found);
+}
+
+std::string single_file(const Game& g, const Found& f) {
+  if (!g.file_in_place || f.kind != Found::kDisc || !f.on_disk) return "";
+  std::error_code ec;
+  fs::path p(f.path);
+  if (f.steps.size() == 1 && f.steps[0].kind == Step::kDump && fs::is_directory(p, ec)) p /= f.steps[0].entry;  // one in a picked folder
+  else if (!f.steps.empty()) return "";
+  if (lower(narrow_or(p.extension(), "")) == ".cue" || !fs::is_regular_file(p, ec)) return "";
+  return p.make_preferred().string();
+}
+
+std::string file_words(const Game& g, const Found& f, const std::string& own) {
+  if (!g.file_in_place) return "";
+  if (own.empty()) return in_archive(f) ? " It is inside an archive, so it is unpacked and the game plays the unpacked file." : "";
+  std::error_code ec;
+  if (!fs::is_regular_file(own, ec)) return "";
+  std::string s = " It is read where it is, never copied or changed. Keep it there: the game reads it each time you play.";
+#if defined(__APPLE__)
+  if (mac_guards(own)) s += " If macOS asks whether the game may read files there, allow it.";
+#endif
+  return s;
+}
+
+bool settle_own_file(const Game& g, const std::string& dir, const SetupOptions& o, std::string* why) {
+  std::error_code ec;
+  if (!g.file_in_place) return true;
+  if (!dir.empty() && fs::is_regular_file(dir, ec)) return remember_own_file(o.user_folder, dir, why);
+  forget_own_file(o.user_folder);
+  return true;
 }
 
 InstallResult install(const Game& g, const Found& found, const std::string& folder, const SetupOptions& o, const ProgressFn& progress,
@@ -199,7 +274,9 @@ InstallResult install(const Game& g, const Found& found, const std::string& fold
   InstallResult r;
   std::string error;
   if (const std::string own = in_place_dir(g, found, folder, o, downloaded); !own.empty()) {
+    if (!settle_own_file(g, own, o, &error)) return r.summary = "Nothing was set up: " + own + ": " + error, r;
     r.ok = true, r.install_dir = own;
+    if (!single_file(g, found).empty()) return r.summary = g.title + " is set up." + file_words(g, found, own), r;
     r.summary = g.title + " is set up: your copy in " + own + " is played where it is. Nothing is copied or written into it.";
     return r;
   }
@@ -209,6 +286,7 @@ InstallResult install(const Game& g, const Found& found, const std::string& fold
   const size_t had = kept_files(out);
   r = g.install(found, out, g.media ? g.media(out, o.user_folder) : media_dir(out, o.user_folder), progress);
   if (r.ok && r.install_dir.empty()) r.install_dir = out;
+  if (r.ok) settle_own_file(g, r.install_dir, o, &error);
   if (const size_t now = kept_files(out); r.ok && now > had)
     r.summary += " " + (now - had == 1 ? std::string("1 file of yours is") : std::to_string(now - had) + " files of yours are") +
                  " kept in " + (fs::path(out) / kKeptFolder).make_preferred().string() + ".";
@@ -254,7 +332,7 @@ InstallResult shared_copy(const Game& g, const std::vector<SourceFiles>& lists, 
       [&progress](double x, const std::string& file) { return !progress || progress({"Copying the game files", x, file}); });
   r.ok = c.ok, r.cancelled = c.cancelled;
   r.summary = c.ok ? "copied from " + c.from : c.cancelled ? "Stopped. Nothing was changed." : c.why;
-  if (c.ok) r.install_dir = out;
+  if (c.ok) r.install_dir = out, settle_own_file(g, out, o, &error);
   return r;
 }
 

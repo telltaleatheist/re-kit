@@ -71,7 +71,7 @@ SetupResult serve_setup(const Game& g, const SetupOptions& o, const std::vector<
     return send(m), result;
   }
   if (ask == "--search") {
-    m.ok = true, m.path = detail::search_copy(g, o.program_dir);
+    m.ok = true, m.path = detail::search_copy(g, o.program_dir, o.user_folder);
     result.exit = kSetupReady;
     return send(m), result;
   }
@@ -146,11 +146,13 @@ SetupResult serve_setup(const Game& g, const SetupOptions& o, const std::vector<
     m.words = detail::found_words(g, found), m.path = found.path;
     const std::string own = detail::in_place_dir(g, found, folder, o);  // one rule with the screen and the install
     m.in_place = !own.empty();
+    m.words += detail::file_words(g, found, own);
     if (install) {  // a copy read in place comes back from the install as it is, with its words
       r = detail::install(g, found, folder, o, progress(0.1, 0.9));
       if (r.ok) m.where = result.install_dir = r.install_dir;
     } else if (m.in_place) {
-      m.where = result.install_dir = own;
+      if (std::string why; !detail::settle_own_file(g, own, o, &why)) r.ok = m.in_place = false, r.summary = own + ": " + why;  // in use from here on
+      else m.where = result.install_dir = own;
     } else {
       m.into = detail::out_dir(folder, o.default_out);
     }
