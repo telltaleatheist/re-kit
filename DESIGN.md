@@ -164,6 +164,14 @@ so that the file's name stays whole (`rekit/name_kept.h`). In the launcher the f
 screen's words get up to six lines: their box grows past the stylesheet's three, and
 what is under it moves down.
 
+A setup that worked can still have left something out: a disc's music track in a form
+the game can't play, say. The recipe gives such words apart from its summary, a whole
+sentence each (`InstallResult::warnings`, and a need's `install` through its last
+argument; BT-244). They are data all the way: the setup screen shows them on a last
+screen, "<GAME> IS SET UP" with OK, in the window it is in (the large one when they
+don't fit the small), and `SetupResult::warnings` and the served answer carry them.
+Closing that screen is no cancel. With none, the setup ends as before.
+
 ## The launcher contract
 
 Each game program answers:
@@ -185,7 +193,10 @@ Each game program answers:
   [--folder <dir>]`: the same setup without a screen (`rekit/sdl/setup_serve.h`,
   2026-11-24), for a launcher that shows it on its own screens. JSON lines on
   stdout, `done` on the last; a `cancel` line on stdin stops it. The recipe
-  stays the game's. A game that answers these says `"setup": 1` in its status
+  stays the game's. What an install or an add left out is in `"warnings"`, a sentence
+  each, and at the end of `"summary"` too, which is all an earlier launcher reads
+  (`summary_alone` is the summary without them). PLAY that had to set a game up first
+  stops on the games screen when there are any. A game that answers these says `"setup": 1` in its status
   (`Status::setup = kServedSetup`); a launcher starts any other plain, as
   before. One that also answers `--shared` (its recipe lists source_files)
   says `"setup": 2` (`kServedShared`); a game fills it with
@@ -511,7 +522,7 @@ flow.
     earlier by that game's own setup, the launcher or an earlier run is
     always reused, never downloaded twice;
   - `accept(pick, &why)`: whether a picked folder is a copy it reads;
-  - `install(found, out, progress)`: that game's own installer, for a disc,
+  - `install(found, out, progress, why, warnings)`: that game's own installer, for a disc,
     image or download (the game's code for that game, as its served
     `--install` runs it);
   - `version`: the version of that game's code the game carries, for the

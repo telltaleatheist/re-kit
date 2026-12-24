@@ -374,6 +374,7 @@ Job = {id: "j7", kind: "install", game?: "mw3", group?: "g2",
   title: "Installing MechWarrior 3", words: "287 of 668 MB · 4.1 MB/s · about 2 min left",
   part: "the original game files", fraction?: 0.43,   // null: not known
   code: "downloading", values: {},  // the step, for a page's own words (2.9)
+  warnings?: ["Music track 3 is a WMA file, ..."],   // done, but something was left out: whole sentences, not in words
   bytes_done?: 287000000, bytes_all?: 668000000, bytes_a_second?: 4100000, seconds_left?: 93,
   background: false, can_cancel: true, error?: Error}
 // kind: install update uninstall files_download files_look files_search files_install files_add file_check repair
@@ -414,6 +415,10 @@ Finished jobs stay in the list until the page closes them or ten newer ones have
 done: `system`, `year`, `look`, `banner.items` and `links` (new, optional catalog fields); `in_place` for a file set (a
 new field in the games' contract, DESIGN.md); a game's `settings` (today only the game's own window, `configure`; a game
 would have to list them through the contract); `can.repair`.
+
+**A job's `warnings`** (BT-244) are the served setup's (`SetupMessage::warnings`; `words` is then its `summary_alone`).
+The page only shows them, with the finished job, and the `play` action that had to set the game up first ends there,
+so the player reads them before pressing PLAY again. The step that fills the jobs (7) fills them.
 
 **What writing it out changed (BT-195).** `groups` is new: one press can start several jobs, with one line and one bar for
 all. `data_folders` replaces `data_folder` and `data_movable`: Pirate's Moon has its own. New on a game are `title`,

@@ -861,7 +861,7 @@ TEST(setup_screen_review_shots) {
   Theme t;
   if (const char* font = SDL_getenv("REKIT_SETUP_TEST_FONT")) t.font = font;
   if (const char* badge = SDL_getenv("REKIT_SETUP_TEST_BADGE")) t.badge = badge;
-  for (const char* what : {"download", "copy", "asking"}) {
+  for (const char* what : {"download", "copy", "asking", "said"}) {
     Run run;
     Env env;
     env.set("REKIT_SETUP_SHOT", std::string(dir) + "/small-" + what + ".bmp");
@@ -879,6 +879,15 @@ TEST(setup_screen_review_shots) {
       SetupOptions o = options(run, tmp("u-review"));
       o.width = 960 * scale, o.height = 540 * scale;
       go(run, downloads(run), t, o);
+    }
+    {
+      Run run;
+      Env env;
+      env.set("REKIT_SETUP_SHOT", std::string(dir) + "/said" + tag + ".bmp");
+      env.set("REKIT_SETUP_PREVIEW", "said-full");
+      SetupOptions o = options(run, tmp("u-review-said"));
+      o.width = 960 * scale, o.height = 540 * scale;
+      go(run, demo(run), t, o);
     }
     {
       Run run;
@@ -998,6 +1007,37 @@ TEST(setup_screen_first_start_asks_about_a_damaged_copy) {
     EXPECT(asks == run.has("screen confirm: first-damaged, INSTALL, CHANGE FOLDER, BACK"));
     EXPECT(r.exit == (asks ? rekit::kSetupCancelled : rekit::kSetupReady) && run.installs == (asks ? 0 : 1));
     if (asks != run.has("window full")) run.dump();
+  }
+}
+
+// A setup that worked and left something out ends on what it left out (BT-244), in the window it is in, the large one when
+// that has no room; OK ends it. Nothing left out: no such screen.
+TEST(setup_screen_ends_on_what_a_setup_left_out) {
+  const std::string copy = a_copy("said"), one = "Music track 3 is an MP3 file, which this game can't play. It was left out.";
+  std::string many = one;
+  for (int i = 0; i < 6; ++i) many += " " + one;
+  struct Case { const char* name; bool first; std::vector<std::string> left; bool press; };
+  for (const Case& c : std::vector<Case>{{"none", true, {}, false}, {"small", true, {one}, false}, {"no room", true, {many, one}, false},
+                                         {"large", false, {one, "Music track 9's file is gone."}, false}, {"OK", false, {one}, true}}) {
+    std::printf("  %s\n", c.name);
+    Run run;
+    Env env;
+    if (c.press) env.set("REKIT_SETUP_NAV", "press"), env.set("REKIT_SETUP_FRAMES", "500");
+    Game g = demo(run);
+    g.file_list.on = c.press;  // its keys one at a time, once nothing is at work
+    const auto inner = g.install;
+    g.install = [&](const rekit::Found& f, const std::string& out, const std::string& media, const rekit::sdl::ProgressFn& p) {
+      rekit::sdl::InstallResult r = inner(f, out, media, p);
+      return r.warnings = c.left, r;
+    };
+    SetupOptions o = options(run, tmp(std::string("u-said-") + c.name));
+    if (c.first) g.search = [copy] { return copy; };
+    else env.set("REKIT_SETUP_GO", "1"), o.look_first = copy;
+    const SetupResult r = go(run, g, Theme{}, o);
+    EXPECT(r.exit == rekit::kSetupReady && run.installs == 1 && r.install_dir == o.default_out && r.warnings == c.left);
+    EXPECT(run.has("screen said: OK") == !c.left.empty() && !run.has("frames 500: ended"));
+    for (const std::string& w : c.left) EXPECT(run.has("warning " + w));
+    EXPECT(run.has("window small") == c.first && run.has("window full") == (!c.first || std::string(c.name) == "no room"));
   }
 }
 
@@ -1357,11 +1397,13 @@ TEST(setup_screen_needs_other_games_files) {
     std::string steps; // REKIT_SETUP_NEEDS
     bool ready;
     bool none = false; // the catalog lists no source for either: no DOWNLOAD or RETRY anywhere (BT-63)
+    bool warns = false; // B's install leaves something out (BT-244)
   };
   const std::vector<Case> cases = {
       {"found", true, false, "", true},
       {"no_source", false, false, "", false, true},
       {"download", false, false, "download", true},
+      {"warns", false, false, "download", true, false, true},
       {"later", false, false, "later", false},
       {"retry", false, true, "download,row1:get,play", false},  // PLAY pressed with B missing: nothing
       {"folder", false, true, "download,row1:folder,play", true},
@@ -1403,12 +1445,13 @@ TEST(setup_screen_needs_other_games_files) {
       const std::string found = c.found ? (i ? mine_b : mine_a).string() : std::string();
       n.find = [found] { return found; };
       n.accept = [](const std::string& dir, std::string*) { return fs::exists(fs::path(dir) / "data.bin"); };
-      n.install = [&installs](const std::string& source, const std::string& out, const rekit::sdl::ProgressFn& f, std::string* why) {
+      n.install = [&installs, &c, i](const std::string& source, const std::string& out, const rekit::sdl::ProgressFn& f, std::string* why, std::vector<std::string>* warnings) {
         ++installs;
         f({"Installing", 0.5, "data.bin"});
         std::error_code e;
         fs::create_directories(out, e);
         fs::copy_file(source, fs::path(out) / "data.bin", e);
+        if (c.warns && i) warnings->push_back("Music track 3 is an MP3 file. It was left out.");
         return !e || (*why = e.message(), false);
       };
       g.needs.push_back(n);
@@ -1418,6 +1461,13 @@ TEST(setup_screen_needs_other_games_files) {
     const SetupResult r = go(run, g, Theme{}, o);
     const fs::path root = rekit::default_family_root(false), la = root / "Need A" / "install", lb = root / "Need B" / "install";
     EXPECT((r.exit == rekit::kSetupReady) == c.ready && r.install_dir == own);
+    // Said once at the end, with the other game's name, and the setup still worked however the screen is left.
+    const std::vector<std::string> said = c.warns ? std::vector<std::string>{"Need B: Music track 3 is an MP3 file. It was left out."} : std::vector<std::string>{};
+    EXPECT(r.warnings == said && run.has("screen said: OK") == c.warns && run.has("frames 40: ended") == (c.warns || !c.ready));
+    if (c.warns) {
+      EXPECT(run.has("warning " + said[0]) && r.needs.size() == 2 && !r.needs[1].empty() && !run.has("window full"));
+      continue;
+    }
     if (c.found) {
       EXPECT(r.needs == std::vector<std::string>({mine_a.string(), mine_b.string()}) && installs == 0);
       EXPECT(!run.starts("window ") && !fs::exists(root / "Need A"));  // no window, nothing written

@@ -44,7 +44,7 @@ constexpr int kListY = 184, kRowH = 28, kListRows = 10;
 constexpr Uint64 kHoldFirst = 400000000, kHoldNext = 70000000;  // a direction held: its second move, then each next
 
 enum Id { kFind = 10, kDownload, kBack, kUseFound, kPickFile, kPickFolder, kSearch, kOwnCopy, kGo = 30, kCancel, kPickOther = 33, kInstallTo, kListClose, kCopyIt,
-          kNeedGet = 40, kNeedLater, kNeedPlay, kNeedLauncher, kNeedRow = 100 };  // a need's row: kNeedRow + row * 8 + action
+          kNeedGet = 40, kNeedLater, kNeedPlay, kNeedLauncher, kSaidOk, kNeedRow = 100 };  // a need's row: kNeedRow + row * 8 + action
 enum NeedAction { kRowGet, kRowSearch, kRowFolder, kRowFile };
 enum Style { kPlain, kPrimary, kLink };
 
@@ -127,7 +127,8 @@ class Screen {
   // kFiles: GAME FILES (the setup window's section); kAsking: the small window while the catalog is asked; kNeedAsk: the
   // small window asking the needs' catalog, then the one question; kNeeds: WHAT <GAME> NEEDS, a row each.
   // kList: the kit's own file list, over the screen it was opened from.
-  enum Kind { kFiles, kConfirm, kWorking, kAsking, kNeedAsk, kNeeds, kList } screen_ = kFiles;
+  // kSaid: the setup worked and has warnings (SetupResult::warnings), in either window.
+  enum Kind { kFiles, kConfirm, kWorking, kAsking, kNeedAsk, kNeeds, kList, kSaid } screen_ = kFiles;
 
   void say(const char* fmt, const std::string& a = {}, const std::string& b = {});
   void layout();
@@ -178,6 +179,8 @@ class Screen {
   void need_from(size_t row, const std::string& source);
   void to_needs(const std::string& status, bool good);
   void finish_needs();
+  void finish();
+  int draw_said(bool draw);
   void draw_needs();
   std::string needs_question() const;
   int row_y(size_t row) const;  // WHAT <GAME> NEEDS: a row's top (a found row is short, a missing one has its buttons)
@@ -334,7 +337,10 @@ void Screen::layout() {
     buttons_.push_back({id, r, std::move(label), std::move(sub), on, style});
   };
   const char* name = "files";
-  if (small_ && screen_ == kNeedAsk && !work_) {  // the needs' question (or its catalog asked): NOT NOW, DOWNLOAD
+  if (small_ && screen_ == kSaid) {
+    name = "said";
+    add(kSaidOk, {kSmallW - 24 - 120, 212, 120, 36}, "OK", kPrimary);
+  } else if (small_ && screen_ == kNeedAsk && !work_) {  // the needs' question (or its catalog asked): NOT NOW, DOWNLOAD
     name = needs_asked_ ? "needs-asking" : "needs-ask";
     add(kNeedLater, {kSmallW - 24 - 140 - 12 - 120, 212, 120, 36}, "NOT NOW");
     if (!needs_asked_) add(kNeedGet, {kSmallW - 24 - 140, 212, 140, 36}, "DOWNLOAD", kPrimary);
@@ -366,6 +372,10 @@ void Screen::layout() {
       case kWorking:
         name = "work";
         add(kCancel, {kCx, 330, 140, 38}, "CANCEL");
+        break;
+      case kSaid:
+        name = "said";
+        add(kSaidOk, {kCx + kCw - 140, 476, 140, 40}, "OK", kPrimary);
         break;
       case kList:
         name = "list";
@@ -404,7 +414,9 @@ void Screen::layout() {
   if (screen_ == kNeeds && !small_)
     for (size_t i = 0; i < rows_.size(); ++i)
       say("row %s", g_.needs[i].title + ": " + (rows_[i].where.empty() ? "missing, " + rows_[i].why : "found at " + rows_[i].where));
-  hot_ = focus_ = -1;
+  if (screen_ == kSaid)
+    for (const std::string& w : result_.warnings) say("warning %s", w);
+  hot_ = -1, focus_ = screen_ == kSaid ? 0 : -1;  // one button: Enter or A is enough
 }
 
 void Screen::blit_png(SDL_Texture* t, const SDL_FRect& d) { SDL_RenderTexture(ren_, t, nullptr, &d); }
@@ -476,7 +488,7 @@ void Screen::draw_head(int w, int h, int badge, int size) {
     title_.draw(ren_, name, size, t_.text, x, h / 2, -1);
   } else {
     title_.draw(ren_, name, size, t_.text, x, h / 2 - 9, -1);
-    title_.draw(ren_, o_.in_use.empty() ? "SETUP  \xC2\xB7  THE GAME NEEDS ITS ORIGINAL FILES" : "SETUP  \xC2\xB7  GAME FILES", 13,
+    title_.draw(ren_, o_.in_use.empty() && screen_ != kSaid ? "SETUP  \xC2\xB7  THE GAME NEEDS ITS ORIGINAL FILES" : "SETUP  \xC2\xB7  GAME FILES", 13,
                 t_.accent, x + 1, h / 2 + 15, -1);
   }
 }
@@ -598,7 +610,9 @@ void Screen::draw() {
   }
   if (small_) {
     draw_head(w, 56, 32, 22);
-    if (screen_ == kNeedAsk && !needs_asked_ && !work_) {  // the needs' one question
+    if (screen_ == kSaid) {
+      draw_said(true);
+    } else if (screen_ == kNeedAsk && !needs_asked_ && !work_) {  // the needs' one question
       title_.draw(ren_, "MORE GAME FILES NEEDED", 20, t_.accent, 24, 86, -1);
       const int th = body_.draw_wrapped(ren_, needs_question(), 15, t_.text, 24, 108, w - 48, -1);
       uint64_t size = 0;
@@ -629,6 +643,7 @@ void Screen::draw() {
       case kFiles:
       case kAsking: draw_files(); break;
       case kList: draw_list(); break;
+      case kSaid: draw_said(true); break;
       case kNeeds:
       case kNeedAsk: draw_needs(); break;
       case kConfirm: {
@@ -1106,7 +1121,7 @@ InstallResult install_one(const Need& n, bool all_users, const std::string& user
                                           Progress q = p;
                                           q.fraction = from + p.fraction * (1 - from);
                                           return f(q);
-                                        }, why);
+                                        }, why, &r.warnings);
                                       });
   r.ok = ni.ok, r.cancelled = ni.cancelled, r.install_dir = ni.install;
   r.summary = ni.ok ? n.title + "'s game files are installed." : ni.busy ? "another setup is installing them (" + ni.why + ")" : ni.why;
@@ -1119,10 +1134,41 @@ InstallResult install_one(const Need& n, bool all_users, const std::string& user
 void Screen::ready(const std::string& install_dir) {
   result_.install_dir = install_dir;
   if (g_.needs.empty()) {
-    result_.exit = kSetupReady, done_ = true;
+    finish();
     return;
   }
   start_needs();
+}
+
+// The setup worked: its end, or first its warnings. From here on closing the window is no cancel.
+void Screen::finish() {
+  result_.exit = kSetupReady;
+  if (result_.warnings.empty() || !win_) return void(done_ = true);
+  screen_ = kSaid, status_.clear();
+  if (small_ && draw_said(false) > 204) small_ = false, size_window();
+  layout();
+}
+
+// The warnings under the title; the bottom of the last line. Those with no room left are in the log (layout).
+int Screen::draw_said(bool draw) {
+  const int x = small_ ? 24 : kCx, w = small_ ? kSmallW - 48 : kCw, big = small_ ? 20 : 22, end = small_ ? 204 : 462;
+  const std::string name = upper(g_.needed_by.empty() ? g_.title : g_.needed_by) + " IS SET UP";
+  if (draw) title_.draw(ren_, title_.fit(name, big, w), big, t_.accent, x, small_ ? 82 : 108, -1);
+  const auto height = [&](int size) {
+    int h = 0;
+    for (const std::string& s : result_.warnings) h += static_cast<int>(body_.wrap(s, size, w).size()) * body_.line_skip(size) + 8;
+    return h - 8;
+  };
+  const int top = small_ ? 110 : 142, size = top + height(15) > end ? 13 : 15;
+  if (!draw) return top + height(15);
+  int y = top;
+  for (const std::string& s : result_.warnings) {
+    const int h = static_cast<int>(body_.wrap(s, size, w).size()) * body_.line_skip(size);
+    if (y + h > end) break;
+    body_.draw_wrapped(ren_, s, size, t_.text, x, y, w, -1);
+    y += h + 8;
+  }
+  return y - 8;
 }
 
 void Screen::start_needs() {
@@ -1327,7 +1373,7 @@ void Screen::finish_needs() {
   result_.needs.clear();
   for (const NeedRow& r : rows_) result_.needs.push_back(r.where);
   say("needs: all found");
-  result_.exit = kSetupReady, done_ = true;
+  finish();
 }
 
 // "MechWarrior 1 Remake also needs MechWarrior 3's and Pirate's Moon's game files. Download them?"
@@ -1398,6 +1444,8 @@ void Screen::finish_work() {
   if (kind == Work::kNeed) {
     NeedRow& row = rows_[work_row];
     const std::string& title = g_.needs[work_row].title;
+    if (r.ok)
+      for (const std::string& w : r.warnings) result_.warnings.push_back(title + ": " + w);
     if (r.ok) row.where = r.install_dir, row.why.clear(), say("needs: %s installed at %s", title, r.install_dir + (r.detail.empty() ? "" : " (" + r.detail + ")"));
     else row.why = r.summary, say("needs: %s not installed: %s", title, r.summary + (r.detail.empty() ? "" : " (" + r.detail + ")"));
     if (!r.ok && !picked_.empty()) {  // picked from the kit's own list: back on it with the reason
@@ -1438,7 +1486,7 @@ void Screen::finish_work() {
   if (!r.summary.empty()) say("%s", r.summary);
   if (kind == Work::kInstall) {
     drop_download();
-    if (r.ok) return ready(r.install_dir.empty() ? out_dir() : r.install_dir);
+    if (r.ok) return result_.warnings = r.warnings, ready(r.install_dir.empty() ? out_dir() : r.install_dir);
     return to_full(own ? pick_own : r.summary, own || r.cancelled);
   }
   const Found& f = *found_;
@@ -1577,6 +1625,8 @@ void Screen::activate(int id) {
         done_ = true;
       } else if (screen_ == kNeeds) {
         done_ = true;  // cancelled: the needs not all found
+      } else if (screen_ == kSaid) {
+        done_ = true;
       }
       break;
     case kNeedGet:
@@ -1593,6 +1643,7 @@ void Screen::activate(int id) {
       say("needs: not now");
       to_needs("", true);
       break;
+    case kSaidOk: done_ = true; break;
     case kNeedPlay:
       if (needs_found()) finish_needs();
       break;
@@ -1748,6 +1799,14 @@ void Screen::preview(const std::string& what) {
       return r;
     });
   }
+  if (what.rfind("said", 0) == 0) {
+    if (what == "said") to_small();
+    result_.warnings = {"Music track 3 is a WMA file, which this game can't play. It was left out."};
+    if (!small_)
+      result_.warnings.push_back("Music tracks 4 to 6 are in one file with other tracks (all.mp3), which the setup can't take apart. They were left out."),
+          result_.warnings.push_back("Your own music files for tracks 7 and 8 were kept.");
+    return finish();
+  }
   to_small();
   if (what == "asking") return screen_ = kAsking, layout();
   auto w = std::make_unique<Work>();
@@ -1853,6 +1912,7 @@ SetupResult Screen::run() {  // SDL's video is started (run_setup)
     }
   }
   long frames = 0;
+  const bool nobody = o_.hidden && !pads && frames_max <= 0;  // a hidden run nothing presses in: the warnings are drawn once
   while (!done_) {
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
@@ -1954,6 +2014,7 @@ SetupResult Screen::run() {  // SDL's video is started (run_setup)
       done_ = true;
     }
     SDL_RenderPresent(ren_);
+    if (nobody && screen_ == kSaid && nav_left_.empty()) done_ = true;
     if (asking_ && ask_pending_) open_picker();  // once the frame with its notice is on screen
     // A fixed count of the frames drawn with nothing at work, so a check's count ends at the same place however
     // long a look or an install takes.

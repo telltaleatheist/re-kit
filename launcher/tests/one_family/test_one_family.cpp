@@ -214,6 +214,19 @@ TEST(one_family_launcher_sets_its_game_up_and_plays_it) {
   EXPECT(foreign(r.log + "\n" + r.state).empty());
 }
 
+// PLAY that had to set it up first: what the setup left out is on the games screen, and the game waits for another PLAY.
+TEST(one_family_launcher_says_what_a_setup_left_out_before_it_plays) {
+  World w("left");
+  w.link(), w.put("left");
+  const Vars press{{"ZEPHYR_LAUNCHER_PRESS", "KITE"}, {"ZEPHYR_LAUNCHER_PRESS_THEN", "FIND THE GAME"}, {"ZEPHYR_LAUNCHER_GO", "1"}, {"ZEPHYR_LAUNCHER_FRAMES", "300"}};
+  const World::Ran r = w.start(press);
+  const bool set_up = has(w.asked(), "--setup --install /copy/K.zip\n"), said = has(r.state, "Kite is set up. Track 3 is an MP3 file."), played = has(w.asked(), "PLAY\n");
+  if (r.code != 0 || !set_up || !said || played) std::printf("%s\nstate:\n%s\nasked:\n%s\n", r.log.c_str(), r.state.c_str(), w.asked().c_str());
+  EXPECT(r.code == 0 && set_up && said && !played);
+  w.start({{"ZEPHYR_LAUNCHER_PRESS", "KITE"}, {"ZEPHYR_LAUNCHER_FRAMES", "300"}});
+  EXPECT(count(w.asked(), "PLAY\n") == 1);
+}
+
 // The counts switch is there only when the catalog in use names an address its counts or its report go to.
 TEST(one_family_launcher_shows_the_counts_switch_only_with_an_address) {
   World w("counts");

@@ -686,7 +686,7 @@ class Launcher {
   void kit_look(const std::string& pick);  // "" its own search first
   void kit_looked(const own::Result& r);
   void kit_install();
-  void kit_ready(const std::string& summary);
+  void kit_ready(const std::string& summary, bool warned = false);
   int kit_files_ = -1;      // the game the find screens are for, else MW3's or Pirate's Moon's
   bool kit_play_ = false;   // PLAY asked for them: the game starts once they are in
   rekit::SetupMessage kit_ask_;                     // its words
@@ -3493,7 +3493,7 @@ void Launcher::kit_install() {
     own::Result r;
     const bool said = sdlfe::games::kit_setup(
         bin, args, 0, [&f](const rekit::SetupMessage& m) { return f(own::Progress{m.stage, m.fraction, m.message}); }, answer.get());
-    r.ok = said && answer->ok, r.cancelled = answer->cancelled, r.summary = answer->summary;
+    r.ok = said && answer->ok, r.cancelled = answer->cancelled, r.summary = rekit::summary_alone(*answer), r.warnings = answer->warnings;
     r.ok ? sdlfe::games::keep_claim(into) : sdlfe::games::undo_claim(into);
     return r;
   });
@@ -3501,9 +3501,10 @@ void Launcher::kit_install() {
 }
 
 // Its game files are in: its status read again, then, from PLAY, the game.
-void Launcher::kit_ready(const std::string& summary) {
+// `warned`: the setup left something out (SetupMessage::warnings, in the summary): read before PLAY is pressed again.
+void Launcher::kit_ready(const std::string& summary, bool warned) {
   const int i = kit_files_;
-  const bool play = kit_play_;
+  const bool play = kit_play_ && !warned;
   kit_refresh(i);
   status_ = summary, status_good_ = true;
   if (!play && back_to_files_page()) return;
@@ -5443,7 +5444,8 @@ void Launcher::finish_work() {
   if (kind == Work::kMoveData) return moved(r);
   if (kind == Work::kKitLook) return kit_looked(r);
   if (kind == Work::kKitInstall) {
-    if (r.ok) return kit_ready(r.summary);
+    for (const std::string& w : r.warnings) r.summary += " " + w;
+    if (r.ok) return kit_ready(r.summary, !r.warnings.empty());
     status_ = r.summary, status_good_ = r.cancelled;
     screen_ = kSetupScreen;
     return layout();

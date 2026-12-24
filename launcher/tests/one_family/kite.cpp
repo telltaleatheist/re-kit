@@ -1,7 +1,7 @@
 // The made-up family's one game, as the launcher meets it: its --status and --setup lines (rekit/status.h). It lives in
 // the test's folder, with beside it: "ready" once its game files are in, "vulkan" when it says it needs Vulkan, "slow"
 // when its install goes on until it is told to cancel, "one-file" when it takes one file, read
-// where it is, and no folder, and what it was asked in "asked".
+// where it is, and no folder, "left" when its install leaves something out, and what it was asked in "asked".
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -43,7 +43,9 @@ int main(int argc, char** argv) {
       return 0;
     }
     std::ofstream(here / "ready") << "x";
-    std::puts("{\"done\": true, \"ok\": true, \"where\": \"/user/kite\", \"summary\": \"Kite is set up.\"}");
+    std::puts(fs::exists(here / "left") ? "{\"done\": true, \"ok\": true, \"where\": \"/user/kite\", \"summary\": \"Kite is set up. Track 3 is an MP3 file.\", "
+                                            "\"warnings\": [\"Track 3 is an MP3 file.\"]}"
+                                          : "{\"done\": true, \"ok\": true, \"where\": \"/user/kite\", \"summary\": \"Kite is set up.\"}");
   }
   return 0;
 }

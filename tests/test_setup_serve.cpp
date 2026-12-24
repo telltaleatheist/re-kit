@@ -345,6 +345,38 @@ TEST(setup_served_extras_when_the_game_has_them) {
   EXPECT(rekit::parse_setup_message(rekit::setup_message_json(row), &back) && !back.done && back.stage.empty() && back.copy == "/x");
 }
 
+// What an install or an add left out (BT-244): apart, and at the summary's end for a launcher that reads only that.
+TEST(setup_served_says_what_was_left_out) {
+  std::error_code ec;
+  fs::remove_all(tmp(""), ec);
+  put(fs::path(tmp("found")) / "demo.dat", "DEMO v2"), put(fs::path(tmp("found")) / "DEMO.EXE", "MZ");
+  int installs = 0;
+  Game g = demo(&installs);
+  const std::vector<std::string> left = {"Music track 3 is an MP3 file (\"3.mp3\"). It was left out.", "Music track 9's file is gone."};
+  const auto inner = g.install;
+  g.install = [&](const rekit::Found& f, const std::string& out, const std::string& media, const rekit::sdl::ProgressFn& p) {
+    rekit::sdl::InstallResult r = inner(f, out, media, p);
+    return r.warnings = left, r;
+  };
+  g.add = [&](const std::string&, const SetupOptions&, const rekit::sdl::ProgressFn&) {
+    rekit::sdl::InstallResult r;
+    return r.ok = true, r.summary = "2 music tracks were added.", r.warnings = {left[0]}, r;
+  };
+  const Served i = ask(g, {"--install", tmp("found")});
+  EXPECT(i.last.ok && i.last.warnings == left && i.r.warnings == left);
+  EXPECT(i.last.summary == "Demo Game is installed. " + left[0] + " " + left[1] && rekit::summary_alone(i.last) == "Demo Game is installed.");
+  const Served a = ask(g, {"--add", "/discs/disc.cue"});
+  EXPECT(a.last.ok && a.last.warnings == std::vector<std::string>{left[0]} && a.last.summary == "2 music tracks were added. " + left[0]);
+  // None: an answer as before. A game that puts its own in the summary only: the summary stays whole.
+  g.install = inner;
+  const Served none = ask(g, {"--install", tmp("found")});
+  EXPECT(none.last.ok && none.last.warnings.empty() && none.last.summary == "Demo Game is installed.");
+  EXPECT(rekit::setup_message_json(none.last).find("warnings") == std::string::npos);
+  SetupMessage other;
+  other.summary = "Set up. One.", other.warnings = {"Two."};
+  EXPECT(rekit::summary_alone(other) == "Set up. One.");
+}
+
 // --shared (2026-11-28): the launcher asks the game to copy another family game's original files (rekit/shared_original.h)
 // before it downloads them; only a game with a source_files list answers; none found is a failure in plain words.
 TEST(setup_served_shared_copy) {

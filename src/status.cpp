@@ -215,7 +215,15 @@ std::string setup_message_json(const SetupMessage& m) {
                                {"find_sub", &m.find_sub}, {"find_words", &m.find_words}})
     if (!v->empty()) o += std::string(", \"") + key + "\": " + quoted(*v);
   if (!m.folders) o += ", \"folders\": false";
+  if (!m.warnings.empty()) o += ", \"warnings\": " + list(m.warnings);
   return o + "}";
+}
+
+std::string summary_alone(const SetupMessage& m) {
+  std::string tail;
+  for (const std::string& w : m.warnings) tail += " " + w;
+  const std::string& s = m.summary;
+  return s.size() >= tail.size() && s.compare(s.size() - tail.size(), tail.size(), tail) == 0 ? s.substr(0, s.size() - tail.size()) : s;
 }
 
 bool parse_setup_message(const std::string& json, SetupMessage* out) {
@@ -232,7 +240,7 @@ bool parse_setup_message(const std::string& json, SetupMessage* out) {
   m.into = r.scalars["into"], m.where = r.scalars["where"], m.summary = r.scalars["summary"], m.title = r.scalars["title"];
   m.pick_words = r.scalars["pick_words"], m.find_sub = r.scalars["find_sub"], m.find_words = r.scalars["find_words"];
   m.copy = r.scalars["copy"], m.copy_data = r.scalars["data"], m.copy_in_use = r.scalars["in_use"] == "true";
-  m.copy_missing = r.lists["missing"];
+  m.copy_missing = r.lists["missing"], m.warnings = r.lists["warnings"];
   *out = m;
   return true;
 }

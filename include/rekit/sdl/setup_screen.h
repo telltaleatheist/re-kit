@@ -9,7 +9,8 @@
 // download that fails or is cancelled, the link, or no source turn it into the setup window, on GAME FILES: FOUND ON
 // THIS COMPUTER (USE THIS), USE MY OWN COPY (PICK A FILE, PICK A FOLDER, SEARCH AGAIN) and, for a game that names one,
 // DOWNLOAD THEM. Choosing again (files in use), a find to look at first and REKIT_SETUP_FIND open the setup window at
-// once. It is always an ordinary window, never fullscreen, so the system's pickers behave.
+// once. A setup that worked and has warnings ends on them, with OK. It is always an ordinary window, never fullscreen,
+// so the system's pickers behave.
 //
 // In a run no player is at (unattended(), pickers.h) no picker opens. The checks drive it through REKIT_SETUP_*:
 //   REKIT_SETUP_FRAMES=n        end (cancelled) after n frames
@@ -26,8 +27,8 @@
 //   REKIT_SETUP_SHOT=<file.bmp> the frame saved at REKIT_SETUP_FRAMES' end (else the first), then the end (cancelled)
 //   REKIT_SETUP_DOWNLOAD=1      DOWNLOAD pressed once it is offered (a fresh setup with none found starts it anyway)
 //   REKIT_SETUP_ALLOW_FILE=1    file:/// addresses taken for the catalog and its sources (checks only)
-//   REKIT_SETUP_PREVIEW=download|copy|asking|files|needs-ask|needs-get|needs   a review's picture: the small window downloading, copying a
-//                               found copy or asking the catalog, or the setup window with a find and (a game
+//   REKIT_SETUP_PREVIEW=download|copy|asking|files|needs-ask|needs-get|needs|said|said-full   a review's picture: the small window downloading, copying a
+//                               found copy or asking the catalog, a finished setup's warnings (either window), or the setup window with a find and (a game
 //                               that names one) a download offered, held with made-up numbers until REKIT_SETUP_FRAMES (nothing read or fetched)
 //   REKIT_SETUP_NEEDS=a,b,...  the needs' presses in order: download or later at the question; on the rows,
 //                               row<i>:get|search|folder|file and play (a folder or file through REKIT_SETUP_PICKER)
@@ -61,6 +62,9 @@ struct InstallResult {
   std::string summary;      // one or two sentences for the player
   std::string install_dir;  // the folder now holding the game's files
   std::string detail;       // the technical reason, for the log only (a checksum, a byte count, curl's words)
+  // What a setup that worked left out or would tell the player (a music track it can't use, and why): a whole sentence
+  // each, not in `summary`. The setup screen shows them before it ends (BT-244).
+  std::vector<std::string> warnings;
 };
 
 struct SetupOptions;
@@ -84,8 +88,10 @@ struct Need {
   // Whether a folder holds that game's files as this game reads them (a found or picked copy, read in place).
   std::function<bool(const std::string& dir, std::string* why)> accept;
   // That game's install from a disc, an image or a download at `source` into `out` (a folder that does not exist
-  // yet), on a worker thread; true when whole, else `why` ("cancelled" when the progress said stop).
-  std::function<bool(const std::string& source, const std::string& out, const ProgressFn& progress, std::string* why)> install;
+  // yet), on a worker thread; true when whole (`warnings` as InstallResult's), else `why` ("cancelled" when the progress
+  // said stop).
+  std::function<bool(const std::string& source, const std::string& out, const ProgressFn& progress, std::string* why,
+                     std::vector<std::string>* warnings)> install;
   std::string version;  // the version of that game's code this game carries, for the catalog's compact sources
 };
 
@@ -217,6 +223,7 @@ struct SetupResult {
   std::string error;        // kSetupFailed: why
   std::vector<std::string> needs;  // kSetupReady: each of Game::needs' folders, in order
   bool to_launcher = false;        // GET THEM FROM THE LAUNCHER started one
+  std::vector<std::string> warnings;  // the installs' (InstallResult::warnings), a need's with its title first; shown already
 };
 
 SetupResult run_setup(const Game& game, const Theme& theme, const SetupOptions& options);

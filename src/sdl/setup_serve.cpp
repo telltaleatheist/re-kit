@@ -57,6 +57,14 @@ void noted_fresh(const SetupOptions& o, const SetupResult& r) {
 }
 }  // namespace
 
+namespace {
+// An install's or an add's warnings: as data, and at the summary's end for a launcher that reads only that.
+void tell(const InstallResult& r, SetupMessage* m, SetupResult* result) {
+  m->summary = r.summary, m->warnings = result->warnings = r.warnings;
+  for (const std::string& w : r.warnings) m->summary += " " + w;
+}
+}  // namespace
+
 SetupResult serve_setup(const Game& g, const SetupOptions& o, const std::vector<std::string>& args) {
   SetupResult result;
   load_kit_settings(o.program_dir.empty() ? std::string(SDL_GetBasePath() ? SDL_GetBasePath() : "") : o.program_dir, o.user_folder,
@@ -131,7 +139,8 @@ SetupResult serve_setup(const Game& g, const SetupOptions& o, const std::vector<
     } catch (const std::exception& e) {
       r = {}, r.summary = e.what();
     }
-    m.ok = r.ok, m.cancelled = r.cancelled, m.summary = r.summary, m.where = r.install_dir;
+    m.ok = r.ok, m.cancelled = r.cancelled, m.where = r.install_dir;
+    tell(r, &m, &result);
     result.exit = r.ok ? kSetupReady : r.cancelled ? kSetupCancelled : kSetupFailed;
     if (result.exit == kSetupFailed) result.error = r.summary;
     return send(m), result;
@@ -157,7 +166,8 @@ SetupResult serve_setup(const Game& g, const SetupOptions& o, const std::vector<
       m.into = detail::out_dir(folder, o.default_out);
     }
   }
-  m.ok = r.ok, m.cancelled = r.cancelled, m.summary = r.summary;
+  m.ok = r.ok, m.cancelled = r.cancelled;
+  tell(r, &m, &result);
   result.exit = r.ok ? kSetupReady : r.cancelled ? kSetupCancelled : kSetupFailed;
   if (result.exit == kSetupFailed) result.error = r.summary;
   noted_fresh(o, result);
