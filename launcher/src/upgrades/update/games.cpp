@@ -456,7 +456,7 @@ Release latest_release(const Latest& l, const std::vector<CatalogHome>& homes, c
       std::string url = h.downloads;
       for (const auto& [mark, value] : {std::pair<std::string, std::string>{"{repo}", repo}, {"{tag}", l.tag}, {"{name}", f.name}})
         if (const size_t at = url.find(mark); at != std::string::npos) url.replace(at, mark.size(), value);
-      assets.push_back({f.name, url, f.size, f.sha256});
+      assets.push_back({f.name, url, f.size, f.sha256, f.unpacked});
     }
     if (!any) r.assets = std::move(assets), r.first_home = &h == &homes.front(), any = true;
     else r.other_homes.push_back(std::move(assets)), r.other_unsigned_sums.push_back(false);

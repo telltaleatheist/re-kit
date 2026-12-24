@@ -196,6 +196,8 @@ void read_latest(const Json& v, const std::string& prefix, Latest* out, std::str
       return void(e.fail("no size in bytes"));
     file.size = std::strtoull(size->s.c_str(), nullptr, 10);
     if (file.size == 0) return void(e.fail("no size in bytes"));
+    if (const Json* u = j.at("unpacked"); u && u->type == Json::kNumber && u->s.size() <= 12 && u->s.find_first_not_of("0123456789") == std::string::npos)
+      file.unpacked = std::strtoull(u->s.c_str(), nullptr, 10);
     for (const Latest::File& o : l.files)
       if (o.name == file.name) return void(e.fail("the file " + file.name + " twice"));
     l.files.push_back(std::move(file));

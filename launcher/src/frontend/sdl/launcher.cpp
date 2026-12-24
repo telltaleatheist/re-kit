@@ -290,6 +290,7 @@ struct Work {
   own::Progress progress;
   own::Result result;
   std::atomic<bool> cancel{false}, done{false};
+  std::atomic<bool> quitting{false};  // set before cancel: the launcher closes, no press on CANCEL
   std::atomic<bool> by_itself{false};  // BT-203: a quit no longer stops it (its Setup has it)
   std::string title;
   // Its share of the press's one bar (launcher_job.h): the parts it fills, its download's bytes, and its phase (0 not
@@ -5728,7 +5729,8 @@ void Launcher::activate(int id) {
           return f(own::Progress{checking ? std::string("Checking the download")
                                           : "Downloading " + sdlfe::family::get().product + " " + upgrades::update::plain_version(release.tag),
                                  x * 0.9, ""});
-        });
+        }, wd);
+        if (d.cancelled && !w->quitting) forget_download(wd);
         w->phase = 2;
         own::Result r;
         r.ok = d.ok, r.cancelled = d.cancelled, r.summary = d.words;
@@ -6774,7 +6776,7 @@ LauncherChoice Launcher::run() {
     std::printf("mw3: launcher: paced by %s%s\n", vsync_ ? "vsync" : "a timed sleep to ",
                 vsync_ ? "" : (std::to_string(settings::whole(settings::kFramesWithoutVsync)) + " a second").c_str());
   }
-  if (work_) work_->cancel = true;
+  if (work_) work_->quitting = true, work_->cancel = true;
   for (Run& r : runs_) {  // quit while a game runs: it goes on, we stop watching
     if (!r.p) continue;
     if (r.mount) mount_wait(r);  // FIX (A): not from under a game paging from this AppImage

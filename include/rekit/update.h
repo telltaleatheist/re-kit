@@ -63,6 +63,7 @@ struct ReleaseFile {
   std::string name, url;  // assets[].name, assets[].browser_download_url
   uint64_t size = 0;
   std::string sha256;     // known from the signed catalog (BT-97): checked against it, no SHA256SUMS fetched; "" ask
+  uint64_t unpacked = 0;  // installed, from the signed catalog (BT-206); 0 not said
 };
 struct Release {
   std::string tag, notes, page;  // tag_name, body (Markdown), html_url

@@ -278,7 +278,7 @@ bool curl_get(const std::string& url, int seconds, std::string* out, std::string
 }
 
 bool curl_download(const std::string& url, const std::string& to, uint64_t size, const DownloadFn& progress,
-                   std::string* error, bool* cancelled, bool allow_file) {
+                   std::string* error, bool* cancelled, bool allow_file, const std::string& kept) {
   *cancelled = false;
   const std::string curl = curl_path();
   if (curl.empty()) return *error = "this computer has no curl to download with", false;
@@ -287,8 +287,9 @@ bool curl_download(const std::string& url, const std::string& to, uint64_t size,
   // MW3_DOWNLOAD_LOCAL_HTTP (checks): plain http to this computer only, a stand-in server that drops the connection.
   const bool local = sdlfe::family::sdl_env("DOWNLOAD_LOCAL_HTTP") && url.rfind("http://127.0.0.1:", 0) == 0;
   std::error_code ec;
-  const std::string part = to + ".part";
-  fs::remove(part, ec);
+  const std::string part = kept.empty() ? to + ".part" : kept;
+  const auto drop = [&] { if (kept.empty()) fs::remove(part, ec); };
+  drop();
   const auto got_bytes = [&]() { return fs::exists(part, ec) ? static_cast<uint64_t>(fs::file_size(part, ec)) : uint64_t{0}; };
   const auto stop = [&]() {  // a cancel, or the launcher closing
     return g_stop_asking || (progress && !progress(size ? std::min(1.0, static_cast<double>(got_bytes()) / static_cast<double>(size)) : 0.0, got_bytes(), false));
@@ -338,12 +339,13 @@ bool curl_download(const std::string& url, const std::string& to, uint64_t size,
   // Whatever arrives is still checked whole by the caller (size, SHA-256), so a resume never installs a bad file.
   std::string said;
   int code = -1;
-  bool resume = false, restarted = false;
+  bool resume = got_bytes() > 0, restarted = false;
   uint64_t before = 0;
   for (int tries = 1;; ++tries) {
+    if (tries == 1 && resume && got_bytes() == size) { code = 0; break; }  // stopped between its last byte and its check
     said.clear();
     code = attempt(resume, &said);
-    if (code == -2) return fs::remove(part, ec), *cancelled = true, *error = "canceled", false;
+    if (code == -2) return drop(), *cancelled = true, *error = "canceled", false;
     const bool came_short = code == 0 && size > 0 && got_bytes() < size;  // whatever curl said: as its partial file
     if (code == 0 && !came_short) break;
     if (code == -1 || file) break;
@@ -364,7 +366,7 @@ bool curl_download(const std::string& url, const std::string& to, uint64_t size,
     std::printf("mw3: launcher: download: %s stopped at %llu bytes (curl %d); trying again in 5 s\n", url.c_str(),
                 static_cast<unsigned long long>(now), code);
     for (int w = 0; w < 50; ++w) {  // 5 s, a cancel still heard
-      if (stop()) return fs::remove(part, ec), *cancelled = true, *error = "canceled", false;
+      if (stop()) return drop(), *cancelled = true, *error = "canceled", false;
       SDL_Delay(100);
     }
   }
@@ -374,13 +376,16 @@ bool curl_download(const std::string& url, const std::string& to, uint64_t size,
     if (said.rfind("curl: ", 0) == 0) said.erase(0, 6);
     if (const size_t paren = said.find(") "); said.rfind("(", 0) == 0 && paren != std::string::npos) said.erase(0, paren + 2);
     if (code == 23) said = write_failure(part, size > came ? size - came : 0) + said + ")";  // before the part goes: its room is not free yet
-    fs::remove(part, ec);
+    if (code == 23) fs::remove(part, ec);
+    drop();
     return *error = said.empty() ? "curl stopped (" + std::to_string(code) + ")" : said, false;
   }
+  std::error_code gone;
   fs::remove(to, ec);
   fs::rename(part, to, ec);
+  if (ec && !kept.empty()) fs::copy_file(part, to, fs::copy_options::overwrite_existing, ec), fs::remove(ec ? to : part, gone);  // another disk's
   if (ec) {
-    fs::remove(part, ec);
+    drop();
     return *error = "its file could not be written (" + ec.message() + ")", false;
   }
   return true;
@@ -433,8 +438,38 @@ std::string exit_words(int code) {
   }
 }
 
+namespace {
+// The part kept in `keep` for the file `is` (its sum and size): true when there is one to go on with. One of another
+// file, or of more bytes than it has, goes with the folder's rest. One still growing (a crashed launcher's curl goes on
+// by itself) is waited for, so that two never write it at once.
+bool take_kept(const std::string& keep, const std::string& part, const std::string& is, uint64_t size, const DownloadFn& progress) {
+  std::error_code ec;
+  const std::string note = part + ".txt";
+  std::string line;
+  if (std::ifstream f(note, std::ios::binary); f) std::getline(f, line);
+  const auto bytes = [&] { return fs::exists(part, ec) ? static_cast<uint64_t>(fs::file_size(part, ec)) : uint64_t{0}; };
+  if (line == is && bytes() > 0) {
+    for (uint64_t last = bytes(), now = 0;; last = now) {
+      for (int i = 0; i < 10; ++i) {
+        if (g_stop_asking || (progress && !progress(size ? std::min(1.0, static_cast<double>(last) / static_cast<double>(size)) : 0.0, last, false))) return true;
+        SDL_Delay(100);
+      }
+      if ((now = bytes()) == last) break;
+    }
+    if (!size || bytes() <= size) {
+      std::printf("mw3: launcher: download: going on from the %llu bytes kept\n", static_cast<unsigned long long>(bytes()));
+      return true;
+    }
+  }
+  fs::remove_all(keep, ec);
+  fs::create_directories(keep, ec);
+  std::ofstream(note, std::ios::binary | std::ios::trunc) << is << "\n";
+  return false;
+}
+}  // namespace
+
 Fetched download_checked(const upgrades::update::Release& r, const std::string& name, const std::string& path,
-                         const DownloadFn& progress, bool allow_file, const char* log) {
+                         const DownloadFn& progress, bool allow_file, const char* log, const std::string& keep) {
   namespace u = upgrades::update;
   std::vector<const std::vector<u::Asset>*> homes = {&r.assets};
   std::vector<bool> unsigned_ok = {r.unsigned_sums};
@@ -512,7 +547,14 @@ Fetched download_checked(const upgrades::update::Release& r, const std::string& 
     }
     std::string error;
     bool cancelled = false;
-    if (!curl_download(file->url, path, file->size, progress, &error, &cancelled, allow_file)) {
+    const std::string part = keep.empty() ? "" : (fs::path(keep) / (name + ".part")).string();
+    const bool resumed = !part.empty() && take_kept(keep, part, want + " " + std::to_string(file->size), file->size, progress);
+    // Not its file after going on with a kept part: this home once more, from its start (none is kept now).
+    const auto again = [&](const std::string& is) {
+      if (resumed) std::printf("mw3: launcher: %s: %s, gone on with from what was kept, is %s, not %s: got again from its start\n", log, name.c_str(), is.c_str(), want.c_str()), --k;
+      return resumed;
+    };
+    if (!curl_download(file->url, path, file->size, progress, &error, &cancelled, allow_file, part)) {
       if (cancelled) {
         Fetched c;
         c.why = Fetched::kCancelled;
@@ -522,7 +564,8 @@ Fetched download_checked(const upgrades::update::Release& r, const std::string& 
       fail(f, k, "the download stopped: " + error);
       continue;
     }
-    if (progress && !progress(1.0, file->size, true)) {  // its bytes in: checked next (a cancel here keeps nothing)
+    if (progress && !progress(1.0, file->size, true)) {  // its bytes in: checked next (a cancel here keeps nothing but `keep`'s)
+      if (!part.empty()) fs::rename(path, part, ec);
       fs::remove(path, ec);
       Fetched c;
       c.why = Fetched::kCancelled;
@@ -530,6 +573,7 @@ Fetched download_checked(const upgrades::update::Release& r, const std::string& 
     }
     if (const uint64_t came = fs::file_size(path, ec); !r.next.empty() && (ec || came != file->size)) {  // BT-206: its size too
       fs::remove(path, ec);
+      if (again(std::to_string(came) + " bytes")) continue;
       f.why = Fetched::kMismatch, f.want = want;
       fail(f, k, "it has " + std::to_string(came) + " bytes, the signed catalog says " + std::to_string(file->size));
       continue;
@@ -537,6 +581,7 @@ Fetched download_checked(const upgrades::update::Release& r, const std::string& 
     const std::string got = rekit::sha256_path_hex(fs::path(path));  // made by path.string(): back the same way, as curl wrote it
     if (got != want) {
       fs::remove(path, ec);
+      if (again(got)) continue;
       f.why = Fetched::kMismatch, f.want = want, f.got = got;
       fail(f, k, "it is " + got + (file->sha256.empty() ? ", SHA256SUMS says " : ", the signed catalog says ") + want);
       continue;
@@ -578,7 +623,83 @@ std::string too_old_said(const std::string& dir, const upgrades::update::Verdict
   return v.too_old;
 }
 
-Downloaded download_update(const upgrades::update::Release& r, const std::string& dir, const DownloadFn& asked) {
+namespace {
+#if defined(_WIN32)
+std::string portable_dir();
+#else
+std::string running_package();
+#endif
+fs::path keep_folder(const std::string& data) { return fs::u8path(data) / "launcher-download"; }
+
+// Which disk a folder is on; one not there yet: its nearest one's.
+std::string disk_of(fs::path* at) {
+  std::error_code ec;
+  while (!fs::exists(*at, ec) && at->has_parent_path() && at->parent_path() != *at) *at = at->parent_path();
+#if defined(_WIN32)
+  std::string root = fs::absolute(*at, ec).root_name().u8string();
+  for (char& c : root) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+  return root;
+#else
+  struct stat st {};
+  return ::stat(at->c_str(), &st) == 0 ? std::to_string(st.st_dev) : std::string();
+#endif
+}
+
+// What the launcher's folder gets beside its old copy: the installed size, as the catalog says or as far as a package grows.
+uint64_t installed_size(const upgrades::update::Asset& a) {
+  if (a.unpacked) return a.unpacked;
+  return fs::path(a.name).extension() == ".AppImage" ? a.size : a.size * 3;
+}
+
+fs::path target_folder() {
+#if defined(_WIN32)
+  return fs::u8path(portable_dir());
+#else
+  return fs::path(running_package()).parent_path();
+#endif
+}
+}  // namespace
+
+void forget_download(const std::string& data) {
+  std::error_code ec;
+  if (!data.empty()) fs::remove_all(keep_folder(data), ec);  // ours alone
+}
+
+std::string no_room(const std::vector<std::pair<fs::path, uint64_t>>& wants) {
+  struct Disk {
+    std::string key;
+    fs::path at;
+    uint64_t bytes;
+  };
+  std::vector<Disk> disks;
+  for (const auto& [folder, bytes] : wants) {
+    fs::path at = folder;
+    const std::string key = disk_of(&at);
+    const auto d = std::find_if(disks.begin(), disks.end(), [&](const Disk& x) { return x.key == key; });
+    if (d == disks.end()) disks.push_back({key, folder, bytes});
+    else d->bytes += bytes;
+  }
+  for (Disk& d : disks) {
+    fs::path at = d.at;
+    disk_of(&at);
+    std::error_code ec;
+    const char* const said = sdlfe::family::env("FREE_SPACE");
+    const uint64_t left = said ? std::strtoull(said, nullptr, 10) : rekit::free_space(at, ec), needs = d.bytes + rekit::space_spare();
+    if (ec || left >= needs) continue;
+    using upgrades::update::size_words;
+#if defined(_WIN32)
+    const std::string where = "drive " + d.key;
+#else
+    std::string where = "your disk";
+    if (const std::string p = d.at.string(); p.rfind("/Volumes/", 0) == 0) where = "the disk " + p.substr(9, p.find('/', 9) - 9);  // the Mac's others
+#endif
+    std::printf("mw3: launcher: update: no room: %s: %llu bytes wanted, %llu free\n", d.at.string().c_str(), static_cast<unsigned long long>(needs), static_cast<unsigned long long>(left));
+    return "There isn't enough free space for this update. It needs " + size_words(needs) + " on " + where + ", which has " + size_words(left) + " free.";
+  }
+  return {};
+}
+
+Downloaded download_update(const upgrades::update::Release& r, const std::string& dir, const DownloadFn& asked, const std::string& data) {
   namespace u = upgrades::update;
   Downloaded d;
   const bool allow_file = sdlfe::family::env("UPDATE_API") != nullptr;  // checks: a fixture's file:// assets
@@ -589,9 +710,20 @@ Downloaded download_update(const upgrades::update::Release& r, const std::string
   std::error_code ec;
   fs::create_directories(dir, ec);
   const std::string path = (fs::path(dir) / package->name).string();
+  const std::string keep = data.empty() ? "" : keep_folder(data).string();
+  if (package->size) {
+    const fs::path part = fs::path(keep) / (package->name + ".part");
+    const uint64_t have = !keep.empty() && fs::exists(part, ec) ? static_cast<uint64_t>(fs::file_size(part, ec)) : 0;
+    fs::path first = fs::path(keep.empty() ? dir : keep), then = fs::path(dir);
+    std::vector<std::pair<fs::path, uint64_t>> wants{{first, package->size - std::min(have, package->size)}};
+    if (disk_of(&first) != disk_of(&then)) wants.emplace_back(dir, package->size);
+    if (const fs::path target = target_folder(); !target.empty()) wants.emplace_back(target, installed_size(*package));
+    if (d.words = no_room(wants); !d.words.empty()) return d;
+  }
   const DownloadFn progress = [&](double x, uint64_t got, bool checking) { return !next_withdrawn(r) && (!asked || asked(x, got, checking)); };
-  const Fetched f = download_checked(r, package->name, path, progress, allow_file, "update download");
-  if (next_withdrawn(r)) return fs::remove(path, ec), d.words = kWithdrawn, d;
+  const Fetched f = download_checked(r, package->name, path, progress, allow_file, "update download", keep);
+  if (next_withdrawn(r)) return fs::remove(path, ec), forget_download(data), d.words = kWithdrawn, d;
+  if (f.why == Fetched::kOk || f.why == Fetched::kMismatch) forget_download(data);
   switch (f.why) {
     case Fetched::kOk:
       d.ok = true, d.path = path, d.github = f.github;
@@ -960,10 +1092,10 @@ Installed put_portable(const fs::path& staged, const fs::path& base) {
 // A download folder of ours in the temp folder (2026-11-28, no clutter): a file in it an hour old is done with (a Setup
 // run from it, a download a crash or a failed install left), one still being written stays; then the folder, when
 // nothing but its mark (if it has one) is left. Its subfolders are never walked.
-static void clear_old_downloads(const fs::path& dl, const char* mark) {
+static void clear_old_downloads(const fs::path& dl, const char* mark, int hours = 1) {
   std::error_code ec;
   if (mark && fs::is_directory(dl, ec) && !fs::is_regular_file(dl / mark, ec)) return;  // not the launcher's
-  const auto hour_ago = fs::file_time_type::clock::now() - std::chrono::hours(1);
+  const auto hour_ago = fs::file_time_type::clock::now() - std::chrono::hours(hours);
   size_t left = 0;
   for (const auto& e : fs::directory_iterator(dl, ec)) {
     if (mark && e.path().filename() == mark) continue;
@@ -983,6 +1115,7 @@ void clear_update_leftovers(const std::string& dir) {
   const fs::path tmp = fs::temp_directory_path(ec);
   clear_old_downloads(tmp / (sdlfe::family::get().temp_stem + "update"), nullptr);  // the launcher's own update
   clear_old_downloads(tmp / (sdlfe::family::get().temp_stem + "games"), nullptr);   // games' packages (games::install)
+  if (!dir.empty()) clear_old_downloads(keep_folder(dir), nullptr, 14 * 24);  // a stopped download's part nothing went on with
   clear_old_downloads(fs::u8path(games::originals_dir()), games::kOriginalMark);  // original game files (games::get_original)
 #if !defined(_WIN32)
   // An app's or AppImage's swap that could not remove its old copy (swap_in's .old, .new): only ours, as swap_in tells.
@@ -1471,7 +1604,7 @@ bool stage_update(const std::string& dir, const upgrades::update::Release& r, co
     return *words = "not staged: " + r.tag + " failed before: tried again in " + std::to_string(days) + (days == 1 ? " day" : " days") + " (UPDATE installs it now)", false;
   std::error_code ec;
   const std::string tmp = (fs::temp_directory_path(ec) / (sdlfe::family::get().temp_stem + "update")).string();
-  const Downloaded d = download_update(r, tmp, [&](double, uint64_t, bool) { return go_on(); });
+  const Downloaded d = download_update(r, tmp, [&](double, uint64_t, bool) { return go_on(); }, dir);
   if (d.damaged && !r.next.empty()) note_failed(dir, r.tag, stage_target(way));  // not the whole of it again at every start
   if (!d.ok) return *words = "not staged: " + (d.cancelled ? std::string("stopped") : d.words + (d.detail.empty() ? "" : " (" + d.detail + ")")), false;
   s = {};
@@ -1531,7 +1664,8 @@ bool stage_update(const std::string& dir, const upgrades::update::Release& r, co
       fs::create_directories(setup_stage_dir(dir), ec);
       s.staged = (setup_stage_dir(dir) / fs::u8path(d.path).filename()).u8string();
       fs::remove(fs::u8path(s.staged), ec);
-      fs::copy_file(fs::u8path(d.path), fs::u8path(s.staged), ec);
+      fs::rename(fs::u8path(d.path), fs::u8path(s.staged), ec);
+      if (ec) fs::copy_file(fs::u8path(d.path), fs::u8path(s.staged), ec);  // another disk's
       if (ec) return fail("it could not be kept (" + ec.message() + ")");
       break;
 #endif

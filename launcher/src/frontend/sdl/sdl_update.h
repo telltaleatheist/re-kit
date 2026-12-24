@@ -4,6 +4,7 @@
 // ship curl.exe, so no HTTP library is linked and HTTPS is the system's own.
 #include <SDL3/SDL_process.h>
 
+#include <filesystem>
 #include <functional>
 #include <atomic>
 #include <string>
@@ -85,9 +86,10 @@ using DownloadFn = std::function<bool(double fraction, uint64_t got, bool checki
 // `url` into the file `to` (written as `to`.part, renamed once complete), `progress` told the fraction of `size`
 // bytes (0 when unknown) and the bytes in, and stopping it with false; no overall time limit, but a minute without
 // data ends it. A dropped connection is tried again after 5 s from where it stopped (2026-11-27: while each try gets
-// further, at most 5; a server that will not resume starts it over once).
+// further, at most 5; a server that will not resume starts it over once). `kept` (BT-206): the part's own file, gone on
+// with where it ends and left there when stopped or failed (but by a full disk); the caller checks the whole file.
 bool curl_download(const std::string& url, const std::string& to, uint64_t size, const DownloadFn& progress,
-                   std::string* error, bool* cancelled, bool allow_file = false);
+                   std::string* error, bool* cancelled, bool allow_file = false, const std::string& kept = "");
 
 // A release's file `name` into `path`, from its homes in order (2026-11-22): `r.assets` (GitHub's when it has
 // it), then each of `r.other_homes` (git.owenmorgan.com) only when the one before failed, so the other home carries
@@ -100,8 +102,11 @@ struct Fetched {
   std::string sha256, error, want, got;
   bool github = false;  // ok: the file came from GitHub (r.assets, r.first_home), not another home (2.1.0, counts)
 };
+// `keep` (BT-206; "" none): the folder a stopped download's part stays in, <name>.part, with its file's sum and size
+// (<name>.part.txt). Gone on with only for the same ones; a whole file that then has another sum is got once more from
+// its start.
 Fetched download_checked(const upgrades::update::Release& r, const std::string& name, const std::string& path,
-                         const DownloadFn& progress, bool allow_file, const char* log);
+                         const DownloadFn& progress, bool allow_file, const char* log, const std::string& keep = "");
 
 // Player's words (2026-11-28, the lead: no host, timing, checksum name or exit code in what a player reads; they go to
 // the log): a failed fetch's (`name` the file, for the log), any failure's details, a program's exit code.
@@ -111,13 +116,18 @@ std::string exit_words(int code);
 
 // Sitting 3: the release's package for this platform and its SHA256SUMS into `dir`, the package checked against its
 // line (download_checked: GitHub first, git.owenmorgan.com when it fails). `path` the checked file; on any failure
-// nothing is left in `dir` and `words` say why in plain words.
+// nothing is left in `dir` and `words` say why in plain words. The free space is looked at first (no_room). `data`, the
+// launcher's data folder: a stopped download's part is kept there (download_checked's `keep`) until forget_download.
 struct Downloaded {
   bool ok = false, cancelled = false, damaged = false;  // damaged: whole, but not its sum's
   std::string path, words, detail;  // detail: what went wrong, for the log and checks (never on screen)
   bool github = false;  // Fetched's
 };
-Downloaded download_update(const upgrades::update::Release& r, const std::string& dir, const DownloadFn& progress);
+Downloaded download_update(const upgrades::update::Release& r, const std::string& dir, const DownloadFn& progress, const std::string& data = "");
+void forget_download(const std::string& data);
+// Bytes wanted in each folder (one there yet or not): "", or what to tell the player when a disk lacks the room for
+// all of its folders' together and the kit's spare. MW3_FREE_SPACE (checks): the bytes free on every disk.
+std::string no_room(const std::vector<std::pair<std::filesystem::path, uint64_t>>& wants);
 // The catalog's "next" taken back (BT-206). `id` (next_id): what the newest signed catalog fetched names, noted by
 // catalog::fetch on its thread; a release offered from another one is withdrawn: its download stops, nothing of it is
 // installed, and a copy of it already staged is thrown away (apply_stage_at_start, apply_stage_at_exit).
