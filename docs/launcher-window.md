@@ -84,6 +84,11 @@ A test build has `test` both ways (`cef/test_tool.h`). A package must be built w
 
 - A part of the state that is still waiting is replaced by a newer one: 20,000 changes in a row arrive as the last one.
 - What an action changed reaches the page before its answer.
+- **Every action gets one answer.** `Handlers.action` gets an `Answer` with it, and the first `give()` counts. When the last
+  copy goes without one, the page is told `failed`: an action that was forgotten can't leave it waiting. It may be given or
+  dropped on any thread, and goes out in `tick()`. It belongs to its window: once that is closed nothing is sent, also when
+  another has been opened. A handler that returns false has no such action, and the page gets `unknown_action`. An answer
+  the page's script can't read is `failed` too.
 - Each piece of the state is numbered. A page that misses one asks for everything again.
 - An answer to a page that is gone (loaded again meanwhile) is dropped, and the log says so.
 - A window that failed is ended at once. One that is well gets 3 seconds to close.

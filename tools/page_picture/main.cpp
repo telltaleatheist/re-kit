@@ -135,7 +135,7 @@ int take(Asked& a, const fs::path& home) {
   int errors = 0;
   Window* w = nullptr;
   Handlers h;
-  h.action = [&](const Action& x) {
+  h.action = [&](const Action& x, const Answer& answer) {
     std::printf("asked: %s %s\n", x.name.c_str(), x.input.c_str());
     Json in;
     if (x.name == "store_set" && Reader(x.input).value(&in)) {  // the one a page can't show itself without
@@ -146,7 +146,8 @@ int take(Asked& a, const fs::path& home) {
       store.fields.erase(std::remove_if(store.fields.begin(), store.fields.end(), [](const auto& f) { return f.second.type == Json::kNull; }), store.fields.end());
       w->state("store", json(store));
     }
-    w->answer(x.id, ok());
+    answer.give(ok());
+    return true;
   };
   h.page_error = [&](const std::string& words) { ++errors, std::fprintf(stderr, "error: %s\n", words.c_str()); };
   h.log = [](const std::string& l) {

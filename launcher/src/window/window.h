@@ -27,13 +27,29 @@ struct Options {
 };
 
 struct Action {
-  std::string id;     // for answer()
+  std::string id;     // counted from 1 in each window
   std::string name;   // one of actions()
   std::string input;  // a JSON object with what the action takes, checked
 };
 
+class Queue;
+struct Answers;
+// What a page's action is answered with. The page gets one answer, whatever happens: the first give(). When the last copy
+// goes without one it is told "failed", so none can wait for ever. Given or dropped on any thread, also when its window or
+// its page is gone: then nothing is sent. It goes out within tick(), after what of the state was given before it.
+class Answer {
+ public:
+  Answer(std::shared_ptr<Answers> to, std::string id);
+  void give(std::string json) const;  // ok(), refused(), or an object with "ok"
+
+ private:
+  struct One;
+  std::shared_ptr<One> one_;
+};
+
 struct Handlers {  // called inside tick() alone
-  std::function<void(const Action&)> action;
+  // False: this launcher has no such action, and the page is told "unknown_action".
+  std::function<bool(const Action&, const Answer&)> action;
   std::function<void(const std::string& words)> page_error;  // the page's own mistake, or what it was refused
   std::function<void(const std::vector<std::string>& files)> dropped;
   // A question of ask()'s: the choice's id. The one the question calls `back` also when it couldn't be shown, or the
@@ -51,7 +67,6 @@ struct Handlers {  // called inside tick() alone
 };
 
 class Link;
-class Queue;
 class Window {
  public:
   explicit Window(Handlers handlers);
@@ -70,7 +85,6 @@ class Window {
   void state(std::string_view part, std::string json);
   // A checked picture, served as launcher://art/<name>. No other file outside the pages' folder can be read by a page.
   void picture(std::string_view name, std::string_view file);
-  void answer(const std::string& id, std::string json);  // an action's; the state it changed is sent before it
   void event(std::string_view name, std::string json);   // a moment: game_started, back, ...
   // The base's own box over the page (docs/plan-launcher-pages.md, 2.4): launcher_state.h's Question as JSON. False: it
   // isn't one, or another is open.
@@ -95,10 +109,12 @@ class Window {
  private:
   void line(const std::string& text);
   void fail(const std::string& code, const std::string& words);
+  void send_answers();
 
   Handlers handlers_;
   std::unique_ptr<Queue> in_;
   std::unique_ptr<Link> link_;
+  std::shared_ptr<Answers> answers_;  // this window's: a later one's ids start again
   struct Asked { std::string id, back; std::vector<std::string> choices; };
   void answered(const std::string& choice);
   Asked asked_;  // the open question; id "": none

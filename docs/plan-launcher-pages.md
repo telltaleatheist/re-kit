@@ -480,6 +480,9 @@ changes that game: looking for its copies then would read a half made one. A bac
 moment it is given the game, just before its files go in, until it has ended. While it only downloads, or waits for the
 game to close, both work. `no_release`: nothing newer than the copy here, or no release at all.
 
+**A page always gets an answer** (BT-214), so it never has to stop waiting by itself. An action this launcher doesn't have,
+though the interface names it (`repair` for now), gives `unknown_action`; one that was started and forgotten gives `failed`.
+
 A page asks twice for the same thing? It gets the job already there.
 
 **`where` is asked once.** A family's settings file says `ask_where`: `first` or `always`. With `first`, the first install

@@ -44,14 +44,14 @@ struct Launcher {
   std::vector<Action> actions;
   std::vector<std::string> answered, dropped, used;
   std::string failed, failed_words;
-  std::function<void(const Action&)> on_action;
+  std::function<bool(const Action&, const Answer&)> on_action;
   std::string program = ::program(), drop_words;
   int closes = 0;  // its close button, pressed
   int turns = 0;  // of the loop
   bool ready = false, looked_at = false;
 
   Launcher() : window(Handlers{
-        [this](const Action& a) { actions.push_back(a), on_action ? on_action(a) : window.answer(a.id, ok()); },
+        [this](const Action& a, const Answer& answer) { return actions.push_back(a), on_action ? on_action(a, answer) : (answer.give(ok()), true); },
         [this](const std::string& w) { errors.push_back(w); },
         [this](const std::vector<std::string>& f) { dropped = f; },
         [this](const std::string& q, const std::string& c) { answered.push_back(q + " " + c); }, [this](const std::string& w) { used.push_back(w); }, [this](bool yes) { looked_at = yes; }, [this] { ++closes; },
@@ -202,10 +202,11 @@ TEST(window_state_and_actions) {
   EXPECT(l.eval("[launcher.interface, document.querySelectorAll('#covers button').length, launcher.state.games[1].name].join()") == "\"1,2,Second Game\"");
 
   // An action: the page's press, what it takes, the state, the answer.
-  l.on_action = [&](const Action& a) {
+  l.on_action = [&](const Action&, const Answer& answer) {
     l.window.state("games", Launcher::games("Changed Game"));
     l.window.state("messages", R"([{"id":1,"kind":"good","code":"x","values":{},"words":"Said."}])");
-    l.window.answer(a.id, ok("j1"));
+    answer.give(ok("j1"));
+    return true;
   };
   EXPECT(l.eval("(async () => { window.told = []; launcher.on('change', n => told.push(n.join())); const a = await launcher.ask('play', {game: 'one'});"
                 " return JSON.stringify([a, launcher.state.games[0].name, launcher.state.messages.length, told]); })()") ==
@@ -239,14 +240,89 @@ TEST(window_state_and_actions) {
   EXPECT(l.until([&] { return l.said(l.errors, "mine"); }));
 
   // The page loaded again has it all, and an answer to the one before goes nowhere.
-  std::string old;
-  l.on_action = [&](const Action& a) { old = a.id; };
+  std::vector<Answer> old;
+  l.on_action = [&](const Action&, const Answer& answer) { return old.push_back(answer), true; };
   l.eval("(launcher.ask('check_updates'), 1)");
   EXPECT(l.until([&] { return !old.empty(); }));
   l.eval("(window.old = true, setTimeout(() => location.reload(), 0), 1)");
   EXPECT(l.until([&] { return l.eval("window.old === undefined && document.readyState === 'complete' && launcher.state.jobs.length") == "1"; }));
-  l.window.answer(old, ok());
+  old[0].give(ok());
   EXPECT(l.until([&] { return l.said(l.log, "an answer to a page that is gone"); }));
+  l.nothing_failed();
+}
+
+// Whatever the launcher does with an action, its page gets one answer: also when nobody has it, when it is forgotten, when
+// the answer isn't one, and from any thread. What is dropped or given once the page or the window is gone goes nowhere.
+TEST(window_every_action_is_answered) {
+  Launcher l;
+  EXPECT(l.open(kExample));
+  const auto ask = [&] {
+    return l.eval("(async () => { const a = await Promise.race([launcher.ask('repair', {game: 'one'}), new Promise(d => setTimeout(() => d({error: {code: 'none'}}), 3000))]);"
+                  " return a.ok ? 'ok ' + (a.job || '') : a.error.code; })()");
+  };
+  const auto gone = [&] { return std::count_if(l.log.begin(), l.log.end(), [](const std::string& w) { return w.find("an answer to a page that is gone") != std::string::npos; }); };
+  l.on_action = [](const Action&, const Answer&) { return false; };
+  EXPECT(ask() == "\"unknown_action\"");
+  EXPECT(l.said(l.errors, "repair: this launcher can't do that"));
+  l.on_action = [](const Action&, const Answer&) { return true; };
+  EXPECT(ask() == "\"failed\"");
+  for (const char* odd : {"", "not JSON", "null", "7", "{}", "{\"ok\":false}", "{\"ok\":\"yes\"}"}) {
+    l.on_action = [&](const Action&, const Answer& answer) { return answer.give(odd), true; };
+    EXPECT(ask() == "\"failed\"");
+  }
+  l.on_action = [](const Action&, const Answer& answer) { return answer.give(ok("j1")), answer.give(ok("j2")), false; };
+  EXPECT(ask() == "\"ok j1\"");
+
+  std::thread other;
+  for (const bool given : {true, false}) {
+    l.on_action = [&](const Action&, const Answer& answer) {
+      other = std::thread([answer = std::make_unique<Answer>(answer), given]() mutable {
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        if (given) answer->give(ok("j3"));
+        answer.reset();
+      });
+      return true;
+    };
+    EXPECT(ask() == (given ? "\"ok j3\"" : "\"failed\""));
+    other.join();
+  }
+  EXPECT(gone() == 0);  // a second answer to any of them would be one to nobody
+
+  // Another page meanwhile.
+  std::vector<Answer> kept;
+  l.on_action = [&](const Action&, const Answer& answer) { return kept.push_back(answer), true; };
+  l.eval("(launcher.ask('check_updates'), 1)");
+  EXPECT(l.until([&] { return kept.size() == 1; }));
+  l.eval("(window.old = true, setTimeout(() => location.reload(), 0), 1)");
+  EXPECT(l.until([&] { return l.eval("window.old === undefined && document.readyState === 'complete' && launcher.state.games.length") == "2"; }));
+  kept.clear();
+  EXPECT(l.until([&] { return gone() > 0; }));
+  EXPECT(ask() == "\"none\"");  // still kept
+  EXPECT(gone() == 1);
+
+  // The window closed meanwhile, and another opened: its actions are counted from 1 again.
+  l.eval("(launcher.ask('check_updates'), 1)");
+  EXPECT(l.until([&] { return kept.size() == 2; }));
+  l.window.close();
+  kept[1].give(ok());
+  l.window.tick();
+#if !defined(__APPLE__)  // Chromium starts once in a program's life there
+  kept.clear(), l.log.clear();
+  EXPECT(l.open(kExample));
+  for (int i = 0; i < 12; ++i) l.eval("(window.all = [...window.all || [], launcher.ask('check_updates')], 1)");
+  EXPECT(l.until([&] { return kept.size() == 12; }));
+  l.window.close();
+  EXPECT(l.open(kExample));
+  std::vector<Answer> before;
+  before.swap(kept);
+  l.eval("(window.count = 0, 1)");
+  for (int i = 0; i < 12; ++i) l.eval("(launcher.ask('check_updates').then(() => ++count), 1)");
+  EXPECT(l.until([&] { return kept.size() == 12; }));
+  before.clear();
+  l.window.tick();
+  EXPECT(l.eval("new Promise(d => setTimeout(() => d(count), 300))") == "0");
+#endif
+  kept.clear();
   l.nothing_failed();
 }
 
@@ -281,11 +357,12 @@ TEST(window_says_what_is_wrong) {
 
   // Too much at once: those over the limit are answered at once, the launcher's own never sees them.
   l.actions.clear(), l.errors.clear();
-  l.on_action = [](const Action&) {};  // no answer yet
+  std::vector<Answer> later;
+  l.on_action = [&](const Action&, const Answer& answer) { return later.push_back(answer), true; };
   EXPECT(l.eval("(async () => { const all = Array.from({length: 1000}, () => launcher.ask('check_updates')); const first = await Promise.any(all); window.rest = all; return first.error.code; })()") == "\"too_many\"");
   EXPECT(l.actions.size() == 64);
   EXPECT(l.errors.size() == 1);
-  for (const Action& a : l.actions) l.window.answer(a.id, ok());
+  for (const Answer& a : later) a.give(ok());
   EXPECT(l.eval("(async () => (await Promise.all(rest)).filter(a => a.ok).length)()") == "64");
   // A page that complains without end doesn't fill the log.
   l.errors.clear();

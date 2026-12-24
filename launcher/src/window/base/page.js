@@ -5,9 +5,10 @@
   const query = window.launcherQuery, heard = new Map();
   let state = JSON.parse(text);
 
+  const failed = words => ({ok: false, error: {code: "failed", values: {}, words, next: []}});
   const send = request => new Promise(done => query({
-    request, onSuccess: answer => done(JSON.parse(answer)),
-    onFailure: (code, words) => done({ok: false, error: {code: "failed", values: {}, words, next: []}}),
+    request, onFailure: (code, words) => done(failed(words)),
+    onSuccess: answer => { try { done(JSON.parse(answer)); } catch { done(failed("The launcher's answer can't be read.")); } },
   }));
   // True when one of the page's own has done it.
   const tell = (event, ...what) => {
@@ -94,7 +95,8 @@
     get state() { return state; },
     on(event, fn) { heard.set(event, [...heard.get(event) || [], fn]); },
     async ask(action, input = {}) {
-      const answer = await send(`action ${action} ${JSON.stringify(input)}`);
+      let answer = await send(`action ${action} ${JSON.stringify(input)}`);
+      if (typeof answer?.ok !== "boolean" || !(answer.ok || answer.error?.code)) answer = failed("The launcher's answer can't be read.");
       if (!answer.ok && ["unknown_action", "bad_input"].includes(answer.error.code)) console.warn(`launcher.ask("${action}"): ${answer.error.words}`);
       return answer;
     },

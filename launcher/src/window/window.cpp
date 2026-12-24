@@ -1,10 +1,12 @@
 #include "window/window.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <utility>
 
 #include "json.h"
@@ -26,6 +28,32 @@ std::string flat(std::string json) {
 }
 }  // namespace
 
+// Answers on their way to one window.
+struct Answers {
+  std::mutex m;
+  Queue* wakes = nullptr;  // null: the window is gone
+  std::vector<std::pair<std::string, std::string>> given;  // id, JSON
+  void put(const std::string& id, std::string json) {
+    const std::lock_guard lock(m);
+    if (wakes) given.emplace_back(id, std::move(json)), wakes->wake();
+  }
+};
+
+struct Answer::One {
+  std::shared_ptr<Answers> to;
+  std::string id;
+  std::atomic<bool> given = false;
+  ~One() {
+    if (!given) to->put(id, refused("failed", "That didn't work."));
+  }
+};
+
+Answer::Answer(std::shared_ptr<Answers> to, std::string id) : one_(std::make_shared<One>()) { one_->to = std::move(to), one_->id = std::move(id); }
+
+void Answer::give(std::string json) const {
+  if (!one_->given.exchange(true)) one_->to->put(one_->id, std::move(json));
+}
+
 Window::Window(Handlers handlers) : handlers_(std::move(handlers)), in_(std::make_unique<Queue>()) {}
 Window::~Window() { close(); }
 
@@ -41,6 +69,7 @@ bool Window::open(const Options& o) {
   std::string words;
   link_ = make_link();
   if (!link_->start(o, in_.get(), &words)) return link_.reset(), in_->reset(), opening(false), fail("start", words), false;
+  answers_ = std::make_shared<Answers>(), answers_->wakes = in_.get();
   hello_by_ = now() + kHelloSeconds;
   link_->send("hello " + std::to_string(kFace) + " {\"pages\":" + text_of(o.pages) + ",\"data\":" + text_of(o.data) + ",\"title\":" + text_of(o.title) + ",\"app_id\":" + text_of(o.app_id) +
                   ",\"icon\":" + text_of(o.icon) + ",\"drop\":" + text_of(o.drop_words) + ",\"width\":" + std::to_string(o.width) + ",\"height\":" + std::to_string(o.height) + ",\"hidden\":" + (o.hidden ? "true" : "false") + "}",
@@ -49,6 +78,11 @@ bool Window::open(const Options& o) {
 }
 
 void Window::close() {
+  if (answers_) {
+    const std::lock_guard lock(answers_->m);
+    answers_->wakes = nullptr, answers_->given.clear();
+  }
+  answers_.reset();
   link_.reset();  // its threads are done before the queue is emptied
   in_->reset();
   hello_by_ = 0, handle_ = 0;
@@ -73,8 +107,15 @@ void Window::state(std::string_view part, std::string json) {
 void Window::picture(std::string_view name, std::string_view file) {
   if (link_) link_->send("picture " + std::string(name) + " " + text_of(file), "picture " + std::string(name));
 }
-void Window::answer(const std::string& id, std::string json) {
-  if (link_ && !link_->send("answer " + id + " " + flat(std::move(json)), {})) fail("stuck", "the window has stopped taking what it is sent");
+void Window::send_answers() {
+  if (!answers_ || !link_) return;
+  std::vector<std::pair<std::string, std::string>> all;
+  {
+    const std::lock_guard lock(answers_->m);
+    all.swap(answers_->given);
+  }
+  for (auto& [id, json] : all)
+    if (!link_->send("answer " + id + " " + flat(std::move(json)), {})) return fail("stuck", "the window has stopped taking what it is sent");
 }
 void Window::event(std::string_view name, std::string json) {
   if (link_ && !link_->send("event " + std::string(name) + " " + flat(std::move(json)), {})) fail("stuck", "the window has stopped taking what it is sent");
@@ -140,6 +181,7 @@ void Window::tick() {
     while (link_ && failed_code_.empty() && in_->take(&l)) line(l);  // what came just before the end: it may say why
     fail("ended", "the window ended by itself");
   }
+  if (failed_code_.empty()) send_answers();
   if (link_ && hello_by_ > 0 && now() > hello_by_) fail("no_answer", "the window didn't answer");
   if (failed_code_.empty()) return;
   if (link_) link_->failed = true;
@@ -163,10 +205,12 @@ void Window::line(const std::string& whole) {
     Action a;
     a.id = word(&rest), a.name = word(&rest), a.input = rest;
     bool known = false;
-    const std::string wrong = check_action(a.name, a.input, &known);
-    if (wrong.empty()) return handlers_.action ? handlers_.action(a) : answer(a.id, refused("failed", "nothing here answers actions"));
+    std::string wrong = check_action(a.name, a.input, &known);
+    const Answer answer(answers_, a.id);
+    if (wrong.empty() && handlers_.action && handlers_.action(a, answer)) return;
+    if (wrong.empty()) known = false, wrong = "this launcher can't do that";
     const std::string words = "the page asked for " + a.name + ": " + wrong;
-    answer(a.id, refused(known ? "bad_input" : "unknown_action", wrong));
+    answer.give(refused(known ? "bad_input" : "unknown_action", wrong));
     if (handlers_.log) handlers_.log("window: " + words);
     if (handlers_.page_error) handlers_.page_error(words);
   } else if (what == "error") {
