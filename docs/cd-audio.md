@@ -17,4 +17,25 @@ The order whose number is more than four times smaller is taken. When neither is
 word is. `cue_audio_file_swapped` asks the same of a `trackNN.wav` written before the samples were looked at, so a game can
 play it right without a new setup. It knows such a file by its header; a player's own files are never touched.
 
-A cue whose tracks are MP3, FLAC or Ogg files isn't handled: their bytes would be copied as samples.
+## Other files
+
+A cue sheet can also name files that aren't raw sound. Copied as samples they are noise, so each file is looked at first
+(`cue_sound`, `src/cue_sound.cpp`):
+
+- **By its first bytes.** RIFF/WAVE, FORM/AIFF, fLaC and OggS name themselves. Raw sound can begin with an MP3 frame's two
+  bytes by chance (FF FB is an ordinary sample), so an MP3 is one with an ID3 tag, or with 4 frames in a row, each where
+  the one before it ends (2, when the file ends there). A file of whole CD frames (2352 bytes) that the cue calls BINARY
+  or MOTOROLA needs 16, with a tag or without.
+- **Else by its extension, then the cue's word.** With neither, it is raw. A file called .wav or .aiff with no such header
+  is raw when it is whole CD frames.
+
+| File | What is written |
+|---|---|
+| raw sound | `trackNN.wav`, its bytes put in order as above |
+| a WAV of CD sound (44100 Hz, 16-bit, stereo) | `trackNN.wav`, its samples by the cue's times, several tracks in one file too |
+| any other, alone in its file, of a kind in `plays` | the file itself, `trackNN.<kind>`, a pregap in it kept |
+| the rest | nothing; `left` says which tracks and why (`cue_left_words`), or `err` when the caller doesn't take `left` |
+
+`plays` is what the game's own player decodes; the kit decodes nothing. Inside an archive the walk (`src/sources.cpp`) goes
+by the names, and reads only a .wav's first bytes. `Found::audio` lists the tracks that can be copied as samples,
+`Found::audio_other` the rest, for the game to copy (`cue_copied`) or name.

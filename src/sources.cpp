@@ -7,6 +7,7 @@
 #include <cstring>
 #include <ctime>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <random>
 #include <sstream>
@@ -268,6 +269,7 @@ void walk_archive(ArchiveReader& r, const std::string& path, const std::vector<S
   const detail::DiscModule* disc = detail::disc_module();
   std::vector<std::pair<std::string, std::vector<CueTrackAt>>> cues;  // their folder, their tracks
   std::vector<std::pair<std::string, Found>> images;                  // the data tracks found, by entry
+  std::map<std::string, int64_t> wavs;                                // where a .wav entry's CD sound begins, -1 none
   const std::vector<const Clue*> image_clues = w.disc_clues();
   ArchiveReader::Entry e;
   while (r.next(&e) && w.go(e.path)) {
@@ -306,6 +308,12 @@ void walk_archive(ArchiveReader& r, const std::string& path, const std::vector<S
       next.push_back(f.steps.front());
       f.steps = next;
       images.emplace_back(e.path, f);
+    } else if (disc && ends(base, ".wav")) {
+      std::vector<uint8_t> head(detail::kCueWavHead);
+      size_t got = 0;
+      for (int64_t n; got < head.size() && (n = r.read(head.data() + got, head.size() - got)) > 0;) got += static_cast<size_t>(n);
+      head.resize(got);
+      wavs[l] = disc->wav_start(head);
     } else if (has_reader_extension(*w.rules, base)) {
       read_entry_with_readers(r, e, path, steps, base, w);
     } else if (archive_name(base) && depth < 4) {
@@ -324,8 +332,14 @@ void walk_archive(ArchiveReader& r, const std::string& path, const std::vector<S
     for (const auto& [dir, tracks] : cues)
       for (const CueTrackAt& t : tracks)
         if (lower(dir + t.file) == lower(entry))
-          for (const CueTrackAt& a : tracks)
-            if (a.audio) f.audio.push_back(dir + a.file), f.audio_track.push_back(a.number), f.audio_start.push_back(a.start);
+          for (const CueTrackAt& a : tracks) {
+            if (!a.audio) continue;
+            const auto wav = wavs.find(lower(dir + a.file));
+            const int64_t at = a.kind.empty() ? 0 : a.kind == "wav" && wav != wavs.end() ? wav->second : -1;
+            if (at < 0) f.audio_other.push_back({dir + a.file, a.number, a.kind, a.alone});
+            else f.audio.push_back(dir + a.file), f.audio_track.push_back(a.number), f.audio_start.push_back(at + a.start);
+          }
+    if (const std::string left = f.audio_other.empty() ? "" : disc->left_words(f.audio_other, {}); !left.empty()) w.detail += "  " + left + "\n";
     w.consider(f);
   }
 }

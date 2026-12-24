@@ -128,6 +128,32 @@ TEST(sources_walk_archives_in_archives_and_images_inside_them) {
   EXPECT(b.audio == std::vector<std::string>({"cd/t2.bin"}) && b.audio_track == std::vector<int>({2}));
 }
 
+// A cue's tracks that aren't raw sound, in an archive (by their names) and on disk (by their bytes): never listed as raw.
+// A WAV's begin after its header.
+TEST(sources_tell_a_cue_s_raw_tracks_from_other_files) {
+  const std::string iso = write_archive("iso9660", {{"SETUP.HDR", "DHDR4"}, {"X.CAB", "x"}}), le16("\x10\0\0\0", 4);
+  const std::string wav = "RIFF" + le16 + "WAVEfmt " + le16 + std::string("\x01\0\x02\0\x44\xac\0\0\x10\xb1\x02\0\x04\0\x10\0data\x30\x09\0\0", 24) + std::string(2352, '\0');
+  const std::string cue = "FILE \"d.bin\" BINARY\n TRACK 01 MODE1/2352\n  INDEX 01 00:00:00\n"
+                          "FILE \"t2.wav\" WAVE\n TRACK 02 AUDIO\n  INDEX 01 00:00:00\n"
+                          "FILE \"t3.flac\" WAVE\n TRACK 03 AUDIO\n  INDEX 01 00:00:00\n"
+                          "FILE \"t4.mp3\" MP3\n TRACK 04 AUDIO\n  INDEX 01 00:00:00\n TRACK 05 AUDIO\n  INDEX 01 00:00:10\n"
+                          "FILE \"t6.bin\" BINARY\n TRACK 06 AUDIO\n  INDEX 01 00:00:01\n";
+  const Files files = {{"d.bin", raw_track(iso)}, {"t2.wav", wav}, {"t3.flac", "fLaC1234"},
+                                                                  {"t4.mp3", std::string("ID3\x04\0\0\0\0\0\0abc", 13)}, {"t6.bin", std::string(2352 * 10, '\0')}, {"z.cue", cue}};
+  const std::string d = dir("cue_kinds");
+  for (const auto& [name, bytes] : files) put(d + "/" + name, bytes);
+  for (const rekit::Found& f : {rekit::find_source(temp_file("kinds.7z", write_archive("7zip", files)), rules()), rekit::find_source(d + "/z.cue", rules())}) {
+    std::printf("  %s: %zu raw, %zu others\n", f.on_disk ? "disk" : "archive", f.audio.size(), f.audio_other.size());
+    EXPECT(f.kind == rekit::Found::kDisc && f.audio == std::vector<std::string>({"t2.wav", "t6.bin"}));
+    EXPECT(f.audio_track == std::vector<int>({2, 6}) && f.audio_start == std::vector<int64_t>({44, 2352}));
+    EXPECT(f.audio_other.size() == 3);
+    if (f.audio_other.size() != 3) continue;
+    EXPECT(f.audio_other[0].file == "t3.flac" && f.audio_other[0].track == 3 && f.audio_other[0].kind == "flac" && f.audio_other[0].alone);
+    EXPECT(f.audio_other[1].kind == "mp3" && !f.audio_other[1].alone && f.audio_other[2].track == 5 && !f.audio_other[2].alone);
+    EXPECT(rekit::cue_copied(f.audio_other[0], {"flac", "mp3"}) && !rekit::cue_copied(f.audio_other[1], {"flac", "mp3"}));
+  }
+}
+
 TEST(sources_rank_the_recipe_s_best_and_an_install_over_a_disc) {
   const std::string z = temp_file("both.zip", write_archive("zip", {{"o/other.dat", "OTHR"},
                                                                     {"disc/SETUP.HDR", "DHDR1"},

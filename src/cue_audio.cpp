@@ -1,12 +1,16 @@
 #include "rekit/cue_audio.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <sstream>
 #include <utility>
+
+#include "source_modules.h"
 
 namespace rekit {
 namespace {
@@ -63,7 +67,8 @@ bool cue_audio_file_swapped(const std::string& wav_path) {
 
 int32_t write_cue_audio(const std::string& cue_path, const std::string& out_dir,
                         const std::function<void(int32_t, uint64_t)>& done, std::string* err,
-                        const std::function<bool(uint64_t, uint64_t)>& progress) {
+                        const std::function<bool(uint64_t, uint64_t)>& progress, const std::vector<std::string>& plays,
+                        std::string* left) {
   namespace fs = std::filesystem;
   std::vector<CueTrack> tracks;
   if (!read_cue(cue_path, &tracks, err)) return -1;
@@ -71,48 +76,66 @@ int32_t write_cue_audio(const std::string& cue_path, const std::string& out_dir,
   std::error_code ec;
   fs::create_directories(out_dir, ec);
   int32_t written = 0;
+  std::map<std::string, detail::CueSound> sounds;  // by file
+  std::vector<CueOther> others;
+  for (const CueTrack& t : tracks) {
+    if (!t.audio) continue;
+    auto s = sounds.find(t.file);
+    if (s == sounds.end()) s = sounds.emplace(t.file, detail::cue_sound((dir / t.file).string(), t.type)).first;
+    const auto in_file = std::count_if(tracks.begin(), tracks.end(), [&](const CueTrack& o) { return o.file == t.file; });
+    if (!s->second.kind.empty()) others.push_back({t.file, t.number, s->second.kind, in_file == 1});
+  }
+  const std::string words = cue_left_words(others, plays);
+  const auto other = [&](const CueTrack& t) -> const CueOther* {
+    for (const CueOther& o : others)
+      if (o.track == t.number && o.file == t.file) return &o;
+    return nullptr;
+  };
   // Each audio track's span: from its INDEX 01 to the next track's start in
-  // the same file, or the file's end.
-  auto span = [&](size_t i, int64_t size) {
+  // the same file, or the sound's end. Another kind of file: whole, or nothing.
+  auto span = [&](size_t i) {
     const CueTrack& t = tracks[i];
-    int64_t start = t.index1 * kSector, end = size;
+    const detail::CueSound& s = sounds[t.file];
+    if (const CueOther* o = other(t)) return std::make_pair(int64_t{0}, cue_copied(*o, plays) ? s.end : 0);
+    int64_t start = s.start + t.index1 * kSector, end = s.end;
     if (i + 1 < tracks.size() && tracks[i + 1].file == t.file) {
       const CueTrack& n = tracks[i + 1];
-      end = (n.index0 >= 0 ? n.index0 : n.index1) * kSector;
+      end = s.start + (n.index0 >= 0 ? n.index0 : n.index1) * kSector;
     }
-    if (end > size) end = size;
+    if (end > s.end) end = s.end;
     return std::make_pair(start, end);
   };
   uint64_t total = 0, so_far = 0;
   for (size_t i = 0; i < tracks.size(); ++i) {
     if (!tracks[i].audio) continue;
-    const auto size = static_cast<int64_t>(fs::file_size(dir / tracks[i].file, ec));
-    if (ec) continue;
-    const auto [a, b] = span(i, size);
+    const auto [a, b] = span(i);
     if (b > a) total += static_cast<uint64_t>(b - a);
   }
   for (size_t i = 0; i < tracks.size(); ++i) {
     const CueTrack& t = tracks[i];
     if (!t.audio) continue;
     const fs::path bin = dir / t.file;
-    const auto size = static_cast<int64_t>(fs::file_size(bin, ec));
+    fs::file_size(bin, ec);
     if (ec) {
       *err = "cannot read " + bin.string();
       continue;
     }
-    const auto [start, end] = span(i, size);
+    const auto [start, end] = span(i);
     if (start >= end) continue;
     std::ifstream src(bin, std::ios::binary);
-    const bool swap = high_byte_first(src, start, end, t.motorola);
+    const CueOther* whole = other(t);
+    const bool swap = !whole && sounds[t.file].start == 0 && high_byte_first(src, start, end, t.motorola);  // a WAV's: low first
     src.seekg(start);
-    char name[16];
-    std::snprintf(name, sizeof name, "track%02d.wav", t.number);
+    char name[24];
+    std::snprintf(name, sizeof name, "track%02d.%s", t.number, whole ? whole->kind.c_str() : "wav");
     std::ofstream o(fs::path(out_dir) / name, std::ios::binary);
     const auto bytes = static_cast<uint32_t>(end - start);
-    o.write("RIFF", 4), put32(o, 36 + bytes), o.write("WAVE", 4);
-    o.write("fmt ", 4), put32(o, 16), put16(o, 1), put16(o, 2), put32(o, 44100), put32(o, 44100 * 4), put16(o, 4),
-        put16(o, 16);
-    o.write("data", 4), put32(o, bytes);
+    if (!whole) {
+      o.write("RIFF", 4), put32(o, 36 + bytes), o.write("WAVE", 4);
+      o.write("fmt ", 4), put32(o, 16), put16(o, 1), put16(o, 2), put32(o, 44100), put32(o, 44100 * 4), put16(o, 4),
+          put16(o, 16);
+      o.write("data", 4), put32(o, bytes);
+    }
     std::vector<char> buf(1 << 20);
     for (int64_t left = end - start; left > 0;) {
       const auto n = static_cast<std::streamsize>(left < static_cast<int64_t>(buf.size()) ? left : static_cast<int64_t>(buf.size()));
@@ -132,6 +155,8 @@ int32_t write_cue_audio(const std::string& cue_path, const std::string& out_dir,
     ++written;
     if (done) done(t.number, bytes);
   }
+  if (left) *left = words;
+  else if (!words.empty()) *err += (err->empty() ? "" : " ") + words;
   return written;
 }
 

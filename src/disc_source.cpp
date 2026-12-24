@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <memory>
 #include <sstream>
 
@@ -146,7 +147,7 @@ ImageInfo read_image(ArchiveReader::ReadFn read, const std::vector<const Clue*>&
 std::vector<detail::CueTrackAt> parse_cue(const std::string& text) {
   std::vector<detail::CueTrackAt> out;
   std::istringstream in(text);
-  std::string line, file;
+  std::string line, file, type;
   while (std::getline(in, line)) {
     std::istringstream w(line);
     std::string kw;
@@ -155,6 +156,9 @@ std::vector<detail::CueTrackAt> parse_cue(const std::string& text) {
     if (kw == "file") {
       const size_t a = line.find('"'), b = line.rfind('"');
       file = a != std::string::npos && b > a ? line.substr(a + 1, b - a - 1) : "";
+      type.clear();
+      if (b != std::string::npos) std::istringstream(line.substr(b + 1)) >> type;
+      for (char& c : type) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
     } else if (kw == "track") {
       std::string num, mode;
       w >> num >> mode;
@@ -162,6 +166,9 @@ std::vector<detail::CueTrackAt> parse_cue(const std::string& text) {
       t.file = file;
       t.number = std::atoi(num.c_str());
       t.audio = lower(mode) == "audio";
+      t.kind = detail::cue_kind_by_name(file, type);
+      for (detail::CueTrackAt& o : out)
+        if (o.file == file) o.alone = t.alone = false;
       out.push_back(t);
     } else if (kw == "index" && !out.empty()) {
       std::string num, msf;
@@ -234,15 +241,22 @@ bool on_disk(const std::string& path, const SourceRules& rules, std::vector<Foun
     std::vector<CueTrack> tracks;
     std::string cue_err;
     if (!disc.cue.empty() && read_cue(disc.cue, &tracks, &cue_err))
-      for (const CueTrack& t : tracks)
-        if (t.audio)
-          f.audio.push_back(t.file), f.audio_track.push_back(t.number), f.audio_start.push_back(std::max<int64_t>(0, t.index1) * 2352);
+      for (const CueTrack& t : tracks) {
+        if (!t.audio) continue;
+        const detail::CueSound s = detail::cue_sound((std::filesystem::path(disc.cue).parent_path() / t.file).string(), t.type);
+        if (s.kind.empty()) {
+          f.audio.push_back(t.file), f.audio_track.push_back(t.number), f.audio_start.push_back(s.start + std::max<int64_t>(0, t.index1) * 2352);
+          continue;
+        }
+        const auto in_file = std::count_if(tracks.begin(), tracks.end(), [&](const CueTrack& o) { return o.file == t.file; });
+        f.audio_other.push_back({t.file, t.number, s.kind, in_file == 1});
+      }
     finds->push_back(f);
   }
   return true;
 }
 
-const detail::DiscModule kDiscModule = {image_entry, parse_cue, on_disk};
+const detail::DiscModule kDiscModule = {image_entry, parse_cue, on_disk, detail::cue_wav_start, cue_left_words};
 
 }  // namespace
 

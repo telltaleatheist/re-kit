@@ -17,7 +17,19 @@ struct CueTrackAt {
   int number = 0;
   int64_t start = 0;  // INDEX 01, in bytes into its file
   bool audio = false;
+  std::string kind;   // cue_kind_by_name's
+  bool alone = true;  // the only track in its file
 };
+
+// What an AUDIO track's file is by its bytes, then by its name and the cue's word. docs/cd-audio.md
+struct CueSound {
+  std::string kind;            // "" raw samples, or a WAV's of CD sound; else CueOther::kind
+  int64_t start = 0, end = 0;  // the samples in the file
+};
+CueSound cue_sound(const std::string& path, const std::string& type);
+std::string cue_kind_by_name(const std::string& file, const std::string& type);  // "" raw
+int64_t cue_wav_start(const std::vector<uint8_t>& head);  // from a WAV's first bytes: where its CD sound begins; -1 none
+inline constexpr size_t kCueWavHead = 1 << 16;
 
 struct DiscModule {
   // An archive entry named .iso, .bin, .img or .nrg, streamed forward: true when it holds the game, with `f` filled (the
@@ -30,6 +42,8 @@ struct DiscModule {
   // A folder, drive or disc image on disk: false when it can't be opened as one (the walk then tries it as a file); true
   // with each disc clue the recipe judged the game (`finds`, kind kDisc, their cue's audio tracks).
   bool (*on_disk)(const std::string& path, const SourceRules& rules, std::vector<Found>* finds, std::string* detail);
+  int64_t (*wav_start)(const std::vector<uint8_t>& head);  // cue_wav_start
+  std::string (*left_words)(const std::vector<CueOther>& tracks, const std::vector<std::string>& plays);  // cue_left_words
 };
 
 // The registered disc module; null when none is.

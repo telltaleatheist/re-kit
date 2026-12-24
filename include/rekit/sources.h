@@ -4,6 +4,8 @@
 #include <string>
 #include <vector>
 
+#include "rekit/cue_audio.h"  // CueOther
+
 // Where a game is in whatever a player points setup at (from mw3-re): an
 // installed copy (its folder or its program), the disc or its drive, a disc
 // image (.iso, a Nero .nrg, or a .cue with its .bin tracks), or any of those inside
@@ -78,6 +80,7 @@ struct Found {
   std::vector<std::string> audio;    // a cue's AUDIO tracks' entries (or files), in track order
   std::vector<int> audio_track;      // their track numbers
   std::vector<int64_t> audio_start;  // their INDEX 01, in bytes into their file (the pregap left out)
+  std::vector<CueOther> audio_other;  // its AUDIO tracks that aren't raw sound: never to be copied as samples (cue_copied, cue_left_words)
   std::string data_track;      // a cue's data track's entry (or file)
   int raw_offset = 16;         // the data track's sectors (2352: 16 or 24; 2048: 0)
   bool raw = false;

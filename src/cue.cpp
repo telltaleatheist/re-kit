@@ -26,7 +26,7 @@ bool read_cue(const std::string& cue_path, std::vector<CueTrack>* tracks, std::s
   std::ifstream in(cue_path);
   if (!in) return *err = "cannot open " + cue_path, false;
   std::string line, file;
-  bool motorola = false;
+  std::string type;
   while (std::getline(in, line)) {
     if (!line.empty() && line.back() == '\r') line.pop_back();
     std::istringstream ls(line);
@@ -37,7 +37,7 @@ bool read_cue(const std::string& cue_path, std::vector<CueTrack>* tracks, std::s
       std::string rest;
       std::getline(ls, rest);
       const size_t q = rest.find('"');
-      std::string type;
+      type.clear();
       if (q != std::string::npos) {
         const size_t e = rest.find('"', q + 1);
         file = rest.substr(q + 1, e == std::string::npos ? std::string::npos : e - q - 1);
@@ -47,16 +47,13 @@ bool read_cue(const std::string& cue_path, std::vector<CueTrack>* tracks, std::s
         rs >> file >> type;
       }
       for (char& c : type) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-      motorola = type == "MOTOROLA";
     } else if (word == "TRACK") {
       CueTrack t;
-      std::string type;
-      ls >> t.number >> type;
-      for (char& c : type) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-      t.audio = type == "AUDIO";
-      t.mode = type;
+      ls >> t.number >> t.mode;
+      for (char& c : t.mode) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+      t.audio = t.mode == "AUDIO";
       t.file = file;
-      t.motorola = motorola;
+      t.motorola = type == "MOTOROLA", t.type = type;
       tracks->push_back(t);
     } else if (word == "INDEX" && !tracks->empty()) {
       int n = -1;

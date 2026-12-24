@@ -50,7 +50,7 @@ add_library(rekit_objs OBJECT
   third_party/monocypher/monocypher.c
   third_party/monocypher/monocypher-ed25519.c
 )
-add_library(rekit_disc_objs OBJECT src/cue.cpp src/disc.cpp src/disc_source.cpp src/nrg.cpp)
+add_library(rekit_disc_objs OBJECT src/cue.cpp src/cue_sound.cpp src/disc.cpp src/disc_source.cpp src/nrg.cpp)
 add_library(rekit_cdaudio_objs OBJECT src/cue_audio.cpp)
 add_library(rekit_cabinets_objs OBJECT src/installshield.cpp)
 # BT-143: the kit's user agent names its commit (re-setup-kit/<commit>); "unknown" outside a git checkout.

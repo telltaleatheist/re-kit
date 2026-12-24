@@ -1,4 +1,5 @@
 // The disc image's CD audio as music files (rekit/cue_audio.h).
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -136,4 +137,118 @@ TEST(cue_audio_samples_come_out_low_byte_first) {
     EXPECT(!rekit::cue_audio_file_swapped((d / "old.wav").string()));
   }
   EXPECT(!rekit::cue_audio_file_swapped((d / "none.wav").string()));
+}
+
+namespace {
+std::string mp3(int frames) {  // MPEG 1 layer III, 128 kbit/s, 44100 Hz: 417 bytes a frame
+  std::string s;
+  for (int i = 0; i < frames; ++i) s += std::string("\xff\xfb\x90\x00", 4) + std::string(413, static_cast<char>(i));
+  return s;
+}
+std::string le(uint32_t v, int n) {
+  std::string s;
+  for (int i = 0; i < n; ++i) s += static_cast<char>(v >> 8 * i);
+  return s;
+}
+std::string wav(uint32_t rate, const std::string& samples) {  // a chunk before its samples and one after
+  const std::string body = "WAVEfmt " + le(16, 4) + le(1, 2) + le(2, 2) + le(rate, 4) + le(rate * 4, 4) + le(4, 2) + le(16, 2) + "LIST" + le(3, 4) + "abc" +
+                           std::string(1, '\0') + "data" + le(static_cast<uint32_t>(samples.size()), 4) + samples + "LIST" + le(4, 4) + "tail";
+  return "RIFF" + le(static_cast<uint32_t>(body.size()), 4) + body;
+}
+std::string tone(int frames, int from = 0) {
+  std::string s;
+  for (int i = from; i < from + frames * 588; ++i)
+    for (const double x : {9000 * std::sin(i * 0.05), 7000 * std::sin(i * 0.031)}) s += le(static_cast<uint32_t>(static_cast<int16_t>(x)), 2);
+  return s;
+}
+std::string text(const fs::path& p) {
+  const std::vector<unsigned char> b = read_all(p);
+  return {b.begin(), b.end()};
+}
+std::string samples(const fs::path& p) {  // a trackNN.wav's
+  const std::string b = text(p);
+  return b.size() < 44 ? "none" : b.substr(44);
+}
+}  // namespace
+
+// docs/cd-audio.md, Other files: a track that isn't raw sound is copied as its own file, when the game plays that kind, or
+// left out with why; never written as samples. Raw sound that begins as an MP3 or a tag does stays raw.
+TEST(cue_audio_never_writes_another_kind_of_file_as_samples) {
+  const fs::path d = fs::path(REKIT_TEST_TMP) / "cue_kinds";
+  std::error_code ec;
+  fs::remove_all(d, ec);
+  fs::create_directories(d, ec);
+  const std::string raw = tone(75), tag = std::string("ID3\x04\0\0\0\0\0\x05", 10) + "title";
+  const auto begins = [&](std::string b) { return b + raw.substr(b.size()); };
+  std::string two = mp3(2);  // two frames in a row by chance
+  struct Case { const char* name; const char* file; const char* type; std::string bytes; const char* kind; };  // kind "": the samples of `raw`
+  const std::string ogg = "OggS" + std::string(22, '\0') + "\x01\x1e";
+  const std::vector<Case> cases = {
+      {"raw", "t.bin", "BINARY", raw, ""},
+      {"raw_as_an_mp3", "t.bin", "BINARY", begins(std::string("\xff\xfb\x90\x00", 4)), ""},
+      {"raw_as_two_frames", "t.bin", "BINARY", begins(two), ""},
+      {"raw_as_a_tag", "t.bin", "BINARY", begins(tag), ""},
+      {"wav", "t.wav", "WAVE", wav(44100, raw), ""},
+      {"wav_said_binary", "t.bin", "BINARY", wav(44100, raw), ""},
+      {"wav_48000", "t.wav", "WAVE", wav(48000, raw), "wav"},
+      {"mp3", "t.mp3", "MP3", mp3(40), "mp3"},
+      {"mp3_tagged", "t.mp3", "MP3", tag + mp3(40), "mp3"},
+      {"mp3_said_binary", "t.bin", "BINARY", mp3(40), "mp3"},
+      {"mp3_of_whole_cd_frames", "t.bin", "BINARY", mp3(784), "mp3"},
+      {"mp3_short", "t.bin", "BINARY", mp3(3), "mp3"},
+      {"flac", "t.flac", "WAVE", "fLaC" + std::string(5000, '\x11'), "flac"},
+      {"flac_said_binary", "t.bin", "BINARY", "fLaC" + std::string(2348, '\x11'), "flac"},
+      {"ogg", "t.ogg", "BINARY", ogg + "\x01vorbis" + std::string(5000, '\x22'), "ogg"},
+      {"opus", "t.ogg", "BINARY", ogg + "OpusHead" + std::string(5000, '\x22'), "opus"},
+      {"aiff", "t.aiff", "AIFF", "FORM" + std::string(4, '\0') + "AIFF" + std::string(5000, '\x33'), "aiff"},
+      {"by_its_name", "t.ape", "WAVE", std::string(5000, '\x44'), "ape"},
+  };
+  const std::vector<std::string> plays = {"mp3", "flac", "ogg", "wav"};
+  for (const Case& c : cases) {
+    if (std::string(c.name).rfind("raw", 0) == 0) EXPECT(c.bytes.size() == raw.size());
+    const std::string kind = c.kind;
+    { std::ofstream(d / c.file, std::ios::binary) << c.bytes; }
+    { std::ofstream(d / "disc.cue") << "FILE \"" << c.file << "\" " << c.type << "\n  TRACK 02 AUDIO\n    INDEX 01 00:00:00\n"; }
+    for (const bool can : {true, false}) {
+      const fs::path to = d / (std::string(c.name) + (can ? "_can" : "_cannot"));
+      std::string err, left = "?";
+      const int32_t n = rekit::write_cue_audio((d / "disc.cue").string(), to.string(), nullptr, &err, nullptr,
+                                               can ? plays : std::vector<std::string>{}, &left);
+      const bool copied = !kind.empty() && can && std::find(plays.begin(), plays.end(), kind) != plays.end();
+      const bool ok = kind.empty() ? n == 1 && left.empty() && samples(to / "track02.wav") == (c.type == std::string("WAVE") || c.bytes[0] == 'R' ? raw : c.bytes)
+                      : copied     ? n == 1 && left.empty() && text(to / ("track02." + kind)) == c.bytes
+                                   : n == 0 && fs::is_empty(to) && left.find("Music track 2 is a") == 0 && left.find("left out") != std::string::npos;
+      if (!ok) std::printf("  %s%s: %d written, left \"%s\"\n", c.name, can ? "" : " (not played)", n, left.c_str());
+      EXPECT(ok && err.empty());
+    }
+    fs::remove(d / c.file, ec);
+  }
+}
+
+// Several tracks in one file: a WAV's are cut as a raw file's; another kind's are left out. A caller that doesn't ask what
+// was left out gets it as its error.
+TEST(cue_audio_says_which_tracks_were_left_out_and_why) {
+  const fs::path d = fs::path(REKIT_TEST_TMP) / "cue_left";
+  std::error_code ec;
+  fs::remove_all(d, ec);
+  fs::create_directories(d, ec);
+  { std::ofstream(d / "all.wav", std::ios::binary) << wav(44100, tone(150)); }
+  { std::ofstream(d / "all.mp3", std::ios::binary) << mp3(40); }
+  { std::ofstream(d / "one.mp3", std::ios::binary) << mp3(40); }
+  const std::string track = " AUDIO\n    INDEX 01 00:0", file = "FILE \"";
+  {
+    std::ofstream(d / "disc.cue") << file << "all.wav\" WAVE\n  TRACK 02" << track << "0:00\n  TRACK 03" << track << "1:00\n"
+                                  << file << "all.mp3\" MP3\n  TRACK 04" << track << "0:00\n  TRACK 05" << track << "1:00\n  TRACK 06" << track << "2:00\n"
+                                  << file << "one.mp3\" MP3\n  TRACK 07" << track << "0:00\n";
+  }
+  const std::string cue = (d / "disc.cue").string();
+  std::string err, left;
+  EXPECT(rekit::write_cue_audio(cue, (d / "a").string(), nullptr, &err, nullptr, {"mp3"}, &left) == 3 && err.empty());
+  EXPECT(samples(d / "a" / "track02.wav") == tone(75) && samples(d / "a" / "track03.wav") == tone(75, 75 * 588));
+  EXPECT(text(d / "a" / "track07.mp3") == mp3(40));
+  EXPECT(left == "Music tracks 4 to 6 are in one file with other tracks (all.mp3), which the setup can't take apart. They were left out.");
+  EXPECT(rekit::write_cue_audio(cue, (d / "b").string(), nullptr, &err) == 2);
+  EXPECT(err == left + " Music track 7 is an MP3 file, which the setup can't use. It was left out.");
+  EXPECT(rekit::cue_left_words({{"a", 9, "flac", true}, {"b", 2, "flac", true}, {"c", 3, "flac", true}, {"d", 4, "flac", true}, {"e", 11, "flac", true}}, {"mp3"}) ==
+         "Music tracks 2 to 4, 9 and 11 are FLAC files, which this game can't play. They were left out.");
 }
