@@ -177,8 +177,6 @@ bool kit_status(const std::string& bin, rekit::Status* out, const std::vector<st
 bool kit_controls(const std::string& bin, rekit::Controls* out, std::string* file, int seconds = 10, std::string* why = nullptr);
 // A game's id in its --status ("mech3", "mech3-pm", ...), "" when the launcher knows none (b5: --with names them).
 const char* kit_id(upgrades::update::Game g);
-// Its newest Setup's uninstall key on Windows (family_games.h's game_places), "" when it has none.
-const char* setup_id(upgrades::update::Game g);
 
 // A kit game's setup on the launcher's screens (its status says `setup`; re-setup-kit's rekit/sdl/setup_serve.h): runs
 // `bin --setup <args>` and follows its lines. `seconds` 0: as long as it takes. False: no answer (why in `out`'s
@@ -214,7 +212,9 @@ struct UpdateFile {
   UpdateFile& operator=(const UpdateFile&) = delete;
   ~UpdateFile();
 };
-std::unique_ptr<UpdateFile> fetch_update_file(u::Game g, const u::Release& r, const Progress& progress);
+// `file`: another of the release's files (its Setup, game_setup.h) instead; `meter`: the launcher's one bar.
+std::unique_ptr<UpdateFile> fetch_update_file(u::Game g, const u::Release& r, const Progress& progress, const u::Asset* file = nullptr,
+                                              const Meter* meter = nullptr);
 
 // Ours (2026-11-26, docs/launcher.md, Games on demand): a game's original files from its catalog entry's "original",
 // then its "compact" (u::original_sources, 2026-11-27), after its DOWNLOAD, when its status says they are missing. Each source in turn is downloaded into the launcher's own

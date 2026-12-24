@@ -40,6 +40,7 @@
 #include "frontend/sdl/sdl_report.h"
 #include "frontend/sdl/sdl_catalog.h"
 #include "frontend/sdl/launcher_job.h"
+#include "frontend/sdl/game_setup.h"
 #include "frontend/sdl/sdl_games.h"
 #include "rekit/sdl/controls_input.h"
 #include "upgrades/update/games.h"
@@ -398,6 +399,9 @@ class Launcher {
   void send_report(const std::string& url, const std::string& subject);
   void self_count_try(bool final);       // sent once the catalog in use names counts; dropped at `final` when it never does
   job::Part game_part(int i, const char* words) const;
+  bool by_setup(int i) const;
+  bool in_own_place(int i) const;
+  const upgrades::update::Asset* update_asset(int i) const;
   void add_original_parts(int i, std::vector<job::Part>* parts) const;
   void start_job(const std::string& name, std::vector<job::Part> parts);
   void job_drop(int i, const std::string& why);
@@ -577,6 +581,8 @@ class Launcher {
     int game = -1;  // -1: the launcher
     std::string name, from, to;
     bool ticked = true, running = false;
+    bool alone = false;  // its all-users Setup asks for Windows' permission: only by its own UPDATE (BT-223)
+    bool can_tick() const { return !running && !alone; }
     enum State { kAsk, kWaiting, kGoing, kDone, kSkipped, kFailed, kLeft } state = kAsk;
     std::string why;  // skipped or failed: why (a failure in the job's own words)
   };
@@ -811,6 +817,7 @@ class Launcher {
   bool page_confirm_ = false;    // its UNINSTALL asked: the confirm in its place
   rekit::InstallFiles own_rest_;  // what in its game files is not the game's, for that question
   bool asked_update_ = false;    // the running UPDATE is the game's own (--update, G3): a linked copy updated in place
+  sdlfe::games::SetupCopy setup_copy_[upgrades::update::kMaxGames];  // the linked copy's Setup install (BT-223)
   sdlfe::games::Removal removal_[upgrades::update::kMaxGames];  // why the linked copy is not the launcher's to remove (its row)
   std::vector<UiPanel> rows_;    // the page's rows
   // WHAT'S NEW (2.2.0, docs/launcher.md, A game's page): the page's tab; each game's notes (its check's, else the
@@ -1270,12 +1277,15 @@ void Launcher::resolve_game(int i, bool refresh) {
   // copy goes into the launcher's folder and so takes over from it.
   const bool own = has_installed_[i] && (linked_[i].empty() || upgrades::update::compare_game(installed_[i].tag, linked_tag_[i]) >= 0);
   source_[i] = beside_[i] ? kBeside : own ? kOwnCopy : !linked_[i].empty() ? kLinked : kNoCopy;
+  setup_copy_[i] = source_[i] == kLinked ? sdlfe::games::setup_copy(g, linked_[i], !o_.check || sdlfe::games::setup_stand_ins()) : sdlfe::games::SetupCopy();
   if (source_[i] != kBeside) game_bin(i) = source_[i] == kOwnCopy ? prog : source_[i] == kLinked ? linked_[i] : std::string();
   std::printf("mw3: launcher: games: %s: %s\n", upgrades::update::game_info(g).key,
               source_[i] == kBeside    ? "beside this program"
               : source_[i] == kOwnCopy ? ("installed " + installed_[i].tag + " (" + installed_[i].from + ") at " + prog).c_str()
               : source_[i] == kLinked  ? ("linked " + linked_tag_[i] + " at " + linked_[i]).c_str()
                                        : "not installed");
+  if (setup_copy_[i])
+    std::printf("mw3: launcher: games: %s: its own Setup's install, for %s\n", upgrades::update::game_info(g).key, setup_copy_[i].all_users ? "all users" : "this user");
   kit_refresh(i);
   if (!refresh) return;
   const std::string bin = game_bin(i);
@@ -2009,10 +2019,32 @@ void Launcher::report_play(int i) {
 }
 
 // A game's release as a part of the bar: the file for this computer, its size from the releases list.
+// Whether UPDATE runs game i's own Setup (BT-223): the linked copy is that Setup's install, in the folder the new
+// version goes into, it doesn't say it updates itself, and the release has a Setup.
+bool Launcher::by_setup(int i) const {
+  if (source_[i] != kLinked || !setup_copy_[i] || (kit_known_[i] && kit_status_[i].update >= rekit::kServedUpdate)) return false;
+  return in_own_place(i) && sdlfe::games::setup_asset(upgrades::update::game_at(i), checks_[i].release);
+}
+
+// The linked copy is in the folder a new version would go into.
+bool Launcher::in_own_place(int i) const {
+  std::error_code ec;
+  const std::string at = new_place(i);
+  if (linked_[i].empty() || at.empty() || !fs::is_directory(at, ec)) return false;
+  for (fs::path p = fs::path(linked_[i]).parent_path(); p.has_relative_path(); p = p.parent_path())
+    if (fs::equivalent(p, at, ec)) return true;
+  return false;
+}
+
+const upgrades::update::Asset* Launcher::update_asset(int i) const {
+  const upgrades::update::Game g = upgrades::update::game_at(i);
+  return by_setup(i) ? sdlfe::games::setup_asset(g, checks_[i].release) : upgrades::update::game_asset(g, checks_[i].release, upgrades::update::this_platform());
+}
+
 job::Part Launcher::game_part(int i, const char* words) const {
   using namespace upgrades::update;
   const Game g = game_at(i);
-  const Asset* a = game_asset(g, checks_[i].release, this_platform());
+  const Asset* a = update_asset(i);
   return {std::string("game:") + game_info(g).key, words, a ? static_cast<uint64_t>(a->size) : 0};
 }
 
@@ -2183,7 +2215,7 @@ void Launcher::open_update_box() {
   for (int i : game_updates()) {
     UpdateRow r;
     r.game = i, r.name = game_info(game_at(i)).name, r.from = game_version(tag_of(i)), r.to = game_version(checks_[i].release.tag);
-    r.running = running(i), r.ticked = !r.running;
+    r.running = running(i), r.alone = by_setup(i) && setup_copy_[i].all_users, r.ticked = r.can_tick();
     upd_rows_.push_back(r);
   }
   if (self_update_) {
@@ -2195,7 +2227,7 @@ void Launcher::open_update_box() {
   if (upd_rows_.empty()) return recheck();
   upd_box_ = kAskBox, upd_launcher_go_ = false, upd_at_ = -1;
   for (const UpdateRow& r : upd_rows_)
-    std::printf("mw3: launcher: update all: %s %s%s\n", r.name.c_str(), r.to.c_str(), r.running ? " (running: can't be ticked)" : "");
+    std::printf("mw3: launcher: update all: %s %s%s\n", r.name.c_str(), r.to.c_str(), r.running ? " (running: can't be ticked)" : r.alone ? " (its Setup for all users asks for permission: can't be ticked)" : "");
   layout();
 }
 
@@ -2204,7 +2236,7 @@ void Launcher::update_all_go() {
   if (upd_box_ != kAskBox || work_) return;
   std::vector<job::Part> parts;
   for (UpdateRow& r : upd_rows_) {
-    if (!r.ticked || r.running) {
+    if (!r.ticked || !r.can_tick()) {
       r.state = UpdateRow::kLeft;
       continue;
     }
@@ -2316,23 +2348,24 @@ void Launcher::after_game_work(const own::Result& r) {
 // A row's words at its right end: what it waits for, its progress, how it ended.
 std::string Launcher::update_words(const UpdateRow& r) const {
   switch (r.state) {
-    case UpdateRow::kAsk: return r.running ? "running: close it to update" : r.game < 0 ? "last: it restarts" : "";
+    case UpdateRow::kAsk: return r.running ? "running: close it to update" : r.alone ? "for all users: use its UPDATE" : r.game < 0 ? "last: it restarts" : "";
     case UpdateRow::kWaiting: return upd_box_ == kEndBox ? "not yet: it restarts" : "waiting";
     case UpdateRow::kGoing: {
       if (upd_bg_) return "updating in the background";
       if (!work_) return "starting";
       const int phase = work_->phase;
       if (phase == 1) {  // the bytes in, of the release's file
-        const upgrades::update::Asset* a = r.game < 0 ? (self_update_ ? sdlfe::self_asset(self_update_->release) : nullptr) : checks_[r.game].asset();
+        const upgrades::update::Asset* a = r.game < 0 ? (self_update_ ? sdlfe::self_asset(self_update_->release) : nullptr) : update_asset(r.game);
         const uint64_t size = a && a->size > 0 ? static_cast<uint64_t>(a->size) : 0;
         return size ? "downloading " + std::to_string(std::min<uint64_t>(99, work_->got * 100 / size)) + "%" : std::string("downloading");
       }
+      if (r.game >= 0 && work_->by_itself && by_setup(r.game)) return "its own Setup updates it";
       return phase == 0 ? "starting" : phase == 3 ? "setting up" : "checking and installing";
     }
     case UpdateRow::kDone: return "done";
     case UpdateRow::kSkipped: return "skipped: " + r.why;
     case UpdateRow::kFailed: return "failed: " + r.why;
-    case UpdateRow::kLeft: return r.running ? "skipped: it's running" : "left for now";
+    case UpdateRow::kLeft: return r.running ? "skipped: it's running" : r.alone ? "for all users: use its UPDATE" : "left for now";
   }
   return "";
 }
@@ -2504,6 +2537,12 @@ void Launcher::auto_update_games() {
   if (!settings::on(settings::kAutoUpdateGames) || o_.write_dir.empty() || work_) return;
   if ((o_.hidden || !o_.shot.empty()) && !sdlfe::family::sdl_env("GAMES_AUTO_UPDATE")) return;  // checks: MW3_GAMES_AUTO_UPDATE
   for (int i = 0; i < game_count(); ++i) {
+    if (!auto_tried_[i] && checks_[i].kind == GameCheck::kNewer && by_setup(i)) {
+      auto_tried_[i] = true;
+      std::printf("mw3: launcher: games: %s: not updated in the background: its own Setup updates it%s, with its UPDATE\n", game_info(game_at(i)).key,
+                  setup_copy_[i].all_users ? " and asks for Windows' permission" : "");
+      continue;
+    }
     if (auto_tried_[i] || checks_[i].kind != GameCheck::kNewer || source_[i] != kOwnCopy || !has_installed_[i]) continue;
     const Game g = game_at(i);
     const std::string root = new_place(i);
@@ -2595,7 +2634,8 @@ void Launcher::install_game_now(int i) {
   const bool asks = update && kit_known_[i] &&
                     (source_[i] == kLinked ? kit_status_[i].update >= rekit::kServedUpdate
                                            : source_[i] == kOwnCopy && kit_status_[i].update >= rekit::kServedUpdateLauncherCopy);
-  asked_update_ = asks;
+  const bool setup = update && !asks && by_setup(i);  // BT-223: its own Setup, into the same folder
+  asked_update_ = asks || setup;
   work_ = std::make_unique<Work>();
   work_->kind = Work::kGameInstall;
   auto done = game_done_ = std::make_shared<sdlfe::games::Done>();
@@ -2608,7 +2648,7 @@ void Launcher::install_game_now(int i) {
   // copy in L answers (finish_move).
   std::string root = place_game_ == i ? (place_.empty() ? family_[i] : place_) : new_place(i), why, older;
   bool folder = !root.empty();
-  if (has_installed_[i] && !asks) {
+  if (has_installed_[i] && !asks && !setup) {
     if (const std::string at = sdlfe::games::copy_dir(game_root(i), g); at != root) {
       if (folder && sdlfe::games::can_place(root, g, &why)) {
         older = at;
@@ -2620,6 +2660,13 @@ void Launcher::install_game_now(int i) {
     }
   }
   if (root.empty()) root = games_root_, folder = false;
+  // A copy put there by hand: never written over; said before a download (BT-223).
+  std::string by_hand;
+  if (source_[i] == kLinked && !asks && !setup && folder && in_own_place(i) && !sdlfe::games::can_place(root, g, &why)) {
+    by_hand = std::string("Nothing was changed: the launcher didn't install this copy of ") + game_info(g).name +
+              ". Put the new version in its folder yourself, or move the copy elsewhere and press DOWNLOAD.";
+    std::printf("mw3: launcher: games: %s: not updated: %s\n", game_info(g).key, why.c_str());
+  }
   work_game_ = i;
   std::string title = std::string(update ? "UPDATING " : "DOWNLOADING ") + game_info(g).name;
   for (char& ch : title) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
@@ -2630,11 +2677,12 @@ void Launcher::install_game_now(int i) {
   }
   work_->job_key = std::string("game:") + game_info(g).key;
   Work* w = work_.get();
-  const std::string bin = asks ? game_bin(i) : std::string();
+  const std::string bin = asks || setup ? game_bin(i) : std::string();
+  const sdlfe::games::SetupCopy copy = setup ? setup_copy_[i] : sdlfe::games::SetupCopy();
   const std::vector<std::string> more = asks ? status_args(i) : std::vector<std::string>();
   if (asks) std::printf("mw3: launcher: games: %s: the %s copy updates itself (its status serves --update)\n", game_info(g).key,
                        source_[i] == kLinked ? "linked" : "launcher's");
-  work_->start(title, [done, g, r, root, w, asks, bin, more, folder, older, point = repoint(i)](const own::ProgressFn& f) {
+  work_->start(title, [done, g, r, root, w, asks, bin, more, folder, older, copy, by_hand, point = repoint(i)](const own::ProgressFn& f) {
     const sdlfe::games::Meter m = w->meter();
     const auto progress = [&](double x, const std::string& words) { return f(own::Progress{words, x, ""}); };
     if (asks) {  // from the launcher's download (BT-151)
@@ -2643,6 +2691,13 @@ void Launcher::install_game_now(int i) {
       for (const std::string& a : got->args()) with.push_back(a);
       if (got->cancelled) done->cancelled = true, done->words = "Canceled.";
       else *done = sdlfe::games::ask_update(bin, g, r.tag, with, progress, update_wait_seconds(), &w->by_itself);
+    } else if (!by_hand.empty()) {
+      done->words = by_hand;
+    } else if (copy) {
+      const auto got = sdlfe::games::fetch_update_file(g, r, progress, sdlfe::games::setup_asset(g, r), &m);
+      if (got->cancelled) done->cancelled = true, done->words = "Canceled.";
+      else if (got->path.empty()) done->words = got->words;
+      else *done = sdlfe::games::run_setup(got.get(), g, r.tag, bin, copy, progress, &w->by_itself);
     } else {
       *done = sdlfe::games::install_release(root, g, r, progress, &m, folder);
     }
@@ -4160,9 +4215,9 @@ void Launcher::layout() {
           bool any = false;
           for (size_t k = 0; k < upd_rows_.size(); ++k) {
             const UpdateRow& r = upd_rows_[k];
-            Button& b = add(kUpdateTick + static_cast<int>(k), "ticks", r.name, r.from.empty() ? r.to : r.from + " \xe2\x86\x92 " + r.to, !r.running);
+            Button& b = add(kUpdateTick + static_cast<int>(k), "ticks", r.name, r.from.empty() ? r.to : r.from + " \xe2\x86\x92 " + r.to, r.can_tick());
             b.kind = r.ticked ? "tick ticked" : "tick", b.name = (r.ticked ? "[x] " : "[ ] ") + r.name, b.right = update_words(r);
-            any = any || (r.ticked && !r.running);
+            any = any || (r.ticked && r.can_tick());
           }
           add(kUpdateAll, "box", "UPDATE ALL", "", any).kind = "amber";
           first_focus = any ? static_cast<int>(buttons_.size()) - 1 : -1;
@@ -4600,6 +4655,8 @@ UiModel Launcher::model() {
       if (settings_open_) m.drop = "settings";
       if (upd_box_ == kAskBox) {
         m.variant = "updates", m.title = "UPDATE ALL?", m.text = "Untick any you want to leave for now.";
+        if (std::any_of(upd_rows_.begin(), upd_rows_.end(), [](const UpdateRow& r) { return r.alone; }))  // BT-223
+          m.text += " Windows asks before it updates a game installed for all users, so that one waits for its own UPDATE button.";
       } else if (upd_box_ != kNoBox) {  // each at work or done, in columns (2026-11-29: flush left), and the press's one bar
         m.variant = upd_box_ == kRunBox ? "updating" : "updated", m.title = upd_box_ == kRunBox ? "UPDATING" : "UPDATES";
         bool waits = false, failed = false;
@@ -5602,7 +5659,7 @@ void Launcher::activate(int id) {
   }
   if (id >= kUpdateTick && id < kUpdateTick + static_cast<int>(upd_rows_.size()) && upd_box_ == kAskBox) {  // a row ticked or not
     UpdateRow& r = upd_rows_[id - kUpdateTick];
-    if (r.running) return;
+    if (!r.can_tick()) return;
     r.ticked = !r.ticked, upd_focus_ = id;
     std::printf("mw3: launcher: update all: %s %s\n", r.name.c_str(), r.ticked ? "ticked" : "unticked");
     return layout();
@@ -6005,8 +6062,9 @@ std::string Launcher::quit_words() {
   const auto name = [](int i) { return i >= 0 ? std::string(upgrades::update::game_info(upgrades::update::game_at(i)).name) : std::string("The game"); };
   if (goes_on_by_itself()) {
     if (work_->kind == Work::kUninstall) return name(page_game_) + " is almost uninstalled. You can quit now: the rest finishes by itself.";
+    const bool setup = work_game_ >= 0 && by_setup(work_game_);
     const bool more = upd_box_ == kRunBox && std::any_of(upd_rows_.begin(), upd_rows_.end(), [](const UpdateRow& r) { return r.state == UpdateRow::kWaiting; });
-    return name(work_game_) + "'s update is almost done. " + (more ? "If you quit now, it finishes by itself, and what is not updated yet keeps the version it has." : "You can quit now: it finishes by itself.");
+    return name(work_game_) + (setup ? "'s own Setup is updating it. " : "'s update is almost done. ") + (more ? "If you quit now, it finishes by itself, and what is not updated yet keeps the version it has." : "You can quit now: it finishes by itself.");
   }
   if (upd_box_ == kRunBox) return "Your updates are still being installed. If you quit now, the one at work stops, and what is not updated yet keeps the version it has.";
   if (!work_) return "";

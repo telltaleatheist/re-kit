@@ -1,5 +1,6 @@
 #include "frontend/sdl/sdl_games.h"
 #include "frontend/sdl/family_games.h"
+#include "frontend/sdl/game_setup.h"
 #include "frontend/sdl/family.h"
 #include "frontend/sdl/launcher_settings.h"
 
@@ -1479,9 +1480,10 @@ UpdateFile::~UpdateFile() {
   if (fs::is_empty(dir, ec)) fs::remove(dir, ec);
 }
 
-std::unique_ptr<UpdateFile> fetch_update_file(u::Game g, const u::Release& r, const Progress& progress) {
+std::unique_ptr<UpdateFile> fetch_update_file(u::Game g, const u::Release& r, const Progress& progress, const u::Asset* file, const Meter* meter) {
   auto out = std::make_unique<UpdateFile>();
-  const u::Asset* file = u::game_asset(g, r, u::this_platform());
+  const bool setup = file != nullptr;
+  if (!file) file = u::game_asset(g, r, u::this_platform());
   if (!file) {
     out->words = "the release has no file for this computer";
     return out;
@@ -1490,12 +1492,22 @@ std::unique_ptr<UpdateFile> fetch_update_file(u::Game g, const u::Release& r, co
   const fs::path dl_dir = fs::temp_directory_path(ec) / (sdlfe::family::get().temp_stem + "games");  // ours alone
   fs::create_directories(dl_dir, ec);
   const std::string path = (dl_dir / file->name).string();
+  if (setup && program_running(path)) {  // left at work by an earlier launcher or a CANCEL
+    out->words = std::string(u::game_info(g).name) + "'s Setup is still at work. Look again in a moment.";
+    return out;
+  }
+  if (setup)  // an earlier one's file, left for it (run_setup); one still running stays
+    for (const auto& e : fs::directory_iterator(dl_dir, ec))
+      if (std::error_code e2; ends_with(lower(e.path().filename().string()), ".exe")) fs::remove(e.path(), e2);
   const std::string name = u::game_info(g).name, version = u::game_version(r.tag);
   const Fetched f = download_checked(r, file->name, path,
-                                     [&](double x, uint64_t, bool checking) {
+                                     [&](double x, uint64_t got, bool checking) {
+                                       if (meter && checking && meter->ended) meter->ended();
+                                       else if (meter && !checking && meter->bytes) meter->bytes(got);
                                        return !progress || progress(x, checking ? std::string("Checking the download") : "Downloading " + name + " " + version);
                                      },
                                      allow_file(), "games update download");
+  if (meter && meter->ended) meter->ended();
   if (f.why == Fetched::kOk) {
     out->path = path, out->github = f.github;
   } else {
@@ -1505,7 +1517,8 @@ std::unique_ptr<UpdateFile> fetch_update_file(u::Game g, const u::Release& r, co
     out->words = fetched_words(f, file->name);
   }
   std::printf("mw3: launcher: games: %s %s: %s\n", u::game_info(g).key, r.tag.c_str(),
-              out->path.empty() ? ("no download of the launcher's, the game downloads it: " + out->words).c_str() : "downloaded and checked for --update --from");
+              setup ? (out->path.empty() ? "its Setup was not downloaded: " + out->words : std::string("its Setup is downloaded and checked")).c_str()
+              : out->path.empty() ? ("no download of the launcher's, the game downloads it: " + out->words).c_str() : "downloaded and checked for --update --from");
   return out;
 }
 
@@ -1848,13 +1861,6 @@ const char* kit_id(u::Game g) {
   return i < known.size() ? known[i].kit_id.c_str() : "";
 }
 
-// Any game's (family_games.h, by the catalog's key), not only the known ones' (BT-176).
-const char* setup_id(u::Game g) {
-  for (const sdlfe::family::GamePlace& p : sdlfe::family::game_places())
-    if (p.key == u::game_info(g).key && !p.setups.empty()) return p.setups.back().c_str();
-  return "";
-}
-
 namespace {
 
 std::string program_file(u::Game g) {
@@ -1958,16 +1964,11 @@ std::vector<Found> found_elsewhere(u::Game g, const std::string& user_folder, bo
         if (const std::string prog = program_in(dir, g); !prog.empty()) take(prog, "the family folder", !*kit_id(g));
   }
 #if defined(_WIN32)
-  if (system && *setup_id(g) && !rekit::portable().on) {  // a portable launcher reads no registry (rekit/portable.h)
-    const std::string key = std::string("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\") + setup_id(g);
-    for (HKEY hive : {HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER})
-      for (DWORD view : {static_cast<DWORD>(KEY_WOW64_64KEY), static_cast<DWORD>(KEY_WOW64_32KEY)}) {
-        char buf[2048];
-        DWORD size = sizeof buf;
-        if (RegGetValueA(hive, key.c_str(), "InstallLocation", RRF_RT_REG_SZ | view, nullptr, buf, &size) == ERROR_SUCCESS)
-          take(program_in(buf, g), "its Setup", false);
-      }
-  }
+  // Each of its Setups' (FIX (bug), BT-223: MechWarrior 3's own since 1.8.3 was never looked for, only the older one it
+  // shared with the launcher). A portable launcher reads no registry (rekit/portable.h).
+  if (system && !rekit::portable().on)
+    for (const std::string& id : setup_ids(g))
+      for (const SetupCopy& c : registered(id)) take(program_in(c.dir, g), "its Setup", false);
 #elif defined(__APPLE__)
   std::vector<fs::path> apps;
   if (system) apps.push_back(rekit::applications_folder());  // a test build's stand-in (rekit/test_build.h)
