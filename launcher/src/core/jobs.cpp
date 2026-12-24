@@ -1,5 +1,6 @@
 #include "core/jobs.h"
 
+#include <chrono>
 #include <cstdio>
 #include <utility>
 
@@ -12,11 +13,11 @@ Job::~Job() {
 
 void Job::start(std::string t, std::function<own::Result(const own::ProgressFn&)> op) {
   title = std::move(t);
-  std::printf("mw3: launcher: work: %s\n", title.c_str());  // the checks follow it
+  if (line == kPlayer) std::printf("mw3: launcher: work: %s\n", title.c_str());  // the checks follow it
   th_ = std::thread([this, op = std::move(op)] {
     own::Result r = op([this](const own::Progress& p) {
       std::lock_guard<std::mutex> g(m_);
-      if (p.stage != progress_.stage) std::printf("mw3: launcher: work stage: %s\n", p.stage.c_str());  // the checks: its words
+      if (p.stage != progress_.stage && line == kPlayer) std::printf("mw3: launcher: work stage: %s\n", p.stage.c_str());  // the checks: its words
       progress_ = p;
       return !cancel.load();
     });
@@ -46,42 +47,95 @@ own::Result Job::result() const {
   return result_;
 }
 
-Job& Jobs::begin(Job::Kind kind, int game) {
-  now_ = std::make_unique<Job>(++last_, kind, game);
-  return *now_;
+Job::Put Job::wait_to_put(const std::function<Look()>& look, const std::function<void()>& waits) {
+  const auto nap = [](int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); };
+  for (bool said = false;;) {
+    if (given_) return ending_.wait(kAskEndMs) ? kGo : kStuck;  // from here on to the end: a stop comes too late
+    if (cancel) return kStopped;
+    const Look at = look();
+    if (at == kGone) return kNoGame;
+    if (at == kClosed && !busy_) {
+      held = false, wants_ = true;
+      while (!given_ && !cancel && !busy_) nap(20);
+      wants_ = false;
+      continue;
+    }
+    held = true;
+    if (!std::exchange(said, true)) waits();
+    for (int k = 0; k < 25 && !cancel; ++k) nap(20);
+  }
 }
 
-bool Jobs::finish() {
-  if (!now_ || !now_->done) return false;
-  Job& j = *now_;
+bool Job::end_first(const own::ProgressFn& f) {
+  bool go_on = true;
+  for (; !done; std::this_thread::sleep_for(std::chrono::milliseconds(20)))
+    if (!f(own::Progress{"Stopping its update", 0.1, ""})) see_out = go_on = false;
+  return go_on;
+}
+
+Job& Jobs::begin(Job::Kind kind, int game, Job::Line line) {
+  now_[line] = std::make_unique<Job>(++last_, kind, game, line);
+  return *now_[line];
+}
+
+bool Jobs::finish(Job::Line line) {
+  if (!now_[line] || !now_[line]->done) return false;
+  Job& j = *now_[line];
   if (!j.settling_) {
     j.settling_ = true;
-    if (j.holds != Job::kNothing) games_->release(j.holds);
+    if (j.holds != Job::kNothing) games_->release(j.holds), j.holds = Job::kNothing;
     if (j.changed) j.asks_ = j.changed(j.result());
     if (j.asks_ >= 0) ask_(j.asks_);
   }
   if (j.asks_ >= 0 && games_->asking(j.asks_)) return false;
-  run_end(false);
+  run_end(line, false);
   return true;
 }
 
 void Jobs::leave() {
-  if (now_) now_->quitting = true, now_->cancel = true;
+  for (const auto& j : now_)
+    if (j) j->quitting = true, j->cancel = true;
 }
 
 void Jobs::close() {
-  if (!now_) return;
-  if (now_->th_.joinable()) now_->th_.join();
-  if (now_->result().ok) run_end(true);
+  for (const Job::Line line : {Job::kPlayer, Job::kBackground}) {
+    if (!now_[line]) continue;
+    if (now_[line]->th_.joinable()) now_[line]->th_.join();
+    if (now_[line]->result().ok) run_end(line, true);
+  }
+}
+
+bool Jobs::changing(int game) const {
+  const auto holds = [game](const Job* j) { return j && (j->holds == game || j->holds == -1); };  // -1: any game's
+  const Job* mine = now(Job::kPlayer);
+  return (mine && mine->game == game) || holds(mine) || holds(now(Job::kBackground));
+}
+
+void Jobs::give(const std::function<bool(int)>& running, const std::function<bool(int)>& spoken_for) {
+  Job* j = now(Job::kBackground);
+  if (!j || j->given_) return;
+  j->busy_ = running(j->game);
+  if (!j->wants_ || j->busy_ || j->cancel || spoken_for(j->game) || changing(j->game)) return;
+  j->ending_ = games_->hold(j->holds = j->game), j->given_ = true;
+}
+
+std::shared_ptr<Job> Jobs::take(int game) {
+  std::unique_ptr<Job>& j = now_[Job::kBackground];
+  if (!j || (game >= 0 && j->game != game)) return nullptr;
+  j->see_out = true, j->cancel = true;
+  if (j->holds != Job::kNothing) games_->release(j->holds), j->holds = Job::kNothing;  // the work holds it from here
+  return std::shared_ptr<Job>(std::move(j));
 }
 
 // The job is gone before its end runs: an end may begin the next one.
-void Jobs::run_end(bool closing) {
-  if (now_->th_.joinable()) now_->th_.join();
-  const std::unique_ptr<Job> j = std::move(now_);
+void Jobs::run_end(Job::Line line, bool closing) {
+  if (now_[line]->th_.joinable()) now_[line]->th_.join();
+  const std::unique_ptr<Job> j = std::move(now_[line]);
   const Job::Ended e{j->result(), closing, j->alone_};
-  if (ending_) ending_(*j, e.r);
-  std::printf("mw3: launcher: %s%s%s\n", e.r.summary.c_str(), e.r.detail.empty() ? "" : " | ", e.r.detail.c_str());
+  if (line == Job::kPlayer) {
+    if (ending_) ending_(*j, e.r);
+    std::printf("mw3: launcher: %s%s%s\n", e.r.summary.c_str(), e.r.detail.empty() ? "" : " | ", e.r.detail.c_str());
+  }
   if (j->end) j->end(e);
 }
 

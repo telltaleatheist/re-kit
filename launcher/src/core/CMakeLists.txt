@@ -5,6 +5,7 @@ add_library(rekit_launcher_core STATIC
   catalog.cpp
   counts.cpp
   games.cpp
+  group.cpp
   installs.cpp
   jobs.cpp
   newest.cpp
@@ -25,7 +26,7 @@ set_target_properties(rekit_launcher_core PROPERTIES CXX_STANDARD 17)
 if(PROJECT_IS_TOP_LEVEL)
   set(kit ${CMAKE_CURRENT_SOURCE_DIR}/../../..)
   set(tests ${kit}/launcher/tests/core)
-  add_executable(rekit_launcher_core_tests ${kit}/tests/main.cpp ${tests}/test_core_catalog.cpp ${tests}/test_core_counts.cpp ${tests}/test_core_games.cpp ${tests}/test_core_installs.cpp
+  add_executable(rekit_launcher_core_tests ${kit}/tests/main.cpp ${tests}/test_core_catalog.cpp ${tests}/test_core_counts.cpp ${tests}/test_core_games.cpp ${tests}/test_core_group.cpp ${tests}/test_core_installs.cpp
                  ${tests}/test_core_jobs.cpp ${tests}/test_core_newest.cpp ${tests}/test_core_notes.cpp ${tests}/test_core_questions.cpp ${tests}/test_core_settings.cpp ${tests}/test_core_store.cpp)
   target_include_directories(rekit_launcher_core_tests PRIVATE ${kit}/tests)
   target_compile_definitions(rekit_launcher_core_tests PRIVATE REKIT_TEST_TMP_ROOT="${CMAKE_BINARY_DIR}")

@@ -1,6 +1,6 @@
-// The work under way (docs/plan-launcher-core.md, 1.1 and step 7): one job at a time, on a thread of its own, and what
-// follows it. Each job is given its own end where it starts, with all that end needs. One thread owns all of it but
-// what a job's thread writes (its progress, its result, the atomics).
+// The work under way (docs/plan-launcher-core.md, 1.1, steps 7 and 9): two lines, the player's and the background's, one
+// job at a time in each, on a thread of its own, and what follows it. Each job is given its own end where it starts,
+// with all that end needs. One thread owns all of it but what a job's thread writes (its progress, its result, the atomics).
 #pragma once
 #include <atomic>
 #include <cstdint>
@@ -16,6 +16,7 @@
 namespace sdlfe::core {
 
 struct Job {
+  enum Line { kPlayer, kBackground };  // the background's says nothing of itself: its end does
   enum Kind { kOther, kLook, kInstallIt, kAddDisc, kConvert, kMoveData, kRemoveData, kUpdateDownload, kGameInstall, kGameFileCheck, kUninstall, kKitLook, kKitInstall, kOriginal };
   struct Ended {
     own::Result r;
@@ -23,7 +24,7 @@ struct Job {
     bool alone = false;    // CANCEL came once it was done: kept, and nothing started after it
   };
 
-  Job(int id, Kind kind, int game) : id(id), kind(kind), game(game) {}
+  Job(int id, Kind kind, int game, Line line = kPlayer) : id(id), kind(kind), game(game), line(line) {}
   ~Job();
   Job(const Job&) = delete;
   Job& operator=(const Job&) = delete;
@@ -36,6 +37,7 @@ struct Job {
   const int id;
   const Kind kind;
   const int game;  // whose; -1: none, or not known yet
+  const Line line;
   std::string title;
   static constexpr int kNothing = -2;
   int holds = kNothing;  // the game whose files it changes, not asked meanwhile (Games::hold)
@@ -52,6 +54,20 @@ struct Job {
   std::atomic<uint64_t> got{0};
   std::atomic<int> phase{0};
 
+  // A background job's: its game's files are ready to go in. On its thread, until the launcher gives it the game
+  // (Jobs::give); then nothing asks the game, no other job has it, and the files go in to their end. `look`, twice a
+  // second: whether a copy of its program runs, or the game has gone. `waits`: said once, when it has to wait.
+  enum Look { kClosed, kRuns, kGone };
+  enum Put { kGo, kStopped, kNoGame, kStuck };  // kStuck: its program won't stop answering
+  Put wait_to_put(const std::function<Look()>& look, const std::function<void()>& waits);
+  bool putting() const { return given_; }
+  std::atomic<bool> held{false};     // it waits for its game to close
+  std::atomic<bool> see_out{false};  // stopped by work that takes its game: what the game puts in itself is waited for
+  // For the work that took it over (Jobs::take), on that work's thread: returns once this one has ended. False: canceled.
+  bool end_first(const own::ProgressFn& f);
+
+  static constexpr int kAskEndMs = 6000;  // a stopped ask's program, given this long to end (run_program's own 5 s)
+
  private:
   friend class Jobs;
   own::Result result() const;
@@ -61,6 +77,8 @@ struct Job {
   own::Result result_;
   bool alone_ = false, settling_ = false;
   int asks_ = -1;
+  std::atomic<bool> wants_{false}, busy_{false}, given_{false};  // given_: ending_ set before it
+  Ending ending_;
 };
 
 class Jobs {
@@ -69,21 +87,31 @@ class Jobs {
   Jobs(Games* games, std::function<void(int)> ask, std::function<void(const Job&, const own::Result&)> ending)
       : games_(games), ask_(std::move(ask)), ending_(std::move(ending)) {}
 
-  Job& begin(Job::Kind kind, int game = -1);  // one still going is stopped first
-  Job* now() const { return now_.get(); }     // null: none
-  // The job done and its game's answer in: its end run. False: not yet.
-  bool finish();
-  // The launcher closes. leave: told to stop. close: waited for; one that ended well all the same runs its end, closing.
+  Job& begin(Job::Kind kind, int game = -1, Job::Line line = Job::kPlayer);  // one still going in its line is stopped first
+  Job* now(Job::Line line = Job::kPlayer) const { return now_[line].get(); }  // null: none
+  // The line's job done and its game's answer in: its end run. False: not yet.
+  bool finish(Job::Line line = Job::kPlayer);
+  // The launcher closes. leave: both told to stop. close: waited for, the player's first; one that ended well all the
+  // same runs its end, closing.
   void leave();
   void close();
-  void drop() { now_.reset(); }  // stopped, its end never run
+  void drop() { now_[Job::kPlayer].reset(); }  // stopped, its end never run
+
+  // Whether a job changes this game's files now: the player's from its start, the background's once it is given the game.
+  bool changing(int game) const;
+  // The background's job gets its game, once it wants it: `running`, a run of the launcher's; `spoken_for`, anything else
+  // that needs the game as it is (a PLAY that waits). Never while the player's job has that game. Each time round the loop.
+  void give(const std::function<bool(int)>& running, const std::function<bool(int)>& spoken_for);
+  // The background's job on `game` (-1: any) told to stop, and taken out of its line, for work that changes that game:
+  // that work's thread calls end_first before it touches a file. Its end never runs. Null: none.
+  std::shared_ptr<Job> take(int game);
 
  private:
-  void run_end(bool closing);
+  void run_end(Job::Line line, bool closing);
   Games* games_;
   std::function<void(int)> ask_;
   std::function<void(const Job&, const own::Result&)> ending_;
-  std::unique_ptr<Job> now_;
+  std::unique_ptr<Job> now_[2];
   int last_ = 0;
 };
 

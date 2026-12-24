@@ -306,8 +306,7 @@ std::optional<Refused> Installs::unlink(int game) {
 }
 
 bool Installs::changing(int game) const {
-  const Job* j = jobs_->now();
-  return j && (j->game == game || j->holds == game || j->holds == -1);  // -1: any game's
+  return jobs_->changing(game);
 }
 
 void Installs::drop_waiting(int game, const char* why) {
