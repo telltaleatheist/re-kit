@@ -232,9 +232,9 @@ TEST(own_file_missed_and_back) {
   EXPECT(w.now().state == OwnFile::kGone);
   // A small file, one of a sample's size and an empty one.
   for (const size_t n : {size_t{10}, size_t{65536}, size_t{65537}, size_t{131072}, size_t{0}}) {
-    const fs::path small = w.mine / ("small" + std::to_string(n));
-    put(small, dump().substr(0, n));
-    EXPECT(w.keep(small) && w.now().state == OwnFile::kReady);
+    const fs::path little = w.mine / ("small" + std::to_string(n));
+    put(little, dump().substr(0, n));
+    EXPECT(w.keep(little) && w.now().state == OwnFile::kReady);
   }
   // A name in other letters, and (not on Windows) one with a line's end and a backslash.
   const fs::path named = w.mine / fs::u8path("Pok\xC3\xA9mon \xE3\x82\xBC\xE3\x83\xAB.dump");
