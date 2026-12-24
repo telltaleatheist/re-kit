@@ -285,6 +285,7 @@ struct GameMenu::Impl {
   std::set<SDL_Scancode> menu_keys, eat_keys;
   std::set<Uint8> menu_mouse, eat_mouse;
   std::set<PadButton> menu_pad, eat_pad;
+  std::map<PadButton, SDL_Event> axes;  // each stick's and trigger's last event, whoever got it (BT-205)
   bool runs_on_drawn = false;  // the header's NOT PAUSED (hooks.runs_on) as last drawn
   // The start splash: its first frame, its fade-out's start, and whether it holds the game (pause called).
   bool splash_on = false, splash_started = false, splash_fading = false, splash_paused = false;
@@ -554,6 +555,8 @@ struct GameMenu::Impl {
     menu_keys.clear(), menu_mouse.clear(), menu_pad.clear();
     give_mouse_back();
     if (h.resume) h.resume();
+    for (const auto& [a, last] : axes)
+      if (last.gaxis.value != 0) deliver(last);  // one held as the menu closes is where it is
     log("menu: closed");
     if (pending_entry >= 0 && pending_entry < static_cast<int>(h.entries.size())) {
       const MenuEntry& en = h.entries[pending_entry];
@@ -581,6 +584,8 @@ struct GameMenu::Impl {
         if (e.key.repeat) return eat_keys.count(e.key.scancode) > 0;
         eat_keys.erase(e.key.scancode);
         return false;
+      case SDL_EVENT_MOUSE_BUTTON_DOWN: eat_mouse.erase(e.button.button); return false;
+      case SDL_EVENT_GAMEPAD_BUTTON_DOWN: eat_pad.erase({e.gbutton.which, e.gbutton.button}); return false;
       case SDL_EVENT_MOUSE_BUTTON_UP: return eat_mouse.erase(e.button.button) > 0;
       case SDL_EVENT_GAMEPAD_BUTTON_UP: return eat_pad.erase({e.gbutton.which, e.gbutton.button}) > 0;
       default: return false;
@@ -608,7 +613,8 @@ struct GameMenu::Impl {
           [&](Uint8 b, bool d) { d ? void(menu_mouse.insert(b)) : void(menu_mouse.erase(b)); },
           [&](PadButton b, bool d) { d ? void(menu_pad.insert(b)) : void(menu_pad.erase(b)); });
   }
-  // The game's held keys and buttons (the combination's Shift and Alt among them) go up for it as the menu opens.
+  // The game's held keys and buttons (the combination's Shift and Alt among them) go up for it as the menu opens, and
+  // its sticks and triggers to rest.
   void release_game() {
     for (auto [s, down] : game_keys) {
       down.type = SDL_EVENT_KEY_UP, down.key.type = SDL_EVENT_KEY_UP, down.key.down = false, down.key.repeat = false;
@@ -623,8 +629,12 @@ struct GameMenu::Impl {
       deliver(down), eat_pad.insert(b);
     }
     game_keys.clear(), game_mouse.clear(), game_pad.clear();
+    for (auto [a, last] : axes)
+      if (last.gaxis.value != 0) last.gaxis.value = 0, deliver(last);
   }
   bool on_event(const SDL_Event& e) {
+    if (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) axes[{e.gaxis.which, e.gaxis.axis}] = e;
+    if (e.type == SDL_EVENT_GAMEPAD_REMOVED) std::erase_if(axes, [&](const auto& a) { return a.first.first == e.gdevice.which; });
     if (eaten(e)) return true;
     if (splash_on && !splash_fading && !(keys_on && combo(e))) {  // any key, click or pad button skips it, and stays the kit's
       const bool down = (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
@@ -1034,23 +1044,20 @@ struct GameMenu::Impl {
     };
     if (e.type == SDL_EVENT_MOUSE_MOTION || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP)
       return false;  // CANCEL and the sections stay the mouse's
+    track_menu(e);  // whatever is set up, any controller's button and any key (BT-205)
     if (cap.keyboard) {
       if ((e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) || e.type == SDL_EVENT_KEY_UP) {
-        track_menu(e);
         in(rekit::Input::kKeyboard, SDL_GetKeyName(e.key.key), e.type == SDL_EVENT_KEY_DOWN);
       }
       return is_input(e.type);
     }
     if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_ESCAPE && !e.key.repeat) {
-      eat_keys.insert(e.key.scancode);
       cancel_capture("Esc");
       return true;
     }
     auto it = pads.find(cap.dev);
     if (it == pads.end()) return is_input(e.type);
     Pad& p = it->second;
-    if ((e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_UP) && e.gbutton.which == p.id && !cap.generic)
-      track_menu(e);
     p.rd.pad(e, p.id, p.gp, cap.generic, in);
     return is_input(e.type);
   }

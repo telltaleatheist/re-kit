@@ -1800,6 +1800,75 @@ TEST(game_menu_controls_capture_stays_by_place) {
   EXPECT(strings(text, "gamepad", "a") == std::vector<std::string>({"south"}) && strings(text, "gamepad", "b") == std::vector<std::string>({"east"}));
 }
 
+// BT-205: a button, a key, a click, a trigger or a stick used in the menu, a setup under way or not, leaves the game
+// nothing held and nothing missed: what went down in the menu goes up there, and the next press arrives whole.
+TEST(game_menu_a_setup_leaves_no_button_held) {
+  Env env;
+  env.set("RE_KIT_TEST", nullptr), env.set("RE_LAUNCHER", "2.2.0");
+  NoRealPads np;
+  VirtualPad one(true, "Pad One", 0x0051), two(true, "Pad Two", 0x0052);
+  Host host;
+  const std::string file = tmp("user") + "/controls-held.toml";
+  fs::remove(file);
+  MenuHooks h = host.hooks();
+  h.controls = demo_controls(true, "controls-held.toml");
+  GameMenu m(std::move(h), {});
+  constexpr SDL_GamepadButton A = SDL_GAMEPAD_BUTTON_SOUTH, X = SDL_GAMEPAD_BUTTON_WEST;
+  const auto mouse = [](bool d) {
+    SDL_Event e{};
+    e.type = d ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+    e.button.type = static_cast<SDL_EventType>(e.type), e.button.button = SDL_BUTTON_RIGHT, e.button.down = d;
+    return e;
+  };
+  const auto got = [&] {  // the presses, releases and axes the game was handed, and none after
+    std::string s = pad_got(host);
+    for (const SDL_Event& e : host.got) {
+      if (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP) s += e.key.key == SDLK_K ? e.key.down ? " K+" : " K-" : "";
+      if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP) s += e.button.down ? " mouse+" : " mouse-";
+      if (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) s += " " + std::to_string(e.gaxis.value);
+    }
+    host.got.clear();
+    return s;
+  };
+  for (const bool keyboard : {true, false}) {  // what is set up: the keyboard, or Pad One
+    for (const SDL_JoystickID id : {one.id, two.id}) {
+      const std::string name = std::string(keyboard ? "the keyboard's" : "Pad One's") + " setup, by " + (id == one.id ? "Pad One" : "Pad Two");
+      host.log.clear();
+      to_controllers(m);
+      if (!keyboard) down(m);
+      pad_tap(m, id, A);  // SET UP
+      EXPECT(host.logged(keyboard ? "controls: set up KEYBOARD" : "controls: set up PAD ONE"));
+      m.event(pad_button(id, X, true)), m.event(mouse(true)), m.event(key(true, SDLK_K, SDL_SCANCODE_K, SDL_KMOD_NONE));
+      press_keys(m);  // the menu closes with the three held
+      EXPECT(!m.is_open());
+      got();
+      m.event(pad_button(id, X, false)), m.event(mouse(false)), m.event(key(false, SDLK_K, SDL_SCANCODE_K, SDL_KMOD_NONE));
+      const std::string held = got();
+      pad_tap(m, id, A), pad_tap(m, id, X), m.event(mouse(true)), m.event(mouse(false)), tap(m, SDLK_K, SDL_SCANCODE_K);
+      const std::string next = got();
+      std::printf("  %s: let go after it closed: \"%s\"; the next presses: \"%s\"\n", name.c_str(), held.c_str(), next.c_str());
+      EXPECT(held.empty() && next == "a+ a- x+ x- mouse+ mouse- K+ K-");
+    }
+  }
+  // A release that never comes (let go in another window): the next press is whole all the same.
+  press_keys(m), m.event(pad_button(one.id, X, true)), m.event(mouse(true)), press_keys(m), got();
+  pad_tap(m, one.id, X), m.event(mouse(true)), m.event(mouse(false));
+  const std::string lost = got();
+  std::printf("  after a release that never came: \"%s\"\n", lost.c_str());
+  EXPECT(lost == "x+ x- mouse+ mouse-");
+  // A trigger held as the menu opens and let go in it; a stick pushed in it and held as it closes.
+  m.event(pad_axis(one.id, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 32000));
+  EXPECT(got() == " 32000");
+  press_keys(m);
+  const std::string opened = got();
+  m.event(pad_axis(one.id, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 0)), m.event(pad_axis(one.id, SDL_GAMEPAD_AXIS_LEFTY, -20000));
+  EXPECT(got().empty());
+  press_keys(m);
+  const std::string closed = got();
+  std::printf("  a trigger held as it opens:%s; a stick held as it closes:%s\n", opened.c_str(), closed.c_str());
+  EXPECT(opened == " 0" && closed == " -20000");
+}
+
 // CONFIGURE (BT-133): --setup --configure opens the settings alone in the kit's own window. The column is DISPLAY and
 // RESET SETTINGS (no GAME FILES, UPDATES or the game's entries), it opens on DISPLAY, a choice is the game's choose,
 // DONE (Esc) ends it with kSetupReady. Without display settings it opens on RESET SETTINGS. The status says it.

@@ -679,7 +679,9 @@ it in two places in its loop:
   show in play. As the menu opens, everything the game holds down (those
   modifiers, a movement key, a mouse or pad button) gets its up sent to
   the game, and the real ups and key repeats that follow are the kit's.
-  Whatever goes down in the menu stays the kit's after it closes. Held
+  Whatever goes down in the menu, a setup under way or not, stays the
+  kit's after it closes. Sticks and triggers go to rest for the game as
+  the menu opens, and it hears where one is held as the menu closes. Held
   keys never stick on either side. Esc closes the menu. While it is open,
   the menu keeps all input; window, device and quit events still reach
   the game.
