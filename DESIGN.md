@@ -866,6 +866,8 @@ less window, draw, deliver and the clock's pause and resume. Checks: `configure_
 program's tag, the release file it updates from), the signed catalog's
 addresses and keys, the paths in the user folder that are backed up, and
 for a folder install the path that marks the folder as the game's.
+Its main also mends a stopped update first, and its folder packages carry
+their record (A folder's update, What a game does for it).
 
 - **The check.** The signed catalog's `homes` (as the launcher reads
   them) are asked in order for the repo's releases. A release counts
@@ -1364,9 +1366,17 @@ its sum), what went aside returned: the old version, whole. The program
 swapped: step 3 goes on. Both can stop and be repeated anywhere. No journal:
 only the preparation goes.
 
-A game calls `sdl::mend_update_at_start` first thing in its main, before it
-opens its data or answers a verb. `StartUpdateCheck`, `--update` and
-`--uninstall` do it too, later.
+**What a game does for it**, from its first release with this kit on:
+- It calls `sdl::mend_update_at_start(<its user folder>)` first thing in its
+  main, before it opens its data or answers any verb, `--status` included.
+  Without a stopped update there it does nothing. `StartUpdateCheck`,
+  `--update` and `--uninstall` do it too, but later: a stopped update could
+  have left the wrong data beside the program until then.
+- Every package has the record `rebuild-files.sha256`, written when CHECK MY
+  FILES says (`tools/files_manifest.py`); in a plain folder (the Windows
+  zip, a Linux folder) at its top. A release without it is refused as an
+  update of a folder, and an installed copy without it can't be updated in
+  place: its files can't be told from the player's.
 
 **What is left.** A stop in the moment between the first library and the
 program leaves the old program with new libraries. Newer libraries usually
