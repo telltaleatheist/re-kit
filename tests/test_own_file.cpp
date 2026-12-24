@@ -111,7 +111,7 @@ struct World {
     g.rules.readers.push_back([](const std::string& path, const rekit::SourceRules&, rekit::Found* f, std::string*) {
       const std::string b = read(path);
       if (b.rfind("DUMP", 0) != 0) return false;
-      f->kind = rekit::Found::kDisc, f->game = "dumped", f->version = b.substr(4, 1), f->rank = 3, f->path = path, f->on_disk = true;
+      f->kind = rekit::Found::kDisc, f->game = "dumped", f->version = b.substr(4, 1), f->rank = b[4] == 'E' ? 4 : 3, f->path = path, f->on_disk = true;
       return true;
     });
     g.rules.reader_extensions = {".dump"};
@@ -386,6 +386,27 @@ TEST(own_file_only_for_a_game_that_asks) {
   EXPECT(l.last.ok && !l.last.in_place && l.last.into == (w.user / "install").string() && !has(l.last.words, "where it is"));
   EXPECT(i.last.ok && w.installs == 1 && i.last.where == l.last.into && i.last.summary == "Dumped Game is installed.");
   EXPECT(!fs::exists(w.user / rekit::kOwnFileName) && has(w.ask(g, {"--describe"}).last.find_words, "is copied into your user folder"));
+}
+
+// The dump picked is the one used, copied or read in place, with a better one beside it and one that isn't the game's
+// (BT-208); a picked folder still gives its best.
+TEST(setup_uses_the_dump_picked_not_its_folders_best) {
+  World w("picked");
+  put(w.mine / "a best.dump", dump()), put(w.mine / "japan.dump", dump('J')), put(w.mine / "photos.dump", "JUNK");
+  const std::string japan = (w.mine / "japan.dump").string();
+  for (const bool in_place : {false, true}) {
+    const Game g = w.game(in_place);
+    const auto used = [&] { return read(in_place ? fs::path(w.now().path) : w.user / "install" / "game.dump"); };
+    World::Served s = w.ask(g, {"--install", japan});
+    EXPECT(s.last.ok && s.last.path == japan && used() == dump('J'));
+    s = w.ask(g, {"--install", w.mine.string()});
+    EXPECT(s.last.ok && used() == dump());
+    s = w.ask(g, {"--install", (w.mine / "photos.dump").string()});
+    EXPECT(!s.last.ok && has(s.last.summary, "No copy of Dumped Game was found in photos.dump") && used() == dump());
+    rekit::forget_own_file(w.user.string());
+    const SetupResult r = w.screen(g, "next,press,next,next,press", w.mine / "japan.dump");
+    EXPECT(r.exit == rekit::kSetupReady && used() == dump('J'));
+  }
 }
 
 #if REKIT_HAVE_LIBARCHIVE

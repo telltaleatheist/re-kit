@@ -26,7 +26,7 @@ ListFilter list_filter(const Game& g, bool folder, bool need);
 // The remembered single file first (`user_folder`, own_file.h).
 std::string search_copy(const Game& g, const std::string& program_dir, const std::string& user_folder = "");
 
-// What a pick is looked at as: an image or an archive as it is; a folder as it is; any other file for its folder
+// What a pick is looked at as: an image, an archive or a module's dump as it is; a folder as it is; any other file for its folder
 // (`file` the file itself when the game's find hook may know it).
 void pick_source(const Game& g, const std::string& path, std::string* source, std::string* file);
 

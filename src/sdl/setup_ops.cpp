@@ -177,10 +177,9 @@ void pick_source(const Game& g, const std::string& path, std::string* source, st
                                          name.compare(name.size() - 4, 4, ".bin") == 0 || name.compare(name.size() - 4, 4, ".img") == 0 ||
                                          name.compare(name.size() - 4, 4, ".nrg") == 0);
   if (program || image || archive_name(name)) return;
-  // A dump that may be read where it is: itself, not the best one in its folder (which on the Mac would be asked about).
-  if (g.file_in_place)
-    for (const std::string& e : g.rules.reader_extensions)
-      if (name.size() > e.size() && name.compare(name.size() - e.size(), e.size(), e) == 0) return;
+  // A dump a module reads: itself, not the best one in its folder (which on the Mac could bring macOS's question).
+  for (const std::string& e : g.rules.reader_extensions)
+    if (name.size() > e.size() && name.compare(name.size() - e.size(), e.size(), e) == 0) return;
   *source = fs::path(path).parent_path().string();  // find_source takes the recipe's programs as their folder already
   if (g.find) *file = path;
 }

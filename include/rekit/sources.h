@@ -56,7 +56,7 @@ struct SourceRules {
   // File name endings (lower case, with the dot) that the readers read inside a picked folder's files and inside
   // archives. An archive entry with one is copied to a temporary file first (a reader seeks), after checking the free
   // space, offered to the readers and deleted; a picked folder's files (and those in the folders under it, two deep) are
-  // offered as they are. A module that adds a reader (register_ds_dump) names its endings here; no endings, no cost.
+  // offered as they are. A dump picked itself is the only one looked at (Found::path the file, no steps). A module that adds a reader (register_ds_dump) names its endings here; no endings, no cost.
   std::vector<std::string> reader_extensions;
   std::string temp_dir;                // where an archive entry is copied; "" the system's temporary folder
   uint64_t temp_margin = 64ull << 20;  // free space that must be left after the copy
