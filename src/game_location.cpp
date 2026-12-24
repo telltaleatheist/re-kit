@@ -30,7 +30,7 @@ bool marked_for(const fs::path& dir, const std::string& key) {
   std::ifstream f(dir / kGameFolderMark, std::ios::binary);
   if (!f) return false;
   const std::string text(std::istreambuf_iterator<char>(f), {});
-  return text.find("game=" + key + "\n") != std::string::npos;
+  return mark_names(text, key);
 }
 
 GameLocation in(const std::string& folder, const std::string& why) {
