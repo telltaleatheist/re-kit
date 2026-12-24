@@ -277,8 +277,8 @@ bool uninstall(const std::string& root, u::Game g, std::string* error);
 // A game's folder (its mark) holding nothing but the marks: they and the folder removed (after an uninstall took the
 // copy, and its game files went after it).
 void drop_folder_if_bare(const std::string& folder);
-// How a linked copy (not the launcher's) can be uninstalled from the launcher (2026-11-24): its own Setup's uninstaller
-// (Windows: unins*.exe beside it), or its app or AppImage moved to the trash, so it can be taken back. kNone, with why:
+// How a linked copy (not the launcher's) would be uninstalled (2026-11-24): its own Setup's uninstaller (Windows:
+// unins*.exe beside it), or its app or AppImage moved to the trash. The launcher only says why not. kNone, with why:
 // a program loose in a folder (what else is in there is not ours to say), one whose package holds another game of ours,
 // or this launcher.
 struct Removal {
@@ -286,8 +286,5 @@ struct Removal {
   std::string path, why;  // the uninstaller; the .app or AppImage
 };
 Removal removal_of(const std::string& prog, u::Game g);
-// It, done (blocks: on a worker). `prog` gone is the answer, whatever the uninstaller said. A check run moves to
-// MW3_LAUNCHER_TRASH instead of the trash, and runs nothing.
-bool remove_linked(const std::string& prog, u::Game g, const Removal& r, std::string* error);
 
 }  // namespace sdlfe::games

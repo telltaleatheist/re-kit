@@ -70,7 +70,7 @@ struct UiPanel {
 struct UiModel {
   std::string screen;                     // main, find, confirm, work, notes, data, update, copies, game
   std::string head;                       // the header: main, launcher, game (a game's own start)
-  std::string heading, heading_kind, game, badge;  // its name (kind: own, own long, with), the game under it, the game's badge
+  std::string heading, heading_kind, game, badge;  // its name (kind: with, a game under it), the game under it, the game's badge
   std::string title, words, text, path;   // a screen's words, as its part of the document places them
   std::string status, status_kind;        // the status line; good, bad or use (the files in use)
   std::string package, stage, message, percent, picker, variant;

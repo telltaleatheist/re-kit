@@ -38,16 +38,6 @@ struct LauncherOptions {
   // For checking (--launcher-shot FILE [--launcher-screen main|setup|pick|work|notes|disc]):
   // the screen drawn once into FILE (a BMP of the 640x480 canvas), no window shown.
   std::string shot, screen = "main";
-  // A plain mw3 start that found no install (docs/games-layout.md): the find
-  // screen alone, straight on into the game once there is one.
-  bool setup_only = false;
-  // With setup_only: an install the plain start's search found elsewhere, looked at first and offered to be
-  // copied in (INSTALL), so the original may be deleted afterwards (2026-11-21).
-  std::string look_first;
-  bool choose_again = false;
-  // mw3pm's own start (setup_only): the find screen is Pirate's Moon's, its folder chosen into write_dir/install;
-  // cfg_install is its own mw3.cfg's install= (2026-11-21: the player chooses in PM too).
-  bool pm = false;  // Shift held at a plain start: the files in use offered again, PLAY goes on with them
   bool write_dir_fixed = false;  // --write-dir given: no moving the data folder
   // The counts (docs/launcher.md, Counts): a launcher ran in write_dir before this start (its mw3launcher.log or its
   // version record was there when the program began). False at a new install's first start, which counts it.
