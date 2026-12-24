@@ -4,7 +4,7 @@
 
 #include "rekit/family.h"
 
-// The family's user folders (Owen, 2026-11-22): every game's pilots, saves and settings under the family's folder
+// The family's user folders (2026-11-22): every game's pilots, saves and settings under the family's folder
 // (SDL_GetPrefPath(family().folder, "<Game>")), no longer its old one, since the games come from different studios.
 // A player's folder from before is taken across once, renamed on the same drive: nothing is copied and nothing is
 // merged.

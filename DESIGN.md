@@ -1,6 +1,6 @@
 # re-kit: design
 
-The shared "find your game files" kit for the -re games (Owen, 2026-11-21:
+The shared "find your game files" kit for the -re games (2026-11-21:
 one setup kit for Mac, Windows and Linux). Every game, started on its own,
 finds or takes the player's original files the same way, and the launcher
 drives the same code through each game, so there is one setup to maintain,
@@ -28,7 +28,7 @@ own repo. Anything that is true of every old PC game (archives, disc images,
 CD audio, InstallShield cabinets, safe paths, free space, the system's
 pickers) is the kit's.
 
-That holds for what a player sees too (Owen, 2026-11-21: the same screen
+That holds for what a player sees too (2026-11-21: the same screen
 serves MechWarrior 3, Pirate's Moon, MW1 and Inception). The setup screen
 carries no "MW3 Rebuild" or any game's name, art or wording of its own: its
 title and badge come from the game's **theme** (part of the recipe), and its

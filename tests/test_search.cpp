@@ -281,7 +281,7 @@ TEST(search_copy_offers_a_disc_image_from_downloads_and_else_nothing) {
 #endif
 
 #if defined(__APPLE__)
-// BT-103 (Owen, 2026-12-17: at most one "is this okay" question): the Mac's search reads ~/Downloads and no other
+// BT-103 (2026-12-17: at most one "is this okay" question): the Mac's search reads ~/Downloads and no other
 // folder macOS protects, and none at all for a game that downloads its own files: a known download in each of a
 // stand-in home's Downloads, Desktop, Documents and iCloud Drive, a game folder in a Whisky and a CrossOver bottle.
 TEST(search_on_the_mac_reads_downloads_and_no_other_protected_folder) {

@@ -96,7 +96,7 @@ it (mw3-re launcher.md, Portable mode), and CHECK MY FILES would then call it mi
 ## Decided (the lead, 2026-11-30)
 
 - (a) `user-data` (first `user`, then the same folder as the fallback's).
-- (b) Ignored on Mac and Linux, as Owen said.
+- (b) Ignored on Mac and Linux, as decided.
 - (c) Saves and settings with no paths in them; mods not copied, the note says where they go.
 - (d) A Setup into a folder holding `portable.txt` is refused, as now: a Setup never turns a portable folder into
   an install.
