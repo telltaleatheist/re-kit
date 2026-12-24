@@ -198,7 +198,7 @@ each (hub names without `sdl_program_launcher_` or `launcher_`, the made-up fami
 The ones marked * were written for this, on the code as it was before step 7.
 
 **Before it.** `work_settled` gives the game back to be asked (`games_.release`) and asks the one the work changed; the
-end waits for that answer, except when the launcher is closing. It is called from the run loop, and from QUIT AND STOP
+end waits for that answer, and never comes when the launcher is closing (Closing, below). It is called from the run loop, and from QUIT AND STOP
 when the work ended as it was pressed.
 
 | No. | Step | Held by |
@@ -237,9 +237,11 @@ leaves_the_folder_of_stopped_game_files_as_it_was * (9), puts_the_players_own_co
 set when the work starts and right at its end only because the work screen lets nobody change them meanwhile. Each has to
 go into its job before two can run.
 
-**Closing.** Work still going when the run loop ends is stopped and joined, and never gets here. If it went well all the
-same (CANCEL came too late), the game is in the folder picked for it, but `games_<key>=` isn't written and it isn't
-counted: the next start doesn't know where it is unless its Setup or the family's folder says so.
+**Closing.** Work still going when the run loop ends is told to stop and waited for (`finish_closing`). If it went well
+all the same, its end runs up to where it would show, ask or start something: 5, 8, 9, 10f, 12 and 16 keep what they
+write. The count (10b, 10g) is left out: it would hold the quit up for the network, and nothing keeps one for the next
+start. Held by closing_keeps_an_install_that_ended_well. Until this change such an end was skipped: a game installed in a
+folder of the player's picking was "Not installed" at the next start, and mw3.cfg didn't name the files just copied in.
 
 ## 3. Decided, and open
 

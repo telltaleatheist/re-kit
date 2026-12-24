@@ -415,6 +415,7 @@ class Launcher {
     if (ren_) SDL_DestroyRenderer(ren_);
     if (win_) SDL_DestroyWindow(win_);
     counts_.stop();  // its curls stopped by stop_asking above: at once
+    finish_closing();  // the window gone: a Setup's end may take a while
   }
   LauncherChoice run();
   // The games catalog while open (2026-11-27): where its fetches write, and whether this is a check run (hidden, a
@@ -529,14 +530,15 @@ class Launcher {
   void dropped(const std::string& path);
   void open_picker();
   void picked(int what, const std::string& path);
-  void finish_work();
+  void finish_work(bool closing = false);
+  void finish_closing();
   void look_at(const std::string& path);
   void search();
   void use_install(const std::string& dir, const std::string& version, const std::string& summary);
   bool data_elsewhere();
   void ask_move(const std::string& to);
   void start_move();
-  void moved(const own::Result& r);
+  void moved(const own::Result& r, bool closing = false);
   void play();
   void convert_movies(std::function<void()> then);
   void show_vulkan(const std::string& game);  // ours: what to install for Vulkan so `game` starts, TRY AGAIN and BACK
@@ -677,9 +679,9 @@ class Launcher {
   void ask_use_files(const std::string& path, const std::string& words);
   void files_into_changed(core::UseFiles* f);
   void install_file_go();
-  void game_installed(const sdlfe::games::Done& d);
+  void game_installed(const sdlfe::games::Done& d, bool closing = false);
   bool get_original(int i);  // after its DOWNLOAD: its original files from its catalog entry, when it lacks them
-  void got_original(const own::Result& r);
+  void got_original(const own::Result& r, bool closing = false);
   // 2026-11-28 (a player's Remake never got its MechWarrior (1989)): a game whose status says its original files are
   // missing gets them from its catalog's source without a press, once for each state (docs/launcher.md, Original files
   // on their own). A failure is kept until the player acts or the next start; never tried again in a loop.
@@ -2699,7 +2701,7 @@ sdlfe::games::Repoint Launcher::repoint(int i) {
 }
 
 // An installed game in use at once: its program, version and card.
-void Launcher::game_installed(const sdlfe::games::Done& d) {
+void Launcher::game_installed(const sdlfe::games::Done& d, bool closing) {
   using namespace upgrades::update;
   const int i = static_cast<int>(d.game);
   original_state_changed(i);
@@ -2718,10 +2720,11 @@ void Launcher::game_installed(const sdlfe::games::Done& d) {
   if (!d.moved.words.empty()) finish_move(i, d.moved);
   if (games_[i].has_own && sdlfe::games::copy_dir(game_root(i), d.game) == game_root(i)) {  // in its folder L (2026-11-28)
     sdlfe::games::record_family_root(game_root(i), o_.check);
-    if (work_game_ < 0)  // from a file: an older launcher's copy in the games folder goes as an UPDATE's would
+    if (work_game_ < 0 && !closing)  // from a file: an older launcher's copy in the games folder goes as an UPDATE's would
       if (const std::string older = sdlfe::games::copy_dir(games_root_, d.game); games_[i].place.empty() && older != games_root_)
         move_older(i, game_root(i), older);
   }
+  if (closing) return;
   if (games_[i].beside) {
     status_ += " This package's own copy beside the launcher is still the one PLAY starts.";
   } else if (games_[i].has_own) {
@@ -2885,11 +2888,17 @@ bool Launcher::auto_original() {
 }
 
 // Its original files in: in use as a PICK A FILE's would be. Not: the game installed as before, GAME FILES for them.
-void Launcher::got_original(const own::Result& r) {
+void Launcher::got_original(const own::Result& r, bool closing) {
   using namespace upgrades::update;
   const int i = game_done_ ? static_cast<int>(game_done_->game) : work_game_;
   const std::string name = game_info(game_at(i)).name, key = game_info(game_at(i)).key;
   const std::string where = game_done_ ? game_done_->where : std::string();
+  if (closing) {
+    save_files_from(key, game_done_ ? game_done_->from : std::string(), where);
+    if (!where.empty() && i == kMw3At) own::save_install(o_.write_dir, where);
+    if (!where.empty() && i == kPmAt) own::save_config_value(o_.write_dir, "pm_install", where);
+    return;
+  }
   screen_ = kMain;
   original_auto_ = false, original_panel_ = -1;
   if (!r.ok) {
@@ -5179,7 +5188,7 @@ void Launcher::start_move() {
 
 // The move done: this run goes on with the new folder (its own log stays in
 // the old one until the next start), and the old copy is the player's to remove.
-void Launcher::moved(const own::Result& r) {
+void Launcher::moved(const own::Result& r, bool closing) {
   if (!r.ok) {
     status_ = r.summary, status_good_ = r.cancelled;
     screen_ = kDataScreen, layout();
@@ -5191,12 +5200,14 @@ void Launcher::moved(const own::Result& r) {
   if (files_pm_) {  // Pirate's Moon's: its install inside it follows; mw3pm finds the folder by its pointer
     const std::string dir = moved_path(pm_dir_, from, to);
     if (dir != pm_dir_) pm_dir_ = o_.cfg_pm_install = dir, own::save_config_value(o_.write_dir, "pm_install", dir);
+    if (closing) return;
     o_.pm_write_dir = to;
     kit_ask(kPmAt, kReadNotes);
     ask(core::RemoveOldData{r.summary, from}), layout();
     check_move_old();
     return;
   }
+  if (closing) return;  // its mw3.cfg follows by itself (data_folder.h)
   if (install_.ok) install_.dir = moved_path(install_.dir, from, to);
   o_.cfg_install = moved_path(o_.cfg_install, from, to);
   mw1_game_ = moved_path(mw1_game_, from, to);
@@ -5365,7 +5376,16 @@ void Launcher::search() {
   ask_file(kPoint, kGameFiles, kGameFilesCount);  // the one picker (an installed copy by any of its files)
 }
 
-void Launcher::finish_work() {
+// Work still going when the launcher closed, told to stop: done all the same when that came too late. What it did is
+// kept (its folder, its settings, its note); nothing is said, shown, asked or started (BT-212). Its count isn't sent: a
+// quit never waits on the network.
+void Launcher::finish_closing() {
+  if (!work_) return;
+  if (work_->th.joinable()) work_->th.join();
+  if (work_->result.ok) finish_work(true);
+}
+
+void Launcher::finish_work(bool closing) {
   own::Result r;
   {
     std::lock_guard<std::mutex> g(work_->m);
@@ -5381,11 +5401,14 @@ void Launcher::finish_work() {
   const bool served = std::exchange(served_work_, false);
   std::printf("mw3: launcher: %s%s%s\n", r.summary.c_str(), r.detail.empty() ? "" : " | ", r.detail.c_str());
   if (kind == Work::kRemoveData) {
+    if (closing) return;
     status_ = r.summary, status_good_ = r.ok;
     from_files_ = false, screen_ = kMain, layout();
     return;
   }
-  if (kind == Work::kMoveData) return moved(r);
+  if (kind == Work::kMoveData) return moved(r, closing);
+  if (closing && (kind == Work::kKitLook || kind == Work::kKitInstall || kind == Work::kGameFileCheck || kind == Work::kConvert || kind == Work::kAddDisc || kind == Work::kLook))
+    return;  // nothing of theirs to keep here
   if (kind == Work::kKitLook) return kit_looked(r);
   if (kind == Work::kKitInstall) {
     for (const std::string& w : r.warnings) r.summary += " " + w;
@@ -5401,13 +5424,18 @@ void Launcher::finish_work() {
         if (i == kMw3At) own::save_config_value(o_.write_dir, "install", "");
         if (i == kPmAt) own::save_config_value(o_.write_dir, "pm_install", ""), own::save_config_value(pm_wd(), "install", "");
       }
-      resolve_game(i, true);
+      if (!closing) resolve_game(i, true);
     }
+    if (closing) return;
     status_ = r.summary, status_good_ = r.ok, page_confirm_ = false, screen_ = kGamePage;
     layout();
     return;
   }
-  if (kind == Work::kOriginal) return got_original(r);
+  if (kind == Work::kOriginal) return got_original(r, closing);
+  if (kind == Work::kGameInstall && closing) {  // a copy that updated itself: as it says at the next start
+    if (game_done_ && !asked_update_) game_installed(*game_done_, true);
+    return;
+  }
   if (kind == Work::kGameInstall) {  // games on demand: in use at once, or why not on the status line
     status_ = r.summary, status_good_ = r.ok || r.cancelled, screen_ = kMain;
     if (r.ok) start_catalog_fetch("an install or update");  // put in use once the work is done (catalog_waits_for)
@@ -5455,6 +5483,7 @@ void Launcher::finish_work() {
     std::printf("mw3: launcher: update: %s\n", r.summary.c_str());
     if (r.ok && update_)  // counted by the new launcher at its first start (counts_.own), never by this one
       sdlfe::write_update_note(o_.write_dir, sdlfe::own_version(), upgrades::update::plain_version(update_->release.tag), update_github_ && *update_github_);
+    if (closing) return;
     status_ = r.summary, status_good_ = r.ok || r.cancelled;
     if (upd_box_ == kRunBox && upd_at_ >= 0) update_row_done(r.ok, r.cancelled, r.summary);  // UPDATE ALL's last: its row
     else screen_ = kUpdateScreen, layout();
@@ -5512,6 +5541,10 @@ void Launcher::finish_work() {
       return use_install(m.where, v, own::found_words(v, m.where, false));
     }
     return found_plate(m.path.empty() ? pending_source_ : m.path, r.summary);
+  }
+  if (closing) {
+    if (r.install_dir.empty()) return;
+    return void(files_pm_ ? own::save_config_value(o_.write_dir, "pm_install", r.install_dir) : own::save_install(o_.write_dir, r.install_dir));
   }
   status_ = r.summary, status_good_ = r.ok;
   for (const std::string& w : r.warnings) status_ += " " + w;
@@ -6722,7 +6755,7 @@ LauncherChoice Launcher::run() {
         continue;
       }
     }
-    if (work_ && work_->done && (work_settled() || done_)) finish_work();  // closing: what it did is kept, nothing waited for
+    if (work_ && !done_ && work_->done && work_settled()) finish_work();  // closing: finish_closing
     take_games_check();
     take_self_check();
     take_bg_game();
