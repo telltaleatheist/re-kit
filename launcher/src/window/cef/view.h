@@ -1,0 +1,99 @@
+#pragma once
+// The page: its window, what it is refused, a hidden run's pixels, and its process ending.
+#include <string>
+#include <vector>
+
+#include "include/cef_client.h"
+#include "include/cef_focus_handler.h"
+#include "include/views/cef_browser_view.h"
+#include "include/views/cef_window.h"
+#include "window/cef/host.h"
+
+namespace rekit::window {
+
+class View : public CefClient,
+             public CefRequestHandler,
+             public CefResourceRequestHandler,
+             public CefLifeSpanHandler,
+             public CefDownloadHandler,
+             public CefPermissionHandler,
+             public CefDialogHandler,
+             public CefJSDialogHandler,
+             public CefContextMenuHandler,
+             public CefDragHandler,
+             public CefDisplayHandler,
+             public CefFocusHandler,
+             public CefRenderHandler {
+ public:
+  View(Host* host, std::string first);
+
+  void open();
+  void show();  // the first page is drawn
+  void come_to_front();
+  void close();
+  CefRefPtr<CefBrowser> browser() { return browser_; }
+  struct Pixels { std::vector<unsigned char> bgra; int w = 0, h = 0; };
+  const Pixels& pixels() const { return pixels_; }  // a hidden run's
+
+  CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
+  CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
+  CefRefPtr<CefDownloadHandler> GetDownloadHandler() override { return this; }
+  CefRefPtr<CefPermissionHandler> GetPermissionHandler() override { return this; }
+  CefRefPtr<CefDialogHandler> GetDialogHandler() override { return this; }
+  CefRefPtr<CefJSDialogHandler> GetJSDialogHandler() override { return this; }
+  CefRefPtr<CefContextMenuHandler> GetContextMenuHandler() override { return this; }
+  CefRefPtr<CefDragHandler> GetDragHandler() override { return this; }
+  CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
+  CefRefPtr<CefFocusHandler> GetFocusHandler() override { return this; }
+  CefRefPtr<CefRenderHandler> GetRenderHandler() override { return host_->options().hidden ? this : nullptr; }
+  bool OnProcessMessageReceived(CefRefPtr<CefBrowser> b, CefRefPtr<CefFrame> f, CefProcessId from, CefRefPtr<CefProcessMessage> m) override {
+    return router_->OnProcessMessageReceived(b, f, from, m);
+  }
+
+  // where a page can go: nowhere but the launcher's own pages
+  bool OnBeforeBrowse(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest>, bool user_gesture, bool is_redirect) override;
+  bool OnOpenURLFromTab(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, const CefString& url, cef_window_open_disposition_t, bool user_gesture) override;
+  bool OnBeforePopup(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, int, const CefString& url, const CefString&, cef_window_open_disposition_t, bool user_gesture, const CefPopupFeatures&,
+                     CefWindowInfo&, CefRefPtr<CefClient>&, CefBrowserSettings&, CefRefPtr<CefDictionaryValue>&, bool*) override;
+  // what it can load
+  CefRefPtr<CefResourceRequestHandler> GetResourceRequestHandler(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest>, bool, bool, const CefString&, bool&) override { return this; }
+  ReturnValue OnBeforeResourceLoad(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest>, CefRefPtr<CefCallback>) override;
+  void OnProtocolExecution(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest>, bool& allow) override { allow = false; }
+  bool CanDownload(CefRefPtr<CefBrowser>, const CefString& url, const CefString&) override;
+  // what it can ask the player for by itself: nothing
+  bool OnRequestMediaAccessPermission(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, const CefString&, uint32_t, CefRefPtr<CefMediaAccessCallback> c) override { return c->Cancel(), true; }
+  bool OnShowPermissionPrompt(CefRefPtr<CefBrowser>, uint64_t, const CefString&, uint32_t, CefRefPtr<CefPermissionPromptCallback> c) override {
+    return c->Continue(CEF_PERMISSION_RESULT_DENY), true;
+  }
+  bool OnFileDialog(CefRefPtr<CefBrowser>, FileDialogMode, const CefString&, const CefString&, const std::vector<CefString>&, const std::vector<CefString>&, const std::vector<CefString>&,
+                    CefRefPtr<CefFileDialogCallback> c) override;
+  bool OnJSDialog(CefRefPtr<CefBrowser>, const CefString&, JSDialogType, const CefString&, const CefString&, CefRefPtr<CefJSDialogCallback> c, bool&) override;
+  bool OnBeforeUnloadDialog(CefRefPtr<CefBrowser>, const CefString&, bool, CefRefPtr<CefJSDialogCallback> c) override { return c->Continue(true, ""), true; }
+  void OnBeforeContextMenu(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefContextMenuParams>, CefRefPtr<CefMenuModel> m) override { m->Clear(); }
+  bool OnDragEnter(CefRefPtr<CefBrowser>, CefRefPtr<CefDragData> data, cef_drag_operations_mask_t) override;
+  void OnTakeFocus(CefRefPtr<CefBrowser> b, bool) override { b->GetHost()->SetFocus(true); }  // Tab past its last button
+  void OnAddressChange(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, const CefString& url) override;
+  bool OnConsoleMessage(CefRefPtr<CefBrowser>, cef_log_severity_t, const CefString& text, const CefString& source, int line) override;
+
+  void OnAfterCreated(CefRefPtr<CefBrowser> b) override;
+  void OnBeforeClose(CefRefPtr<CefBrowser> b) override;
+  void OnRenderProcessTerminated(CefRefPtr<CefBrowser>, TerminationStatus, int code, const CefString& text) override;
+
+  void GetViewRect(CefRefPtr<CefBrowser>, CefRect& r) override { r.Set(0, 0, host_->options().width, host_->options().height); }
+  void OnPaint(CefRefPtr<CefBrowser>, PaintElementType, const RectList&, const void*, int, int) override;
+
+ private:
+  bool own(const std::string& url) const { return url.rfind(kPages, 0) == 0; }
+
+  Host* const host_;
+  const std::string first_;
+  CefRefPtr<CefMessageRouterBrowserSide> router_;
+  CefRefPtr<CefBrowser> browser_;
+  CefRefPtr<CefBrowserView> view_;
+  CefRefPtr<CefWindow> window_;
+  Pixels pixels_;
+  std::vector<double> ended_;  // when its page's process ended
+  IMPLEMENT_REFCOUNTING(View);
+};
+
+}  // namespace rekit::window

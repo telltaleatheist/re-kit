@@ -230,3 +230,9 @@ if(REKIT_LAUNCHER)
   endif()
   add_subdirectory(launcher)
 endif()
+
+# The launcher's web-page window (launcher/src/window, docs/launcher-window.md). It needs an unpacked CEF (CEF_ROOT).
+option(REKIT_WINDOW "build the launcher's web-page window" OFF)
+if(REKIT_WINDOW)
+  add_subdirectory(launcher/src/window)
+endif()

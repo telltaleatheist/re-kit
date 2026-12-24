@@ -618,7 +618,8 @@ it needs) comes as a finished sentence, code `game_says`. The contract would hav
   checked pictures. New windows, downloads and leaving the page are blocked.
 - **Trust.** Keys, signatures, catalog and download addresses, sums and tokens aren't in the state at all.
 - **Code from data.** The base sets a content policy: no inline script, no eval. Catalog and notes text comes as plain
-  text and lines, never HTML.
+  text and lines, never HTML. Words go in with `textContent`: `innerHTML` and its relatives throw an error in every page
+  (launcher-window.md).
 - **Other frames.** Only the top page of `launcher://` can talk to the C++.
 
 ### 2.11 Versions

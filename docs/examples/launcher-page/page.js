@@ -22,7 +22,8 @@ function draw() {
 
   $("banner").hidden = !game;
   if (game) {
-    $("series").textContent = `${game.series} · ${game.system.name}, ${game.year}`;
+    const made = [game.system && game.system.name, game.year].filter(Boolean).join(", ");   // both may be null
+    $("series").textContent = [game.series, made].filter(Boolean).join(" · ");
     $("banner").style.borderColor = CSS.supports("color", game.look.color) ? game.look.color : "";   // the catalog's, only as a color
     $("name").textContent = game.name;
     $("description").textContent = game.problem ? game.problem.words : game.description;

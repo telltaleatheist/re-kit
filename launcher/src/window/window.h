@@ -1,0 +1,97 @@
+#pragma once
+// The launcher's web-page window, as the launcher sees it (docs/launcher-window.md). No Chromium here: the window is a
+// program of its own on Windows and Linux and a library loaded into the launcher on the Mac, and this talks to either
+// by the same lines of text (lines.h). All of it is called on one thread, the one that owns the launcher's logic, but
+// for wake().
+#include <functional>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace rekit::window {
+
+constexpr int kFace = 1;       // the lines' version: a window of another one is refused
+constexpr int kInterface = 1;  // the pages' (docs/plan-launcher-pages.md, 2.11)
+
+struct Options {
+  std::string program;  // the window program; the Mac: the library
+  std::string pages;    // the launcher's own pages: a folder with page.json
+  std::string data;     // the folder the window may write in
+  std::string title;    // the window's
+  std::string app_id;   // whose taskbar button it is: the launcher's AppUserModelID, its app id on Linux
+  std::string icon;     // a PNG
+  int width = 1280, height = 720;
+  bool hidden = false;  // a test's: no window, no sound, no focus, no graphics card
+};
+
+struct Action {
+  std::string id;     // for answer()
+  std::string name;   // one of actions()
+  std::string input;  // a JSON object with what the action takes, checked
+};
+
+struct Handlers {  // called inside tick() alone
+  std::function<void(const Action&)> action;
+  std::function<void(const std::string& words)> page_error;  // the page's own mistake, or what it was refused
+  std::function<void(const std::vector<std::string>& files)> dropped;
+  std::function<void(bool)> front;  // the window came to the front or left it
+  std::function<void()> close;      // its close button: the launcher asks its question, then calls close()
+  // The window can't be opened, or ended by itself. missing | version | no_answer | ended | sandbox | start | pages |
+  // protocol | stuck; after it the window is closed.
+  std::function<void(const std::string& code, const std::string& words)> failed;
+  std::function<void(const std::string& line)> log;
+  std::function<void(const std::string& reply)> test;  // a test build's window alone
+};
+
+class Link;
+class Queue;
+class Window {
+ public:
+  explicit Window(Handlers handlers);
+  ~Window();  // closes it
+  Window(const Window&) = delete;
+  Window& operator=(const Window&) = delete;
+
+  bool open(const Options& options);  // false: failed() comes at the next tick
+  bool is_open() const { return link_ != nullptr; }
+  void close();
+
+  void begin();  // every part of the state has been given once: the page is opened, with them in it
+
+  // What the page reads: one of launcher.state's parts, whole. Called as often as it changes: a part the window hasn't
+  // taken yet is replaced, not lined up.
+  void state(std::string_view part, std::string json);
+  // A checked picture, served as launcher://art/<name>. No other file outside the pages' folder can be read by a page.
+  void picture(std::string_view name, std::string_view file);
+  void answer(const std::string& id, std::string json);  // an action's; the state it changed is sent before it
+  void event(std::string_view name, std::string json);   // a moment: game_started, back, ...
+  void front();
+  void test(std::string line);
+
+  // Sleeps until something comes for tick(), wake() is called or the time is over. On the Mac the window's own work is
+  // done in here, so the launcher's loop is: wait, tick, its own work. Nothing in it has to look again and again.
+  void wait(int ms);
+  void wake();  // from any thread
+  void tick();
+
+ private:
+  void line(const std::string& text);
+  void fail(const std::string& code, const std::string& words);
+
+  Handlers handlers_;
+  std::unique_ptr<Queue> in_;
+  std::unique_ptr<Link> link_;
+  std::string failed_code_, failed_words_;
+  double hello_by_ = 0;  // when it has to have answered by; 0: it has
+};
+
+// The interface's actions and what each takes (docs/plan-launcher-pages.md, 2.3). "" when the input is right, else what
+// is wrong with it; *known false for a name that isn't one.
+std::string check_action(std::string_view name, const std::string& input, bool* known);
+
+// An action's answers.
+std::string ok(std::string_view job = {});
+std::string refused(std::string_view code, std::string_view words);
+
+}  // namespace rekit::window

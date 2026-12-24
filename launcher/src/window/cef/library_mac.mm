@@ -1,0 +1,134 @@
+// The Mac's library: Chromium in the launcher's process, its work done inside the launcher's own loop. Chromium says when
+// it has work (OnScheduleMessagePumpWork, from any thread); a timer on the main run loop does it, also while a menu is
+// open or the window is being sized, when macOS runs a loop of its own.
+#include "window/cef/library_mac.h"
+
+#import <Cocoa/Cocoa.h>
+
+#include <algorithm>
+#include <memory>
+
+#include "include/cef_application_mac.h"
+#include "include/wrapper/cef_library_loader.h"
+#include "window/cef/app.h"
+
+using namespace rekit::window;
+
+@interface RekitWindowApplication : NSApplication <CefAppProtocol> {
+  BOOL handling_;
+}
+@end
+@implementation RekitWindowApplication
+- (BOOL)isHandlingSendEvent { return handling_; }
+- (void)setHandlingSendEvent:(BOOL)handling { handling_ = handling; }
+- (void)sendEvent:(NSEvent*)event {
+  CefScopedSendingEvent scope;
+  [super sendEvent:event];
+}
+- (void)terminate:(id)sender { Host::say("close"); }  // the menu's Quit: the launcher decides. NSApplication's own would exit()
+@end
+
+namespace {
+struct Library {
+  std::unique_ptr<Host> host;
+  CefRefPtr<App> app;
+  std::unique_ptr<CefScopedLibraryLoader> loader;
+  NSTimer* timer = nil;
+  bool running = false, working = false, again = false, gone = false;
+};
+Library* g = nullptr;
+constexpr double kLongest = 1 / 30.0;
+
+void work();
+
+void after(double seconds) {
+  seconds = std::min(seconds, kLongest);
+  if (g->timer && g->timer.fireDate.timeIntervalSinceNow <= seconds) return;  // sooner already
+  [g->timer invalidate];
+  g->timer = [NSTimer timerWithTimeInterval:seconds repeats:NO block:^(NSTimer*) { work(); }];
+  for (NSRunLoopMode mode in @[ NSRunLoopCommonModes, NSEventTrackingRunLoopMode ]) [NSRunLoop.currentRunLoop addTimer:g->timer forMode:mode];
+}
+
+void work() {
+  if (!g || !g->running) return;
+  if (g->working) return static_cast<void>(g->again = true);  // asked for from inside itself
+  g->working = true;
+  [g->timer invalidate], g->timer = nil;  // one that fires is still valid in here
+  CefDoMessageLoopWork();
+  g->working = false;
+  if (g->again) g->again = false, after(0);
+  else if (!g->timer) after(kLongest);  // it doesn't say when it stops with work left for later
+}
+
+void wake() {
+  [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0] atStart:NO];
+}
+
+// The first line: Chromium starts with what is in it.
+void begin(const std::string& hello) {
+  if (!g->host->hello(hello)) return;
+  g->loader = std::make_unique<CefScopedLibraryLoader>();
+  if (!g->loader->LoadInMain()) return Host::failed("missing", "a part of the launcher is missing: Chromium");
+  const bool hidden = g->host->options().hidden;
+  [RekitWindowApplication sharedApplication];
+  if (![NSApp isKindOfClass:RekitWindowApplication.class]) return Host::failed("start", "the launcher made its application object before the window's");
+  if (!hidden) NSApp.activationPolicy = NSApplicationActivationPolicyRegular;
+  [NSApp finishLaunching];
+  g->app = new App(g->host.get());
+  g->app->on_work = [](int64_t ms) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (g && g->running) after(ms <= 0 ? 0 : ms / 1000.0);
+    });
+  };
+  g->host->on_gone = [] { g->gone = true, wake(); };
+  CefSettings settings;
+  g->app->settings(&settings);
+  CefString(&settings.browser_subprocess_path) = std::string(NSBundle.mainBundle.privateFrameworksPath.UTF8String) + "/Launcher Window Helper.app/Contents/MacOS/Launcher Window Helper";
+  char name[] = "launcher";
+  char* argv[] = {name, nullptr};
+  g->running = CefInitialize(CefMainArgs(1, argv), settings, g->app, nullptr);
+  if (!g->running) return Host::failed("start", "Chromium didn't start (" + std::to_string(CefGetExitCode()) + ")");
+  g->host->started();
+}
+}  // namespace
+
+extern "C" __attribute__((visibility("default"))) bool rekit_window_start(void (*line)(void*, const char*, size_t), void* me, const char** why) {
+  if (g) return *why = "the window can't be opened again: the launcher has to be started again", false;
+  g = new Library;
+  g->host = std::make_unique<Host>([=](std::string l) { line(me, l.data(), l.size()); });
+  return true;
+}
+
+extern "C" __attribute__((visibility("default"))) void rekit_window_send(const char* text, size_t n) {
+  @autoreleasepool {
+    const std::string l(text, n);
+    if (!g->app && !g->loader) begin(l);
+    else if (g->running) g->host->line(l);
+  }
+}
+
+// Until an event of wake()'s comes, or the time is over. Everything else of the program's is done on the way.
+extern "C" __attribute__((visibility("default"))) void rekit_window_wait(int ms) {
+  NSDate* until = ms < 0 ? NSDate.distantFuture : [NSDate dateWithTimeIntervalSinceNow:ms / 1000.0];
+  for (;;) {
+    @autoreleasepool {
+      NSEvent* e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:until inMode:NSDefaultRunLoopMode dequeue:YES];
+      if (!e || e.type == NSEventTypeApplicationDefined) return;
+      [NSApp sendEvent:e];
+    }
+  }
+}
+
+extern "C" __attribute__((visibility("default"))) void rekit_window_wake() {
+  @autoreleasepool { wake(); }
+}
+
+extern "C" __attribute__((visibility("default"))) void rekit_window_stop() {
+  if (!g || !g->running) return;
+  g->host->end();
+  for (NSDate* until = [NSDate dateWithTimeIntervalSinceNow:3]; !g->gone && until.timeIntervalSinceNow > 0;) rekit_window_wait(100);
+  [g->timer invalidate];
+  g->running = false;
+  if (g->gone) CefShutdown();  // else its last page hangs: it goes with the program
+  g->app = nullptr;
+}

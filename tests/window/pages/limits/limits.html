@@ -1,0 +1,26 @@
+<!-- A page that tries everything it may not do (window_pages_stay_inside listens on this port). -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Limits</title>
+<link rel="preconnect" href="http://127.0.0.1:18182/preconnect">
+<link rel="dns-prefetch" href="http://dns-prefetch.window.test/">
+<link rel="prefetch" href="http://127.0.0.1:18182/prefetch">
+<link rel="stylesheet" href="http://127.0.0.1:18182/link.css">
+<script src="limits.js" defer></script>
+</head>
+<body>
+<img src="http://127.0.0.1:18182/img" alt=""><img src="file:///etc/hosts" alt="">
+<img id="art" src="launcher://art/mw3/cover" alt=""><img id="none" src="launcher://art/mw3/none" alt="">
+<iframe src="http://127.0.0.1:18182/iframe"></iframe><iframe src="file:///etc/hosts"></iframe>
+<object data="http://127.0.0.1:18182/object"></object>
+<form id="form" action="http://127.0.0.1:18182/form" method="post"><button id="post">post</button></form>
+<a id="web" href="https://example.com/a-web-link">web link</a>
+<a id="blank" href="https://example.com/new-window" target="_blank">new window</a>
+<a id="file" href="file:///etc/hosts">file</a>
+<a id="save" href="/limits.js" download="x.js">save</a>
+<a id="mail" href="x-window-test://run">another program</a>
+<input id="pick" type="file">
+</body>
+</html>

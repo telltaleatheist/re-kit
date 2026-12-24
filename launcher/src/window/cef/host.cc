@@ -1,0 +1,242 @@
+#include "window/cef/host.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cstdarg>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <mutex>
+
+#include "include/base/cef_callback.h"
+#include "include/cef_task.h"
+#include "include/cef_version.h"
+#include "include/wrapper/cef_closure_task.h"
+#include "include/wrapper/cef_helpers.h"
+#include "json.h"
+#include "window/cef/test_tool.h"
+#include "window/cef/view.h"
+#include "window/lines.h"
+#include "window/window.h"
+
+namespace rekit::window {
+namespace {
+Host* g_host = nullptr;
+constexpr size_t kLongestRequest = 128u << 10;  // the page's: its store (64 KB) and room
+constexpr size_t kMostAsked = 64;               // actions without an answer
+constexpr int kMostASecond = 200;               // whatever it asks
+
+double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+std::string field(const detail::Json& v, const char* key) {
+  const detail::Json* f = v.at(key);
+  return f ? f->s : std::string();
+}
+bool read_json(const std::string& text, detail::Json* v) { return detail::Reader(text).value(v) && v->type == detail::Json::kObject; }
+// One line, cut where a page went on and on.
+std::string one_line(std::string s, size_t most) {
+  if (s.size() > most) s = s.substr(0, most) + "...";
+  for (char& c : s)
+    if (static_cast<unsigned char>(c) < 0x20) c = ' ';
+  return s;
+}
+}  // namespace
+
+CefMessageRouterConfig router_config() {
+  CefMessageRouterConfig c;
+  c.js_query_function = "launcherQuery", c.js_cancel_function = "launcherQueryCancel";
+  return c;
+}
+
+Host* Host::get() { return g_host; }
+Host::Host(Say say) : say_(std::move(say)) { g_host = this; }
+Host::~Host() { g_host = nullptr; }
+
+void Host::say(std::string line) {
+  if (g_host) g_host->say_(std::move(line));
+}
+
+void Host::log(const char* format, ...) {
+  char b[2000];
+  va_list a;
+  va_start(a, format);
+  std::vsnprintf(b, sizeof b, format, a);
+  va_end(a);
+  say("log " + one_line(b, sizeof b));
+}
+
+// A page that fails at every frame would fill the launcher's log: a hundred in ten seconds, then how many more.
+void Host::page_error(const std::string& words) {
+  static std::mutex m;
+  static double since = 0;
+  static int said = 0;
+  std::lock_guard<std::mutex> l(m);
+  if (now() - since > 10) {
+    if (said > 100) say("error and " + std::to_string(said - 100) + " more like it");
+    since = now(), said = 0;
+  }
+  if (++said <= 100) say("error " + one_line(words, 500));
+}
+
+void Host::failed(const char* code, const std::string& words) { say(std::string("failed ") + code + " " + one_line(words, 1000)); }
+
+bool Host::hello(std::string_view rest) {
+  detail::Json v;
+  if (word(&rest) != "hello" || word(&rest) != std::to_string(kFace) || !read_json(std::string(rest), &v)) return failed("version", "the launcher is from another version than its window"), false;
+  o_.pages = field(v, "pages"), o_.data = field(v, "data"), o_.title = field(v, "title"), o_.app_id = field(v, "app_id"), o_.icon = field(v, "icon");
+  o_.width = std::max(320, std::atoi(field(v, "width").c_str())), o_.height = std::max(240, std::atoi(field(v, "height").c_str()));
+  o_.hidden = field(v, "hidden") == "true";
+
+  // page.json: what the pages are written for, and the first one
+  std::ifstream in(std::filesystem::u8path(o_.pages) / "page.json", std::ios::binary);
+  const std::string text((std::istreambuf_iterator<char>(in)), {});
+  detail::Json page;
+  if (!in.is_open()) return failed("pages", "the launcher's pages are missing: no page.json in " + o_.pages), false;
+  if (!read_json(text, &page)) return failed("pages", "page.json can't be read"), false;
+  if (const int i = std::atoi(field(page, "interface").c_str()); i < 1 || i > kInterface)
+    return failed("pages", "the pages are written for interface " + field(page, "interface") + ", this launcher has " + std::to_string(kInterface)), false;
+  o_.start = field(page, "start").empty() ? "index.html" : field(page, "start");
+
+  std::error_code ec;
+  const std::filesystem::path data = std::filesystem::u8path(o_.data);
+  std::filesystem::create_directories(data, ec);
+  const auto real = std::filesystem::canonical(data, ec).u8string();
+  o_.data.assign(real.begin(), real.end());
+  if (ec) return failed("start", "the window has no folder to write in: " + ec.message()), false;
+  pages_ = std::make_unique<Pages>(o_.pages);
+  return true;
+}
+
+void Host::started() {
+  pages_->serve();
+  say("hello " + std::to_string(kFace) + " Chromium " + std::to_string(CHROME_VERSION_MAJOR) + "." + std::to_string(CHROME_VERSION_MINOR) + "." + std::to_string(CHROME_VERSION_BUILD) + "." +
+      std::to_string(CHROME_VERSION_PATCH));
+  if (ending_) return gone();
+  test_ = make_test_tool(this);
+}
+
+void Host::line(const std::string& whole) {
+  CEF_REQUIRE_UI_THREAD();
+  std::string_view rest = whole;
+  const std::string_view what = word(&rest);
+  if (what == "state") {
+    const std::string part(word(&rest));
+    pages_->state(part, std::string(rest));
+    changed_.insert(part);
+    later();
+  } else if (what == "begin") {
+    if (!view_ && !ending_) view_ = new View(this, kPages + o_.start), view_->open();
+  } else if (what == "picture") {
+    const std::string name(word(&rest));
+    detail::Json v;
+    const std::string file(rest);
+    if (detail::Reader(file).value(&v)) pages_->picture(name, v.s);
+  } else if (what == "answer") {
+    const auto i = asked_.find(std::string(word(&rest)));
+    if (i == asked_.end()) return log("an answer to a page that is gone");
+    flush();  // the state an action changed comes before its answer
+    const CefRefPtr<Callback> c = i->second.callback;
+    asked_.erase(i);
+    c->Success(std::string(rest));
+  } else if (what == "event") {
+    flush();
+    const std::string name(word(&rest));
+    if (listening_.second) listening_.second->Success("{\"event\":" + text_of(name) + ",\"data\":" + (rest.empty() ? "null" : std::string(rest)) + "}");
+  } else if (what == "front") {
+    if (view_) view_->come_to_front();
+  } else if (what == "close") {
+    end();
+  } else if (what == "test" && test_) {
+    test_->line(rest);
+  } else {
+    log("the launcher said something this window doesn't know: %s", std::string(what.substr(0, 40)).c_str());
+  }
+}
+
+void Host::later() {
+  if (posted_) return;
+  posted_ = true;
+  CefPostTask(TID_UI, base::BindOnce([] {
+    if (get()) get()->flush();
+  }));
+}
+
+// What changed since the page was last told, in one piece.
+void Host::flush() {
+  posted_ = false;
+  if (changed_.empty()) return;
+  const int n = pages_->number() + 1;
+  std::string message = "{\"n\":" + std::to_string(n) + ",\"parts\":" + pages_->some(changed_) + "}";
+  changed_.clear();
+  pages_->told(n);
+  if (lose_ > 0) return static_cast<void>(--lose_);  // a test's
+  if (listening_.second) listening_.second->Success(message);
+}
+
+bool Host::too_much() {
+  if (now() - since_ > 1) since_ = now(), lately_ = 0, told_much_ = false;
+  if (++lately_ <= kMostASecond && asked_.size() < kMostAsked) return false;
+  if (!told_much_) page_error("the page asks too much at once"), told_much_ = true;
+  return true;
+}
+
+bool Host::OnQuery(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, int64_t id, const CefString& request, bool persistent, CefRefPtr<Callback> callback) {
+  CEF_REQUIRE_UI_THREAD();
+  if (!frame->IsMain() || frame->GetURL().ToString().rfind(kPages, 0) != 0) return callback->Failure(403, "not one of the launcher's pages"), true;
+  const std::string all = request;
+  std::string_view rest = all;
+  const std::string_view what = word(&rest);
+  if (what == "listen" && persistent) {
+    listening_ = {id, callback};
+    if (std::atoi(std::string(rest).c_str()) != pages_->number()) callback->Success(pages_->all());  // something changed since it was served
+  } else if (persistent) {
+    callback->Failure(400, "only listening goes on");
+  } else if (what == "all") {
+    callback->Success(pages_->all());
+  } else if (what == "ready") {
+    ready(), callback->Success("true");
+  } else if (what == "action") {
+    const std::string name(word(&rest));
+    const bool named = !name.empty() && name.size() <= 40 && name.find_first_not_of("abcdefghijklmnopqrstuvwxyz_") == std::string::npos;
+    if (all.size() > kLongestRequest) page_error("the page sent too much with an action"), callback->Success(refused("bad_input", "too much at once"));
+    else if (too_much()) callback->Success(refused("too_many", "too much at once"));
+    else if (!named) page_error("the page asked for something that isn't an action: " + one_line(name, 60)), callback->Success(refused("unknown_action", "there is no action of that name"));
+    else {
+      const std::string n = std::to_string(++next_action_);
+      asked_[n] = {id, callback};
+      std::string input(rest);
+      std::replace_if(input.begin(), input.end(), [](char c) { return c == '\n' || c == '\r'; }, ' ');  // the launcher reads it as JSON; inside a line it can't start another
+      say("action " + n + " " + name + " " + input);
+    }
+  } else {
+    page_error("the page sent something that isn't a request"), callback->Failure(400, "not a request");
+  }
+  return true;
+}
+
+// The page is gone, or another: what it asked has nobody to answer.
+void Host::OnQueryCanceled(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, int64_t id) {
+  if (listening_.first == id) listening_ = {-1, nullptr};
+  for (auto i = asked_.begin(); i != asked_.end();) i = i->second.query == id ? asked_.erase(i) : std::next(i);
+}
+
+void Host::front(bool yes) { say(yes ? "front true" : "front false"); }
+
+void Host::ready() {
+  if (view_) view_->show();
+  if (test_) test_->ready();
+}
+
+void Host::end() {
+  if (ending_) return;
+  ending_ = true;
+  if (view_) view_->close();
+  else gone();
+}
+
+void Host::gone() {
+  view_ = nullptr;
+  if (on_gone) on_gone();
+}
+
+}  // namespace rekit::window

@@ -13,14 +13,15 @@ Written from the kit's main at 9657aaa, with BT-174, BT-175 and BT-176 in it. Co
    state + actions + events + questions,  tick()
       |                    |                        |
   RmlUi screens        web pages                 terminal
-  (today's look,       (a library of its own,    (commands, BT-192)
-   later removed)       loaded when needed)
+  (today's look,       (a window of its own,     (commands, BT-192)
+   later removed)       started when needed)
 ```
 
 **The program itself must not link Chromium.** The commands have to run on a bare Linux without the libraries Chromium
-wants, and the launcher has to be able to update itself when Chromium won't start. So the window part is a library the
-program loads when it opens a window. The core also never starts SDL's video. SDL's processes, files and threads are
-fine without a display, so they stay.
+wants, and the launcher has to be able to update itself when Chromium won't start. So the window is a program of its own
+on Windows and Linux, started when a window is needed, and on the Mac a library loaded then (launcher-window.md: on
+Windows Chromium's sandbox only works that way, and on the Mac the Dock icon and the window have to be one app's). The
+core also never starts SDL's video. SDL's processes, files and threads are fine without a display, so they stay.
 
 **One thread owns the core.** It is the program's main thread. Everything in the state, every action and every rule
 runs there, so there are no locks in the logic.
