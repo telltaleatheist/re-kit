@@ -991,6 +991,7 @@ Moved finish_move(const std::string& folder, u::Game g, const std::string& old_i
   std::error_code ec;
   const fs::path to(folder);
   fs::path from(old_in);
+  if (!old_in.empty() && fs::equivalent(from, to, ec)) return m;  // names that differ by capitals alone: it is in its place already
   if (!is_ours(from, g) && from.parent_path() == to && is_ours(to / kOlder, g)) from = to / kOlder;  // put aside for the swap
   const std::string old = from.string();
   if (old_in.empty() || !is_ours(from, g)) return m.words = "no older copy of the launcher's to remove", m;

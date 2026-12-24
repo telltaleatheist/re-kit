@@ -81,6 +81,7 @@ struct Moved {
 };
 // `repoint(from, to)`: install/ carried, called before the older copy is removed (the game's install= follows).
 using Repoint = std::function<void(const std::string& from, const std::string& to)>;
+// No words: `old` is `folder` itself (by another name, where capitals don't count), nothing to do.
 Moved finish_move(const std::string& folder, u::Game g, const std::string& old, const Repoint& repoint = nullptr);
 
 // The game installed under `root` (copy_dir's): its record and program; false when there is none (or no program in it).

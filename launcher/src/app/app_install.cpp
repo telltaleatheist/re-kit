@@ -556,6 +556,7 @@ core::InstallEvents App::install_events() {
 // An older copy's move into L done or not (finish_move): said in the log; its game files moved, the game's install=
 // (and the launcher's pm_install=) follow them.
 void App::finish_move(int i, const sdlfe::games::Moved& m) {
+  if (m.words.empty()) return;
   std::printf("mw3: launcher: games: %s: %s\n", upgrades::update::game_info(upgrades::update::game_at(i)).key, m.words.c_str());
 }
 

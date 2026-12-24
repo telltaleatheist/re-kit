@@ -115,11 +115,11 @@ struct World {
     if (link) std::ofstream(fs::path(o.write_dir) / "meadow.cfg", std::ios::app) << "link_" << key << "=" << (at(key) / program(key)).string() << "\n";
   }
   // The launcher's own copy, installed.
-  void installed(const std::string& said, const std::string& tag) {
-    const std::string key = "kite";
-    const fs::path dir = root / "games" / "Red Kite";
+  void installed(const std::string& said, const std::string& tag, const std::string& key = "kite", const char* folder = "Red Kite") {
+    const fs::path dir = root / "games" / folder;
     fs::create_directories(dir);
-    fs::copy_file(key == "mw3" || key == "pm" ? STAND_OLD : STAND, dir / program(key), fs::copy_options::overwrite_existing);
+    fs::remove(dir / program(key));  // never written over: a Mac checks a program by its file
+    fs::copy_file(key == "mw3" || key == "pm" ? STAND_OLD : STAND, dir / program(key));
     write(dir / "status", said);
     write(dir / "rebuild-game.txt", "game=" + key + "\ntag=" + tag + "\nfile=x.zip\nsha256=" + std::string(64, 'a') + "\nfrom=github\n");
   }
@@ -141,6 +141,7 @@ struct World {
 
   // ---- the launcher ----
   void start() {
+    if (desk) desk->leave([] {}), desk.reset();  // before the next one: its end stops every ask of this program's
     sdlfe::settings::load("", o.write_dir);
     desk = std::make_unique<Desk>(o);
     desk->begin(), desk->look(true);
@@ -410,6 +411,27 @@ TEST(app_uninstall) {
   SAID(w.of(a), "ok j");
   EXPECT(w.quiet());
   EXPECT(!w.game_state("kite").installed && !fs::exists(w.root / "games" / "Red Kite" / World::program("kite")));
+}
+
+// A game whose name is its key but for capitals, installed by an older launcher in <games>/<key>. Where the two names are
+// one folder (Mac, Windows) it is in its place already: nothing moves, nothing goes. Where they are two it stays in use as
+// ever, and once a new copy is in <games>/<name> the older one goes.
+TEST(app_names_that_differ_by_capitals) {
+  World w("capitals");
+  const fs::path games = w.root / "games";
+  w.installed(World::status("moth", "ready"), "moth-v1.0.0", "moth", "moth");
+  write(games / "moth" / "saves" / "one.sav", "mine");
+  const bool one_folder = fs::exists(games / "MOTH");
+  for (int start = 0; start < 2; ++start) {
+    w.start();
+    EXPECT(w.game_state("moth").installed.has_value() && w.game_state("moth").status == "ready");
+    EXPECT(fs::exists(games / "moth" / World::program("moth")) && read(games / "moth" / "saves" / "one.sav") == "mine");
+  }
+  w.installed(World::status("moth", "ready"), "moth-v1.0.0", "moth", "Moth");
+  w.start();
+  EXPECT(w.game_state("moth").installed.has_value() && fs::exists(games / "Moth" / World::program("moth")));
+  EXPECT(fs::exists(games / "moth") == one_folder);
+  EXPECT(read(games / "Moth" / "saves" / "one.sav") == "mine");
 }
 
 TEST(app_locate_unlink) {
