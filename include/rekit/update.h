@@ -121,8 +121,11 @@ std::string sums_line(const std::string& sums, const std::string& name);
 // files in install/ (one location per game, 2026-11-28). Each is moved (never copied) into the new copy before the old
 // one goes aside, and moved back on any failure. A new copy that holds one of those names is refused: no release
 // ships them. A leftover .new or .old holding a stayed entry is mended first (mend_stay), never cleared with it.
+//
+// `kept` (a Mac app): the folder whose "kept files" takes what in the old app its seal doesn't name, the player's files
+// (rekit/player_files.h, drop_app), from a leftover too; "": the old app is removed whole.
 bool swap_in(const std::string& fresh, const std::string& target, const std::string& marker, std::string* error,
-             const std::vector<std::string>& stay = {});
+             const std::vector<std::string>& stay = {}, const std::string& kept = "");
 
 // After an update stopped between its steps (a crash, a power cut): each `stay` entry missing from `target` and found
 // in <target>.new or <target>.old, when that sibling holds `marker` (the game's, as swap_in's), moved back into

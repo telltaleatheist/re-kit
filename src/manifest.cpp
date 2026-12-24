@@ -4,9 +4,11 @@
 #include <cctype>
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <sstream>
 
 #include "rekit/hash.h"
+#include "rekit/player_files.h"
 #include "narrow.h"
 
 namespace fs = std::filesystem;
@@ -37,6 +39,12 @@ bool write_manifest(const std::string& root, const std::vector<LeaveOut>& leave_
   if (cancelled) *cancelled = false;
   std::error_code ec;
   std::vector<std::string> files;
+  std::set<std::string> players;  // the player's own there (rekit/player_files.h): never the game's
+  {
+    std::ifstream f(fs::path(root) / kPlayerList, std::ios::binary);
+    for (std::string line; std::getline(f, line);)
+      if (!line.empty() && line[0] != '#') players.insert(keep::folded(fs::path(std::u8string(line.begin(), line.end()))));
+  }
   for (fs::recursive_directory_iterator it(fs::path(root), fs::directory_options::skip_permission_denied, ec), end;
        !ec && it != end; it.increment(ec)) {
     if (!it->is_regular_file(ec) || it->is_symlink(ec)) continue;
@@ -44,6 +52,7 @@ bool write_manifest(const std::string& root, const std::vector<LeaveOut>& leave_
     if (!narrow(fs::relative(it->path(), fs::path(root), ec), &rel)) continue;
     std::replace(rel.begin(), rel.end(), '\\', '/');
     if (ec || rel.empty() || rel == kFilesManifest || rel == std::string(kFilesManifest) + ".part") continue;
+    if (rel == kPlayerList || rel.rfind(std::string(kKeptFolder) + "/", 0) == 0 || players.count(keep::folded(fs::path(rel)))) continue;
     files.push_back(rel);
   }
   if (ec) return *error = "Could not list " + root + ": " + ec.message(), false;

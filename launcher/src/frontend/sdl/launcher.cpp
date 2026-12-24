@@ -784,6 +784,7 @@ class Launcher {
   int page_game_ = -1;           // kGamePage's game
   bool uninstall_files_ = false;  // the running UNINSTALL takes the game files too
   bool page_confirm_ = false;    // its UNINSTALL asked: the confirm in its place
+  rekit::InstallFiles own_rest_;  // what in its game files is not the game's, for that question
   bool remove_linked_ = false;   // ... of the linked copy, not the launcher's
   bool asked_update_ = false;    // the running UPDATE is the game's own (--update, G3): a linked copy updated in place
   sdlfe::games::Removal removal_[upgrades::update::kMaxGames];  // how the linked copy would go (open_game_page)
@@ -875,6 +876,7 @@ class Launcher {
   void ctl_tick();
   void resolve_game(int i, bool refresh);
   bool gone(int i);
+  void clear_old_files(const std::string& own, const char* what);
   std::string own_files(int i);  // the game files UNINSTALL may remove with the program (see its definition)
   upgrades::update::GameCheck checks_[upgrades::update::kMaxGames];
   struct GamesCheck {
@@ -1176,6 +1178,7 @@ void Launcher::resolve_games() {
   if (!family_[0].empty())
     std::printf("mw3: launcher: games: the family folder: %s%s\n", fs::path(family_[0]).parent_path().string().c_str(),
                 family_why_[0].empty() ? "" : (" (" + family_why_[0] + ")").c_str());
+  for (const std::string& wd : {o_.write_dir, pm_wd()}) rekit::finish_install_removals(wd, sdlfe::games::kInstallMark);  // one a stop left
   for (int i = 0; i < upgrades::update::game_count(); ++i) {
     beside_[i] = !game_bin(i).empty();
     resolve_game(i, false);
@@ -1620,7 +1623,7 @@ std::string Launcher::own_files(int i) {
   const std::string unlinked = cfg_path(o_.write_dir, std::string("unlinked_") + upgrades::update::game_info(upgrades::update::game_at(i)).key);
   if (!unlinked.empty() && fs::exists(unlinked, ec)) return {};
   const std::string dir = i == 0 ? (install_.ok ? install_.dir : std::string()) : pm_dir_;
-  if (dir.empty() || !fs::is_regular_file(fs::path(dir) / "mw3-install.txt", ec)) return {};
+  if (dir.empty() || !fs::is_regular_file(fs::path(dir) / sdlfe::games::kInstallMark, ec)) return {};
   const fs::path at = fs::weakly_canonical(dir, ec);
   for (const std::string& base : {games_place_[i], family_[i], i == 0 ? o_.write_dir : pm_wd()})  // L's install/ (2026-11-28)
     if (!base.empty() && fs::weakly_canonical(fs::path(base) / "install", ec) == at) return at.string();
@@ -1668,19 +1671,20 @@ void Launcher::uninstall_go(bool files) {
       sdlfe::games::drop_folder_if_bare(root);
     } else if (!prog.empty() ? !sdlfe::games::remove_linked(prog, g, how, &error) : !sdlfe::games::uninstall(root, g, &error))
       return res.summary = "Nothing was removed: " + error + ".", res;
+    int kept = 0;
     if (!fdir.empty()) {
       f(own::Progress{"Removing the game files", 0.5, ""});
       std::error_code ec;
-      const fs::path old = fs::path(fdir).parent_path() / ".install.removing";
-      if (!fs::is_regular_file(fs::path(fdir) / "mw3-install.txt", ec) || fs::exists(old, ec))  // asked again at the removal
+      if (!fs::is_regular_file(fs::path(fdir) / sdlfe::games::kInstallMark, ec))  // asked again at the removal
         return res.summary = "The game was removed; its game files were left alone: " + fdir, res;
-      fs::rename(fdir, old, ec);
-      if (!ec) fs::remove_all(old, ec);
-      if (ec) return res.summary = "The game was removed; its game files could not be (" + ec.message() + "): " + fdir, res;
+      std::string why;  // only the game's go (BT-193)
+      if (!rekit::remove_install(fdir, sdlfe::games::kInstallMark, &kept, &why))
+        return res.summary = "The game was removed; its game files could not be (" + why + "): " + fdir, res;
       sdlfe::games::drop_folder_if_bare(fs::path(fdir).parent_path().string());  // L with nothing left in it (2026-11-28)
     }
     res.ok = true;
     res.summary = name + (fdir.empty() ? " was uninstalled." : " was uninstalled, with its game files.") + " Your pilots, saves, settings and mods are kept.";
+    if (kept) res.summary += " Files that weren't the game's are in " + (fs::path(fdir).parent_path() / rekit::kKeptFolder).make_preferred().string();
     return res;
   });
   screen_ = kWorking, layout();
@@ -4233,9 +4237,18 @@ void Launcher::layout() {
       removal_[i] = linked_[i].empty() ? sdlfe::games::Removal() : sdlfe::games::removal_of(linked_[i], upgrades::update::game_at(i));
       rows_.clear(), files_.clear();
       if (page_confirm_) {
-        const bool files = !own_files(i).empty();
-        add(kUninstallGo, "plates", "UNINSTALL", files || i > 1 ? "Your game files stay" : "");
-        if (files) add(kUninstallAll, "plates", "UNINSTALL AND REMOVE GAME FILES", "Your pilots, saves, settings and mods still stay");
+        const std::string own = own_files(i);
+        own_rest_ = own.empty() ? rekit::InstallFiles() : rekit::install_files(own, sdlfe::games::kInstallMark);
+        const bool files = own_rest_.listed;
+        const std::vector<std::string>& rest = own_rest_.others;
+        std::string stay = "Your pilots, saves, settings and mods still stay";
+        if (!rest.empty()) {  // the player's own among them, named (BT-193)
+          const auto named = [&](size_t n) { return text_.fit(rest[n], 13, 100); };
+          stay = "Not the game's, to \"kept files\": " + named(0);
+          if (rest.size() > 1) stay += rest.size() == 2 ? " and " + named(1) : ", " + named(1) + " and " + std::to_string(rest.size() - 2) + " more";
+        }
+        add(kUninstallGo, "plates", "UNINSTALL", !own.empty() || i > 1 ? "Your game files stay" : "");
+        if (files) add(kUninstallAll, "plates", "UNINSTALL AND REMOVE GAME FILES", stay);
         add(kBack, "foot", "KEEP IT");
         buttons_.back().name = "KEEP IT";
         break;
@@ -4614,7 +4627,8 @@ UiModel Launcher::model() {
         else if (removal_[i].how == Rm::kSetup) m.lines.push_back({"Runs its own uninstaller: " + text_.fit(removal_[i].path, 13, 320, 3), ""});
         else m.lines.push_back({"Moves " + text_.fit(removal_[i].path, 13, 340, 3) + " to the trash", ""});
         const std::string files = own_files(i);
-        if (!files.empty()) m.lines.push_back({"Its game files: " + text_.fit(files, 13, 400, 3), "dim"});
+        if (!files.empty() && !own_rest_.listed) m.lines.push_back({"No list says which files are the game's, so these stay: " + text_.fit(files, 13, 200, 3), "dim"});
+        else if (!files.empty()) m.lines.push_back({"Its game files: " + text_.fit(files, 13, 400, 3), "dim"});
         else if ((i == 0 || i == 1) && !game_bin(2).empty()) m.lines.push_back({"MechWarrior 1 Remake plays these game files too, so they stay.", "dim"});
         m.lines.push_back({std::string(has_installed_[i] && !linked_[i].empty() ? "Your other copy, p" : "Your p") + "ilots, saves, settings and mods stay.", "dim"});
       }
@@ -5025,6 +5039,17 @@ std::string Launcher::pm_in_use() const {
   return s;
 }
 
+// The launcher's own earlier `install`, used no more: the game's files in it go, the player's to "kept files" beside it
+// (BT-193). One with no list of its files stays.
+void Launcher::clear_old_files(const std::string& own, const char* what) {
+  int kept = 0;
+  std::string why;
+  if (rekit::remove_install(own, sdlfe::games::kInstallMark, &kept, &why))
+    std::printf("mw3: launcher: the earlier %s in %s is no longer used: removed (%d files that are not the game's kept)\n", what, own.c_str(), kept);
+  else
+    std::printf("mw3: launcher: the earlier %s in %s is no longer used, and stays: %s\n", what, own.c_str(), why.c_str());
+}
+
 // A Pirate's Moon found or installed in GAME FILES: saved as pm_install=,
 // the launcher's own earlier copy (<its settings>/install) removed once no
 // longer pointed at, then back to the games (or, from its click, started).
@@ -5036,9 +5061,8 @@ void Launcher::use_pm(const std::string& dir, const std::string& summary) {
   const fs::path own = fs::path(pm_wd()) / "install";
   std::error_code ec;
   if (!pm_wd().empty() && !before.empty() && fs::equivalent(before, own, ec) && !fs::equivalent(dir, own, ec) &&
-      fs::exists(own / "mw3-install.txt", ec)) {
-    std::printf("mw3: launcher: the earlier Pirate's Moon copy in %s is no longer used: removed\n", own.string().c_str());
-    fs::remove_all(own, ec);
+      fs::exists(own / sdlfe::games::kInstallMark, ec)) {
+    clear_old_files(own.string(), "Pirate's Moon copy");
   }
   pm_refresh();
   if (o_.pm) {  // mw3pm's own start: on into the game with these files
@@ -5244,9 +5268,8 @@ void Launcher::use_install(const std::string& dir, const std::string& version, c
   const fs::path own = fs::path(o_.write_dir) / "install";
   std::error_code ec;
   if (!o_.write_dir.empty() && !before.empty() && fs::equivalent(before, own, ec) && !fs::equivalent(dir, own, ec) &&
-      fs::exists(own / "mw3-install.txt", ec)) {
-    std::printf("mw3: launcher: the earlier copy in %s is no longer used: removed\n", own.string().c_str());
-    fs::remove_all(own, ec);
+      fs::exists(own / sdlfe::games::kInstallMark, ec)) {
+    clear_old_files(own.string(), "copy");
   }
   notes_refresh();
   if (!update_queue_.empty()) {  // a DOWNLOAD's needs still to go (2.0.1): its notes wait for PLAY (mw3_ready, unseen)
@@ -5671,7 +5694,11 @@ void Launcher::activate(int id) {
       case kGameLocate: return ask_file(kGameLocate, nullptr, 0);
       case kGameUnlink: return unlink_game();
       case kGameUninstall:
-      case kGameRemove: page_confirm_ = true, remove_linked_ = id == kGameRemove, status_.clear(); return layout();
+      case kGameRemove:
+        page_confirm_ = true, remove_linked_ = id == kGameRemove, status_.clear(), layout();
+        for (const Button& b : buttons_)
+          if (b.id == kUninstallAll && !own_rest_.others.empty()) std::printf("mw3: launcher: its game files: %s\n", b.sub.c_str());
+        return;
       case kInstallFile: break;
       case kUninstallBack: page_confirm_ = false; return layout();
       case kPageTabGame:

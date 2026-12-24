@@ -15,10 +15,12 @@
 
 #include "rekit/backup.h"
 #include "rekit/family_root.h"
+#include "rekit/game_folder.h"
 #include "rekit/game_location.h"
 #include "rekit/hash.h"
 #include "rekit/manifest.h"
 #include "rekit/original.h"
+#include "rekit/player_files.h"
 #include "rekit/program_record.h"
 #include "rekit/sdl/setup_original.h"
 #include "rekit/settings.h"
@@ -143,6 +145,14 @@ int run_wait(const std::vector<std::string>& args, std::string* out) {
   SDL_WaitProcess(p, true, &code);
   SDL_DestroyProcess(p);
   return code;
+}
+#endif
+
+#if defined(__APPLE__)
+size_t files_under(const fs::path& d) {
+  std::vector<fs::path> files, folders;
+  keep::walk(d, &files, &folders);
+  return files.size();
 }
 #endif
 
@@ -678,7 +688,13 @@ UpdateInstall install_update(const UpdateSource& src, InstallKind kind, const st
         append_update_log(user_folder, "the disk image " + fs::path(file).filename().string() + ": " + why);
         why = "the update's disk image isn't laid out as expected";
       }
-      const bool ok = !app.empty() && swap_in(app.string(), target.string(), marker, &why);
+      // A file the player put in the app: kept beside it in the game's own folder, else in the user folder.
+      const fs::path beside = target.parent_path();
+      const std::string kept = user_folder.empty() || fs::is_regular_file(beside / kGameFolderMark, ec) ? beside.string() : user_folder;
+      const size_t had = files_under(fs::path(kept) / kKeptFolder);
+      const bool ok = !app.empty() && swap_in(app.string(), target.string(), marker, &why, {}, kept);
+      if (const size_t now = files_under(fs::path(kept) / kKeptFolder); now > had)
+        append_update_log(user_folder, std::to_string(now - had) + " files in the app that are not the game's are kept in " + (fs::path(kept) / kKeptFolder).string());
       run_wait({"/usr/bin/hdiutil", "detach", "-force", mount.string()}, nullptr);
       fs::remove(mount, ec);
       if (!ok) return r.words = "The update could not be put in place: " + why, r;

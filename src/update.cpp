@@ -31,6 +31,7 @@
 #include "rekit/program_record.h"
 #include "rekit/game_folder.h"
 #include "rekit/original.h"
+#include "rekit/player_files.h"
 #include "rekit/portable.h"
 
 namespace fs = std::filesystem;
@@ -427,21 +428,46 @@ std::vector<std::string> foreign_files(const std::string& folder, const std::vec
   return out;
 }
 
+namespace {
+bool no_files(const fs::path& d) {
+  std::vector<fs::path> files, folders;
+  return keep::walk(d, &files, &folders) && files.empty();
+}
+}  // namespace
+
 bool swap_in(const std::string& fresh, const std::string& target, const std::string& marker, std::string* error,
-             const std::vector<std::string>& stay) {
+             const std::vector<std::string>& stay, const std::string& kept) {
   std::error_code ec;
+  const bool app = !kept.empty() && !marker.empty() && fs::is_directory(fs::path(fresh) / "Contents", ec);
+  const auto drop_app = [&](const fs::path& d) {
+    return keep::drop_app(d, marker, target, kept, fs::path(target).filename(), "rekit: update");
+  };
   const fs::path to(target), staged(target + ".new"), old(target + ".old");
   mend_stay(target, stay, marker);  // a stopped try's stayed entries back first: the leftovers below are then cleared
   if (!fs::exists(fresh, ec)) return *error = "the new copy is not there: " + fresh, false;
+  if (app && !there(to) && fs::is_regular_file(old / marker, ec)) fs::rename(old, to, ec);  // stopped between its two moves
   if (!fs::exists(to, ec)) return *error = "the program to replace is not there: " + target, false;
   for (const fs::path& left : {staged, old}) {  // an earlier try's leftovers, cleared only when they are ours
     const fs::file_status st = fs::symlink_status(left, ec);
     if (!fs::exists(st)) continue;
-    const bool ours = fs::is_regular_file(st) || (fs::is_directory(st) && !marker.empty() && fs::exists(left / marker, ec));
+    const bool ours = fs::is_regular_file(st) || (fs::is_directory(st) && !marker.empty() && fs::exists(left / marker, ec)) ||
+                      (app && fs::is_directory(st) && no_files(left));  // stopped as it was made, or as it went
     if (!ours) return *error = left.string() + " is in the way and is not this program's: move it and try again", false;
+    if (app && fs::is_directory(st)) {  // the old copy of an update that stopped: the player's files in it kept
+      if (!drop_app(left)) return *error = left.string() + ", left by an earlier update, could not be cleared", false;
+      continue;
+    }
     fs::remove_all(left, ec);
   }
-  fs::copy(fresh, staged, fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec);
+  if (app)  // first what tells whose the rest is, should it stop here
+    for (const fs::path& f : {fs::path(marker), fs::path("Contents") / "_CodeSignature" / "CodeResources"}) {
+      std::error_code e;
+      if (!fs::is_regular_file(fs::path(fresh) / f, e)) continue;
+      fs::create_directories((staged / f).parent_path(), e);
+      if (keep::step("write", staged / f, e)) fs::copy_file(fs::path(fresh) / f, staged / f, e);
+    }
+  if (keep::step("write", staged, ec))
+    fs::copy(fresh, staged, fs::copy_options::recursive | fs::copy_options::copy_symlinks | fs::copy_options::skip_existing, ec);
   if (ec) {
     const std::string why = ec.message();
     fs::remove_all(staged, ec);
@@ -452,9 +478,11 @@ bool swap_in(const std::string& fresh, const std::string& target, const std::str
   // A Mac app keeps its own folder and takes the new one's Contents, the two exchanged in one step: the Dock follows
   // the folder it was shown (mw3-re docs/launcher.md). Where the disk can't exchange, the whole folder moves.
   if (fs::is_directory(staged, ec) && fs::is_directory(staged / "Contents", ec) && fs::is_directory(to / "Contents", ec) &&
-      renamex_np((staged / "Contents").c_str(), (to / "Contents").c_str(), RENAME_SWAP) == 0) {
+      keep::step("exchange", to, ec) && renamex_np((staged / "Contents").c_str(), (to / "Contents").c_str(), RENAME_SWAP) == 0) {
     utimes(to.c_str(), nullptr);  // the Finder and the Dock read the new icon and name
-    fs::remove_all(staged, ec);   // the old Contents; a failure leaves a .new, cleared by the next update
+    // The old Contents, the player's files in it kept; a failure leaves a .new, cleared by the next update.
+    if (app) drop_app(staged);
+    else fs::remove_all(staged, ec);
     return true;
   }
 #endif
@@ -482,14 +510,14 @@ bool swap_in(const std::string& fresh, const std::string& target, const std::str
       carried.push_back(n);
     }
   }
-  fs::rename(to, old, ec);
+  if (keep::step("move", to, ec)) fs::rename(to, old, ec);
   if (ec) {
     const std::string why = ec.message();
     carry_back();
     fs::remove_all(staged, ec);
     return *error = "the old copy could not be moved aside (" + why + ")", false;
   }
-  fs::rename(staged, to, ec);
+  if (keep::step("move", staged, ec)) fs::rename(staged, to, ec);
   if (ec) {
     const std::string why = ec.message();
     std::error_code back;
@@ -498,7 +526,8 @@ bool swap_in(const std::string& fresh, const std::string& target, const std::str
     fs::remove_all(staged, back);
     return *error = "the new copy could not be put in place (" + why + "); the old one is kept", false;
   }
-  fs::remove_all(old, ec);  // a failure leaves a .old, cleared by the next update
+  if (app) drop_app(old);
+  else fs::remove_all(old, ec);  // a failure leaves a .old, cleared by the next update
   return true;
 }
 

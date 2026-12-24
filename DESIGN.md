@@ -799,7 +799,8 @@ for a folder install the path that marks the folder as the game's.
   - A Windows folder: the same helper moves the unpacked folder in.
   - A folder elsewhere, an AppImage, a Mac app (from the release's disk
     image, swapping its Contents): `swap_in` now. A helper starts the
-    game again once this process has gone.
+    game again once this process has gone. What the player put in the Mac
+    app is kept (The player's files, below).
   - A folder elsewhere whose release has only an AppImage (the copy is
     that AppImage unpacked): the AppImage unpacks itself
     (`extract_appimage`: run with only `--appimage-extract` in a staging
@@ -1203,6 +1204,39 @@ and the kit's own files; without one, only the `stay` entries and the kit's
 own files; never a drive's top, a home folder or its Desktop, Documents or
 Downloads, nor a folder carrying another game's mark), by a Setup's `[Code]`
 and by the launcher.
+
+### The player's files (2026-12-23)
+
+A player may keep files of their own in any folder of a game's: a note, a
+mod's files over the original's. The rule, for the kit and the launcher
+(`rekit/player_files.h`): only what a list names as the game's is deleted.
+Everything else goes back where it was, or into a folder named `kept files`
+when it can't. Every change on disk goes through `disk_step`, so a check can
+stop or fail each one (`tests/test_player_files.cpp`).
+
+- **A Mac app's own update** (`swap_in`'s `kept`, `drop_app`). The app's seal
+  (`_CodeSignature/CodeResources`) names its files. The rest of the old app
+  goes to `kept files/<App> app/...`, never into the new app, whose
+  signature it would break: beside the app when it is in its game's own
+  folder, else in the user folder. Told by name only: a file of the app's
+  that the player changed is replaced. The new copy's program and seal are
+  written first and an old copy's go last, so a copy left by a stop is told
+  apart and cleared by the next update.
+- **The original files set up again** (`put_in_folder`, `swap_in_folder`:
+  `drop_old_install`). `install`'s `rebuild-files.sha256` names the game's
+  files. A file it doesn't name goes back to its own place in the new copy.
+  One the new copy also has, and a game file that was changed (its SHA-256
+  differs: classic mods write over the original's), go to
+  `install/kept files`. The names put back are listed in
+  `rekit-player-files.txt` first, and `write_manifest` leaves those and
+  `kept files` out, so the new list never takes them for the game's. With no
+  list (a setup before 2026-11-29) only what is the same in the new copy is
+  deleted.
+- **`install` removed at the player's word** (`remove_install`, the
+  launcher's UNINSTALL AND REMOVE GAME FILES). Renamed to
+  `.install.removing`, then its game files go and the rest goes to
+  `kept files/install` beside it. A later start finishes one that stopped
+  (`finish_install_removals`). With no list it is refused.
 
 **A mark never licenses a delete.** It decides where a game's files go and
 which folder `game_location` names, nothing more. Removal code deletes only

@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "rekit/player_files.h"
 #include "rekit/program_record.h"
 #include "rekit/slow_watch.h"
 #include "rekit/controls.h"
@@ -22,7 +23,10 @@ namespace u = upgrades::update;
 
 // Checks only (BT-174), null in the launcher: called before every change an install, an update, a mend or an uninstall
 // makes in a game's folder ("move", "remove", "folder", "mark" and its path); false: that change fails.
-inline bool (*disk_step)(const char* what, const std::string& path) = nullptr;
+inline rekit::DiskStep& disk_step = rekit::disk_step;
+
+// The file MechWarrior 3's and Pirate's Moon's setups put at the top of an `install` they made.
+inline constexpr const char* kInstallMark = "mw3-install.txt";
 
 // The games folder: MW3_GAMES_DIR (checks), else per user: %LOCALAPPDATA%\BattleTech\games,
 // ~/Library/Application Support/BattleTech/games, $XDG_DATA_HOME (~/.local/share)/BattleTech/games (

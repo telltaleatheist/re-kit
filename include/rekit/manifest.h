@@ -23,7 +23,8 @@ struct ManifestEntry {
 // Each file done (its relative path), out of `total`; false cancels.
 using FilesProgress = std::function<bool(int done, int total, const std::string& path)>;
 
-// Every regular file under `root` (but the manifest itself and what `leave_out` names) hashed into `root`/kFilesManifest,
+// Every regular file under `root` (but the manifest itself, what `leave_out` names and the player's own files a setup
+// put back there, rekit/player_files.h) hashed into `root`/kFilesManifest,
 // sorted by path, written whole or not at all. False with `error` (or cancelled).
 bool write_manifest(const std::string& root, const std::vector<LeaveOut>& leave_out, const FilesProgress& progress,
                     std::string* error, bool* cancelled = nullptr);

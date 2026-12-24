@@ -10,6 +10,7 @@
 #include "rekit/game_folder.h"
 #include "rekit/hash.h"
 #include "rekit/manifest.h"
+#include "rekit/player_files.h"
 
 namespace fs = std::filesystem;
 
@@ -35,6 +36,13 @@ Found hook_find(const Game& g, const std::string& path) {
   if (f.game != g.id) f = Found{};
   if (f.kind != Found::kNothing && f.path.empty()) f.path = path;
   return f;
+}
+
+// The files in an install's "kept files" (rekit/player_files.h).
+size_t kept_files(const std::string& out) {
+  std::vector<fs::path> files, folders;
+  keep::walk(fs::path(out) / kKeptFolder, &files, &folders);
+  return files.size();
 }
 
 }  // namespace
@@ -181,8 +189,12 @@ InstallResult install(const Game& g, const Found& found, const std::string& fold
   if (!g.install) return r.summary = "Nothing was copied: this game cannot install from here.", r;
   if (!folder.empty() && !claim_game_folder(folder, g.folder_key, &error)) return r.summary = "Nothing was copied: " + error + ".", r;
   const std::string out = out_dir(folder, o.default_out);
+  const size_t had = kept_files(out);
   r = g.install(found, out, g.media ? g.media(out, o.user_folder) : media_dir(out, o.user_folder), progress);
   if (r.ok && r.install_dir.empty()) r.install_dir = out;
+  if (const size_t now = kept_files(out); r.ok && now > had)
+    r.summary += " " + (now - had == 1 ? std::string("1 file of yours is") : std::to_string(now - had) + " files of yours are") +
+                 " kept in " + (fs::path(out) / kKeptFolder).make_preferred().string() + ".";
   // The record CHECK MY FILES reads (manifest.h), in the folder this install made only. Without it the menu says it
   // has nothing to check against; the install stands either way.
   std::error_code ec;

@@ -44,8 +44,9 @@ uint64_t free_space(const std::filesystem::path& at, std::error_code& ec);
 bool has_room(const std::string& dir, int64_t size, uint64_t* needed = nullptr, uint64_t* free = nullptr);
 
 // `tmp` (a finished install) put in `out`'s place: `out` moved to `out`.old, `tmp` renamed in, the old removed
-// last; on a failure the old comes back. `out` is replaced only when it holds `marker` (a file our install wrote)
-// or is empty; anything else fails with directory_not_empty and is left as it was.
+// last (what in it is the player's given back first, rekit/player_files.h); on a failure the old comes back. `out` is
+// replaced only when it holds `marker` (a file our install wrote) or is empty; anything else fails with
+// directory_not_empty and is left as it was.
 bool swap_in_folder(const std::string& tmp, const std::string& out, const std::string& marker, std::error_code& ec);
 
 // A folder filled in place (2026-11-29): an all-users Setup makes install\ (and video\, music\) with rights for every
@@ -67,8 +68,9 @@ std::string fill_lock(const std::string& out);
 
 // The copy in `stage` (from stage_folder) put in `out`'s place. A stage beside `out` is swap_in_folder's. A stage
 // inside it: `out` must hold `marker` or nothing but the kit's names (else directory_not_empty and nothing changes);
-// the mark is written, `out`'s entries renamed into .rekit-old, the stage's renamed up, then the old, the stage and
-// the mark removed. On a failure before every new entry is up, all go back: the old copy as it was, false.
+// the mark is written, `out`'s entries (but "kept files") renamed into .rekit-old, the stage's renamed up, then the old,
+// the stage and the mark removed. Of the old only what is the game's goes: the player's files are given back
+// (rekit/player_files.h). On a failure before every new entry is up, all go back: the old copy as it was, false.
 bool put_in_folder(const std::string& stage, const std::string& out, const std::string& marker, std::error_code& ec);
 
 // A put in place of `out` stopped part way (the stage was whole when its mark was written) finished from its phase.

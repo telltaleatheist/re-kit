@@ -11,6 +11,7 @@
 #include "rekit/files.h"
 #include "rekit/game_folder.h"
 #include "rekit/manifest.h"
+#include "rekit/player_files.h"
 #include "rekit/shared_original.h"
 #include "narrow.h"
 
@@ -54,7 +55,8 @@ bool pid_alive(long pid) {
 #endif
 }
 
-// Something there but the kit's own fill names (rekit/files.h): a stage or a put in place's mark alone is no copy.
+// Something there but the kit's own fill names (rekit/files.h) and the player's "kept files": a stage or a put in
+// place's mark alone is no copy.
 bool holds_files(const fs::path& p) {
   std::error_code ec;
   if (!fs::exists(fs::symlink_status(p, ec))) return false;
@@ -62,7 +64,7 @@ bool holds_files(const fs::path& p) {
   for (fs::directory_iterator it(p, ec), end; !ec && it != end; it.increment(ec)) {
     std::string n;
     if (!narrow(it->path().filename(), &n)) return true;  // not one of the fill's names: something else is there
-    if (n != kFillStage && n != kFillOld && n != kFillMark && n != kFillLock) return true;
+    if (n != kFillStage && n != kFillOld && n != kFillMark && n != kFillLock && n != kKeptFolder) return true;
   }
   return false;
 }

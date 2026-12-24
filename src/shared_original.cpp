@@ -7,12 +7,14 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <set>
 #include <sstream>
 
 #include "rekit/family_root.h"
 #include "rekit/game_folder.h"
 #include "rekit/hash.h"
 #include "rekit/manifest.h"
+#include "rekit/player_files.h"
 #include "narrow.h"
 
 namespace fs = std::filesystem;
@@ -109,6 +111,31 @@ bool fresh_part(const fs::path& part, std::string* why) {
   m.close();
   if (!m) return fs::remove_all(part, ec), *why = part.filename().string() + " could not be marked", false;
   return true;
+}
+
+// A put in place that stopped before its mark came out, emptied but for "kept files": what `lists` name and the kit's
+// own go, anything else in it is the player's. The mark last.
+void clear_stopped_copy(const fs::path& to, const std::vector<SourceFiles>& lists) {
+  std::error_code ec;
+  std::set<std::string> ours = {kFilesManifest, kSourceRecord, kPlayerList, kFillLock, keep::folded(".DS_Store")};
+  for (const SourceFiles& l : lists)
+    for (const SourceFile& f : l.files) ours.insert(keep::folded(fs::path(f.path)));
+  std::vector<fs::path> files, folders;
+  bool all = keep::walk(to, &files, &folders);
+  for (const fs::path& f : files) {
+    if (*f.begin() == fs::path(kKeptFolder) || f == fs::path(kSharedCopyMark)) continue;
+    const fs::path kept = keep::kept_place(to, f);
+    all = (ours.count(keep::folded(f)) || *f.begin() == fs::path(kFillStage) ? keep::remove_one(to / f, ec) : keep::give_back(to / f, kept, kept, "rekit: the game files")) && all;
+  }
+  for (auto f = folders.rbegin(); f != folders.rend(); ++f)
+    if (*f->begin() != fs::path(kKeptFolder)) all = keep::remove_one(to / *f, ec) && all;
+  if (all) keep::remove_one(to / kSharedCopyMark, ec);
+}
+bool holds_only_kept(const fs::path& to) {
+  std::error_code ec;
+  for (auto it = fs::directory_iterator(to, ec); !ec && it != fs::directory_iterator(); it.increment(ec))
+    if (it->path().filename() != fs::path(kKeptFolder)) return false;
+  return !ec;
 }
 
 }  // namespace
@@ -252,11 +279,10 @@ SharedCopy copy_shared_original(const std::vector<SourceFiles>& lists, const std
   // A try killed after its put in place and before its mark came out: ours, made again. Emptied, never removed: an
   // all-users Setup's install\ keeps its rights (rekit/files.h, A folder filled in place).
   if (real_dir(to) && fs::is_regular_file(fs::symlink_status(to / kSharedCopyMark, ec)))
-    for (const auto& e : std::vector<fs::directory_entry>(fs::directory_iterator(to, ec), fs::directory_iterator()))
-      fs::remove_all(e.path(), ec);
+    clear_stopped_copy(to, lists);
   // Put together inside an install folder that is there (a Setup's), else beside it; nothing beside one that is.
   const fs::path part = real_dir(to) ? fs::path(stage_folder(out)) : fs::path(out + ".part");
-  if (is_link(to) || (fs::exists(to, ec) && (!real_dir(to) || !fs::is_empty(to, ec))))
+  if (is_link(to) || (fs::exists(to, ec) && (!real_dir(to) || !holds_only_kept(to))))
     return r.why = "the install folder already holds files", r;
   std::vector<std::string> reasons;
   for (const std::string& src : from) {
