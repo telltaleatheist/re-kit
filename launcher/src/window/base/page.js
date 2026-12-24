@@ -22,7 +22,13 @@
   // Keys, mouse and controller (docs/plan-launcher-pages.md, 2.7). The page hears of a move or a press first, and has done
   // it itself when it returns true; else the focus goes to the nearest thing that way, by the rule the launcher always had.
   const kThings = "button, a[href], input, select, textarea, [tabindex]:not([tabindex='-1'])";
-  const things = () => [...document.querySelectorAll(kThings)].filter(e => !e.disabled && !e.closest("[inert]") && e.checkVisibility({visibilityProperty: true}));
+  // A modal dialog makes all outside it inert, with no attribute to see: focus() there does nothing. Of several the last
+  // opened is on top, wherever it is in the document.
+  let opened = [];
+  addEventListener("beforetoggle", e => {
+    if (e.target instanceof HTMLDialogElement && e.newState === "open") opened = [...opened.filter(d => d !== e.target && d.isConnected), e.target];
+  }, true);
+  const things = () => [...(opened.findLast(d => d.matches(":modal")) || document).querySelectorAll(kThings)].filter(e => !e.disabled && !e.closest("[inert]") && e.checkVisibility({visibilityProperty: true}));
   const step = by => {
     const all = things(), at = all.indexOf(document.activeElement);
     if (all.length) all[at < 0 ? (by > 0 ? 0 : all.length - 1) : (at + by + all.length) % all.length].focus();

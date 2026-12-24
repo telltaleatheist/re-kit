@@ -569,9 +569,16 @@ packages, and pressing PLAY again is the TRY AGAIN.
 The base's script gives a page all three, so a page only needs ordinary `<button>`s:
 
 - Arrows, the d-pad and the left stick move the focus to the nearest thing that can have it (today's rule and repeat).
-  Enter, Space, A and Start click it. Tab goes in order. The right stick scrolls.
+  Enter, Space, A and Start click it. Tab goes in order. The right stick scrolls. Plain Page Up and Page Down are free for
+  the page.
+- What can't have the focus is passed over: disabled, hidden or `inert`, and anything with `tabindex="-1"`, which a page's
+  own script may still focus.
+- **While a modal dialog is open** (`showModal()`), arrows and presses stay in it. Of several the last opened counts.
 - The page hears `move`, `press`, `back`, `tab`, `more` and `extra` the same way from keys and controller. It takes over a
   `move` or `press` by returning true (a carousel, say). In a text field the keys stay the field's.
+- `press` comes before the click, and only from a key or the controller: the mouse just clicks. So what a button does
+  belongs in its `click`, and `press` is for what comes instead.
+- After a question (2.4) the focus is where it was before it.
 - **A and B go by the letter printed on them.** Today `pad_event`, `run()` and BT-175's work screen go by place: SDL's
   south button presses, east goes back. On a Nintendo controller the south one is printed B. SDL knows the print
   (`SDL_GetGamepadButtonLabel`), from the controller's type and its mapping, so: A or Cross presses, B or Circle goes
@@ -583,7 +590,8 @@ The base's script gives a page all three, so a page only needs ordinary `<button
   - It can't be right for a Nintendo-style controller switched to its Xbox mode: it says it is an Xbox one.
 - `input.using` changes with the last thing touched, and `input.hints` has the names on the player's own controller.
 - The C++ reads the controller and passes it on only while the window is in front, no game is starting and no file window
-  is open. While a question is open it gets the presses, not the page. The browser's own gamepad access is off, so there is one path.
+  is open. While a question is open it gets the presses, not the page. The browser's own gamepad access is off, so there
+  is one path.
 - While a controller is being set up (`controls.setting_up`), its presses go to the C++ alone.
 - **Reduced motion:** the system's setting reaches a page the web's own way, CSS's `prefers-reduced-motion`. The
   questions' default style follows it too. `launcher.quiet` is something else: a page stops for that whatever is set.

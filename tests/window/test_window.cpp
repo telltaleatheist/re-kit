@@ -845,6 +845,36 @@ TEST(window_input) {
   l.nothing_failed();
 }
 
+// A modal dialog of the page's: arrows and presses stay in it, and in the last opened of two.
+TEST(window_dialog) {
+  Launcher l;
+  EXPECT(l.open(kExample));
+  // Two dialogs, "b" before "a" in the document. Between the two buttons of each is one that is nearer, and behind it.
+  l.eval("(document.body.replaceChildren(), window.heard = [], ['b', 'a'].forEach(id => { const d = document.body.appendChild(document.createElement('dialog')); d.id = id; }),"
+         " [['', 'p0', 100, 100], ['', 'p1', 500, 100], ['', 'p2', 500, 300], ['a', 'a0', 100, 300], ['a', 'a1', 900, 300], ['a', 'a2', 500, 520], ['b', 'b0', 100, 520], ['b', 'b1', 900, 520]].forEach(([to, id, x, y]) => {"
+         " const b = (document.getElementById(to) || document.body).appendChild(document.createElement('button')); b.id = id; b.style = `all: revert; position: fixed; width: 100px; height: 60px; left: ${x}px; top: ${y}px`; b.onclick = () => heard.push(id); }),"
+         " window.$ = id => document.getElementById(id), $('a1').commandForElement = $('b'), $('a1').command = 'show-modal', $('p0').focus(), $('a').showModal(), 1)");
+  const auto after = [&](const char* name, bool again = false) { return l.window.input(name, again), rest(l, .08), l.eval("document.activeElement.id"); };
+  EXPECT(l.eval("document.activeElement.id") == "\"a0\"");
+  EXPECT(after("right") == "\"a1\"");  // not p2
+  EXPECT(after("right", true) == "\"a1\"");
+  EXPECT(after("press") == "\"b0\"");  // opens the other over it, with no script of the page's
+  EXPECT(after("right") == "\"b1\"");  // not a2
+  EXPECT(after("right") == "\"b0\"");  // round, in it alone
+  l.eval("(document.activeElement.blur(), 1)");
+  EXPECT(after("left") == "\"b1\"");
+  l.ask("key Left");
+  EXPECT(after("press") == "\"b0\"");
+  EXPECT(l.eval("($('b').close(), document.activeElement.id + heard.join())") == "\"a1a1,b0\"");
+  EXPECT(after("left") == "\"a0\"");  // not p2
+  // The other way round, and a dialog that isn't modal keeps nothing.
+  l.eval("($('a').close(), $('b').showModal(), $('a').showModal(), 1)");
+  EXPECT(after("right") == "\"a1\"");
+  l.eval("($('a').close(), $('b').close(), $('b').show(), $('p2').focus(), 1)");
+  EXPECT(after("up") == "\"p1\"");
+  l.nothing_failed();
+}
+
 // A game runs: the page goes and gives its memory back, and is there again, with what changed, when the player looks.
 // Measured against the window only being hidden, with its page kept.
 TEST(window_rests) {
