@@ -50,6 +50,7 @@ const Family& loaded() {
       f.app = text(root, "app"), f.box_title = text(root, "box_title"), f.setup_app_id = text(root, "setup_app_id");
     f.own_folder = text(root, "own_folder"), f.old_folder = text(root, "old_folder", true);
     f.root_record = text(root, "root_record"), f.settings_file = text(root, "settings_file");
+    f.report_name = text(root, "report_name");
     f.self_repos = texts(root, "self_repos"), f.self_stems = texts(root, "self_stems");
     // Held as its GitHub address, so the program holds the owner's name only there (the packages' privacy check).
     if (f.owner.rfind("github.com/", 0) != 0 || f.owner.size() <= 11) broken("owner_address");

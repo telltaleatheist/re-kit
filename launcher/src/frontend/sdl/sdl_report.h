@@ -24,10 +24,10 @@ struct Game {
   std::string key, version;
 };
 constexpr size_t kMaxGamesList = 1500;
-// The site's r=1 URLs, the fields in its order; "" when the launcher's version fails the value rule (or, for a play
-// report, the game's key or version does).
-std::string start_url(const std::string& base, const std::string& launcher, const std::string& flags, const std::vector<Game>& games, bool own);
-std::string play_url(const std::string& base, const std::string& launcher, const std::string& flags, const Game& game, bool own);
+// The site's r=2 URLs, the fields in its order: r=1's with `family` (family.h's report_name) named; "" when it or the
+// launcher's version fails the value rule (or, for a play report, the game's key or version does).
+std::string start_url(const std::string& base, const std::string& family, const std::string& launcher, const std::string& flags, const std::vector<Game>& games, bool own);
+std::string play_url(const std::string& base, const std::string& family, const std::string& launcher, const std::string& flags, const Game& game, bool own);
 
 constexpr const char* kStateFile = "launcher-report.txt";  // in the data folder: "launcher=<date>", "game.<key>=<date>"
 std::string last_sent(const std::string& dir, const std::string& subject);

@@ -90,13 +90,13 @@ const char* os_name() {
 }
 
 namespace {
-std::string head(const std::string& base, const char* e, const std::string& launcher, const std::string& f) {
-  return base + "?r=1&e=" + e + "&launcher=" + launcher + "&os=" + os_name() + "&d=" + f.substr(0, 1) + "&w=" + f.substr(1, 1) + "&m=" + f.substr(2, 1);
+std::string head(const std::string& base, const std::string& family, const char* e, const std::string& launcher, const std::string& f) {
+  return base + "?r=2&f=" + family + "&e=" + e + "&launcher=" + launcher + "&os=" + os_name() + "&d=" + f.substr(0, 1) + "&w=" + f.substr(1, 1) + "&m=" + f.substr(2, 1);
 }
 }  // namespace
 
-std::string start_url(const std::string& base, const std::string& launcher, const std::string& f, const std::vector<Game>& games, bool own) {
-  if (!value_ok(launcher) || f.size() != 3) return "";
+std::string start_url(const std::string& base, const std::string& family, const std::string& launcher, const std::string& f, const std::vector<Game>& games, bool own) {
+  if (!value_ok(family) || !value_ok(launcher) || f.size() != 3) return "";
   std::string g;
   for (const Game& x : games) {
     if (!value_ok(x.key) || !value_ok(x.version)) continue;  // left out (docs/launcher.md, The report)
@@ -104,12 +104,12 @@ std::string start_url(const std::string& base, const std::string& launcher, cons
     if (g.size() + (g.empty() ? 0 : 1) + item.size() > kMaxGamesList) break;
     g += (g.empty() ? "" : ",") + item;
   }
-  return head(base, "start", launcher, f) + (g.empty() ? "" : "&g=" + g) + (own ? "&own=1" : "");
+  return head(base, family, "start", launcher, f) + (g.empty() ? "" : "&g=" + g) + (own ? "&own=1" : "");
 }
 
-std::string play_url(const std::string& base, const std::string& launcher, const std::string& f, const Game& game, bool own) {
-  if (!value_ok(launcher) || f.size() != 3 || !value_ok(game.key) || !value_ok(game.version)) return "";
-  return head(base, "play", launcher, f) + "&g=" + game.key + "." + game.version + ".000" + (own ? "&own=1" : "");
+std::string play_url(const std::string& base, const std::string& family, const std::string& launcher, const std::string& f, const Game& game, bool own) {
+  if (!value_ok(family) || !value_ok(launcher) || f.size() != 3 || !value_ok(game.key) || !value_ok(game.version)) return "";
+  return head(base, family, "play", launcher, f) + "&g=" + game.key + "." + game.version + ".000" + (own ? "&own=1" : "");
 }
 
 namespace {

@@ -1970,7 +1970,7 @@ void Launcher::report_start_try(bool final) {
   for (int i = 0; i < upgrades::update::game_count(); ++i)
     if (!tag_of(i).empty()) games.push_back({upgrades::update::game_info(upgrades::update::game_at(i)).key, report_version(i)});
   const std::string flags = sdlfe::report::flags_for(o_.write_dir, "launcher", sdlfe::report::utc_today());
-  const std::string url = sdlfe::report::start_url(base, sdlfe::own_version(), flags, games, rekit::own_traffic());
+  const std::string url = sdlfe::report::start_url(base, sdlfe::family::get().report_name, sdlfe::own_version(), flags, games, rekit::own_traffic());
   if (url.empty()) return (void)std::printf("mw3: launcher: report: the start's not sent (this version, %s, is not a report value)\n", sdlfe::own_version().c_str());
   send_report(url, "launcher");
 }
@@ -1980,7 +1980,7 @@ void Launcher::report_play(int i) {
   const std::string base = report_base(what.c_str());
   if (base.empty()) return;
   const std::string flags = sdlfe::report::flags_for(o_.write_dir, "game." + key, sdlfe::report::utc_today());
-  const std::string url = sdlfe::report::play_url(base, sdlfe::own_version(), flags, {key, report_version(i)}, rekit::own_traffic());
+  const std::string url = sdlfe::report::play_url(base, sdlfe::family::get().report_name, sdlfe::own_version(), flags, {key, report_version(i)}, rekit::own_traffic());
   if (url.empty()) return (void)std::printf("mw3: launcher: report: %s not sent (its key or version is not a report value)\n", what.c_str());
   send_report(url, "game." + key);
 }

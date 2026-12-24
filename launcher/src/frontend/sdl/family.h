@@ -27,6 +27,7 @@ struct Family {
   std::string root_record;     // the file that says where the games are installed ("battletech-root.txt")
   std::string settings_file;   // the launcher's key=value file in its user folder ("mw3.cfg")
   std::string counts_host;     // the counts' site, in the settings' words
+  std::string report_name;     // how its usage report names it ("battletech"); the site takes only the names it knows
   std::string setup_app_id;    // its Windows Setup's AppId (no braces)
   std::vector<std::string> self_repos;  // the repos its own releases come from, newest first
   std::vector<std::string> self_stems;  // its own release files' name stems, the old ones still served included
