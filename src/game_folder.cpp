@@ -29,7 +29,7 @@ const char* const kMarkWords = "# A game's folder, made by a rebuild's launcher 
 bool marked_for(const fs::path& dir, const std::string& key) {
   std::error_code ec;
   const fs::path mark = dir / kGameFolderMark;
-  return fs::is_regular_file(mark, ec) && read_text(mark).find("game=" + key + "\n") != std::string::npos;
+  return fs::is_regular_file(mark, ec) && mark_names(read_text(mark), key);
 }
 
 // The folder made (or found) a games folder: an empty or new folder gets the mark; one holding anything else without
@@ -47,6 +47,16 @@ bool own_root(const std::string& root, std::string* error) {
 }
 
 }  // namespace
+
+bool mark_names(const std::string& text, const std::string& key) {
+  const std::string line = "game=" + key;
+  for (size_t at = 0; at < text.size();) {
+    const size_t end = std::min(text.find('\n', at), text.size());
+    if (text.compare(at, end - at, line) == 0 || text.compare(at, end - at, line + "\r") == 0) return true;
+    at = end + 1;
+  }
+  return false;
+}
 
 std::string game_folder_in(const std::string& picked, const std::string& key, const std::string& folder_name) {
   std::error_code ec;

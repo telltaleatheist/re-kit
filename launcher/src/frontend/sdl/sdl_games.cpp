@@ -39,7 +39,6 @@ extern char** environ;
 #include <filesystem>
 #include <map>
 #include <set>
-#include <sstream>
 #include <fstream>
 #include <iterator>
 #include <string_view>
@@ -441,7 +440,7 @@ bool is_ours(const fs::path& dir, u::Game g) {  // the launcher's record for g
          rec.game == u::game_info(g).key;
 }
 bool marked_for(const fs::path& dir, u::Game g) {
-  return read_text(dir / rekit::kGameFolderMark).find("game=" + std::string(u::game_info(g).key) + "\n") != std::string::npos;
+  return rekit::mark_names(read_text(dir / rekit::kGameFolderMark), u::game_info(g).key);
 }
 // portable.txt (every Windows zip ships it): a game installed by a portable launcher is portable; one installed by a
 // Setup's launcher keeps the user folder, as its launcher does, so the two share it (rekit/portable.h). An update keeps
@@ -1070,15 +1069,7 @@ std::vector<std::string> folders_with(const std::string& root, const char* file,
   std::error_code ec;
   if (root.empty()) return out;
   const fs::path usual = fs::path(root) / game_folder_name(g);
-  const std::string line = "game=" + std::string(u::game_info(g).key);
-  const auto of_g = [&](const fs::path& dir) {
-    std::istringstream text(read_text(dir / file));
-    for (std::string l; std::getline(text, l);) {
-      if (!l.empty() && l.back() == '\r') l.pop_back();
-      if (l == line) return true;
-    }
-    return false;
-  };
+  const auto of_g = [&](const fs::path& dir) { return rekit::mark_names(read_text(dir / file), u::game_info(g).key); };
   const bool first = of_g(usual);
   for (auto it = fs::directory_iterator(root, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
     std::error_code e2;
@@ -1481,7 +1472,7 @@ std::string game_folder_in(const std::string& picked, u::Game g) {
   std::error_code ec;
   const fs::path p(picked), mark = p / rekit::kGameFolderMark;
   if (!fs::exists(p, ec) || fs::is_empty(p, ec)) return picked;
-  if (fs::is_regular_file(mark, ec) && read_text(mark).find("game=" + std::string(u::game_info(g).key) + "\n") != std::string::npos) return picked;
+  if (fs::is_regular_file(mark, ec) && marked_for(p, g)) return picked;
   return place_in(picked, g);
 }
 
@@ -1490,7 +1481,7 @@ bool claim_game_folder(const std::string& dir, u::Game g, std::string* error) {
   const fs::path mark = fs::path(dir) / rekit::kGameFolderMark;
   const std::string key = u::game_info(g).key;
   if (fs::is_regular_file(mark, ec))
-    return read_text(mark).find("game=" + key + "\n") != std::string::npos ||
+    return rekit::mark_names(read_text(mark), key) ||
            (*error = dir + " is another game's folder: pick another", false);
   if (fs::exists(dir, ec) && !(fs::is_directory(dir, ec) && bare_folder(dir)))  // the games folder itself included
     return *error = dir + " holds files that are not this game's: pick an empty folder", false;

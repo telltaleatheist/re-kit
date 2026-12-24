@@ -13,6 +13,10 @@ namespace rekit {
 inline constexpr const char* kGameFolderMark = "rebuild-game-folder.txt";
 inline constexpr const char* kGamesFolderMark = "rebuild-games.txt";
 
+// Whether a mark's text says game=<key>: a line of its own, ending with or without a carriage return (the Windows
+// Setups write one, BT-204).
+bool mark_names(const std::string& text, const std::string& key);
+
 // The folder the game goes in for a pick: the pick itself when it is missing, empty or already this game's (its
 // mark's game=<key>), else a folder named `folder_name` inside it ("MechWarrior 3"): a drive's top or someone's
 // folder is never filled loose.
