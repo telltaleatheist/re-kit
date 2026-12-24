@@ -36,6 +36,7 @@
 
 #include "core/counts.h"
 #include "core/games.h"
+#include "core/group.h"
 #include "core/installs.h"
 #include "core/jobs.h"
 #include "core/newest.h"
@@ -584,13 +585,9 @@ class Launcher {
     bool ticked = true, running = false;
     bool alone = false;  // its all-users Setup asks for Windows' permission: only by its own UPDATE (BT-223)
     bool can_tick() const { return !running && !alone; }
-    enum State { kAsk, kWaiting, kGoing, kDone, kSkipped, kFailed, kLeft } state = kAsk;
-    std::string why;  // skipped or failed: why (a failure in the job's own words)
   };
   enum UpdateBox { kNoBox, kAskBox, kRunBox, kEndBox } upd_box_ = kNoBox;
   std::vector<UpdateRow> upd_rows_;
-  int upd_at_ = -1;              // the row at work
-  bool upd_bg_ = false;          // it waits for its game's background update
   int upd_focus_ = -1;           // the button focused after the next layout (a row just ticked)
   bool settings_open_ = false;   // the top bar's gear's panel (BT-152, Owen's layout B): the launcher's switches
   int settings_focus_ = -1;      // the button focused after the next layout (a row just flipped, the gear once shut)
@@ -599,10 +596,13 @@ class Launcher {
   int update_count() const;  // UPDATE ALL (N)'s N: the games with an update, and the launcher
   void open_update_box();
   void update_all_go();
-  void update_next();
-  void update_row_done(bool ok, bool cancelled, const std::string& why);
-  void update_bg_row();
-  void after_game_work(const own::Result& r);  // a game's install or update ended: the box's next, or the queue's
+  // The press's group (core/group.h): UPDATE ALL's ticked rows, or a DOWNLOAD's needs and the game after them.
+  core::GroupRun::On group_events();
+  core::GroupRun group_{group_events()};
+  using Item = core::Group::Item;
+  const Item* row_item(const UpdateRow& r) const;  // null: not in it (still asked, or left for now)
+  bool row_is(const UpdateRow& r, core::Group::State s) const { return row_item(r) && row_item(r)->state == s; }
+  void update_row_said(const Item& i);
   std::string update_words(const UpdateRow& r) const;
   const char* update_kind(const UpdateRow& r) const;
   // Offline (2026-11-27, checks_.offline()): every game's repo asked and none answered (a check run's unasked ones never
@@ -613,10 +613,8 @@ class Launcher {
   std::string self_words_ = "Could not check for updates";
   std::string self_too_old_;  // the next launcher needs a newer system than this one
   std::vector<int> game_updates() const;  // the games whose UPDATE is there
-  std::vector<int> update_queue_;         // INSTALL ALL: a DOWNLOAD's needs still to go, then the game
-  void next_update();
   // A DOWNLOAD whose game needs others not installed (2.0.1, docs/launcher.md, A game's needs): asked once
-  // (core::Needs), then each need installed as its own DOWNLOAD would be, then the game, on the queue above in one job.
+  // (core::Needs), then each need installed as its own DOWNLOAD would be, then the game, one group with one bar.
   int needed_by(int i) const;
   std::string need_where(int n) const;  // the game files of a needed game in use ("" none known): --with's
   bool ask_needs(int i, bool play = false);  // false: nothing missing; `play`: a card's GET <GAME>, i itself kept
@@ -1763,7 +1761,7 @@ void Launcher::start_catalog_fetch(const char* why) {
 // What a newer catalog waits for before it is put in use: nothing installing, updating or setting up, the start's
 // and CHECK FOR UPDATES' asks answered, the list on screen. Null: now.
 const char* Launcher::catalog_waits_for() const {
-  if (work() || !update_queue_.empty() || upd_box_ == kRunBox) return "an install, an update or a setup is running";
+  if (work() || group_.needs_wait() || upd_box_ == kRunBox) return "an install, an update or a setup is running";
   if (checks_.asking()) return "the games' releases are being asked";
   if (screen_ != kMain) return "another screen is open";
   return nullptr;
@@ -1888,7 +1886,7 @@ void Launcher::job_tick() {
   if (!job_) return;
   const double now = static_cast<double>(SDL_GetTicks()) / 1000.0;
   if (!work()) {
-    if (!update_queue_.empty() || upd_box_ == kRunBox) return;
+    if (group_.needs_wait() || upd_box_ == kRunBox) return;
     const job::View v = job_->view(now);
     const std::string in = job::mb(job_->got());
     std::printf("mw3: launcher: job: ended at %s of %s: %s | %s (%.3f)\n", in.substr(0, in.size() - 3).c_str(), job::mb(job_->total()).c_str(),
@@ -1982,16 +1980,6 @@ void Launcher::recheck_done() {
   if (std::exchange(upd_open_after_check_, false) && update_count() > 0) open_update_box();  // a shot's (updatebox)
 }
 
-// INSTALL ALL's next: a need, then the game, each its own DOWNLOAD. A failure or a cancel stops it there.
-void Launcher::next_update() {
-  while (!update_queue_.empty()) {
-    const int i = update_queue_.front();
-    update_queue_.erase(update_queue_.begin());
-    install_game_now(i);
-    if (work()) return;
-  }
-}
-
 int Launcher::update_count() const { return static_cast<int>(game_updates().size()) + (self_update_ ? 1 : 0); }
 
 // UPDATE ALL (N) pressed: the box asks which. Each game with an update, ticked unless it is running; the launcher last.
@@ -2011,22 +1999,20 @@ void Launcher::open_update_box() {
     upd_rows_.push_back(r);
   }
   if (upd_rows_.empty()) return recheck();
-  upd_box_ = kAskBox, upd_launcher_go_ = false, upd_at_ = -1;
+  upd_box_ = kAskBox, upd_launcher_go_ = false, group_.clear();
   for (const UpdateRow& r : upd_rows_)
     std::printf("mw3: launcher: update all: %s %s%s\n", r.name.c_str(), r.to.c_str(), r.running ? " (running: can't be ticked)" : r.alone ? " (its Setup for all users asks for permission: can't be ticked)" : "");
   layout();
 }
 
-// The box's UPDATE ALL: the ticked ones on one bar, one after another (update_next).
+// The box's UPDATE ALL: the ticked ones on one bar, one after another (group_events).
 void Launcher::update_all_go() {
   if (upd_box_ != kAskBox || work()) return;
   std::vector<job::Part> parts;
-  for (UpdateRow& r : upd_rows_) {
-    if (!r.ticked || !r.can_tick()) {
-      r.state = UpdateRow::kLeft;
-      continue;
-    }
-    r.state = UpdateRow::kWaiting;
+  std::vector<int> games;
+  for (const UpdateRow& r : upd_rows_) {
+    if (!r.ticked || !r.can_tick()) continue;
+    games.push_back(r.game);
     if (r.game >= 0) {
       parts.push_back(game_part(r.game, upgrades::update::game_info(upgrades::update::game_at(r.game)).name));
     } else if (self_update_) {
@@ -2037,107 +2023,72 @@ void Launcher::update_all_go() {
   if (parts.empty()) return;
   upd_box_ = kRunBox;
   if (parts.size() > 1 || parts[0].key != "launcher") start_job("Updates", std::move(parts));  // the launcher alone: its own (kUpdateGo)
-  update_next();
+  group_.begin(core::Group::kEach, games);
 }
 
-// The next ticked one: a game as its own UPDATE would go (skipped if it started running meanwhile); the launcher last,
-// unless one failed (then it waits for UPDATE LAUNCHER). None left: how each went, and CLOSE.
-void Launcher::update_next() {
+// What the press's group asks of the launcher. A row at work runs as its game's own UPDATE would (counted the same); one
+// coming in the background already is waited for (BT-136).
+core::GroupRun::On Launcher::group_events() {
   using namespace upgrades::update;
-  for (size_t k = 0; k < upd_rows_.size(); ++k) {
-    UpdateRow& r = upd_rows_[k];
-    if (r.state != UpdateRow::kWaiting) continue;
-    if (r.game < 0) {
-      bool failed = false;
-      for (const UpdateRow& o : upd_rows_) failed = failed || o.state == UpdateRow::kFailed;
-      if ((failed && !upd_launcher_go_) || !self_update_) break;
-      r.state = UpdateRow::kGoing, upd_at_ = static_cast<int>(k);
-      std::printf("mw3: launcher: update all: %s %s: at work\n", r.name.c_str(), r.to.c_str());
-      update_ = self_update_, read_update_notes(), activate(kUpdateGo);
-      if (work()) return layout();
-      r.state = UpdateRow::kFailed, r.why = "it could not start", upd_at_ = -1;
-      continue;
-    }
-    const std::string key = std::string("game:") + game_info(game_at(r.game)).key;
-    if (running(r.game) || checks_[r.game].kind != GameCheck::kNewer) {  // started meanwhile; updated meanwhile
-      r.state = UpdateRow::kSkipped, r.why = running(r.game) ? "it's running" : "it's up to date already";
-      if (job_ && job_->has(key)) job_->drop(key, r.why);
-      std::printf("mw3: launcher: update all: %s %s: %s\n", r.name.c_str(), r.to.c_str(), update_words(r).c_str());
-      continue;
-    }
-    if (bg_game_ && bg_game_->game == r.game) {  // coming in the background already (BT-136): waited for (update_bg_row)
-      if (!bg_game_->held) {
-        r.state = UpdateRow::kGoing, upd_at_ = static_cast<int>(k), upd_bg_ = true;
-        std::printf("mw3: launcher: update all: %s %s: updating in the background: waited for\n", r.name.c_str(), r.to.c_str());
-        return layout();
-      }
-      r.state = UpdateRow::kSkipped, r.why = "it updates once it's closed";
-      if (job_ && job_->has(key)) job_->drop(key, r.why);
-      std::printf("mw3: launcher: update all: %s %s: %s\n", r.name.c_str(), r.to.c_str(), update_words(r).c_str());
-      continue;
-    }
-    r.state = UpdateRow::kGoing, upd_at_ = static_cast<int>(k);
-    std::printf("mw3: launcher: update all: %s %s: at work\n", r.name.c_str(), r.to.c_str());
-    install_game_now(r.game);
-    if (work()) return layout();
-    r.state = UpdateRow::kFailed, r.why = "it could not start", upd_at_ = -1;
-    if (job_ && job_->has(key)) job_->drop(key, r.why);
-  }
-  upd_box_ = kEndBox, upd_at_ = -1;
-  std::string said;
-  for (const UpdateRow& r : upd_rows_) said += (said.empty() ? "" : "; ") + r.name + " " + r.to + ": " + update_words(r);
-  std::printf("mw3: launcher: update all: ended: %s\n", said.c_str());
-  layout();
+  core::GroupRun::On on;
+  on.leave = [this](int i) -> std::string {
+    if (upd_box_ != kRunBox) return "";  // a DOWNLOAD's needs: each says itself why it can't be installed
+    return running(i) ? "it's running" : checks_[i].kind != GameCheck::kNewer ? "it's up to date already" : "";  // started or updated meanwhile
+  };
+  on.coming = [this](int i) { return !bg_game_ || bg_game_->game != i ? core::GroupRun::kNo : bg_game_->held ? core::GroupRun::kHeld : core::GroupRun::kNow; };
+  on.is_in = [this](int i) {
+    return std::any_of(upd_rows_.begin(), upd_rows_.end(), [&](const UpdateRow& r) { return r.game == i && r.to == game_version(tag_of(i)); });
+  };
+  on.start = [this](int i) {
+    if (i != core::Group::kLauncher) install_game_now(i);
+    else if (self_update_) update_ = self_update_, read_update_notes(), activate(kUpdateGo);
+    if (work() && upd_box_ == kRunBox) layout();
+    return work() != nullptr;
+  };
+  on.said = [this](const Item& i) {
+    if (upd_box_ == kRunBox) update_row_said(i);
+  };
+  on.over = [this] {
+    if (upd_box_ != kRunBox) return;
+    upd_box_ = kEndBox;
+    std::string said;
+    for (const UpdateRow& r : upd_rows_) said += (said.empty() ? "" : "; ") + r.name + " " + r.to + ": " + update_words(r);
+    std::printf("mw3: launcher: update all: ended: %s\n", said.c_str());
+    layout();
+  };
+  return on;
 }
 
-// The row waiting for its game's background update (run loop): done with it; or, when that failed or now waits for the
-// game to be closed, taken up again (update_next: the game's own UPDATE, or skipped).
-void Launcher::update_bg_row() {
-  if (!upd_bg_) return;
-  if (upd_box_ != kRunBox || upd_at_ < 0) return void(upd_bg_ = false);
-  UpdateRow& r = upd_rows_[upd_at_];
-  if (bg_game_ && bg_game_->game == r.game && !bg_game_->held) return;
-  upd_bg_ = false;
-  if (upgrades::update::game_version(tag_of(r.game)) == r.to) {
-    if (job_) job_->done(std::string("game:") + upgrades::update::game_info(upgrades::update::game_at(r.game)).key);
-    return update_row_done(true, false, "");
-  }
-  r.state = UpdateRow::kWaiting, upd_at_ = -1;
-  update_next();
+// UPDATE ALL's row at work, waited for or over: logged, and its part of the bar gone when it won't be filled.
+void Launcher::update_row_said(const Item& i) {
+  using G = core::Group;
+  const auto r = std::find_if(upd_rows_.begin(), upd_rows_.end(), [&](const UpdateRow& u) { return u.game == i.game; });
+  if (r == upd_rows_.end()) return;
+  const bool going = i.state == G::kWorking, waits = going && group_.background();
+  std::printf("mw3: launcher: update all: %s %s: %s\n", r->name.c_str(), r->to.c_str(), waits ? "updating in the background: waited for" : going ? "at work" : update_words(*r).c_str());
+  if (waits) return layout();
+  const std::string key = i.game < 0 ? std::string("launcher") : std::string("game:") + upgrades::update::game_info(upgrades::update::game_at(i.game)).key;
+  if (going || !job_ || !job_->has(key)) return;
+  if (i.state == G::kDone) job_->done(key);  // the background's update of it: no job of ours filled it
+  else job_->drop(key, i.state == G::kCanceled ? "canceled" : i.words);
 }
 
-// The row at work ended: done, failed (the job's own words) or canceled (CANCEL stops the rest too); then the next.
-void Launcher::update_row_done(bool ok, bool cancelled, const std::string& why) {
-  if (upd_at_ < 0 || upd_at_ >= static_cast<int>(upd_rows_.size())) return;
-  UpdateRow& r = upd_rows_[upd_at_];
-  upd_at_ = -1;
-  std::string w = why;
-  while (!w.empty() && (w.back() == '.' || w.back() == ' ')) w.pop_back();
-  if (!w.empty()) w[0] = static_cast<char>(std::tolower(static_cast<unsigned char>(w[0])));
-  r.state = ok ? UpdateRow::kDone : cancelled ? UpdateRow::kSkipped : UpdateRow::kFailed;
-  r.why = ok ? std::string() : cancelled ? "canceled" : w.empty() ? "it did not finish" : w;
-  std::printf("mw3: launcher: update all: %s %s: %s\n", r.name.c_str(), r.to.c_str(), update_words(r).c_str());
-  const std::string key = r.game < 0 ? std::string("launcher") : std::string("game:") + upgrades::update::game_info(upgrades::update::game_at(r.game)).key;
-  if (!ok && job_ && job_->has(key)) job_->drop(key, r.why);
-  if (cancelled)
-    for (UpdateRow& o : upd_rows_)
-      if (o.state == UpdateRow::kWaiting) o.state = UpdateRow::kSkipped, o.why = "canceled";
-  update_next();
-}
-
-void Launcher::after_game_work(const own::Result& r) {
-  if (upd_box_ == kRunBox && upd_at_ >= 0) return update_row_done(r.ok, r.cancelled, r.summary);
-  if (!r.ok) update_queue_.clear();
-  next_update();
+const core::Group::Item* Launcher::row_item(const UpdateRow& r) const {
+  for (const Item& i : group_.group().items())
+    if (i.game == r.game) return &i;
+  return nullptr;
 }
 
 // A row's words at its right end: what it waits for, its progress, how it ended.
 std::string Launcher::update_words(const UpdateRow& r) const {
-  switch (r.state) {
-    case UpdateRow::kAsk: return r.running ? "running: close it to update" : r.alone ? "for all users: use its UPDATE" : r.game < 0 ? "last: it restarts" : "";
-    case UpdateRow::kWaiting: return upd_box_ == kEndBox ? "not yet: it restarts" : "waiting";
-    case UpdateRow::kGoing: {
-      if (upd_bg_) return "updating in the background";
+  using G = core::Group;
+  const Item* i = row_item(r);
+  if (!i && upd_box_ == kAskBox) return r.running ? "running: close it to update" : r.alone ? "for all users: use its UPDATE" : r.game < 0 ? "last: it restarts" : "";
+  if (!i) return r.running ? "skipped: it's running" : r.alone ? "for all users: use its UPDATE" : "left for now";
+  switch (i->state) {
+    case G::kWaiting: return upd_box_ == kEndBox ? "not yet: it restarts" : "waiting";
+    case G::kWorking: {
+      if (group_.background()) return "updating in the background";
       if (!work()) return "starting";
       const int phase = work()->phase;
       if (phase == 1) {  // the bytes in, of the release's file
@@ -2148,20 +2099,22 @@ std::string Launcher::update_words(const UpdateRow& r) const {
       if (r.game >= 0 && work()->by_itself && by_setup(r.game)) return "its own Setup updates it";
       return phase == 0 ? "starting" : phase == 3 ? "setting up" : "checking and installing";
     }
-    case UpdateRow::kDone: return "done";
-    case UpdateRow::kSkipped: return "skipped: " + r.why;
-    case UpdateRow::kFailed: return "failed: " + r.why;
-    case UpdateRow::kLeft: return r.running ? "skipped: it's running" : r.alone ? "for all users: use its UPDATE" : "left for now";
+    case G::kDone: return "done";
+    case G::kSkipped: return "skipped: " + i->words;
+    case G::kCanceled: return "skipped: canceled";
+    case G::kFailed: return "failed: " + i->words;
   }
   return "";
 }
 
 const char* Launcher::update_kind(const UpdateRow& r) const {
-  switch (r.state) {
-    case UpdateRow::kDone: return "good";
-    case UpdateRow::kFailed: return "bad";
-    case UpdateRow::kGoing: return "going";
-    case UpdateRow::kWaiting: return "dim";
+  using G = core::Group;
+  const Item* i = row_item(r);
+  switch (i ? i->state : G::kSkipped) {
+    case G::kDone: return "good";
+    case G::kFailed: return "bad";
+    case G::kWorking: return "going";
+    case G::kWaiting: return "dim";
     default: return "gray";
   }
 }
@@ -2277,9 +2230,9 @@ void Launcher::needs_go() {
     return ask_place(needs.game);  // INSTALL ANYWAY: a first install on its own, its place asked as without needs
   }
   start_job(needs.name, needs_parts(needs));
-  update_queue_ = needs.missing;
-  if (!needs.play) update_queue_.push_back(needs.game);
-  next_update();
+  std::vector<int> games = needs.missing;
+  if (!needs.play) games.push_back(needs.game);
+  group_.begin(core::Group::kNeeded, games);
 }
 
 // A card's first INSTALL (2026-11-22): where the game goes, the folder shown with CHANGE FOLDER; its pilots,
@@ -2508,7 +2461,7 @@ core::InstallEvents Launcher::install_events() {
   on.counted = [this](const core::Count& c) { counts_.update(counts_to(), c); };
   on.game_is_in = [this](const sdlfe::games::Done& d, const std::optional<core::Where>& placed, bool from_file, bool closing) { game_installed(d, placed, from_file, closing); };
   on.new_game_goes_on = [this](int i) { return get_original(i); };
-  on.goes_on = [this](const own::Result& r) { layout(), after_game_work(r); };
+  on.goes_on = [this](const own::Result& r) { layout(), group_.ended(r.ok, r.cancelled, r.summary); };
   on.file_checked = [this](const core::FilePicked& file, const sdlfe::games::FileCheck& check) { file_checked(file, check); };
   on.game_files_gone = [this](int i) {  // no longer named as the ones in use
     if (i == kMw3At) own::save_config_value(o_.write_dir, "install", "");
@@ -2722,7 +2675,7 @@ void Launcher::original_state_changed(int i) {
 // MW3_LAUNCHER_AUTO_ORIGINAL=1 (checks) or a live check, so no other check fetches anything it did not ask for.
 bool Launcher::auto_original() {
   if (catalog_.start_waits()) return false;
-  if (work() || wait_.on() || screen_ != kMain || asking_ || ask_pending_ || upd_box_ != kNoBox || !update_queue_.empty()) return false;
+  if (work() || wait_.on() || screen_ != kMain || asking_ || ask_pending_ || upd_box_ != kNoBox || group_.needs_wait()) return false;
   if (o_.check && !sdlfe::family::sdl_env("LAUNCHER_AUTO_ORIGINAL") && !live_check()) return false;
   for (int i = 0; i < upgrades::update::game_count(); ++i) {
     if (original_tried_[i] || game_bin(i).empty() || running(i) || games_.asking(i) || !games_[i].known) continue;
@@ -2751,7 +2704,6 @@ void Launcher::got_original(const core::Job::Ended& e, int i, const sdlfe::games
   screen_ = kMain;
   original_auto_ = false, original_panel_ = -1;
   if (!r.ok) {
-    if (r.cancelled) update_queue_.clear();  // CANCEL: a DOWNLOAD's needs stop here (2.0.1)
     // Kept until the player acts or the next start (the card's GET GAME FILES opens its files screen with RETRY).
     std::string said = r.summary;  // plain words (get_original's failure_words, the kit's own); the details logged
     while (!said.empty() && (said.back() == '.' || said.back() == ' ')) said.pop_back();
@@ -2770,13 +2722,13 @@ void Launcher::got_original(const core::Job::Ended& e, int i, const sdlfe::games
     if (i == kMw3At && !where.empty()) {
       own::save_install(o_.write_dir, where), o_.cfg_install = where;
       find_install();
-      if (install_.ok) return use_install(install_.dir, install_.version, status_), next_update();  // a DOWNLOAD's needs go on
+      if (install_.ok) return use_install(install_.dir, install_.version, status_), group_.ended(true, false, "");  // a DOWNLOAD's needs go on
     } else if (i == kPmAt && !where.empty()) {
-      return use_pm(where, status_), next_update();
+      return use_pm(where, status_), group_.ended(true, false, "");
     }
   }
   layout();
-  next_update();
+  group_.ended(true, r.cancelled, "");  // the game itself is in; a CANCEL stops a DOWNLOAD's needs here (2.0.1)
 }
 
 // MW1's card (docs/launcher.md, The cards): MechWarrior 1 Remake's `mw1` beside ours. Its MechWarrior (1989) is its
@@ -4098,7 +4050,7 @@ void Launcher::layout() {
           add(kUpdateCancel, "box", "CANCEL").kind = "flat", first_focus = static_cast<int>(buttons_.size()) - 1;
         } else {
           bool waits = false;  // the launcher, after a failure: UPDATE LAUNCHER (it restarts) or CLOSE
-          for (const UpdateRow& r : upd_rows_) waits = waits || (r.game < 0 && r.state == UpdateRow::kWaiting);
+          for (const UpdateRow& r : upd_rows_) waits = waits || (r.game < 0 && row_is(r, core::Group::kWaiting));
           if (waits) add(kUpdateLauncher, "box", "UPDATE LAUNCHER").kind = "amber", first_focus = static_cast<int>(buttons_.size()) - 1;
           add(kUpdateClose, "box", "CLOSE").kind = waits ? "flat" : "amber";
           if (!waits) first_focus = static_cast<int>(buttons_.size()) - 1;
@@ -4486,7 +4438,7 @@ UiModel Launcher::model() {
         bool waits = false, failed = false;
         for (const UpdateRow& r : upd_rows_) {
           m.items.push_back({r.name, r.from.empty() ? r.to : r.from + " \xe2\x86\x92 " + r.to, update_words(r), update_kind(r)});
-          waits = waits || (r.game < 0 && r.state == UpdateRow::kWaiting), failed = failed || r.state == UpdateRow::kFailed;
+          waits = waits || (r.game < 0 && row_is(r, core::Group::kWaiting)), failed = failed || row_is(r, core::Group::kFailed);
         }
         if (upd_box_ == kEndBox && waits && failed) m.text = "One didn't update, so the launcher waits for you: it restarts.";
         if (job_) m.fraction = static_cast<float>(std::clamp(job_->view(static_cast<double>(SDL_GetTicks()) / 1000.0).fraction, 0.0, 1.0));
@@ -5059,7 +5011,7 @@ void Launcher::use_install(const std::string& dir, const std::string& version, c
     clear_old_files(own.string(), "copy");
   }
   notes_refresh();
-  if (!update_queue_.empty()) {  // a DOWNLOAD's needs still to go (2.0.1): its notes wait for PLAY (mw3_ready, unseen)
+  if (group_.needs_wait()) {  // a DOWNLOAD's needs still to go (2.0.1): its notes wait for PLAY (mw3_ready, unseen)
     screen_ = kMain, layout();
     return;
   }
@@ -5477,7 +5429,7 @@ void Launcher::activate(int id) {
           sdlfe::write_update_note(o_.write_dir, sdlfe::own_version(), upgrades::update::plain_version(release.tag), *from_github);
         if (e.closing) return;
         status_ = r.summary, status_good_ = r.ok || r.cancelled;
-        if (upd_box_ == kRunBox && upd_at_ >= 0) update_row_done(r.ok, r.cancelled, r.summary);  // UPDATE ALL's last: its row
+        if (upd_box_ == kRunBox) group_.ended(r.ok, r.cancelled, r.summary);  // UPDATE ALL's last: its row
         else screen_ = kUpdateScreen, layout();
         if (!r.ok || sdlfe::family::sdl_env("UPDATE_NO_RESTART")) return;  // checks keep this launcher
         if (!file->empty() && !start_detached(*file)) status_ = "Installed. Start the " + sdlfe::family::get().launcher + " again.";
@@ -5541,12 +5493,11 @@ void Launcher::activate(int id) {
         const upgrades::update::Asset* a = sdlfe::self_asset(self_update_->release);
         start_job("The " + sdlfe::family::get().launcher, {{"launcher", "the launcher's update", a ? static_cast<uint64_t>(a->size) : 0}});
       }
-      update_next();
+      group_.launcher_go();
       break;
     case kUpdateCancel:
       if (upd_box_ == kRunBox) {
-        if (work()) work()->cancel = true;  // the one at work stops; the rest are canceled with it (update_row_done)
-        else if (std::exchange(upd_bg_, false)) update_row_done(false, true, "");  // only the wait: the background update goes on
+        if (!group_.cancel() && work()) work()->stop();  // the one at work stops; the rest are canceled as it ends
         break;
       }
       upd_box_ = kNoBox, upd_rows_.clear(), layout();
@@ -5554,8 +5505,8 @@ void Launcher::activate(int id) {
     case kUpdateClose: {  // what was updated, on the status line
       std::string done, failed;
       for (const UpdateRow& r : upd_rows_) {
-        if (r.state == UpdateRow::kDone) done += (done.empty() ? "" : ", ") + r.name + " " + r.to;
-        if (r.state == UpdateRow::kFailed) failed += (failed.empty() ? "" : ", ") + r.name;
+        if (row_is(r, core::Group::kDone)) done += (done.empty() ? "" : ", ") + r.name + " " + r.to;
+        if (row_is(r, core::Group::kFailed)) failed += (failed.empty() ? "" : ", ") + r.name;
       }
       status_ = (done.empty() ? std::string() : "Updated: " + done + ".") + (failed.empty() ? "" : (done.empty() ? "" : " ") + std::string("Not updated: ") + failed + ".");
       status_good_ = failed.empty();
@@ -5717,6 +5668,7 @@ void Launcher::activate(int id) {
       break;
     }
     case kCancel:
+      group_.cancel();
       if (work()) work()->stop();
       break;
     default: break;
@@ -5764,7 +5716,7 @@ std::string Launcher::quit_words() {
   if (goes_on_by_itself()) {
     if (work()->kind == core::Job::kUninstall) return name(work()->game) + " is almost uninstalled. You can quit now: the rest finishes by itself.";
     const bool setup = work()->game >= 0 && by_setup(work()->game);
-    const bool more = upd_box_ == kRunBox && std::any_of(upd_rows_.begin(), upd_rows_.end(), [](const UpdateRow& r) { return r.state == UpdateRow::kWaiting; });
+    const bool more = upd_box_ == kRunBox && group_.group().any(core::Group::kWaiting);
     return name(work()->game) + (setup ? "'s own Setup is updating it. " : "'s update is almost done. ") + (more ? "If you quit now, it finishes by itself, and what is not updated yet keeps the version it has." : "You can quit now: it finishes by itself.");
   }
   if (upd_box_ == kRunBox) return "Your updates are still being installed. If you quit now, the one at work stops, and what is not updated yet keeps the version it has.";
@@ -6487,7 +6439,7 @@ LauncherChoice Launcher::run() {
     take_games_check();
     take_self_check();
     take_bg_game();
-    update_bg_row();
+    group_.look();
     if (quit_box_ && !quit_loses_work()) close_quit_box("the work ended: the launcher stays open");
     if (quit_box_ && quit_by_itself_ != goes_on_by_itself()) {  // handed over (or UPDATE ALL's next) under the question
       std::printf("mw3: launcher: quit: now: %s\n", quit_words().c_str());

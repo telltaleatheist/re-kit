@@ -136,18 +136,17 @@ void Launcher::fill_jobs(state::State* s) {
   }
   for (size_t k = 0; rows && k < upd_rows_.size(); ++k) {
     const UpdateRow& r = upd_rows_[k];
-    if (r.state == UpdateRow::kLeft || r.state == UpdateRow::kAsk) continue;  // unticked: nothing asked of it
-    static const std::map<int, const char*> kStates = {{UpdateRow::kWaiting, "waiting"}, {UpdateRow::kGoing, "working"}, {UpdateRow::kDone, "done"},
-                                                       {UpdateRow::kSkipped, "skipped"}, {UpdateRow::kFailed, "failed"}};
+    const Item* i = row_item(r);
+    if (!i) continue;  // unticked: nothing asked of it
     state::Job j;
     j.id = press + "." + std::to_string(k), j.kind = r.game < 0 ? "launcher_update" : "update", j.game = key(r.game), j.group = press;
-    j.status = kStates.at(r.state), j.title = r.name, j.words = update_words(r), j.can_cancel = r.state == UpdateRow::kWaiting || r.state == UpdateRow::kGoing;
+    j.status = core::Group::name(i->state), j.title = r.name, j.words = update_words(r), j.can_cancel = i->state == core::Group::kWaiting || i->state == core::Group::kWorking;
     j.to = r.to;
     if (!r.from.empty()) j.from = r.from;
-    if (r.state == UpdateRow::kFailed) j.error = state::Error{"", {}, r.why, {}};
+    if (i->state == core::Group::kFailed) j.error = state::Error{"", {}, i->words, {}};
     s->jobs.push_back(std::move(j));
   }
-  if (work() && !(rows && upd_at_ >= 0)) {
+  if (work() && !(rows && group_.group().any(core::Group::kWorking))) {
     static const std::map<int, const char*> kKinds = {
         {core::Job::kLook, "files_look"}, {core::Job::kKitLook, "files_look"}, {core::Job::kInstallIt, "files_install"}, {core::Job::kKitInstall, "files_install"},
         {core::Job::kAddDisc, "files_add"}, {core::Job::kConvert, "movies_convert"}, {core::Job::kMoveData, "data_move"}, {core::Job::kRemoveData, "data_remove_old"},
@@ -170,7 +169,7 @@ void Launcher::fill_jobs(state::State* s) {
     j.title = work()->title, j.words = p.stage, j.part = p.message, j.fraction = std::clamp(p.fraction, 0.0, 1.0);
     s->jobs.push_back(std::move(j));
   }
-  for (const int i : update_queue_) {  // a needed game's turn, or the game's after them
+  for (const int i : group_.needs_wait() ? group_.group().waiting() : std::vector<int>()) {  // a needed game's turn, or the game's after them
     state::Job j;
     j.id = press + "." + entry(i).key, j.kind = "install", j.game = key(i), j.group = press, j.status = "waiting", j.title = entry(i).name;
     s->jobs.push_back(std::move(j));
