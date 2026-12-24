@@ -260,12 +260,12 @@ TEST(one_family_launcher_find_screen_follows_what_the_game_takes) {
     return s;
   };
   const Screen kite = find();
-  EXPECT(has(kite.r.log, "PICK A FOLDER") && kite.box[0].h == 128 && kite.plates.size() == 4);  // 64 at twice the layout's size
+  EXPECT(has(kite.r.log, "PICK A FOLDER") && kite.box[0].h == 128 && kite.plates.size() == 4 && has(kite.r.state, "\"takes_folder\": true"));  // 64 at twice the layout's size
   w.put("one-file");
   for (const bool set_up : {false, true}) {
     if (set_up) w.put("ready");
     const Screen s = find();
-    EXPECT(has(s.r.log, "PICK A FILE") && !has(s.r.log, "PICK A FOLDER") && s.plates.size() == (set_up ? 2u : 3u));
+    EXPECT(has(s.r.log, "PICK A FILE") && !has(s.r.log, "PICK A FOLDER") && s.plates.size() == (set_up ? 2u : 3u) && has(s.r.state, "\"takes_folder\": false"));
     EXPECT(!has(s.r.log, "cut to fit") && has(s.r.log, "find words: The Kite Chronicles") && has(s.r.log, "unpacked into your user folder.\n"));
     EXPECT(s.box[0].h >= 4 * 42 && s.box[0].h < 5 * 42);  // four lines of 21
     const int more = s.box[0].h - kite.box[0].h;

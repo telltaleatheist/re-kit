@@ -387,7 +387,7 @@ Finder = {game: "mw3", words: "MechWarrior 3 needs your own copy of the game. Sh
   found: [{id: "c1", name: "Mech3", words: "MechWarrior 3 1.2", folder: "D:/", in_use: true, in_place: false,
            lacks: ["music"]}],      // name: the file's or folder's own
   refused?: Error,                  // why the last pick was no good
-  can_add: ["music"], can_download: true}
+  can_add: ["music"], can_download: true, takes_folder: true}  // takes_folder false: PICK A FILE alone
 
 Controls = {game: "chr", devices: [{id: "d0", name: "Keyboard", status: "usual", words: "The game's keys"}],  // set_up | usual | unknown
   setting_up?: {device: "d1", words: "PRESS FIRE", step: 3, steps: 12, can_skip: true,

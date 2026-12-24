@@ -104,7 +104,7 @@ struct Finder {
   std::vector<Found> found;
   std::optional<Error> refused;
   std::vector<std::string> can_add;
-  bool can_download = false;
+  bool can_download = false, takes_folder = true;
 };
 struct Controls {
   std::string game;

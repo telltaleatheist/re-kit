@@ -412,27 +412,93 @@ struct LauncherUi::Impl {
     }
     return changed;
   }
-  // The find screen's words are the game's own, and some need more lines than the box a family's stylesheet gives them:
-  // the box then grows to hold them, and what is under it, down to BACK's row, moves down by as much.
+  // The find screen's rows, kept off one another (BT-237, BT-243): a family's stylesheet places them for three lines of
+  // words and one big button. The words' box grows to hold the game's words and what is under it moves down by as much;
+  // a row still on the one above moves down to clear it. Rows that would then reach BACK take the empty room under the
+  // words first, then lose height, and their second lines where those no longer fit.
   void make_room() {
     Rml::Element* box = m.screen == "find" ? doc->QuerySelector(".find .box") : nullptr;
     if (!box) return;
-    const std::string key = m.words + "|" + std::to_string(renderer.scale);
+    struct Row {
+      Rml::Element* e;
+      std::vector<Rml::Element*> plates;
+      float top = 0, bottom = 0, shift = 0;
+    };
+    std::vector<Row> rows;
+    Rml::Element* foot = nullptr;
+    const Rml::Vector2i window = context->GetDimensions();
+    std::string key = std::to_string(window.x) + "x" + std::to_string(window.y) + "|" + m.words + "|" + m.status;
+    for (int i = 0; i < box->GetParentNode()->GetNumChildren(); ++i) {
+      Rml::Element* e = box->GetParentNode()->GetChild(i);
+      key += "|" + e->GetAttribute<Rml::String>("filled", "");
+      if (e->IsClassSet("foot")) foot = e;
+      else if (e != box) rows.push_back({e, {}});
+    }
     if (box->GetAttribute<Rml::String>("room", "") == key) return;
     box->SetAttribute("room", key);
-    std::vector<Rml::Element*> under;
-    for (int i = 0; i < box->GetParentNode()->GetNumChildren(); ++i)
-      if (Rml::Element* e = box->GetParentNode()->GetChild(i); e != box && !e->IsClassSet("foot")) under.push_back(e);
     box->RemoveProperty(Rml::PropertyId::Height), box->RemoveProperty(Rml::PropertyId::MinHeight);
-    for (Rml::Element* e : under) e->RemoveProperty(Rml::PropertyId::MarginTop);
+    for (Row& r : rows) {
+      r.e->RemoveProperty(Rml::PropertyId::MarginTop);
+      for (int i = 0; i < r.e->GetNumChildren(); ++i)
+        if (Rml::Element* b = r.e->GetChild(i); b->GetTagName() == "btn") {
+          r.plates.push_back(b), b->RemoveProperty(Rml::PropertyId::Height);
+          if (Rml::Element* sub = b->QuerySelector(".sub")) sub->RemoveProperty(Rml::PropertyId::Display), b->SetClass("two", true);
+        }
+    }
     context->Update();
-    const float given = box->GetOffsetHeight();
+    const auto top_of = [](Rml::Element* e) { return e->GetAbsoluteOffset(Rml::BoxArea::Border).y; };
+    const float given = box->GetOffsetHeight(), gap = 4.0f * renderer.scale;
     box->SetProperty(Rml::PropertyId::MinHeight, Rml::Property(given, Rml::Unit::PX));
     box->SetProperty(Rml::PropertyId::Height, Rml::Property(Rml::Style::Height::Auto));
     context->Update();
-    const float more = std::ceil(box->GetOffsetHeight() - given);
-    if (more > 0)
-      for (Rml::Element* e : under) e->SetProperty(Rml::PropertyId::MarginTop, Rml::Property(more, Rml::Unit::PX));
+    rows.erase(std::remove_if(rows.begin(), rows.end(), [](const Row& r) { return r.e->IsClassSet("empty"); }), rows.end());
+    const float words_end = top_of(box) + box->GetOffsetHeight();
+    float shift = std::ceil(box->GetOffsetHeight() - given), above = words_end;
+    for (size_t i = 0; i < rows.size(); ++i) {
+      Row& r = rows[i];
+      r.top = top_of(r.e), r.bottom = r.plates.empty() ? r.top + r.e->GetOffsetHeight() : top_of(r.plates.back()) + r.plates.back()->GetOffsetHeight();
+      const float least = above + (i > 0 && !rows[i - 1].plates.empty() ? gap : 0.0f);
+      if (r.top + shift < least - 0.5f) shift = std::ceil(least - r.top);
+      r.shift = shift, above = r.bottom + shift;
+    }
+    const auto first = std::find_if(rows.begin(), rows.end(), [](const Row& r) { return !r.plates.empty(); });
+    float over = foot && foot->GetNumChildren() > 0 ? std::ceil(above + gap - top_of(foot->GetChild(0))) : 0.0f;
+    if (over > 0 && first != rows.end()) {
+      float said = 0;  // the status between the words and the buttons
+      for (auto r = rows.begin(); r != first; ++r) said += r->bottom - r->top;
+      const float take = std::clamp(first->top + first->shift - words_end - said - gap, 0.0f, over);
+      for (auto r = first; r != rows.end(); ++r) r->shift -= take;
+      for (auto r = rows.begin(); r != first; ++r) r->shift = std::min(r->shift, first->top + first->shift - said - r->top);
+      over -= take;
+      std::vector<std::vector<Rml::Element*>> lines;  // the buttons by the line they are on
+      float all = 0, last = -1;
+      for (const Row& r : rows)
+        for (Rml::Element* b : r.plates) {
+          if (const float y = top_of(b); lines.empty() || y != last) lines.emplace_back(), last = y, all += b->GetOffsetHeight();
+          lines.back().push_back(b);
+        }
+      if (over > 0) {
+        const float part = std::max(0.0f, all - over) / all;
+        float lost = 0;
+        for (auto r = first; r != rows.end(); ++r) {
+          r->shift -= lost;
+          for (const std::vector<Rml::Element*>& line : lines) {
+            if (line[0]->GetParentNode() != r->e) continue;
+            const float was = line[0]->GetOffsetHeight(), now = std::floor(was * part);
+            lost += was - now;
+            for (Rml::Element* b : line) {
+              Rml::Element* sub = b->QuerySelector(".sub");
+              Rml::Element* label = b->QuerySelector(".label");
+              if (sub && label && label->GetLineHeight() + sub->GetLineHeight() + 2.0f * renderer.scale > now)  // their words come later (fit)
+                sub->SetProperty(Rml::PropertyId::Display, Rml::Property(Rml::Style::Display::None)), b->SetClass("two", false);
+              b->SetProperty(Rml::PropertyId::Height, Rml::Property(now, Rml::Unit::PX));
+            }
+          }
+        }
+      }
+    }
+    for (Row& r : rows)
+      if (r.shift != 0) r.e->SetProperty(Rml::PropertyId::MarginTop, Rml::Property(r.shift, Rml::Unit::PX));
     context->Update();
   }
   void light() {

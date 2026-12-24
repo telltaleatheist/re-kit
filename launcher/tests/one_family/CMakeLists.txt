@@ -32,11 +32,11 @@ if(MSVC)  # as a family's own: no console
   target_link_options(zephyr PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)
 endif()
 
-add_executable(one_family_tests ${kit}/tests/main.cpp test_one_family.cpp)
+add_executable(one_family_tests ${kit}/tests/main.cpp test_one_family.cpp test_find_screen.cpp $<TARGET_OBJECTS:zephyr_family>)
 target_include_directories(one_family_tests PRIVATE ${kit}/tests)
 target_compile_definitions(one_family_tests PRIVATE REKIT_TEST_TMP_ROOT="${CMAKE_BINARY_DIR}" ZEPHYR="$<TARGET_FILE:zephyr>"
                            ZEPHYR_FORGOT="$<TARGET_FILE:zephyr_forgot>" KITE="$<TARGET_FILE:kite>" ASSETS="${assets}" CATALOG="${CMAKE_CURRENT_SOURCE_DIR}/games.json")
-target_link_libraries(one_family_tests PRIVATE rekit rekit_test_build SDL3::SDL3)
+target_link_libraries(one_family_tests PRIVATE rekit rekit_test_build rekit_launcher)
 set_target_properties(one_family_tests PROPERTIES CXX_STANDARD 20)
 add_dependencies(one_family_tests zephyr zephyr_forgot kite)
 
@@ -46,4 +46,5 @@ if(NOT WIN32)  # every run watched for reads and writes out of bounds
   endforeach()
   target_link_options(zephyr PRIVATE -fsanitize=address)
   target_link_options(zephyr_forgot PRIVATE -fsanitize=address)
+  target_link_options(one_family_tests PRIVATE -fsanitize=address)
 endif()

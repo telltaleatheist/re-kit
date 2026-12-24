@@ -196,7 +196,7 @@ std::optional<state::Finder> Launcher::fill_finder() {
   if (i < 0) return {};
   state::Finder f;
   f.game = entry(i).key, f.words = kit_files_ >= 0 ? kit_ask_.find_words : files_pm_ ? kFindWordsPm : kFindWords;
-  f.pick_words = kit_files_ >= 0 ? kit_ask_.find_sub : kFindSub, f.searching = looks;
+  f.pick_words = kit_files_ >= 0 ? kit_ask_.find_sub : kFindSub, f.searching = looks, f.takes_folder = kit_files_ < 0 || kit_ask_.folders;
   if (screen_ == kCopies)
     for (const Copy& c : copies_)
       f.found.push_back({"c" + std::to_string(f.found.size() + 1), fs::path(c.path).filename().string(), (files_pm_ ? "Pirate's Moon " : "MechWarrior 3 ") + c.version,

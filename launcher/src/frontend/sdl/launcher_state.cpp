@@ -110,7 +110,7 @@ std::string json(const Finder& f) {
                          return json_object({{"id", t(c.id)}, {"name", t(c.name)}, {"words", t(c.words)}, {"version", t(c.version)}, {"folder", t(c.folder)},
                                              {"in_use", b(c.in_use)}, {"in_place", b(c.in_place)}, {"lacks", texts(c.lacks)}});
                        })},
-                      {"refused", maybe(f.refused, [](const Error& e) { return json(e); })}, {"can_add", texts(f.can_add)}, {"can_download", b(f.can_download)}});
+                      {"refused", maybe(f.refused, [](const Error& e) { return json(e); })}, {"can_add", texts(f.can_add)}, {"can_download", b(f.can_download)}, {"takes_folder", b(f.takes_folder)}});
 }
 std::string json(const Controls& c) {
   return json_object({{"game", t(c.game)}, {"devices", all(c.devices, [](const Controls::Device& d) {
