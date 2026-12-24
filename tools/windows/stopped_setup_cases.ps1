@@ -134,6 +134,7 @@ function Fail-Text([string]$text) {
   $at = [regex]::Matches($text, '(?m)^Source: .*DestDir: "\{app\}".*$')
   return $text.Insert($at[$at.Count - 1].Index, "Source: `"{#Dist}\README.txt`"; DestDir: `"{app}\README.txt\x`"; Flags: ignoreversion`r`n")
 }
+New-Item -ItemType Directory -Force "$Work\setups" | Out-Null  # the compiles run together: two making it gave I/O error 183
 $building = @()
 function Build([string]$name, [string]$text, [string]$dist, [string]$version) {
   $iss = Join-Path (Join-Path $tree $issDir) "$name.iss"; $out = Join-Path $Work "setups\$name"

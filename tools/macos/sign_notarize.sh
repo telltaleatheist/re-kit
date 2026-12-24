@@ -50,11 +50,12 @@ decide() {
   NOTARIZE=0 WHY=""
   if [ "$ID" = "-" ]; then WHY="no RE_SIGN_IDENTITY (ad hoc)"
   elif [ -z "$PROFILE" ]; then WHY="no RE_NOTARY_PROFILE"
-  elif ! xcrun notarytool history --keychain-profile "$PROFILE" >/dev/null 2>&1; then
-    WHY="no notarytool profile \"$PROFILE\" in the keychain (xcrun notarytool store-credentials)"
+  elif ! WHY=$(xcrun notarytool history --keychain-profile "$PROFILE" 2>&1 >/dev/null); then
+    WHY="notarytool can't use the profile \"$PROFILE\": ${WHY:-no reason given}
+(A missing profile and a locked Mac screen give the same words: unlock it first.)"
   else NOTARIZE=1; fi
   if [ "$NOTARIZE" = 0 ] && [ "$ALLOW" != 1 ]; then
-    echo "refused: this DMG would not be notarized: $WHY. Set RE_ALLOW_UNSIGNED=1 for a build not for release." >&2
+    printf '%s\n' "refused: this DMG would not be notarized: $WHY" "Set RE_ALLOW_UNSIGNED=1 for a build not for release." >&2
     exit 1
   fi
 }
