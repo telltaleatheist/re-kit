@@ -423,7 +423,7 @@ void walk_archive(ArchiveReader& r, const std::string& path, const std::vector<S
       for (const detail::CueTrackAt& t : cue.audio) {
         const auto wav = wavs.find(lower(dir + t.file));
         const detail::CueSound s = t.kind == "wav" && wav != wavs.end() ? wav->second : detail::CueSound{t.kind, 0, -1};
-        if (s.kind.empty()) detail::list_audio(&f, t, dir + t.file, s);
+        if (s.kind.empty()) disc->list_audio(&f, t, dir + t.file, s);
         else f.audio_other.push_back({dir + t.file, t.number, s.kind, t.alone});
       }
       if (!cue.audio.empty()) break;  // a second cue sheet of the same image

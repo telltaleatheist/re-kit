@@ -241,7 +241,7 @@ bool on_disk(const std::string& path, const SourceRules& rules, std::vector<Foun
   return true;
 }
 
-const detail::DiscModule kDiscModule = {image_entry, cue_text, on_disk, detail::cue_wav_sound, cue_left_words};
+const detail::DiscModule kDiscModule = {image_entry, cue_text, on_disk, detail::cue_wav_sound, cue_left_words, detail::list_audio};
 
 }  // namespace
 

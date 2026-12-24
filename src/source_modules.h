@@ -61,6 +61,7 @@ struct DiscModule {
   bool (*on_disk)(const std::string& path, const SourceRules& rules, std::vector<Found>* finds, std::string* detail);
   CueSound (*wav_sound)(const std::vector<uint8_t>& head);  // cue_wav_sound
   std::string (*left_words)(const std::vector<CueOther>& tracks, const std::vector<std::string>& plays);  // cue_left_words
+  void (*list_audio)(Found* f, const CueTrackAt& t, const std::string& entry, const CueSound& s);  // the function above
 };
 
 // The registered disc module; null when none is.
