@@ -5,11 +5,17 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
+#include <map>
+#include <memory>
+#include <mutex>
 #include <set>
+#include <thread>
 
 #include "narrow.h"
 
@@ -71,18 +77,14 @@ bool ends(const std::string& s, const char* suffix) {
 }
 bool image_name(const std::string& l) { return ends(l, ".iso") || ends(l, ".bin") || ends(l, ".img") || ends(l, ".nrg"); }
 
-bool fits(const SearchHints& h, const std::string& lname, uint64_t size) {
-  for (const SearchHints::KnownFile& k : h.known_files)
-    if ((!k.name.empty() && lower(k.name) == lname) || (k.size != 0 && k.size == size)) return true;
-  return false;
-}
-
 // One of the game's own endings (SearchHints::endings).
 bool named_ending(const SearchHints& h, const std::string& lname) {
   return std::any_of(h.endings.begin(), h.endings.end(), [&](const std::string& e) {
     return !e.empty() && ends(lname, ((e[0] == '.' ? "" : ".") + lower(e)).c_str());
   });
 }
+
+constexpr size_t kMostDropIns = 200;  // a caller may read each whole, all the way down
 
 // A folder's files and folders, as the directory gives them: names, sizes and kinds only.
 struct Entry {
@@ -116,36 +118,120 @@ std::vector<Entry> listing(const fs::path& dir) {
   return out;
 }
 
-void candidates_in(const SearchHints& h, const fs::path& dir, std::vector<std::string>* out) {
-  const std::vector<Entry> files = listing(dir);
-  auto stem = [](const std::string& l) { return l.substr(0, l.rfind('.')); };
-  auto bin_beside = [&](const Entry& cue) -> const Entry* {
-    for (const Entry& e : files)
-      if (!e.dir && ends(e.lname, ".bin") && stem(e.lname) == stem(cue.lname)) return &e;
-    return nullptr;
-  };
-  for (const Entry& e : files) {
-    if (e.dir) continue;
-    bool take = false;
-    if (ends(e.lname, ".cue")) {
-      // Its .bin is the track data: it is the one whose name or size is known (a cue is a few hundred bytes).
-      const Entry* bin = bin_beside(e);
-      take = bin && (h.known_files.empty() || fits(h, bin->lname, bin->size) || fits(h, e.lname, e.size) || named_ending(h, e.lname));
-    } else if (ends(e.lname, ".bin")) {
-      const bool cue_beside = std::any_of(files.begin(), files.end(), [&](const Entry& c) {
-        return !c.dir && ends(c.lname, ".cue") && stem(c.lname) == stem(e.lname);
-      });
-      take = !cue_beside && (h.known_files.empty() || fits(h, e.lname, e.size) || named_ending(h, e.lname));
-    } else if (image_name(e.lname)) {
-      take = h.known_files.empty() || fits(h, e.lname, e.size) || named_ending(h, e.lname);
-    } else if (ends(e.lname, ".zip") || ends(e.lname, ".7z")) {
-      take = fits(h, e.lname, e.size) || named_ending(h, e.lname);
-    } else {
-      take = named_ending(h, e.lname);
-    }
-    if (take && std::find(out->begin(), out->end(), e.path) == out->end()) out->push_back(e.path);
+// A file that may be the game's. `rank`: 0 a known file's name and size, 1 one of the two, 2 the rest.
+struct Candidate {
+  std::string path;
+  int rank = 2;
+};
+
+int known_rank(const SearchHints& h, const std::string& lname, uint64_t size) {
+  int best = 2;
+  for (const SearchHints::KnownFile& k : h.known_files) {
+    const bool name = !k.name.empty() && lower(k.name) == lname, same = k.size != 0 && k.size == size;
+    if ((name || k.name.empty()) && (same || k.size == 0) && (name || same)) return 0;
+    if (name || same) best = 1;
   }
+  return best;
 }
+
+// One place's look (Downloads, a drive), read on a thread nothing waits for past its time: a network folder that stopped
+// answering holds the thread, not the search.
+struct PlaceLook {
+  using Clock = std::chrono::steady_clock;
+  SearchHints h;
+  fs::path place;
+  fs::path stalls;  // checks (REKIT_SEARCH_STALL): this folder answers nothing for a minute
+  std::mutex m;
+  std::condition_variable cv;
+  std::vector<Candidate> found;
+  bool opened = false, done = false, cut = false;
+  Clock::time_point until;  // from the place's opening (`opened`)
+
+  bool late() {
+    std::lock_guard<std::mutex> g(m);
+    return opened && Clock::now() >= until;
+  }
+  // Every entry's name is looked at; only an image's, an archive's or a file with one of the game's endings is asked for
+  // its size. No links, no hidden folders. `subs` gets the folders. False: out of time (what was read is kept).
+  bool read(const fs::path& dir, std::vector<fs::path>* subs) {
+    std::error_code ec;
+    auto it = fs::directory_iterator(dir, fs::directory_options::skip_permission_denied, ec);
+    {
+      std::lock_guard<std::mutex> g(m);
+      if (!opened) opened = true, until = Clock::now() + std::chrono::milliseconds(h.place_ms);
+    }
+    cv.notify_all();
+    if (dir == stalls) std::this_thread::sleep_for(std::chrono::minutes(1));
+    std::vector<Entry> files;
+    std::map<std::string, size_t> bins;  // a .bin by its stem
+    std::set<std::string> cues;
+    const auto stem = [](const std::string& l) { return l.substr(0, l.rfind('.')); };
+    bool whole = true;
+    size_t n = 0;
+    for (; !ec && it != fs::directory_iterator(); it.increment(ec)) {
+      if (++n % 64 == 0 && late()) {
+        whole = false;
+        break;
+      }
+      std::error_code e;
+      std::string name;
+      Entry en;
+      if (!narrow(it->path().filename(), &name)) continue;
+      en.lname = lower(name);
+      const bool cue = ends(en.lname, ".cue"), bin = ends(en.lname, ".bin");
+      const bool wanted = cue || image_name(en.lname) || ends(en.lname, ".zip") || ends(en.lname, ".7z") || named_ending(h, en.lname);
+      if (it->is_symlink(e) || !narrow(it->path(), &en.path)) continue;
+      if (it->is_directory(e)) {
+        if (subs && name.rfind('.', 0) != 0) subs->push_back(it->path());
+        continue;
+      }
+      if (!wanted || !it->is_regular_file(e)) continue;
+      en.size = it->file_size(e);
+      if (e) continue;
+      if (bin) bins[stem(en.lname)] = files.size();
+      if (cue) cues.insert(stem(en.lname));
+      files.push_back(std::move(en));
+    }
+    std::vector<Candidate> got;
+    for (const Entry& e : files) {
+      int rank = known_rank(h, e.lname, e.size);
+      const bool own = named_ending(h, e.lname);
+      if (ends(e.lname, ".cue")) {
+        // Its .bin is the track data: it is the one whose name or size is known (a cue is a few hundred bytes).
+        const auto b = bins.find(stem(e.lname));
+        if (b == bins.end()) continue;
+        rank = std::min(rank, known_rank(h, files[b->second].lname, files[b->second].size));
+      } else if (ends(e.lname, ".bin") && cues.count(stem(e.lname))) {
+        continue;
+      }
+      if (rank < 2 || own || (h.known_files.empty() && (image_name(e.lname) || ends(e.lname, ".cue")))) got.push_back({e.path, rank});
+    }
+    std::sort(got.begin(), got.end(), [](const Candidate& a, const Candidate& b) { return lower(a.path) < lower(b.path); });
+    std::lock_guard<std::mutex> g(m);
+    found.insert(found.end(), got.begin(), got.end());
+    return whole;
+  }
+  void run() {
+#if defined(_WIN32)
+    SetThreadErrorMode(SEM_FAILCRITICALERRORS, nullptr);  // no "There is no disk in the drive" box
+#endif
+    bool whole = false;
+    try {
+      std::vector<fs::path> subs;
+      whole = read(place, &subs);
+      std::sort(subs.begin(), subs.end());
+      for (const fs::path& d : subs) {
+        if (!whole) break;
+        whole = !late() && read(d, nullptr);
+      }
+    } catch (const std::exception&) {  // what was read before it is kept
+      whole = false;
+    }
+    std::lock_guard<std::mutex> g(m);
+    opened = done = true, cut = !whole;
+    cv.notify_all();
+  }
+};
 
 #if defined(_WIN32)
 std::vector<fs::path> known_folder(const KNOWNFOLDERID& id) {
@@ -187,14 +273,38 @@ std::vector<std::string> download_candidates(const SearchHints& h, const std::st
 #endif
   places.insert(places.end(), usb.begin(), usb.end());
   std::set<std::string> seen;
+  std::vector<std::shared_ptr<PlaceLook>> looks;  // side by side: a slow one takes no time from the others
   for (const fs::path& place : places) {
-    std::error_code ec;
     std::string at;
-    if (!fs::is_directory(place, ec) || !narrow(place, &at) || !seen.insert(at).second) continue;
-    candidates_in(h, place, &out);
-    for (const Entry& e : listing(place))
-      if (e.dir) candidates_in(h, fs::path(e.path), &out);
+    if (!narrow(place, &at) || !seen.insert(at).second) continue;
+    auto look = std::make_shared<PlaceLook>();
+    look->h = h, look->place = place;
+    if (const char* s = std::getenv("RE_KIT_TEST") ? std::getenv("REKIT_SEARCH_STALL") : nullptr; s && *s) look->stalls = s;
+    std::thread([look] { look->run(); }).detach();
+    looks.push_back(look);
   }
+  std::vector<Candidate> all;
+  const auto began = PlaceLook::Clock::now();
+  const auto time = std::chrono::milliseconds(h.place_ms), grace = std::chrono::milliseconds(300);
+  for (const auto& look : looks) {
+    std::unique_lock<std::mutex> g(look->m);
+#if defined(__APPLE__)
+    look->cv.wait(g, [&] { return look->opened; });  // macOS asks the player about Downloads: their answer has no limit
+#else
+    look->cv.wait_until(g, began + time + grace, [&] { return look->opened; });
+#endif
+    // The thread stops by itself at `until` and keeps what it read; one that hangs is left behind.
+    look->cv.wait_until(g, look->opened ? look->until + grace : began + time + grace, [&] { return look->done; });
+    if (!look->done || look->cut) {
+      std::string at;
+      narrow(look->place, &at);
+      std::fprintf(stderr, "rekit: %s took over %d ms to look through: not all of it was\n", at.c_str(), h.place_ms);
+    }
+    all.insert(all.end(), look->found.begin(), look->found.end());
+  }
+  std::stable_sort(all.begin(), all.end(), [](const Candidate& a, const Candidate& b) { return a.rank < b.rank; });
+  for (const Candidate& c : all)
+    if (std::find(out.begin(), out.end(), c.path) == out.end()) out.push_back(c.path);
   return out;
 }
 
@@ -346,12 +456,23 @@ std::vector<std::string> install_candidates(const SearchHints& h, const std::str
     std::vector<std::string> subs;
     std::error_code e;
     for (auto it = fs::directory_iterator(place, fs::directory_options::skip_permission_denied, e);
-         !e && it != fs::directory_iterator() && subs.size() < 200; it.increment(e)) {
+         !e && it != fs::directory_iterator(); it.increment(e)) {
       std::error_code e2;
       std::string name, at;
       if (it->is_directory(e2) && narrow(it->path().filename(), &name) && name.rfind('.', 0) != 0 && narrow(it->path(), &at)) subs.push_back(at);
     }
+    // Those named as the game's folders first; then by name.
+    const auto known = [&](const std::string& d) {
+      const std::string n = lower(fs::path(d).filename().string());
+      const auto same = [&](const std::string& f) { return lower(fs::path(f).filename().string()) == n; };
+      return std::any_of(h.other_folders.begin(), h.other_folders.end(), same) || std::any_of(h.installer_folders.begin(), h.installer_folders.end(), same);
+    };
     std::sort(subs.begin(), subs.end());
+    std::stable_partition(subs.begin(), subs.end(), known);
+    if (subs.size() > kMostDropIns) {
+      std::fprintf(stderr, "rekit: %s holds %zu folders: the first %zu are looked in\n", place.c_str(), subs.size(), kMostDropIns);
+      subs.resize(kMostDropIns);
+    }
     for (const std::string& d : subs) add(d);
   }
   return out;

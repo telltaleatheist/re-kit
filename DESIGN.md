@@ -668,6 +668,11 @@ folder down, by the same names and sizes. A game with a search of its own sets
 `SearchHints::scan_usb` for `find_download`. On the Mac it never does: macOS would
 ask the player about a drive before they had chosen anything.
 
+**A crowded or slow folder.** The search looks at every name in Downloads and the
+other places, and opens only a file that could be the game's, the known ones first.
+A place gets five seconds (`SearchHints::place_ms`), then what was read is judged: a
+network folder that stopped answering doesn't hold the search.
+
 **Checks.** `REKIT_PLACES=<folder>` stands in for every place and drive, and a test
 run (`RE_KIT_TEST`) without it has none. The kit's tests always set it.
 

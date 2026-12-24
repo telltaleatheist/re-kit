@@ -1,6 +1,7 @@
 // The install search (rekit/search.h) on Linux and the Mac: Wine and bottle
 // prefixes under a made-up home, the home folder's own, the program's folder.
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <stdexcept>
@@ -148,6 +149,67 @@ TEST(search_downloads_name_files_by_name_or_size_without_opening_any) {
   h.known_files.push_back({"link.nrg", 0});
   EXPECT(!has(rekit::download_candidates(h, home), home + "/Downloads/link.nrg"));
 #endif
+}
+
+// Downloads holding thousands of files (BT-251): the game's is found though it comes last, in the folder and one down,
+// the known ones first (name and size, then one of them); a folder that stops answering is left after its time.
+TEST(search_downloads_finds_the_game_among_thousands_of_files) {
+  const std::string home = std::string(REKIT_TEST_TMP) + "/crowded-home", down = home + "/Downloads";
+  fs::remove_all(fs::path(home));
+  for (int i = 0; i < 5000; ++i) {
+    const char* const ending[] = {".zip", ".iso", ".txt", ".jpg", ".pdf"};
+    touch(down + "/a file " + std::to_string(i) + ending[i % 5], 10);
+  }
+  for (int i = 0; i < 1000; ++i) touch(down + "/crowded/a file " + std::to_string(i) + ".zip", 10);
+  touch(down + "/crowded/zz game.zip", 500);
+  touch(down + "/x renamed.zip", 777);  // the known size alone
+  touch(down + "/b.3ds", 5);            // the game's ending alone
+  touch(down + "/zz game.zip", 777);    // name and size
+  rekit::SearchHints h;
+  h.known_files = {{"zz game.zip", 777}};
+  h.endings = {".3ds"};
+  const auto clock = [] { return std::chrono::steady_clock::now(); };
+  const auto ms = [&](std::chrono::steady_clock::time_point t) { return static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(clock() - t).count()); };
+  auto t = clock();
+  const std::vector<std::string> c = rekit::download_candidates(h, home);
+  std::printf("  6,000 files looked at in %d ms\n", ms(t));
+  std::vector<std::string> names;
+  for (const std::string& p : c) names.push_back(fs::path(p).lexically_relative(down).generic_string());
+  for (const std::string& n : names) std::printf("  %s\n", n.c_str());
+  EXPECT(names == std::vector<std::string>({"zz game.zip", "x renamed.zip", "crowded/zz game.zip", "b.3ds"}));
+#if !defined(_WIN32)
+  // The folder one down stops answering: what Downloads itself gave is kept, and the search goes on.
+  const char* kit = std::getenv("RE_KIT_TEST");
+  const std::string kept = kit ? kit : "";
+  setenv("RE_KIT_TEST", "1", 1);
+  setenv("REKIT_SEARCH_STALL", (down + "/crowded").c_str(), 1);
+  h.place_ms = 1500;
+  t = clock();
+  const std::vector<std::string> slow = rekit::download_candidates(h, home);
+  const int took = ms(t);
+  unsetenv("REKIT_SEARCH_STALL");
+  if (kit) setenv("RE_KIT_TEST", kept.c_str(), 1);
+  else unsetenv("RE_KIT_TEST");
+  std::printf("  with a folder that doesn't answer: %d ms, %zu found\n", took, slow.size());
+  EXPECT(slow.size() == 3 && took >= 1400 && took < 10000);
+#endif
+  fs::remove_all(fs::path(home));
+}
+
+// A program in a folder of many folders (a crowded Downloads): the game's own names first, then by name.
+TEST(search_drop_in_takes_the_games_own_names_first) {
+  const std::string place = std::string(REKIT_TEST_TMP) + "/crowded-place";
+  fs::remove_all(fs::path(place));
+  for (int i = 0; i < 300; ++i) fs::create_directories(place + "/a folder " + std::to_string(1000 + i));
+  fs::create_directories(place + "/program"), fs::create_directories(place + "/zz Game");
+  rekit::SearchHints h;
+  h.other_folders = {"Games/zz Game"};
+  const std::vector<std::string> c = rekit::install_candidates(h, place + "/program");
+  const auto at = [&](const std::string& n) { return std::find_if(c.begin(), c.end(), [&](const std::string& p) { return fs::path(p) == fs::path(place + "/" + n); }) - c.begin(); };
+  const auto end = static_cast<std::ptrdiff_t>(c.size());
+  EXPECT(at("zz Game") < at("a folder 1000") && at("a folder 1000") < at("a folder 1150") && at("a folder 1150") < end);
+  EXPECT(at("a folder 1299") == end);  // two hundred of them
+  fs::remove_all(fs::path(place));
 }
 
 TEST(search_disc_drives_stand_in_folders) {

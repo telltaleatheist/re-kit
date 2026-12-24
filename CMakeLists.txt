@@ -60,6 +60,8 @@ if(NOT REKIT_COMMIT)
   set(REKIT_COMMIT unknown)
 endif()
 set_property(SOURCE src/update.cpp APPEND PROPERTY COMPILE_DEFINITIONS REKIT_KIT_VERSION="${REKIT_COMMIT}")
+find_package(Threads REQUIRED)  # the search reads each place on a thread of its own
+target_link_libraries(rekit_usage INTERFACE Threads::Threads)
 foreach(o rekit_objs rekit_disc_objs rekit_cdaudio_objs rekit_cabinets_objs)
   target_link_libraries(${o} PUBLIC rekit_usage)
   # Position-independent: a game may link the kit into a shared library (mech3-pm-re's libpmprobe.so; GNU ld refuses

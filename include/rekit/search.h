@@ -50,20 +50,24 @@ struct SearchHints {
   // The Mac's one look in ~/Downloads (macOS asks the player once). false for a game that downloads its own files
   // when no copy is found: on the Mac it reads no protected folder at all. Windows and Linux ignore it.
   bool mac_downloads = true;
+  // How long a place (Downloads, a USB drive) may take to read, its folders with it; then what was read is what is
+  // judged, said on stderr. On the Mac from its opening on, as macOS may be asking the player.
+  int place_ms = 5000;
 };
 
 // The folders in order, each once: the registry's, the installer's defaults,
 // the hand-picked ones (on Linux and the Mac those of every Windows prefix
 // found, then the home folder's), then the program's places: `program_dir`,
 // the folder above it, beside the Mac's .app and the folder holding $APPIMAGE,
-// each followed by its subfolders (drop_in, up to 200 a place, by name).
+// each followed by its subfolders (drop_in, up to 200 a place: those with a name from the hints first, then by name).
 // Windows-only parts are skipped elsewhere.
 std::vector<std::string> install_candidates(const SearchHints& hints, const std::string& program_dir);
 
 // Files that may be the game's, in the home folder's Downloads, Desktop and Documents (`home` "": the real ones, or
 // under RE_KIT_TEST the folder REKIT_SEARCH_HOME names; on Windows the known folders, a Desktop or Documents moved
 // to OneDrive too): each folder's own files and those of its
-// folders one level down (up to 200 entries a folder, by name, no links, no hidden folders). A file is named when its
+// folders one level down (every entry, no links, no hidden folders; hints.place_ms a place, BT-251). Those that fit a
+// known file by name and size come first, then those by one of the two, then the rest; each in the places' order, by name. A file is named when its
 // extension is a disc image's or an archive's (.zip .7z) and it fits `hints.known_files` by name or size (see there),
 // or when it has one of `hints.endings`, from the directory's entry alone: nothing is opened. A .cue is named when a .bin beside it fits, and its .bin not
 // again; a .bin alone is named as an image. Read-only. With `hints.scan_usb` and no `home` given, then the USB drives

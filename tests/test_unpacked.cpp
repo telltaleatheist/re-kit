@@ -114,9 +114,9 @@ TEST(search_a_game_names_the_endings_its_files_have) {
   EXPECT(names(rekit::download_candidates(h, home.string())) == (Names{"x.iso"}));
   h.known_files = {{"known.zip", 0}};
   EXPECT(names(rekit::download_candidates(h, home.string())) == (Names{"known.zip"}));
-  // Named ones beside those, in any case, with the dot or without.
+  // Named ones after those (the known come first, BT-251), in any case, with the dot or without.
   h.endings = {".3DS", "cia"};
-  EXPECT(names(rekit::download_candidates(h, home.string())) == (Names{"a.cia", "cart.3ds", "known.zip", "Other.3DS"}));
+  EXPECT(names(rekit::download_candidates(h, home.string())) == (Names{"known.zip", "a.cia", "cart.3ds", "Other.3DS"}));
   // The setup's own search looks there for a game that names an ending and nothing else, and takes the file.
   ProcessEnv t("RE_KIT_TEST", "1"), at("REKIT_SEARCH_HOME", home.string());
   int unpacks = 0;
