@@ -1123,7 +1123,7 @@ bool is_appimage(const std::string& p) {
   return e == ".appimage";
 }
 std::string cfg_path(const std::string& write_dir, const std::string& key) {
-  std::ifstream f(fs::path(write_dir) / "mw3.cfg");
+  std::ifstream f(fs::path(write_dir) / sdlfe::family::get().settings_file);
   std::string line;
   while (std::getline(f, line)) {
     if (!line.empty() && line.back() == '\r') line.pop_back();
@@ -1223,7 +1223,7 @@ void Launcher::resolve_games() {
   for (int i = 0; i < upgrades::update::game_count() && !o_.write_dir.empty(); ++i)
     games_place_[i] = cfg_path(o_.write_dir, std::string("games_") + upgrades::update::game_info(upgrades::update::game_at(i)).key),
     files_place_[i] = cfg_path(o_.write_dir, std::string("files_") + upgrades::update::game_info(upgrades::update::game_at(i)).key);
-  games_root_ = sdlfe::games::root_moved(sdlfe::games::root(o_.hidden), (fs::path(o_.write_dir) / "mw3.cfg").string());
+  games_root_ = sdlfe::games::root_moved(sdlfe::games::root(o_.hidden), (fs::path(o_.write_dir) / sdlfe::family::get().settings_file).string());
   for (int i = 0; i < upgrades::update::game_count(); ++i)
     family_[i] = sdlfe::games::family_place(upgrades::update::game_at(i), o_.hidden, &family_why_[i]);
   if (!family_[0].empty())
@@ -2670,7 +2670,7 @@ void Launcher::finish_move(int i, const sdlfe::games::Moved& m) {
 // The game's install= (MechWarrior 3's and Pirate's Moon's mw3.cfg, the launcher's pm_install=) following its game
 // files carried into L, before the older copy goes.
 sdlfe::games::Repoint Launcher::repoint(int i) {
-  std::vector<std::string> cfgs = {(fs::path(o_.write_dir) / "mw3.cfg").string()};
+  std::vector<std::string> cfgs = {(fs::path(o_.write_dir) / sdlfe::family::get().settings_file).string()};
   if (i == 1 && !pm_wd().empty()) cfgs.push_back((fs::path(pm_wd()) / "mw3.cfg").string());
   return [cfgs](const std::string& from, const std::string& to) {
     for (const std::string& c : cfgs) rekit::data_folder::retarget_config(c, {{from, to}});
@@ -4931,6 +4931,7 @@ void Launcher::mw3_notes_seen() {
 // Pirate's Moon's usual settings folder, as mw3pm finds it: BattleTech/Pirate's Moon, a player's earlier
 // MicroProse/Pirate's Moon moved across once (usual_folder; MW3_USUAL_FOLDER's sibling in checks).
 std::string Launcher::pm_usual() const {
+  if (!sdlfe::family::knows("pm")) return {};
   if (sdlfe::family::env("USUAL_FOLDER")) {
     const std::string mw3 = own::usual_folder();
     return mw3.empty() ? std::string() : (fs::path(mw3).parent_path() / "Pirate's Moon").string();

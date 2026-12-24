@@ -837,8 +837,9 @@ std::string root(bool hidden) {
 
 std::string root_moved(const std::string& root, const std::string& cfg) {
   if (root.empty() || sdlfe::family::env("GAMES_DIR")) return root;
+  if (!rekit::family().old_folder) return root;
   const fs::path base = fs::path(root).parent_path().parent_path();
-  const fs::path old = base / rekit::kOldOrg / sdlfe::family::get().name / "games";
+  const fs::path old = base / rekit::family().old_folder / sdlfe::family::get().name / "games";
   std::error_code ec;
   if (!fs::is_directory(old, ec)) return root;
 #if defined(REKIT_LAUNCHER_PACKAGE)
@@ -1898,8 +1899,8 @@ std::vector<Found> found_elsewhere(u::Game g, const std::string& user_folder, bo
 #if defined(__APPLE__)
     // Read as they are (2026-11-30): default_family_root makes a probe file in /Applications/BattleTech, and a search
     // only reads.
-    roots.push_back((fs::path(rekit::applications_folder()) / rekit::kFamilyOrg).string());
-    if (const char* home = std::getenv("HOME"); home && *home) roots.push_back((fs::path(home) / "Applications" / rekit::kFamilyOrg).string());
+    roots.push_back((fs::path(rekit::applications_folder()) / rekit::family().folder).string());
+    if (const char* home = std::getenv("HOME"); home && *home) roots.push_back((fs::path(home) / "Applications" / rekit::family().folder).string());
 #else
     for (const bool all : {false, true}) roots.push_back(rekit::default_family_root(all));
 #endif

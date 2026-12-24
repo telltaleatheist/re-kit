@@ -145,7 +145,7 @@ std::string media_dir(const std::string& install, const std::string& write_dir) 
 
 bool save_config_value(const std::string& write_dir, const std::string& key, const std::string& value) {
   if (write_dir.empty()) return false;
-  const fs::path cfg = fs::path(write_dir) / "mw3.cfg";
+  const fs::path cfg = fs::path(write_dir) / sdlfe::family::get().settings_file;
   std::error_code ec;
   if (fs::exists(cfg, ec) && !std::ifstream(cfg)) return false;  // never replaced by this key alone
   CfgLines c = read_cfg_lines(cfg);

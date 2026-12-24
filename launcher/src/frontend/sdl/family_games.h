@@ -20,6 +20,11 @@ struct KnownGame {
   std::string bin_name;  // that program's file name, without .exe ("mw3pm")
 };
 const std::vector<KnownGame>& known_games();
+inline bool knows(const char* key) {
+  for (const KnownGame& g : known_games())
+    if (g.key == key) return true;
+  return false;
+}
 
 // Where a game's copies installed without the launcher are found, by the catalog's key (any game): its Setups'
 // uninstall keys (the same every version; the newest last), the folder its Setups used before the family folder, its

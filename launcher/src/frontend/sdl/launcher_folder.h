@@ -9,18 +9,18 @@
 
 namespace sdlfe::own {
 
-// MechWarrior 3's data folder as the launcher tells the kit (its settings file mw3.cfg; the launcher's own
-// narrow_paths_utf8 and path_from_config): the same record mech3::data_folder gives it, so a move reads the same.
+// The launcher's data folder as it tells the kit (the family's settings file; the launcher's own narrow_paths_utf8 and
+// path_from_config). BattleTech's is MechWarrior 3's: the same record mech3::data_folder gives, so a move reads the same.
 const rekit::data_folder::Game& data_game();
 
 // A portable launcher's folder (rekit/portable.h: portable.txt beside it on Windows), the family root it installs the
 // games into; "" when it isn't portable.
 std::string portable_root();
 
-// The usual place, BattleTech/<game>, or a portable launcher's <its folder>/<game>/user-data; MW3_USUAL_FOLDER names another (checks). An earlier MicroProse/<game> is moved
+// The usual place, <family>/<game> (none: the launcher's own_folder, family.h), or a portable launcher's <its folder>/<game>/user-data; MW3_USUAL_FOLDER names another (checks). An earlier <old_folder>/<game> is moved
 // across once in a package (rekit::data_folder::family_move), never in a development build.
 // MW3_PREF_ROOT (checks): SDL's pref path is <it>/<family>/<game> instead.
-std::string usual_folder(const char* game = "MechWarrior 3");
+std::string usual_folder(const char* game = nullptr);
 
 // `dir` set to the folder to use, through the pointer. One that cannot be used is said and asked about again (a
 // drive to connect), never replaced by a fresh folder: false when the player quits, or at once when `ask` is false.

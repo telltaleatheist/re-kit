@@ -66,7 +66,8 @@ A family's repo (mw3-re for BattleTech, retro-re for the retro family) holds onl
 - `family.json`, baked in at build time:
   - the name;
   - the product's names (window title, program file, Mac app, the Windows Setup's AppId and its name);
-  - the write folder's name;
+  - its names on the player's disk (BT-177): the write folder (`own_folder`), an earlier family folder (`old_folder`, `""`
+    for none), the root record (`root_record`) and the settings file (`settings_file`), all required;
   - the look file (the theme, BT-85);
   - the catalog's addresses, the counts address and the download page;
   - the update's repos and asset name patterns, including old names still served;

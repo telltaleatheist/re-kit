@@ -75,6 +75,9 @@ function(rekit_add_launcher target)
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${A_FAMILY} ${A_CATALOG})
   file(READ ${A_FAMILY} family)
   string(JSON program GET "${family}" program)
+  foreach(key own_folder old_folder root_record settings_file)  # names on the player's disk: one forgotten stops here
+    string(JSON name GET "${family}" ${key})
+  endforeach()
   string(JSON sources GET "${family}" sources)
   file(READ ${A_CATALOG} catalog)
   # One raw literal each: MSVC takes up to 16380 bytes in one.

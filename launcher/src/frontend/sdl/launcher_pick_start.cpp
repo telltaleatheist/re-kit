@@ -82,8 +82,8 @@ Start find(u::Game g, const Looks& l) {
         const std::string dir = l.setup_location(std::string(key));
         if (is_dir(dir) && !program_in(dir, l.os, program).empty() && at(dir, "its Setup " + std::string(key), &s)) return s;
       }
-    if (!l.user_programs.empty() && at(join(join(l.user_programs, rekit::kFamilyOrg), name), "the family folder (only for me)", &s)) return s;
-    if (!l.program_files.empty() && at(join(join(l.program_files, rekit::kFamilyOrg), name), "the family folder (all users)", &s)) return s;
+    if (!l.user_programs.empty() && at(join(join(l.user_programs, rekit::family().folder), name), "the family folder (only for me)", &s)) return s;
+    if (!l.program_files.empty() && at(join(join(l.program_files, rekit::family().folder), name), "the family folder (all users)", &s)) return s;
     if (p && !p->older.empty())
       for (const std::string& parent : {l.user_programs, l.program_files})
         if (!parent.empty() && at(join(parent, p->older), "an earlier Setup's folder", &s)) return s;
@@ -106,7 +106,7 @@ Start find(u::Game g, const Looks& l) {
         if (under(app, l.applications) || (!l.home.empty() && under(app, join(l.home, "Applications")))) return {app, "its bundle id"};
       if (!ours.empty()) return {ours.front(), "its bundle id"};
     }
-    if (!l.applications.empty() && at(join(join(l.applications, rekit::kFamilyOrg), name), "the family folder", &s)) return s;
+    if (!l.applications.empty() && at(join(join(l.applications, rekit::family().folder), name), "the family folder", &s)) return s;
     if (!l.family_root.empty() && at(join(l.family_root, name), "the recorded family folder's game folder", &s)) return s;
     if (at(l.applications, "Applications", &s)) return s;
   } else {

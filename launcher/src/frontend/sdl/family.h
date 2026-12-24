@@ -21,6 +21,11 @@ struct Family {
   std::string product;         // its older name, still in its update words and its folders' marks ("MechWarrior 3 Rebuild")
   std::string app;             // its Mac app in a sentence ("MW3 Rebuild": "the MW3 Rebuild app")
   std::string box_title;       // its error boxes' title ("MechWarrior 3")
+  // Names on the player's disk, never changed once a family has a release:
+  std::string own_folder;      // the launcher's user folder, <user data>/<name>/<own_folder> (BattleTech's is "MechWarrior 3")
+  std::string old_folder;      // an earlier name of <name>, moved from once ("MicroProse"); "" none
+  std::string root_record;     // the file that says where the games are installed ("battletech-root.txt")
+  std::string settings_file;   // the launcher's key=value file in its user folder ("mw3.cfg")
   std::string counts_host;     // the counts' site, in the settings' words
   std::string setup_app_id;    // its Windows Setup's AppId (no braces)
   std::vector<std::string> self_repos;  // the repos its own releases come from, newest first
@@ -28,6 +33,7 @@ struct Family {
 };
 
 const Family& get();
+void tell_kit();  // the kit's family (rekit/family.h) from these: at the start, before any folder lookup
 
 // The family's variable `name` (without the prefix): std::getenv's, or SDL_getenv's (SDL's copy of the environment).
 const char* env(const char* name);

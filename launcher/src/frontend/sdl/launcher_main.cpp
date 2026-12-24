@@ -79,9 +79,9 @@ std::string beside(const char* env, const char* name) {
   return fs::is_regular_file(p, ec) ? p.string() : std::string();
 }
 
-// mw3.cfg's install= and mw1_game= (the game's own settings file, shared).
+// The settings file's install= and mw1_game= (BattleTech's mw3.cfg: MechWarrior 3's own, shared).
 void read_config(const std::string& write_dir, sdlfe::LauncherOptions& o) {
-  std::ifstream f(fs::path(write_dir) / "mw3.cfg");
+  std::ifstream f(fs::path(write_dir) / sdlfe::family::get().settings_file);
   std::string line;
   while (std::getline(f, line)) {
     if (!line.empty() && line.back() == '\r') line.pop_back();
@@ -97,6 +97,7 @@ void read_config(const std::string& write_dir, sdlfe::LauncherOptions& o) {
 
 int main(int argc, char** argv) {
   sdlfe::live_output();  // before the first line
+  sdlfe::family::tell_kit();  // before any folder is looked up
   if (sdlfe::crash_box_main(argc, argv)) return 0;
 #ifndef _WIN32
   // MW3 alone's AppImage starts this launcher: asked its status, or started by another launcher that linked it
@@ -200,7 +201,7 @@ int main(int argc, char** argv) {
   if (!hidden_log && !o.write_dir.empty()) sdlfe::crash_report_install(sdlfe::family::get().program.c_str(), o.write_dir + "/" + sdlfe::family::get().program + ".log", true);
   if (!appimage_kept.empty()) std::printf("mw3: launcher: kept from the programs it starts (the AppImage's): %s\n", appimage_kept.c_str());
   // Pirate's Moon's folder in place before its saved path is read (family_move; its old nested folder mw3pm's own).
-  if (!write_dir_given && !sdlfe::family::env("USUAL_FOLDER")) sdlfe::own::usual_folder("Pirate's Moon");
+  if (!write_dir_given && !sdlfe::family::env("USUAL_FOLDER") && sdlfe::family::knows("pm")) sdlfe::own::usual_folder("Pirate's Moon");
   read_config(o.write_dir, o);
   if (!o.write_dir.empty() && sdlfe::apply_stage_at_start(o.write_dir, argc, argv)) {  // BT-136: a staged update put in place and started
     SDL_Quit();

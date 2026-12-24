@@ -17,7 +17,8 @@ namespace fs = std::filesystem;
 const rekit::data_folder::Game& data_game() {
   static const rekit::data_folder::Game g = [] {
     rekit::data_folder::Game k;
-    k.title = "MechWarrior 3", k.configs = {"mw3.cfg"}, k.log_prefix = "mw3: ";
+    const sdlfe::family::Family& f = sdlfe::family::get();
+    k.title = f.box_title, k.configs = {f.settings_file}, k.log_prefix = "mw3: ";
     k.plain_names_only = !narrow_paths_utf8();  // before Windows 10 1903 (docs/program.md, The data folder)
     k.path_from_text = [](const std::string& s) { return path_from_config(s); };
     return k;
@@ -32,13 +33,14 @@ std::string portable_root() {
 
 std::string usual_folder(const char* game) {
   if (const char* env = sdlfe::family::env("USUAL_FOLDER")) return env;
+  if (!game) game = sdlfe::family::get().own_folder.c_str();
   // Portable (2026-11-30): the game's own portable folder, as the copy installed beside the launcher finds it
   // (<launcher folder>\<game>\user-data), so the launcher and the game share it as they share the usual one.
   if (const std::string root = portable_root(); !root.empty()) return (fs::path(root) / game / rekit::kPortableData).string();
   std::string dir;
   // MW3_PREF_ROOT (checks, BT-135): SDL's pref path under it, as <root>/<family>/<game>; on Windows SDL's ignores
   // APPDATA, so a check's launcher would otherwise reach the real one.
-  if (const char* root = std::getenv("MW3_PREF_ROOT"); root && *root) {
+  if (const char* root = sdlfe::family::env("PREF_ROOT"); root && *root) {
     std::error_code ec;
     const fs::path d = fs::u8path(root) / sdlfe::family::get().name / game;
     fs::create_directories(d, ec);
@@ -72,7 +74,7 @@ bool names_usable(const std::string& data, bool ask) {
   const std::string text = "This version of Windows cannot use a folder whose name has letters outside plain English "
                            "(it needs Windows 10 version 1903 or later):\n\n" + (plain(program) ? data : program);
   std::fprintf(stderr, "mw3: %s\n", text.c_str());
-  if (ask) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "MechWarrior 3", text.c_str(), nullptr);
+  if (ask) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, sdlfe::family::get().box_title.c_str(), text.c_str(), nullptr);
   return false;
 }
 
@@ -94,7 +96,7 @@ bool data_folder_at_start(std::string* dir, bool ask, bool* pointer) {
     const SDL_MessageBoxButtonData buttons[] = {{SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, "Try again"},
                                                 {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Quit"}};
     SDL_MessageBoxData box{};
-    box.flags = SDL_MESSAGEBOX_ERROR, box.title = "MechWarrior 3", box.message = r.error.c_str();
+    box.flags = SDL_MESSAGEBOX_ERROR, box.title = sdlfe::family::get().box_title.c_str(), box.message = r.error.c_str();
     box.numbuttons = 2, box.buttons = buttons;
     int chose = 0;
     if (!SDL_ShowMessageBox(&box, &chose) || chose != 1) return false;
