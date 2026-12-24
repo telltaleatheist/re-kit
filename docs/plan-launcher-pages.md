@@ -679,8 +679,8 @@ it needs) comes as a finished sentence, code `game_says`. The contract would hav
 - **The base's own plain page** also shows when the family's page doesn't load or crashes twice in ten seconds. It lists
   the games with PLAY, says what happened and offers UPDATE THE LAUNCHER, so a bad page can always be replaced. If
   Chromium itself won't start, a system box says so and the update still runs at the start by itself.
-- Pages and base ship in one package, so in practice they match. This is for a family that lags behind the kit, and for
-  later, when pages are updated on their own (BT-258).
+- Pages and base ship in one package, so at a release they match. Between releases pages can be updated on their own
+  (section 3, BT-258).
 - **What a page may rely on,** from the first release on, as long as the number stays the same: an action's name, its
   input and what it does; the names and meaning of fields, statuses, questions and their choices, events and error codes;
   and the order in 2.1. Since step 8 `install`, `update`, `uninstall`, `install_file`, `locate` and `unlink` have these
@@ -688,9 +688,8 @@ it needs) comes as a finished sentence, code `game_says`. The contract would hav
 - **What it may not rely on:** any words, how long something takes, which job runs first beyond 2.6, or the lists being
   complete. A page shows a code it doesn't know as `failed`, with the words that came with it, and passes over a status,
   event or field it doesn't know.
-- **Open, for BT-258:** adding doesn't raise the number, so a newer page can meet an older base that lacks an action or
-  field it uses. It gets `unknown_action`, or nothing. Pages updated on their own need a way to say the oldest launcher
-  they work with.
+- **Adding doesn't raise the number,** so a newer page can meet an older base that lacks an action or field it uses. It gets
+  `unknown_action`, or nothing. So pages also name the oldest launcher they work with (3.1).
 
 ### 2.12 The same actions from a terminal
 
@@ -746,3 +745,224 @@ words, UPDATE ALL's box.
 
 Named now but needing work outside the core: `system`, `year`, `look`, links and banner items (catalog), `in_place` in a
 status (contract), repair, and each game's own settings as a list.
+
+## 3. Pages updated on their own (plan, BT-258)
+
+The launcher's look changes without a launcher release, from 3.0.0 on (decision 1094). **Nothing here is built yet.**
+Written against 6f745f1.
+
+**In short:**
+- The pages are one zip, signed with the games list's key. The signed games list says which one is the newest.
+- The launcher fetches it in the background, checks it, keeps it, and shows it from its next start.
+- The zip is never unpacked to the disk. The window reads it into memory once, checks the sum of those very bytes, and
+  serves the pages from there.
+- The newest pages win, always. A bad package is taken back by publishing the earlier pages under a new number.
+- A package whose page doesn't come up is passed over in the same start: the last good one is tried, then the app's own.
+- Games and the launcher itself are updated by the C++, whatever the page does. So a bad page can always be replaced.
+
+### 3.1 The package
+
+`battletech-pages-14.zip`: a plain zip (stored or deflated), `page.json` at its top, beside it the pages' files.
+
+```js
+{"interface": 1, "start": "index.html", "questions": "questions.css",   // as today (2.11)
+ "pages": "battletech",       // whose: must be this launcher's own name for them, a new field in family.json
+ "number": 14,                // rises by one with every package of this launcher, and is never used twice
+ "launcher": "3.0.0"}         // the oldest launcher it works with
+```
+
+- **The app's own pages have the same `page.json`,** number included, so the two can be compared.
+- **The oldest launcher is a version, not an interface number.** Adding an action doesn't raise the interface's number, and
+  a page can also need a fix in the base. A version covers both, and the check in 3.7 can run that very launcher. Each
+  launcher counts its own versions; its packages are its own too, so BattleTech's and Retro's never mix.
+- **What it may hold:** the types the window serves (`mime_type`: html, js, css, json, png, jpg, webp, svg, ttf, otf, woff2,
+  ogg, wav) and `.txt` for the fonts' licenses. Anything else refuses the whole package.
+- **Limits:** the zip 10 MB, all of it unpacked 20 MB, 300 files, a path 120 characters. Retro's pages are 0.3 MB today.
+- **Names:** letters, digits, `-`, `_`, `.` and `/`; no empty part, no part beginning with a dot; no two that differ only in
+  case. The names are only keys into memory, so none can point outside. The packing tool and the launcher both check.
+
+**Never unpacked to the disk** means there is no folder to escape from, nothing half unpacked after a power cut, and no
+file that can change between the check and the page.
+
+### 3.2 Where it is offered
+
+A line in the signed games list, beside `latest` and `next`:
+
+```js
+"launcher": {"latest": {...}, "next": {...},
+  "pages": [{"number": 14, "launcher": "3.0.0", "file": "battletech-pages-14.zip", "size": 412345, "sha256": "...",
+             "sig": ["..."],                      // the zip's own signature, a line for each key
+             "urls": ["https://reverse-engineered.com/launcher/pages/battletech-pages-14.zip", "https://github.com/..."]}]}
+```
+
+- **Why the list and not a file of its own:** the list is already signed, asked for at the start and every four hours, on
+  three addresses, kept for a start with no connection, and never replaced by an older one. A second signed file would
+  need all of that again. The cost: a change of pages is also a new revision of the list.
+- **Launchers before 3.0.0 ignore the field.** Unknown fields under `launcher` are passed over, as `next` was. To be shown
+  before it is published: `check_old_launchers_take.py --field pages`.
+- **Up to four entries,** for pages that need a newer launcher: older launchers go on getting theirs. A bad entry is left
+  out and the rest of the list kept.
+- **Addresses:** up to four, https, asked in order. The sum decides, so an address needs no trust. First the site, then
+  GitHub, then the mirror.
+- **GitHub and the mirror have them as releases of a small repo of their own** (`launcher-pages`, tags `battletech-14` and
+  `retro-3`). Not as releases of mw3-re: launchers up to 2.5.3 see only its newest 40, and pages would push the step
+  release out (decision 1064). Not as files in mw3-re: every version would stay in its history for good.
+- **Each launcher has its own** by its own list. Retro's needs two things first: a signing key in its `family.json`
+  (`keys` is empty, so it takes no fetched list at all today) and its list on the site.
+
+### 3.3 What is checked, and when
+
+| When | What |
+|---|---|
+| The list arrives | Its signature and revision, as today |
+| The package arrives | Size and sum as the list says; the zip's own signature; then its names, types and sizes; `page.json` agrees with the entry |
+| Each start | The signature of the kept zip, by the keys good now. So one signed with a key since revoked is not shown |
+| The window opens | It reads the file once and checks the sum of what it read before using any of it |
+
+- **Why a signature on the zip as well as the list's:** the last good package is no longer in the list, and has to be
+  checked at a start with no connection.
+- **Before the signature is good, nothing in the zip is read.** The reader is hardened all the same: today `Zip::read` takes
+  the room a file says it needs before anything has checked that number.
+- **Not covered:** a program that already runs as the player can change the launcher itself. This is no defense against that.
+
+**Which pages win:** of those that may be used, the highest `launcher`, then the highest `number`. The app's own win a tie.
+
+| May be used | |
+|---|---|
+| The app's own | always |
+| A kept package | signature good, its `launcher` not newer than this one, an interface this launcher has, not given up on (3.4) |
+
+- **An older package never replaces a newer one, without exception.** To take 14 back, 13's pages are published as 15 (3.7).
+  Then one rule covers every case, also a launcher that was closed for a month or is offline.
+- **After a launcher update** the same rule holds: the app's own pages win if they are newer or the same, else the package stays.
+- An entry taken out of the list changes nothing for those who have the package.
+
+### 3.4 When new pages come in, and when one doesn't come up
+
+**At the next start, never while the launcher is open.** Fetched and checked in the background, the package waits. A page
+closed while a game runs and opened again gets the same pages, as they are in memory. `launcher.pages` in the state says
+`{number: 14, waiting: 15}`, for a page that wants to tell the player.
+
+**A page has come up when all of this is true.** Today's `drawn` means only that two frames have passed, which an empty page
+reaches too.
+1. It has drawn: fonts and pictures in, two frames gone by.
+2. None of its scripts or stylesheets was missing, and none of its scripts ended in an error until then.
+3. There is something visible to press.
+
+The base's script looks, and the window tells the launcher. All three become part of what a page has to do (2.11).
+
+**The window gets the pages in order,** best first: the newest package, the last good one, the app's own. When one doesn't
+come up it goes on to the next by itself and says why. The player has seen nothing yet, as the window only shows itself
+once a page has drawn. Chromium isn't started again.
+
+| What happens | The package |
+|---|---|
+| A script's error, a missing script, nothing to press | given up on |
+| Its process ended or hangs before it has come up | given up on |
+| Not up after 20 seconds, or the launcher ended meanwhile | tried once more at the next start, then given up on |
+| It came up, and its process ended more than three times in a minute (today `failed ended`) | given up on; the next pages come in at once, the one time that happens in front of the player |
+
+- **Given up on** lasts until the launcher itself is updated, or a package with a newer number comes.
+- **A note, `trying`, is written before a package is opened** and taken away once it is up. It catches the case where the
+  launcher ends with its window (Mac). If the note can't be written, the app's own pages are used.
+- **The app's own pages are never given up on.** If they fail too, today's system box comes (`window_failed`).
+- **`last_time`** (window-opening, launcher-window.md) no longer stops the first try when a package was being opened:
+  the note already says what to avoid.
+- **What can't be noticed:** a page that comes up but where, say, the UPDATE button does nothing. For that there is a newer
+  package, which the C++ fetches whatever the page does, and `--own-pages`, a start with the app's own pages.
+- The base's own plain page (2.11) isn't built. With this chain it isn't needed: I'd drop it.
+
+### 3.5 When something is in the way
+
+In the data folder, beside `catalog/`: `pages/` with the zips, a `.sig` beside each, and `pages.json` (the last good number,
+the ones given up on, the launcher version that gave up). At most three zips: shown, last good, waiting. In a portable
+copy it is where `catalog/` is.
+
+| | |
+|---|---|
+| No connection | The kept pages, else the app's own. Nothing waits for the network |
+| A full disk | The room is looked at first. A failed write removes its own part, changes nothing else, and is tried again when the list is next fetched |
+| A damaged zip | Removed; the last good or the app's own; fetched again |
+| `pages.json` lost or damaged | Every kept package counts as untried |
+| The data folder can't be written | Nothing is fetched, and the app's own pages are used, as `trying` can't be written |
+| The data folder is moved, or its drive goes away | The open window has its pages in memory. A move first stops a fetch, and the kept zips are copied with the rest |
+| Two launchers | Each reads into memory, so neither can take pages from the other. A lock covers fetching and removing: the second does without. `trying` is a locked file, so an open one isn't taken for a crash |
+| The launcher closes during a fetch | The fetch stops at once, as every other does |
+
+**The switch "update the launcher by itself":** when it is off, I'd not fetch pages either, and take them with UPDATE ALL.
+Pages are code, and a player who said no to updates means that too. *Open: 3.9.*
+
+### 3.6 How the window serves them
+
+- `Options.pages` becomes a list: each a zip with its sum, or a folder. Folders stay for the app's own pages and for the
+  developer's option.
+- `Pages` (cef/pages.cc) gets one function, "this file's bytes", from the folder or from the zip in memory. Everything after
+  it is shared: types, rules, `start.js`, and `questions.css` with its fonts and pictures.
+- **The limits are the same lines of code for both:** `kRules`, `kAskRules`, no markup from text, only `launcher://`, the
+  actions checked twice. A test runs today's test of what a page can't do on a package too.
+- The window has no key and makes no decision about trust. The launcher checks the signature and gives it the sum.
+- New lines to the launcher: `up <n>` and `passed <n> <why>`. The lines' version stays 1, as no launcher with them is out.
+- The kit's `Zip` gets a way to read from memory, with the limits given before anything is inflated.
+
+### 3.7 The tool
+
+`tools/pages/pages.py` in the kit, for every launcher. Python, no private address in it.
+
+| Command | |
+|---|---|
+| `pack <folder>` | Checks names, types and limits, and that no page has inline script or a web address to load from. Writes the zip; the same files give the same bytes. Refuses a number that is already out |
+| `check <zip>` | Runs it on **the oldest launcher it names** and the newest, and keeps the result with the zip's sum. Once on each system |
+| `sign <zip>` | With `sign.py`'s keys. The lead's |
+| `publish <zip>` | Refuses without a good check from all three systems. Puts the file on its addresses, fetches it back from each and compares; only then writes the entry into `games.json`. The list goes out as always (`publish_catalog.py`) |
+| `take-back <n>` | Makes a new package, with the next number, from the pages before `<n>`. `launcher` stays `<n>`'s, so it wins wherever `<n>` did. Then `check`, `sign` and `publish` as for any other |
+
+**The check with the oldest launcher** needs that launcher's help, so this has to be in 3.0.0 itself:
+`<launcher> --check-pages <zip>`. It opens the window hidden, with a made-up state and no core behind it: every action is
+answered "ok" and nothing is done. It prints whether the page came up, its errors, and each action it asked for that this
+launcher lacks. It needs no signature, as nothing can happen and nothing is shown.
+- It finds an action only when the page asks for it. So the tool also compares every `launcher.ask("name"` in the scripts
+  with the names that launcher has (`--check-pages --names`). A name put together while running escapes both.
+- How it looks is for a person: `page-picture`, built from that release's tag and kept, makes the pictures.
+- A release of the launcher packs its own pages with the same tool, so its `number` is always right.
+
+**A bad package, step by step:** `take-back 14` makes 15; check; the lead signs; publish. A launcher that is open
+fetches it within four hours, one that is closed after its next start. Either way 14 can be seen once more, because the
+start never waits for the network.
+
+### 3.8 The commits, and what is tested
+
+Everything new is in the kit: `launcher/src/pages/` (a part of its own, no SDL, no Chromium), `src/window` and `tools/pages`.
+
+| No. | Commit | Tests | On |
+|---|---|---|---|
+| 1 | `Zip` from memory, with limits | Bad sizes, two files of one name, cut short; today's zip tests | Mac, Windows, Linux |
+| 2 | The list's `pages` | Good, bad and too many entries; an older launcher's reading (hub) | the three; released launchers: Mac |
+| 3 | The package and the keeper: check, keep, choose, `trying`, giving up, locks | Every row of 3.3 to 3.5, with made-up versions, a test key, a revoked key, a full disk, a folder that can't be written, two at once | the three |
+| 4 | The window: a list of pages, zips from memory, up or passed over | Each way of not coming up; the limits on a package; the file removed or changed while open, then back from a game | the three, hidden |
+| 5 | Fetching: a thread of its own, stopped at a quit or a move | Stand-in server: wrong sum, too large, stops halfway, first address down | the three |
+| 6 | `--check-pages`, `--own-pages` | The example page, one with a missing action, one with a script's error | the three |
+| 7 | `pages.py` | Each refusal; the same bytes twice; `take-back` wins over what it takes back | Mac; `check` on the three |
+| 8 | The calls from the launcher (below) | A whole run: list, fetch, next start, bad package, taken back | the three, hidden |
+
+A rehearsal comes last, before 3.0.0 is published: a real package for each launcher, signed with a test key, onto the
+finished 3.0.0 on the three systems, then a bad one and its taking back. Each new test gets a break that shows it fails.
+
+**What I need from launcher.cpp and the core** (not mine; one small commit once BT-215 is done):
+1. Before the window opens: ask the keeper for the pages in order, for `Options.pages`.
+2. When a list is put in use, at the start and later: give the keeper `launcher.pages`.
+3. `Handlers` for `up` and `passed`: hand them to the keeper.
+4. Quitting, and before the data folder moves: stop the fetch. After the move: the new folder.
+5. `launcher.pages` in the state, and the number beside the version, in the log and the crash report.
+6. UPDATE ALL and `update_launcher` take waiting pages too, if the switch works as in 3.5.
+
+Commits 1 to 7 don't wait for it. Commit 4 changes what `Options.pages` is, before anything uses it.
+
+### 3.9 Open
+
+1. **The switch.** Do pages come when "update the launcher by itself" is off? I'd say no (3.5).
+2. **The repo `launcher-pages`** on GitHub and the mirror. Without it the site is the only address, which would do for a first try.
+3. **Retro's key:** the same as BattleTech's or its own? A package names its launcher, so sharing one is safe; two keys keep a leak
+   of one from reaching the other.
+4. **To try first:** whether 20 seconds is enough on a slow computer at a first start with a virus scanner. A wrong
+   answer costs one start with the earlier pages, or two and that package.
+5. **To try first:** a window on the Mac going from one page set to the next before it has shown itself.
