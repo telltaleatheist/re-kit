@@ -88,7 +88,7 @@ state::Game Launcher::fill_game(int i, const std::string& featured) {
   const std::string held = at_work ? busy : running(i) ? runs : std::string();  // none under a running game, nor beside other work
   can("play", here, play_why);
   can("install", !here && g.status != "coming", g.problem ? g.problem->words : g.status == "checking" ? state::sentence("checking", name) : at_work ? busy : std::string());
-  can("update", g.update.has_value(), at_work ? busy : update_after_[i] ? state::sentence("held", name) : std::string());
+  can("update", g.update.has_value(), at_work ? busy : installs_.waits(i) ? state::sentence("held", name) : std::string());
   std::string stays;
   if (games_[i].source == kLinked) {
     stays = sdlfe::games::removal_of(games_[i].linked, upgrades::update::game_at(i)).why;
@@ -184,7 +184,7 @@ void Launcher::fill_jobs(state::State* s) {
   if (bg_game_ && !bg_game_->done) background("update", bg_game_->game, entry(bg_game_->game).name, bg_game_->held);
   if (bg_stage_ && !bg_stage_->done) background("launcher_update", -1, "The " + s->name, false);
   for (int i = 0; i < upgrades::update::game_count(); ++i)
-    if (update_after_[i] && running(i)) background("update", i, entry(i).name, true), s->jobs.back().background = false;
+    if (installs_.waits(i) && running(i)) background("update", i, entry(i).name, true), s->jobs.back().background = false;
 }
 
 std::optional<state::Finder> Launcher::fill_finder() {

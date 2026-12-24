@@ -1,0 +1,369 @@
+// Installing, updating, uninstalling, a picked file and a linked copy, called by name with stand-ins for the file code
+// (docs/plan-launcher-core.md, step 8): order, refusals, stops and what each action owns. What is then on the disk is the
+// hub's to test, with the real file code.
+#include <chrono>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "check.h"
+#include "core/installs.h"
+
+using sdlfe::core::About;
+using sdlfe::core::Answer;
+using sdlfe::core::Fetched;
+using sdlfe::core::FilePicked;
+using sdlfe::core::FileWork;
+using sdlfe::core::Game;
+using sdlfe::core::Games;
+using sdlfe::core::InstallEvents;
+using sdlfe::core::Installs;
+using sdlfe::core::Job;
+using sdlfe::core::Jobs;
+using sdlfe::core::PerGame;
+using sdlfe::core::Question;
+using sdlfe::core::Started;
+using sdlfe::core::Where;
+using sdlfe::games::Done;
+namespace own = sdlfe::own;
+namespace games_ns = sdlfe::games;
+namespace u = upgrades::update;
+
+namespace {
+using Said = std::vector<std::string>;
+void nap(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
+
+struct World {
+  Said did;    // by the file code, on the job's thread; read once the job is over
+  Said heard;  // by the rest of the launcher
+  std::atomic<bool> held{false}, at_it{false};  // the file code waits half way; it is there
+  bool ok = true;                               // how it ends
+  PerGame<About> games_now;
+  std::optional<std::string> runs;  // the name of a game that runs
+  bool coming = false;    // an update of it in the background
+  bool stops_update = true, has_background = false;
+  Games games{[](const Question&, const std::atomic<bool>&) { return Answer(); }};
+  Jobs jobs{&games, [](int) {}, [](const Job&, const own::Result&) {}};
+
+  Done work(const std::string& what, u::Game g, const std::function<bool(double, const std::string&)>& progress) {
+    did.push_back(what);
+    Done d;
+    d.game = g, at_it = true;
+    do {
+      if (!progress(0.5, "At it")) return d.cancelled = true, d.words = "Canceled.", d;
+      nap(1);
+    } while (held);
+    d.ok = ok, d.words = ok ? "Done." : "Not done.";
+    return d;
+  }
+  FileWork files() {
+    FileWork w;
+    w.install_release = [this](const std::string& root, u::Game g, const u::Release& r, const games_ns::Progress& p, const games_ns::Meter*, bool folder) {
+      return work("install " + r.tag + " into " + root + (folder ? "" : " (games folder)"), g, p);
+    };
+    w.check_file = [this](const std::string& f) {
+      did.push_back("check " + f);
+      games_ns::FileCheck c;
+      c.kind = games_ns::FileCheck::kMatches, c.sha256 = "sum of " + f, c.words = "it is the release's file";
+      return c;
+    };
+    w.install_file = [this](const std::string& root, const std::function<std::string(u::Game)>& folder_of, const std::string& file, const std::string& sha,
+                            const games_ns::Progress& p, const std::string& stage) {
+      return work("file " + file + " (" + sha + ") into " + folder_of(u::Game{1}) + " by " + (stage.empty() ? root : stage), u::Game{1}, p);
+    };
+    w.fetch_update_file = [this](u::Game, const u::Release& r, const games_ns::Progress& p, const games_ns::Meter*, bool setup) {
+      did.push_back(std::string("fetch ") + (setup ? "setup " : "") + r.tag);
+      Fetched f;
+      f.cancelled = !p(0.5, "Downloading"), f.path = "file", f.args = {"--from", "file"};
+      return f;
+    };
+    w.ask_update = [this](const std::string& bin, u::Game g, const std::string& tag, const std::vector<std::string>& more, const games_ns::Progress& p, std::atomic<bool>*) {
+      std::string all;
+      for (const std::string& a : more) all += " " + a;
+      return work(bin + " updates itself to " + tag + all, g, p);
+    };
+    w.run_setup = [this](const Fetched& f, u::Game g, const std::string& tag, const std::string&, const games_ns::SetupCopy& c, const games_ns::Progress& p, std::atomic<bool>*) {
+      return work("setup " + f.path + " " + tag + " into " + c.dir, g, p);
+    };
+    w.ask_uninstall = [this](const std::string& bin, u::Game g, const std::vector<std::string>&, const games_ns::Progress& p, std::atomic<bool>*) {
+      return work(bin + " removes itself", g, p);
+    };
+    w.uninstall = [this](const std::string& root, u::Game, std::string* error) {
+      did.push_back("remove " + root), *error = "it is in use";
+      return ok;
+    };
+    w.remove_game_files = [this](const std::string& dir, int*, std::string*) { return did.push_back("remove files " + dir), true; };
+    w.removable = [](const std::string& dir) { return dir.find("theirs") == std::string::npos; };
+    w.drop_folder_if_bare = [this](const std::string& dir) { did.push_back("tidy " + dir); };
+    w.finish_move = [this](const std::string& folder, u::Game, const std::string& older, const games_ns::Repoint&) {
+      did.push_back("move " + older + " into " + folder);
+      return games_ns::Moved();
+    };
+    w.copy_dir = [](const std::string& place, u::Game) { return place; };
+    w.can_place = [](const std::string& folder, u::Game, std::string* why) { return folder.find("theirs") == std::string::npos || (*why = "it holds other files", false); };
+    w.program_running = [](const std::string& bin) { return bin == "open"; };
+    w.program_of_pick = [](const std::string& pick, u::Game) { return pick; };
+    w.identify = [](const std::string& program, u::Game) { return program == "letter" ? std::string() : std::string("k-v3.0.0"); };
+    w.launchers_own = [](const std::string& program) { return program == "ours"; };
+    return w;
+  }
+  InstallEvents events() {
+    InstallEvents on;
+    on.about = [this](int i) {
+      About a = i < 0 ? About() : games_now[i];
+      a.stuck = "stuck", a.saves = "saves", a.games_root = "games";
+      return a;
+    };
+    on.running = [this](int) { return runs; };
+    on.comes_by_itself = [this](int) { return coming; };
+    on.answer_needed = [this](int i) { heard.push_back("asked " + std::to_string(i)), games.set_status(i, {}); };
+    on.files_will_change = [this](int i) -> std::function<bool(const own::ProgressFn&)> {
+      heard.push_back("files of " + std::to_string(i) + " will change");
+      if (!has_background) return nullptr;
+      return [this](const own::ProgressFn&) { return stops_update; };
+    };
+    on.work_begins = [this](int i, bool update) { heard.push_back((update ? "update of " : "install of ") + std::to_string(i) + " begins"); };
+    on.keep = [this](const std::string& k, const std::string& v) { heard.push_back(k + "=" + v); };
+    on.keep_entry = [this](const std::string& k) { heard.push_back("entry of " + k + " kept"); };
+    on.look_again = [this](int i) { heard.push_back("look again at " + std::to_string(i)); };
+    on.install_ended = [this](const own::Result& r) { heard.push_back("ended: " + r.summary); };
+    on.list_may_be_newer = [this] { heard.push_back("list"); };
+    on.counted = [this](const sdlfe::core::Count& c) { heard.push_back("count " + c.kind + " " + c.game + " " + c.from + ">" + c.to + " " + c.src); };
+    on.game_is_in = [this](const Done& d, const std::optional<Where>& w, bool from_file, bool closing) {
+      const int i = static_cast<int>(d.game);
+      heard.push_back("in: " + std::to_string(i) + (w ? " at " + w->folder : "") + (from_file ? " from a file" : "") + (closing ? " closing" : ""));
+      games.set_installed(i, {"", "k-v2.0.0", "", "", ""}, "new");
+    };
+    on.new_game_goes_on = [this](int i) { return heard.push_back("files of new " + std::to_string(i)), false; };
+    on.goes_on = [this](const own::Result& r) { heard.push_back(r.ok ? "goes on" : "goes on after a failure"); };
+    on.file_checked = [this](const FilePicked& f, const games_ns::FileCheck&) { heard.push_back("checked " + f.path + " for " + std::to_string(f.game) + ": " + f.sha256); };
+    on.game_files_gone = [this](int i) { heard.push_back("game files of " + std::to_string(i) + " gone"); };
+    on.uninstall_ended = [this](int i, const own::Result& r) { heard.push_back("uninstall of " + std::to_string(i) + ": " + r.summary); };
+    return on;
+  }
+  Installs installs{&games, &jobs, files(), events()};
+
+  World() {
+    for (int i = 0; i < 2; ++i) {
+      About& a = games_now[i];
+      a.id = u::Game{i}, a.key = i ? "kite" : "otter", a.name = i ? "Kite" : "Otter";
+      a.root = a.place = i ? "Family/Kite" : "Family/Otter", a.newer = true, a.release.tag = "k-v2.0.0";
+      games.set_family(i, a.place, "");
+    }
+  }
+  void have(int i, const std::string& bin, int update = 0, int uninstall = 0) {  // the launcher's copy, 1.0.0
+    games.set_installed(i, {"", "k-v1.0.0", "", "", ""}, bin);
+    rekit::Status s;
+    s.update = update, s.uninstall = uninstall;
+    games.set_status(i, s);
+  }
+  void link(int i, const std::string& bin, int update) {
+    games.set_copies(i, {}, "", bin, "k-v1.0.0");
+    rekit::Status s;
+    s.update = update;
+    games.set_status(i, s);
+  }
+  void half_way() {
+    for (int k = 0; k < 5000 && !at_it; ++k) nap(1);
+    EXPECT(at_it);
+  }
+  void finish() {
+    if (!jobs.now() || !jobs.now()->cancel) held = false;  // a stopped one ends by itself
+    for (int k = 0; k < 5000 && jobs.now(); ++k, nap(1)) jobs.finish();
+    EXPECT(!jobs.now());
+  }
+  void clear() { did.clear(), heard.clear(), at_it = false; }
+};
+Where to(int game, const std::string& folder) {
+  Where w;
+  w.game = game, w.folder = folder;
+  return w;
+}
+std::string code(const Started& s) { return s.refused ? s.refused->code : s.job ? "started" : s.held.empty() ? "neither" : "held"; }
+}  // namespace
+
+TEST(launcher_core_installs_nothing_starts_with_a_function_missing) {
+  World w;
+  EXPECT(w.installs.missing().empty());
+  FileWork files = w.files();
+  InstallEvents on = w.events();
+  files.uninstall = nullptr, on.counted = nullptr;
+  Installs broken(&w.games, &w.jobs, files, on);
+  EXPECT(broken.missing() == (Said{"uninstall", "counted"}));
+  w.have(0, "otter"), w.link(1, "kite", 0);
+  EXPECT(code(broken.install(0, {})) == "failed" && code(broken.update(0)) == "failed" && code(broken.uninstall({0, ""})) == "failed");
+  EXPECT(code(broken.check_file({"f", "", -1})) == "failed" && code(broken.install_file({"f", "", -1}, {}, "games", {})) == "failed");
+  EXPECT(broken.locate(0, "theirs", nullptr)->code == "failed" && !broken.unlink(1));
+  EXPECT(!w.jobs.now() && w.did.empty() && w.heard.empty());
+  EXPECT(FileWork().missing().size() == 18 && InstallEvents().missing().size() == 18);
+}
+
+// Everything an action was asked with is its own: the next question, another game and a new list change nothing of it.
+TEST(launcher_core_installs_an_action_owns_what_it_was_asked_with) {
+  World w;
+  w.held = true;
+  Where asked = to(0, "Drive/Otter");
+  EXPECT(code(w.installs.install(0, asked)) == "started");
+  w.half_way();
+  asked = to(1, "Drive/Kite");                       // the other game asked about meanwhile
+  EXPECT(code(w.installs.install(1, asked)) == "busy");
+  w.games_now[0].release.tag = "k-v9.0.0", w.games_now[0].root = w.games_now[0].place = "Elsewhere";  // a new list
+  w.games.set_family(0, "Elsewhere", "");
+  w.finish();
+  EXPECT(w.did == Said{"install k-v2.0.0 into Drive/Otter"});
+  EXPECT(w.heard == (Said{"install of 0 begins", "ended: Done.", "list", "count install otter >2.0.0 mirror", "in: 0 at Drive/Otter", "files of new 0", "goes on"}));
+  w.clear();
+  EXPECT(code(w.installs.install(1, asked)) == "started");
+  w.finish();
+  EXPECT(w.did == Said{"install k-v2.0.0 into Drive/Kite"} && w.heard[4] == "in: 1 at Drive/Kite");
+  // Another game's answer is not this one's.
+  w.clear(), w.games_now[1].release.tag = "k-v3.0.0";
+  EXPECT(code(w.installs.install(1, to(0, "Drive/Otter"))) == "started");
+  w.finish();
+  EXPECT(w.did == Said{"install k-v3.0.0 into Family/Kite"} && w.heard[4] == "in: 1");
+}
+
+TEST(launcher_core_installs_an_update_goes_the_copys_own_way) {
+  World w;
+  w.have(0, "otter");
+  EXPECT(code(w.installs.update(0)) == "started");
+  w.finish();
+  EXPECT(w.did == Said{"install k-v2.0.0 into Family/Otter"});
+  EXPECT(w.heard == (Said{"update of 0 begins", "ended: Done.", "list", "count update otter 1.0.0>2.0.0 mirror", "in: 0", "goes on"}));
+  // One that updates itself counts itself, and is looked at again.
+  w.clear(), w.have(0, "otter", 2), w.games_now[0].args = {"--with", "x"};
+  w.installs.update(0), w.finish();
+  EXPECT(w.did == (Said{"fetch k-v2.0.0", "otter updates itself to k-v2.0.0 --with x --from file"}));
+  EXPECT(w.heard == (Said{"update of 0 begins", "ended: Done.", "list", "look again at 0", "goes on"}));
+  // The launcher's own copy is handed over only to a game that takes those; a linked one to any that updates itself.
+  w.clear(), w.have(0, "otter", 1), w.installs.update(0), w.finish();
+  EXPECT(w.did == Said{"install k-v2.0.0 into Family/Otter"});
+  w.clear(), w.link(1, "kite", 1), w.installs.update(1), w.finish();
+  EXPECT(w.did.size() == 2 && w.did[1] == "kite updates itself to k-v2.0.0 --from file");
+  // Its own Setup's copy: its new Setup.
+  w.clear(), w.link(1, "kite", 0), w.games_now[1].setup.dir = "C:/Kite", w.installs.update(1), w.finish();
+  EXPECT(w.did == (Said{"fetch setup k-v2.0.0", "setup file k-v2.0.0 into C:/Kite"}));
+  // An older launcher's copy moves into the game's folder, and stays where it is when that can't take it.
+  w.clear(), w.have(0, "otter"), w.games_now[0].root = "Old/Otter", w.installs.update(0), w.finish();
+  EXPECT(w.did == (Said{"install k-v2.0.0 into Family/Otter", "move Old/Otter into Family/Otter"}));
+  w.clear(), w.have(0, "otter"), w.games_now[0].place = "theirs", w.installs.update(0), w.finish();
+  EXPECT(w.did == Said{"install k-v2.0.0 into Old/Otter"});
+  // A copy put there by hand is never written over.
+  w.clear(), w.link(1, "kite", 0), w.games_now[1].setup = {}, w.games_now[1].in_place = true, w.games_now[1].place = "theirs", w.installs.update(1), w.finish();
+  EXPECT(w.did.empty() && w.heard[1].rfind("ended: Nothing was changed: the launcher didn't install this copy of Kite.", 0) == 0 && w.heard.size() == 3);
+}
+
+TEST(launcher_core_installs_an_update_waits_for_its_game_to_close) {
+  World w;
+  w.have(0, "."), w.runs = "Otter";  // "." is there
+  const Started s = w.installs.update(0);
+  EXPECT(code(s) == "held" && s.held == "Otter updates when it closes." && w.installs.waits(0) && !w.installs.waits(1));
+  EXPECT(w.installs.turn(0) == Installs::kNotYet && w.installs.waits(0));
+  w.runs.reset();
+  EXPECT(w.installs.turn(0) == Installs::kNow && !w.installs.waits(0) && w.installs.turn(0) == Installs::kNotYet);
+  w.runs = "", w.installs.update(0);  // one without a name runs all the same
+  EXPECT(w.did.empty() && w.installs.waits(0) && w.installs.turn(0) == Installs::kNotYet);
+  w.runs.reset(), w.installs.drop_waiting(0, "the test goes on");
+  // Its program gone by then: dropped, never put back.
+  w.have(0, "no/such/program"), w.runs = "Otter", w.installs.update(0), w.runs.reset();
+  EXPECT(w.installs.turn(0) == Installs::kDropped && !w.installs.waits(0));
+  // Another copy linked, its copy unlinked, the game uninstalled: dropped too.
+  const auto wait = [&] {
+    w.runs = "Otter", w.installs.update(0), w.runs.reset();
+    EXPECT(w.installs.waits(0));
+  };
+  w.have(0, "otter"), wait();
+  EXPECT(!w.installs.locate(0, "theirs", nullptr) && !w.installs.waits(0));
+  w.link(0, "theirs", 0), wait();
+  EXPECT(w.installs.unlink(0) && !w.installs.waits(0));
+  w.have(0, "otter"), wait(), w.ok = false, w.installs.uninstall({0, ""}), w.finish();
+  EXPECT(w.installs.waits(0));  // it is still there
+  w.ok = true, w.installs.uninstall({0, ""}), w.finish();
+  EXPECT(!w.installs.waits(0));
+  EXPECT(w.jobs.now() == nullptr);
+}
+
+TEST(launcher_core_installs_say_why_they_did_not_start) {
+  World w;
+  w.have(0, "otter"), w.coming = true;
+  const Started s = w.installs.update(0);
+  EXPECT(code(s) == "busy" && s.refused->words == "Otter is updating in the background." && s.refused->good && !w.installs.waits(0));
+  w.coming = false, w.games_now[0].newer = false;
+  EXPECT(code(w.installs.update(0)) == "no_release" && code(w.installs.install(-1, {})) == "bad_input");
+  EXPECT(code(w.installs.uninstall({1, ""})) == "no_uninstaller" && code(w.installs.uninstall({-1, ""})) == "bad_input");
+  EXPECT(code(w.installs.install_file({"", "", -1}, {}, "games", {})) == "bad_input");
+  w.games_now[0].newer = true, w.held = true, w.installs.update(0), w.half_way();
+  EXPECT(code(w.installs.uninstall({0, ""})) == "busy" && code(w.installs.install_file({"f", "", -1}, {}, "games", {})) == "busy");
+  w.finish();
+  EXPECT(w.did.size() == 1);
+}
+
+TEST(launcher_core_installs_stopped_half_way_go_no_further) {
+  World w;
+  const auto stop = [&] { w.half_way(), w.jobs.now()->stop(), w.finish(); };
+  w.held = true, w.installs.install(0, to(0, "Drive/Otter")), stop();
+  EXPECT(w.heard == (Said{"install of 0 begins", "ended: Canceled.", "goes on after a failure"}));
+  w.clear(), w.have(0, "otter"), w.games_now[0].root = "Old/Otter", w.held = true, w.installs.update(0), stop();
+  EXPECT(w.did == Said{"install k-v2.0.0 into Family/Otter"});  // the older copy is not moved
+  EXPECT(w.heard == (Said{"update of 0 begins", "ended: Canceled.", "goes on after a failure"}));
+  // A game that removes itself, with its files: they stay.
+  w.clear(), w.have(0, "otter", 0, 1), w.held = true, w.installs.uninstall({0, "Family/Otter/install"}), stop();
+  EXPECT(w.did == Said{"otter removes itself"});
+  EXPECT(w.heard == (Said{"files of 0 will change", "look again at 0", "uninstall of 0: Nothing was removed: Canceled."}));
+  // Canceled while its background update is being stopped: nothing touched.
+  w.has_background = true, w.stops_update = false;
+  w.clear(), w.have(0, "otter"), w.installs.uninstall({0, ""}), w.finish();
+  EXPECT(w.did.empty() && w.heard.back() == "uninstall of 0: Canceled. Nothing was removed.");
+  w.clear(), w.installs.install_file({"f", "s", -1}, {}, "games", {}), w.finish();
+  EXPECT(w.did.empty() && w.heard == (Said{"files of -1 will change", "ended: Canceled. Nothing was installed.", "goes on after a failure"}));
+}
+
+TEST(launcher_core_installs_closing_keeps_what_was_done) {
+  World w;
+  w.held = true, w.installs.install(0, to(0, "Drive/Otter")), w.half_way();
+  w.held = false;
+  while (!w.jobs.now()->done) nap(1);
+  w.jobs.close();
+  EXPECT(w.heard == (Said{"install of 0 begins", "in: 0 at Drive/Otter closing"}));
+  w.clear(), w.have(0, "otter"), w.installs.uninstall({0, "Family/Otter/install"});
+  while (!w.jobs.now()->done) nap(1);
+  w.jobs.close();
+  EXPECT(w.heard == (Said{"files of 0 will change", "game files of 0 gone"}));
+}
+
+TEST(launcher_core_installs_uninstall_only_what_it_may) {
+  World w;
+  w.have(0, "otter"), w.installs.uninstall({0, "Family/Otter/install"}), w.finish();
+  EXPECT(w.did == (Said{"remove Family/Otter", "remove files Family/Otter/install", "tidy Family/Otter"}));
+  EXPECT(w.heard == (Said{"files of 0 will change", "game files of 0 gone", "look again at 0",
+                          "uninstall of 0: Otter was uninstalled, with its game files. Your saves, settings and mods are kept."}));
+  w.clear(), w.have(0, "otter"), w.installs.uninstall({0, "theirs/install"}), w.finish();
+  EXPECT(w.did == Said{"remove Family/Otter"} && w.heard.back() == "uninstall of 0: The game was removed; its game files were left alone: theirs/install");
+  w.clear(), w.have(0, "open"), w.installs.uninstall({0, ""}), w.finish();
+  EXPECT(w.did.empty() && w.heard.back() == "uninstall of 0: Nothing was removed: Otter is running. Close it and try again.");
+  w.clear(), w.ok = false, w.have(0, "otter"), w.installs.uninstall({0, "Family/Otter/install"}), w.finish();
+  EXPECT(w.did == Said{"remove Family/Otter"} && w.heard.back() == "uninstall of 0: Nothing was removed: it is in use.");
+}
+
+TEST(launcher_core_installs_a_picked_file) {
+  World w;
+  w.installs.check_file({"kite.zip", "", 1}), w.finish();
+  EXPECT(w.did == Said{"check kite.zip"} && w.heard == Said{"checked kite.zip for 1: sum of kite.zip"});
+  w.clear(), w.installs.install_file({"kite.zip", "sum", 1}, to(1, "Drive/Kite"), "games", {"Family/Otter", "Family/Kite"}), w.finish();
+  EXPECT(w.did == Said{"file kite.zip (sum) into Drive/Kite by Drive/Kite"});
+  EXPECT(w.heard == (Said{"files of -1 will change", "ended: Done.", "list", "in: 1 at Drive/Kite from a file", "count install kite >2.0.0 none", "goes on"}));
+  w.clear(), w.installs.install_file({"kite.zip", "sum", -1}, {}, "games", {"Family/Otter", "Family/Kite"}), w.finish();
+  EXPECT(w.did == Said{"file kite.zip (sum) into Family/Kite by games"} && w.heard[3] == "in: 1 from a file");
+}
+
+TEST(launcher_core_installs_link_and_unlink) {
+  World w;
+  std::string version;
+  EXPECT(w.installs.locate(0, "letter", &version)->code == "not_this_game" && w.installs.locate(0, "ours", &version)->code == "launchers_own");
+  EXPECT(w.heard.empty() && version.empty() && !w.installs.unlink(0));
+  EXPECT(!w.installs.locate(0, "theirs", &version) && version == "3.0.0");
+  EXPECT(w.heard == (Said{"link_otter=theirs", "unlinked_otter=", "entry of otter kept", "look again at 0"}));
+  w.clear(), w.link(0, "theirs", 0);
+  EXPECT(w.installs.unlink(0) && w.heard == (Said{"link_otter=", "unlinked_otter=theirs", "look again at 0"}));
+  EXPECT(w.did.empty() && !w.jobs.now());
+}

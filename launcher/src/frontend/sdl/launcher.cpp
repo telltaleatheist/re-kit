@@ -36,6 +36,7 @@
 
 #include "core/counts.h"
 #include "core/games.h"
+#include "core/installs.h"
 #include "core/jobs.h"
 #include "core/newest.h"
 #include "core/notes.h"
@@ -46,6 +47,7 @@
 #include "frontend/sdl/sdl_quit.h"
 #include "frontend/sdl/sdl_catalog.h"
 #include "frontend/sdl/launcher_job.h"
+#include "frontend/sdl/file_work.h"
 #include "frontend/sdl/game_setup.h"
 #include "frontend/sdl/sdl_games.h"
 #include "rekit/sdl/controls_input.h"
@@ -335,9 +337,6 @@ struct Install {
 };
 
 // A game's download and setup, on its job's part of the bar.
-sdlfe::games::Meter meter(core::Job* j) {
-  return {[j](uint64_t g) { j->got = g, j->phase = 1; }, [j] { j->phase = 2; }, [j] { j->phase = 3; }};
-}
 
 // A picked file or folder from SDL's dialogs (their answers come through a
 // callback, on another thread on some systems).
@@ -360,6 +359,7 @@ class Launcher {
   explicit Launcher(const LauncherOptions& o) : o_(o) {
     o_.bins.resize(std::max(o_.bins.size(), sdlfe::family::known_games().size()));  // one a known game, by place
     sdlfe::stop_asking(false);  // an earlier one's quit set it
+    for (const std::string& n : installs_.missing()) std::printf("mw3: launcher: games: nothing can be installed or removed: %s is not set\n", n.c_str());
   }
   ~Launcher() {
     // A quit never waits on the network (lead 2026-11-23): the checks' curls stopped before their threads are
@@ -396,13 +396,6 @@ class Launcher {
   report::Game report_game(int i) const;
   void counts_start(bool final);  // what the start has to send, once the catalog in use names where, or at `final`
   // What an install or update takes to its end (install_game_now, install_file_go).
-  struct GameWork {
-    int game = -1;                      // -1: from a file, which says whose it is
-    bool itself = false;                // the game's own (--update, its Setup): its linked copy updated in place, and read again
-    std::string count, from, to;        // counted as "update", "install" (a DOWNLOAD) or "file"; "" not (the game counts itself); its tags
-    std::optional<core::Where> placed;  // the folder it was given
-    std::shared_ptr<sdlfe::games::Done> done;
-  };
   job::Part game_part(int i, const char* words) const;
   bool by_setup(int i) const;
   bool in_own_place(int i) const;
@@ -632,7 +625,7 @@ class Launcher {
   void needs_go();
   void take_games_check();
   void install_game(int i);
-  void install_game_now(int i);
+  void install_game_now(int i, const std::optional<core::Where>& placed = {});  // `placed`: the question's answer
   // The confirm screen's question (core/questions.h). It stays as asked while its answer works, until the next one.
   core::Open asked_;
   template <class Q>
@@ -641,16 +634,16 @@ class Launcher {
   void ask_back();
   std::optional<state::Question> confirm_question() const;
   core::Uninstall uninstall_asked(int width);  // the page's; the files that stay fitted to `width`, 0 whole
-  core::Where where_for(core::Where::What what, int i, const std::string& folder) const;
-  void ask_where(core::Where::What what, int i, const std::string& folder);
+  core::Where where_for(core::Where::What what, int i, const std::string& folder, const core::FilePicked& file = {}) const;
+  void ask_where(core::Where::What what, int i, const std::string& folder, const core::FilePicked& file = {});
   void ask_place(int i);
   void fetch_files(int i);  // a files row's DOWNLOAD, its folder known
   std::string files_out();   // where "Use these game files?" puts them: files_into_/install, else the user folder's
   void ask_use_files(const std::string& path, const std::string& words);
   void files_into_changed(core::UseFiles* f);
-  void install_file_go();
-  void game_work_ended(const core::Job::Ended& e, const GameWork& g);
-  void file_checked(const core::Job::Ended& e, const std::shared_ptr<sdlfe::games::FileCheck>& check);
+  void install_file_go(core::FilePicked file, std::optional<core::Where> placed = {});
+  void file_checked(const core::FilePicked& file, const sdlfe::games::FileCheck& check);
+  bool began(const core::Started& s);  // false: refused, or it waits for its game; said
   void game_installed(const sdlfe::games::Done& d, const std::optional<core::Where>& placed, bool from_file, bool closing = false);
   bool get_original(int i);  // after its DOWNLOAD: its original files from its catalog entry, when it lacks them
   void got_original(const core::Job::Ended& e, int i, const sdlfe::games::Done& d);
@@ -798,8 +791,6 @@ class Launcher {
   void finish_move(int i, const sdlfe::games::Moved& m);
   void move_older(int i, const std::string& to, const std::string& older);
   sdlfe::games::Repoint repoint(int i);
-  std::optional<core::Where> placed_;  // the last `where` answered with its way on: the folder the install under way was given
-  int locate_game_ = -1;     // the page whose LOCATE picked a release's file (BT-117); its folder asked once checked
   std::string files_into_;  // "Use these game files?"'s folder (CHANGE FOLDER); "" the user folder
   // Which copy PLAY starts (core::Game::Source): the linked one from mw3.cfg link_<key>=, found at the start or picked
   // on the game's page; unlinked_<key>= keeps one the player unlinked from being linked again.
@@ -1002,8 +993,6 @@ class Launcher {
   void start_self_check();
   void take_self_check();
   void self_verdict(const upgrades::update::Verdict& v);
-  std::shared_ptr<sdlfe::games::FileCheck> file_check_;
-  std::string install_file_;
   std::string pm_data_;                  // ... its data's version ("1.0", "unknown", "incomplete")
   std::vector<std::string> mw3_check_notes_;  // start_check's for MW3, part of notes_ (notes_refresh)
   std::string mw3_program_, pm_program_, mw1_program_;  // each game's program's version (--version), once at the start
@@ -1030,10 +1019,6 @@ class Launcher {
   bool running(int i) const { return i >= 0 && runs_[i].p; }
   bool any_running() const;
   bool any_starting() const;  // a game before its first frame: the launcher waits for it, as it always has
-  // An UPDATE pressed while its game ran: done when it exits; dropped when the game's program is gone by then, or the
-  // player uninstalls the game, links another copy or unlinks it (BT-213). A launcher that quits forgets it.
-  core::PerGame<bool> update_after_;
-  void drop_waiting_update(int i, const char* why);
   void track(int i, SDL_Process* p, const std::string& name, bool kit);
   void game_exited(int i, int code);
   void mount_wait(Run& r);
@@ -1057,6 +1042,9 @@ class Launcher {
                      if (!j.setup_key.empty()) job_->done(j.setup_key);
                    }};
   core::Job* work() const { return jobs_.now(); }
+  core::About about(int i);
+  core::InstallEvents install_events();
+  core::Installs installs_{&games_, &jobs_, sdlfe::games::file_work(), install_events()};
   Pick pick_;
   bool asking_ = false;
   Uint64 ask_at_ = 0;      // when the picker was asked for (its timing in the log)
@@ -1606,29 +1594,16 @@ bool Launcher::back_to_files_page() {
 void Launcher::link_picked(const std::string& path) {
   const int i = page_game_;
   if (i < 0) return layout();
-  const upgrades::update::Game g = upgrades::update::game_at(i);
-  const std::string key = upgrades::update::game_info(g).key, name = upgrades::update::game_info(g).name;
-  const std::string prog = sdlfe::games::program_of_pick(path, g);
-  const std::string v = prog.empty() ? std::string() : sdlfe::games::identify(prog, g, true);
-  std::printf("mw3: launcher: games: %s: link %s: %s\n", key.c_str(), path.c_str(), v.empty() ? "not this game" : (prog + " " + v).c_str());
-  if (v.empty()) {  // not a program: perhaps the player's own copy of the game (2026-11-24: a .zip of it was picked here)
-    if (kit_serves(i) && !game_bin(i).empty()) {
+  std::string shown;
+  if (const auto no = installs_.locate(i, path, &shown)) {
+    if (no->code == "not_this_game" && kit_serves(i) && !game_bin(i).empty()) {  // perhaps the player's own copy of the game (2026-11-24: a .zip of it was picked here)
       open_kit_files(i, false);
       if (screen_ == kSetupScreen) kit_look(path);
       return;
     }
-    status_ = "That isn't the rebuilt " + name + ". For your own copy of the original game, use GAME FILES.", status_good_ = false;
+    status_ = no->words, status_good_ = no->good;
     return layout();
   }
-  if (sdlfe::games::launchers_own(prog)) {
-    status_ = "That is a copy the launcher installed: there is nothing to link.", status_good_ = true;
-    return layout();
-  }
-  own::save_config_value(o_.write_dir, "link_" + key, prog), own::save_config_value(o_.write_dir, "unlinked_" + key, "");
-  catalog::keep(o_.write_dir, key);  // its entry kept should a catalog drop it
-  drop_waiting_update(i, "another copy was linked");
-  resolve_game(i, true);
-  const std::string shown = upgrades::update::game_version(v);
   status_ = games_[i].source == kLinked ? "Linked " + shown + ": PLAY starts it."
                                   : "Linked " + shown + ". The launcher's own copy is newer, so PLAY starts that one.";
   status_good_ = true;
@@ -1637,13 +1612,7 @@ void Launcher::link_picked(const std::string& path) {
 
 // UNLINK: the launcher forgets the copy (its folder is never touched) and does not link it again by itself.
 void Launcher::unlink_game() {
-  const int i = page_game_;
-  if (i < 0 || games_[i].linked.empty()) return;
-  const std::string key = upgrades::update::game_info(upgrades::update::game_at(i)).key, prog = games_[i].linked;
-  own::save_config_value(o_.write_dir, "link_" + key, ""), own::save_config_value(o_.write_dir, "unlinked_" + key, prog);
-  drop_waiting_update(i, "its copy was unlinked");
-  std::printf("mw3: launcher: games: %s: unlinked %s\n", key.c_str(), prog.c_str());
-  resolve_game(i, true);
+  if (!installs_.unlink(page_game_)) return;
   status_ = "Unlinked. Nothing was deleted.", status_good_ = true;
   layout();
 }
@@ -1676,71 +1645,10 @@ std::string Launcher::own_files(int i) {
   return {};
 }
 
-// How long a game's handed-over update or removal is waited for (G3: 10 minutes); MW3_LAUNCHER_UPDATE_WAIT (checks): shorter.
-int update_wait_seconds() {
-  const char* e = sdlfe::family::sdl_env("LAUNCHER_UPDATE_WAIT");
-  const int s = e && *e ? std::atoi(e) : 0;
-  return s > 0 && s < 600 ? s : 600;
-}
-
 // UNINSTALL: the launcher's copy (only its marked folder), and, when asked and allowed (own_files), its game files.
 void Launcher::uninstall_go(bool files) {
-  const int i = page_game_;
-  if (i < 0 || work() || !games_[i].has_own) return;
-  if (checking(i)) ask_now(i);  // whether it removes itself is its answer
-  const upgrades::update::Game g = upgrades::update::game_at(i);
-  const std::string root = game_root(i), fdir = files ? own_files(i) : std::string(), name = upgrades::update::game_info(g).name;
-  std::string title = "UNINSTALLING " + name;
-  for (char& ch : title) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
-  core::Job& job = jobs_.begin(core::Job::kUninstall, i);
-  job.end = [this, i, with_files = !fdir.empty()](const core::Job::Ended& e) {  // the game's page again: what PLAY starts now (a linked copy, or nothing)
-    if (with_files && e.r.ok) {  // the removed game files no longer named as the ones in use
-      if (i == kMw3At) own::save_config_value(o_.write_dir, "install", "");
-      if (i == kPmAt) own::save_config_value(o_.write_dir, "pm_install", ""), own::save_config_value(pm_wd(), "install", "");
-    }
-    if (e.closing) return;
-    if (e.r.ok) drop_waiting_update(i, "the game was uninstalled");
-    resolve_game(i, true);
-    status_ = e.r.summary, status_good_ = e.r.ok, page_confirm_ = false, screen_ = kGamePage;
-    layout();
-  };
-  // The launcher's copy of a game that removes itself (BT-99, "uninstall": 1): asked, its saves kept.
-  const bool asks = games_[i].source == kOwnCopy && games_[i].known && games_[i].status.uninstall >= rekit::kServedUninstall;
-  const std::string bin = game_bin(i);
-  const std::vector<std::string> more = asks ? status_args(i) : std::vector<std::string>();
-  if (asks) std::printf("mw3: launcher: games: %s: the launcher's copy removes itself (its status serves --uninstall)\n", upgrades::update::game_info(g).key);
-  const auto bg = stop_bg_game(i);  // else it would put the game back
-  job.start(title, [root, g, fdir, name, asks, bin, more, bg, w = &job, wait = update_wait_seconds(), ending = hold_for_work(i),
-                    stuck = work_stuck(i)](const own::ProgressFn& f) {
-    own::Result res;
-    if (!ending.wait(kAskEndMs)) return res.summary = stuck, res;
-    if (bg && !bg->end(f)) return res.cancelled = true, res.summary = "Canceled. Nothing was removed.", res;
-    // Never under a running game started elsewhere (BT-175): a running program can be moved, on Windows too.
-    if (!bin.empty() && program_running(bin)) return res.summary = "Nothing was removed: " + name + " is running. Close it and try again.", res;
-    std::string error;
-    f(own::Progress{"Removing the game", 0.2, ""});
-    if (asks) {
-      const sdlfe::games::Done d = sdlfe::games::ask_uninstall(bin, g, more, [&](double x, const std::string& say) { return f(own::Progress{say, x, ""}); }, wait, &w->by_itself);
-      if (!d.ok) return res.cancelled = d.cancelled, res.summary = "Nothing was removed: " + d.words, res;
-      sdlfe::games::drop_folder_if_bare(root);
-    } else if (!sdlfe::games::uninstall(root, g, &error))
-      return res.summary = "Nothing was removed: " + error + ".", res;
-    int kept = 0;
-    if (!fdir.empty()) {
-      f(own::Progress{"Removing the game files", 0.5, ""});
-      std::error_code ec;
-      if (!fs::is_regular_file(fs::path(fdir) / sdlfe::games::kInstallMark, ec))  // asked again at the removal
-        return res.summary = "The game was removed; its game files were left alone: " + fdir, res;
-      std::string why;  // only the game's go (BT-193)
-      if (!rekit::remove_install(fdir, sdlfe::games::kInstallMark, &kept, &why))
-        return res.summary = "The game was removed; its game files could not be (" + why + "): " + fdir, res;
-      sdlfe::games::drop_folder_if_bare(fs::path(fdir).parent_path().string());  // L with nothing left in it (2026-11-28)
-    }
-    res.ok = true;
-    res.summary = name + (fdir.empty() ? " was uninstalled." : " was uninstalled, with its game files.") + " Your " + sdlfe::family::get().saves_words + ", settings and mods are kept.";
-    if (kept) res.summary += " Files that weren't the game's are in " + (fs::path(fdir).parent_path() / rekit::kKeptFolder).make_preferred().string();
-    return res;
-  });
+  if (page_game_ < 0 || work() || !games_[page_game_].has_own) return;
+  if (!began(installs_.uninstall({page_game_, files ? own_files(page_game_) : std::string()}))) return;
   screen_ = kWorking, layout();
 }
 
@@ -2368,7 +2276,6 @@ void Launcher::needs_go() {
   start_job(needs.name, needs_parts(needs));
   update_queue_ = needs.missing;
   if (!needs.play) update_queue_.push_back(needs.game);
-  placed_.reset();
   next_update();
 }
 
@@ -2382,7 +2289,7 @@ void Launcher::ask_place(int i) {
 std::optional<state::Question> Launcher::confirm_question() const {
   if (screen_ != kConfirm) return {};
   const auto* w = std::get_if<core::Where>(&asked_);  // its version and usual folder as they are now
-  std::optional<state::Question> q = core::question_of(w ? core::Open(where_for(w->what, w->game, w->folder)) : asked_);
+  std::optional<state::Question> q = core::question_of(w ? core::Open(where_for(w->what, w->game, w->folder, w->picked)) : asked_);
   if (q && !w && !shot_ask_.empty()) q->lines = {shot_ask_};
   return q;
 }
@@ -2392,8 +2299,7 @@ void Launcher::ask_back() {
   if (asked<core::RemoveOldData>()) return activate(kKeepOld);
   const core::Open was = std::exchange(asked_, {});
   const auto* w = std::get_if<core::Where>(&was);
-  if (std::holds_alternative<core::UncheckedFile>(was)) status_.clear(), locate_game_ = -1;
-  if (w && w->what == core::Where::kFromFile) locate_game_ = -1;
+  if (std::holds_alternative<core::UncheckedFile>(was)) status_.clear();
   if (w && w->what != core::Where::kGame && page_game_ >= 0) return open_game_page(page_game_);  // its page asked
   screen_ = std::holds_alternative<core::MoveData>(was)  ? kDataScreen
             : std::holds_alternative<core::NoMusic>(was) ? (disc_back_ == kSetupScreen ? kSetupScreen : kNotes)
@@ -2414,8 +2320,8 @@ core::Uninstall Launcher::uninstall_asked(int width) {
   return u;
 }
 
-void Launcher::ask_where(core::Where::What what, int i, const std::string& folder) {
-  placed_.reset(), ask(where_for(what, i, folder)), status_.clear();
+void Launcher::ask_where(core::Where::What what, int i, const std::string& folder, const core::FilePicked& file) {
+  ask(where_for(what, i, folder, file)), status_.clear();
   layout();
 }
 
@@ -2427,12 +2333,12 @@ void Launcher::fetch_files(int i) {
   layout();
 }
 
-core::Where Launcher::where_for(core::Where::What what, int i, const std::string& folder) const {
+core::Where Launcher::where_for(core::Where::What what, int i, const std::string& folder, const core::FilePicked& file) const {
   const upgrades::update::CatalogGame& e = upgrades::update::catalog_game(upgrades::update::game_at(i));
   core::Where w;
-  w.what = what, w.game = i, w.folder = folder;
+  w.what = what, w.game = i, w.folder = folder, w.picked = file;
   w.name = what != core::Where::kFiles ? e.name : e.files_title.empty() ? e.title : e.files_title;
-  w.version = upgrades::update::game_version(checks_[i].release.tag), w.file = fs::u8path(install_file_).filename().string();
+  w.version = upgrades::update::game_version(checks_[i].release.tag), w.file = fs::u8path(file.path).filename().string();
   w.usual = games_[i].family, w.usual_why = games_[i].family_why, w.saves = sdlfe::family::get().saves_words;
   return w;
 }
@@ -2471,7 +2377,7 @@ void Launcher::auto_update_games() {
     const Release r = checks_[i].release;
     const std::string bin = game_bin(i), prog = bin;
     const std::vector<std::string> more = b->asks ? status_args(i) : std::vector<std::string>();
-    const int wait = update_wait_seconds();
+    const int wait = sdlfe::games::update_wait_seconds();
     std::printf("mw3: launcher: games: %s: %s downloads in the background (%s)\n", game_info(g).key, r.tag.c_str(),
                 b->asks ? "the game updates itself once it is closed" : "put in place once it is closed");
     BgGame* p = b.get();
@@ -2531,150 +2437,85 @@ void Launcher::take_bg_game() {
   if (screen_ == kMain) layout();
 }
 
-void Launcher::drop_waiting_update(int i, const char* why) {
-  if (!std::exchange(update_after_[i], false)) return;
-  std::printf("mw3: launcher: games: %s: its waiting update is dropped: %s\n", upgrades::update::game_info(upgrades::update::game_at(i)).key, why);
+bool Launcher::began(const core::Started& s) {
+  const std::string words = s.refused ? s.refused->words : s.held;
+  if (!words.empty()) status_ = words, status_good_ = !s.refused || s.refused->good, layout();
+  return s.job != 0;
 }
 
-void Launcher::install_game_now(int i) {
-  using namespace upgrades::update;
-  if (i < 0 || i >= upgrades::update::game_count() || work() || checks_[i].kind != GameCheck::kNewer) return;
-  if (bg_game_ && bg_game_->game == i) {  // BT-136: its update is already coming in the background
-    status_ = std::string(game_info(game_at(i)).name) + " is updating in the background.", status_good_ = true;
-    return layout();
-  }
-  if (running(i)) {  // never under a running game; begun when it exits (the run loop)
-    update_after_[i] = true;
-    status_ = runs_[i].name + " updates when it closes.", status_good_ = true;
-    std::printf("mw3: launcher: %s\n", status_.c_str());
-    return layout();
-  }
-  if (checking(i)) ask_now(i);  // just linked or put in: whether it updates itself is its answer
-  const Game g = upgrades::update::game_at(i);
-  const bool update = !game_bin(i).empty();
-  // A linked copy (its Setup's, one the player unpacked) whose status says it answers --update (re-setup-kit G3,
-  // 2026-11-28): updated in place by the game itself, which checks the tag and counts it; else, as before, the
-  // release goes into the launcher's folder and takes over from it.
-  // Its own copy too when the game takes those (BT-99, "update": 2): the game rewrites the launcher's record.
-  const bool asks = update && games_[i].known &&
-                    (games_[i].source == kLinked ? games_[i].status.update >= rekit::kServedUpdate
-                                           : games_[i].source == kOwnCopy && games_[i].status.update >= rekit::kServedUpdateLauncherCopy);
-  const bool setup = update && !asks && by_setup(i);  // BT-223: its own Setup, into the same folder
-  core::Job& job = jobs_.begin(core::Job::kGameInstall, i);
-  auto done = std::make_shared<sdlfe::games::Done>();
-  const Release r = checks_[i].release;
-  std::optional<core::Where> placed = std::exchange(placed_, std::nullopt);  // the next DOWNLOAD asks for itself
-  if (placed && placed->game != i) placed.reset();
-  locate_game_ = -1;
-  job.end = [this, g = GameWork{i, asks || setup, asks ? "" : update ? "update" : "install", update && !asks ? tag_of(i) : std::string(),
-                                asks ? std::string() : r.tag, placed, done}](const core::Job::Ended& e) { game_work_ended(e, g); };
-  if (update && whats_new_.seen(o_.write_dir, game_key(i)).empty()) whats_new_.mark_seen(o_.write_dir, game_key(i), tag_of(i));  // WHAT'S NEW lands after it
-  // Into the game's folder L (2026-11-28): the picked one, else the family folder's. An older launcher's copy elsewhere
-  // (<games>/<key>, <L>/<key>) is updated where it is only while L can't take the new one; else it goes once the new
-  // copy in L answers (finish_move).
-  std::string root = placed ? (placed->folder.empty() ? games_[i].family : placed->folder) : new_place(i), why, older;
-  bool folder = !root.empty();
-  if (games_[i].has_own && !asks && !setup) {
-    if (const std::string at = sdlfe::games::copy_dir(game_root(i), g); at != root) {
-      if (folder && sdlfe::games::can_place(root, g, &why)) {
-        older = at;
-        std::printf("mw3: launcher: games: %s: the update goes into %s; the copy at %s then goes\n", game_info(g).key, root.c_str(), at.c_str());
-      } else {
-        std::printf("mw3: launcher: games: %s: %s, so the update stays in %s\n", game_info(g).key, folder ? why.c_str() : "no game's folder", at.c_str());
-        root = game_root(i), folder = sdlfe::games::copy_dir(root, g) == root;
-      }
-    }
-  }
-  if (root.empty()) root = games_root_, folder = false;
-  // A copy put there by hand: never written over; said before a download (BT-223).
-  std::string by_hand;
-  if (games_[i].source == kLinked && !asks && !setup && folder && in_own_place(i) && !sdlfe::games::can_place(root, g, &why)) {
-    by_hand = std::string("Nothing was changed: the launcher didn't install this copy of ") + game_info(g).name +
-              ". Put the new version in its folder yourself, or move the copy elsewhere and press DOWNLOAD.";
-    std::printf("mw3: launcher: games: %s: not updated: %s\n", game_info(g).key, why.c_str());
-  }
-  std::string title = std::string(update ? "UPDATING " : "DOWNLOADING ") + game_info(g).name;
-  for (char& ch : title) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
-  if (!job_ || !job_->has(std::string("game:") + game_info(g).key)) {  // its own press (not UPDATE ALL's): the game, then its original files
-    std::vector<job::Part> parts{game_part(i, update ? "the update" : "the game")};
-    if (!update && !games_[i].has_own) add_original_parts(i, &parts);
-    start_job(game_info(g).name, std::move(parts));
-  }
-  job.job_key = std::string("game:") + game_info(g).key;
-  core::Job* w = &job;
-  const std::string bin = asks || setup ? game_bin(i) : std::string();
-  const sdlfe::games::SetupCopy copy = setup ? setup_copy_[i] : sdlfe::games::SetupCopy();
-  const std::vector<std::string> more = asks ? status_args(i) : std::vector<std::string>();
-  if (asks) std::printf("mw3: launcher: games: %s: the %s copy updates itself (its status serves --update)\n", game_info(g).key,
-                       games_[i].source == kLinked ? "linked" : "launcher's");
-  job.start(title, [done, g, r, root, w, asks, bin, more, folder, older, copy, by_hand, point = repoint(i), ending = hold_for_work(i),
-                       stuck = work_stuck(i)](const own::ProgressFn& f) {
-    if (!ending.wait(kAskEndMs)) {
-      own::Result res;
-      return res.summary = done->words = stuck, res;
-    }
-    const sdlfe::games::Meter m = meter(w);
-    const auto progress = [&](double x, const std::string& words) { return f(own::Progress{words, x, ""}); };
-    if (asks) {  // from the launcher's download (BT-151)
-      const auto got = sdlfe::games::fetch_update_file(g, r, [&](double x, const std::string& words) { return progress(x * 0.5, words); });
-      std::vector<std::string> with = more;
-      for (const std::string& a : got->args()) with.push_back(a);
-      if (got->cancelled) done->cancelled = true, done->words = "Canceled.";
-      else *done = sdlfe::games::ask_update(bin, g, r.tag, with, progress, update_wait_seconds(), &w->by_itself);
-    } else if (!by_hand.empty()) {
-      done->words = by_hand;
-    } else if (copy) {
-      const auto got = sdlfe::games::fetch_update_file(g, r, progress, sdlfe::games::setup_asset(g, r), &m);
-      if (got->cancelled) done->cancelled = true, done->words = "Canceled.";
-      else if (got->path.empty()) done->words = got->words;
-      else *done = sdlfe::games::run_setup(got.get(), g, r.tag, bin, copy, progress, &w->by_itself);
-    } else {
-      *done = sdlfe::games::install_release(root, g, r, progress, &m, folder);
-    }
-    if (done->ok && !older.empty()) done->moved = sdlfe::games::finish_move(root, g, older, point);
-    own::Result res;
-    res.ok = done->ok, res.cancelled = done->cancelled, res.summary = done->words;
-    return res;
-  });
+void Launcher::install_game_now(int i, const std::optional<core::Where>& placed) {
+  if (i < 0 || i >= upgrades::update::game_count() || work()) return;
+  if (!began(installs_.install(i, placed))) return;
   screen_ = upd_box_ == kRunBox ? kMain : kWorking, layout();  // UPDATE ALL's: its box shows it
 }
 
-void Launcher::install_file_go() {
-  if (work() || install_file_.empty()) return;
-  const bool placed = placed_ && placed_->what == core::Where::kFromFile;
-  if (locate_game_ >= 0 && !placed) {  // BT-117: the page's LOCATE: its folder asked first
-    ask_where(core::Where::kFromFile, locate_game_, games_[locate_game_].place);
+void Launcher::install_file_go(core::FilePicked file, std::optional<core::Where> placed) {
+  if (work() || file.path.empty()) return;
+  if (file.game >= 0 && !placed) {  // BT-117: the page's LOCATE: its folder asked first
+    ask_where(core::Where::kFromFile, file.game, games_[file.game].place, file);
     check_file_place();
     return;
   }
   asked_ = {};
-  core::Job& job = jobs_.begin(core::Job::kGameInstall);
-  auto done = std::make_shared<sdlfe::games::Done>();
-  const std::string root = games_root_, file = install_file_, sha = file_check_ ? file_check_->sha256 : std::string();
   std::vector<std::string> folders;  // each game's L: the file says which game
   for (int i = 0; i < upgrades::update::game_count(); ++i) folders.push_back(games_[i].family);
-  // BT-117: the folder LOCATE's install was given, for its page's game; unpacked inside it (one disk for the move)
-  std::string stage;
-  if (placed && !placed_->folder.empty()) folders[static_cast<size_t>(placed_->game)] = stage = placed_->folder;
-  locate_game_ = -1;
-  job.end = [this, g = GameWork{-1, false, "file", "", "", std::exchange(placed_, std::nullopt), done}](const core::Job::Ended& e) { game_work_ended(e, g); };
-  job.start("INSTALLING FROM A FILE", [done, root, file, sha, folders, stage, bg = stop_bg_game(-1), ending = hold_for_work(-1),
-                                          stuck = work_stuck(-1)](const own::ProgressFn& f) {
-    if (!ending.wait(kAskEndMs)) {
-      own::Result res;
-      return res.summary = done->words = stuck, res;
-    }
-    if (bg && !bg->end(f)) {  // the file may be the same game's (BT-174)
-      own::Result res;
-      return done->cancelled = res.cancelled = true, res.summary = done->words = "Canceled. Nothing was installed.", res;
-    }
-    const auto folder_of = [&](upgrades::update::Game g) { return folders[static_cast<size_t>(g)]; };
-    *done = sdlfe::games::install_file(root, folder_of, file, sha, [&](double x, const std::string& w) { return f(own::Progress{w, x, ""}); }, stage);
-    own::Result res;
-    res.ok = done->ok, res.cancelled = done->cancelled, res.summary = done->words;
-    return res;
-  });
+  if (!began(installs_.install_file(file, placed, games_root_, std::move(folders)))) return;
   screen_ = kWorking, layout();
+}
+
+// A game as it is now, for core::Installs; -1: any, only its words.
+core::About Launcher::about(int i) {
+  core::About a;
+  a.stuck = work_stuck(i), a.saves = sdlfe::family::get().saves_words, a.games_root = games_root_;
+  if (i < 0) return a;
+  a.id = upgrades::update::game_at(i), a.key = upgrades::update::game_info(a.id).key, a.name = upgrades::update::game_info(a.id).name;
+  a.root = game_root(i), a.place = new_place(i), a.in_place = in_own_place(i);
+  if (by_setup(i)) a.setup = setup_copy_[i];
+  a.newer = checks_[i].kind == upgrades::update::GameCheck::kNewer, a.release = checks_[i].release;
+  a.args = status_args(i), a.repoint = repoint(i);
+  return a;
+}
+
+// What core::Installs tells and asks the rest of the launcher.
+core::InstallEvents Launcher::install_events() {
+  using upgrades::update::game_at;
+  using upgrades::update::game_info;
+  core::InstallEvents on;
+  on.about = [this](int i) { return about(i); };
+  on.running = [this](int i) { return running(i) ? std::optional<std::string>(runs_[i].name) : std::nullopt; };
+  on.comes_by_itself = [this](int i) { return bg_game_ && bg_game_->game == i; };  // BT-136
+  on.answer_needed = [this](int i) { ask_now(i); };
+  on.files_will_change = [this](int i) -> std::function<bool(const own::ProgressFn&)> {
+    const auto bg = stop_bg_game(i);
+    if (!bg) return nullptr;
+    return [bg](const own::ProgressFn& f) { return bg->end(f); };
+  };
+  on.work_begins = [this](int i, bool update) {
+    if (update && whats_new_.seen(o_.write_dir, game_key(i)).empty()) whats_new_.mark_seen(o_.write_dir, game_key(i), tag_of(i));  // WHAT'S NEW lands after it
+    if (job_ && job_->has(std::string("game:") + game_info(game_at(i)).key)) return;  // UPDATE ALL's
+    std::vector<job::Part> parts{game_part(i, update ? "the update" : "the game")};  // its own press: the game, then its original files
+    if (!update && !games_[i].has_own) add_original_parts(i, &parts);
+    start_job(game_info(game_at(i)).name, std::move(parts));
+  };
+  on.keep = [this](const std::string& key, const std::string& value) { own::save_config_value(o_.write_dir, key, value); };
+  on.keep_entry = [this](const std::string& key) { catalog::keep(o_.write_dir, key); };
+  on.look_again = [this](int i) { resolve_game(i, true); };
+  on.install_ended = [this](const own::Result& r) { status_ = r.summary, status_good_ = r.ok || r.cancelled, screen_ = kMain; };
+  on.list_may_be_newer = [this] { start_catalog_fetch("an install or update"); };  // put in use once the work is done (catalog_waits_for)
+  on.counted = [this](const core::Count& c) { counts_.update(counts_to(), c); };
+  on.game_is_in = [this](const sdlfe::games::Done& d, const std::optional<core::Where>& placed, bool from_file, bool closing) { game_installed(d, placed, from_file, closing); };
+  on.new_game_goes_on = [this](int i) { return get_original(i); };
+  on.goes_on = [this](const own::Result& r) { layout(), after_game_work(r); };
+  on.file_checked = [this](const core::FilePicked& file, const sdlfe::games::FileCheck& check) { file_checked(file, check); };
+  on.game_files_gone = [this](int i) {  // no longer named as the ones in use
+    if (i == kMw3At) own::save_config_value(o_.write_dir, "install", "");
+    if (i == kPmAt) own::save_config_value(o_.write_dir, "pm_install", ""), own::save_config_value(pm_wd(), "install", "");
+  };
+  on.uninstall_ended = [this](int, const own::Result& r) {  // the game's page again: what PLAY starts now (a linked copy, or nothing)
+    status_ = r.summary, status_good_ = r.ok, page_confirm_ = false, screen_ = kGamePage;
+    layout();
+  };
+  return on;
 }
 
 // An older copy's move into L done or not (finish_move): said in the log; its game files moved, the game's install=
@@ -4202,7 +4043,7 @@ void Launcher::layout() {
         }
         if (split) {
           Button& b = add(kGameUpdate + p.upd, "banner", "UPDATE TO " + upgrades::update::game_version(checks_[p.upd].release.tag), "",
-                          !work() && !update_after_[p.upd]);
+                          !work() && !installs_.waits(p.upd));
           b.kind = "seg", b.name = p.name + " UPDATE";
         }
         // Its gear (2026-11-24): the game's page (where it is, link an install, uninstall), right of the button.
@@ -4880,20 +4721,9 @@ void Launcher::picked(int what, const std::string& path) {
   if (what == kGameLink) return link_picked(path);
   if (what == kGameLocate) {  // BT-117: a release's file is installed (into a folder asked for), anything else linked
     if (!release_file(path)) return link_picked(path);
-    what = kInstallFile, locate_game_ = page_game_, placed_.reset();
   }
-  if (what == kInstallFile) {  // its SHA256SUMS line looked for on the worker (the file may be large)
-    install_file_ = path;
-    core::Job& job = jobs_.begin(core::Job::kGameFileCheck);
-    auto check = std::make_shared<sdlfe::games::FileCheck>();
-    job.end = [this, check](const core::Job::Ended& e) { file_checked(e, check); };
-    job.start("CHECKING THE FILE", [path, check](const own::ProgressFn& f) {
-      f(own::Progress{"Checking " + fs::path(path).filename().string(), 0.5, ""});
-      *check = sdlfe::games::check_file(path);
-      own::Result r;
-      r.ok = check->kind != sdlfe::games::FileCheck::kMismatch, r.summary = check->words;
-      return r;
-    });
+  if (what == kInstallFile || what == kGameLocate) {  // its SHA256SUMS line looked for on the worker (the file may be large)
+    if (!began(installs_.check_file({path, "", what == kGameLocate ? page_game_ : -1}))) return;
     screen_ = kWorking, layout();
     return;
   }
@@ -5369,51 +5199,16 @@ void Launcher::search() {
   ask_file(kPoint, kGameFiles, kGameFilesCount);  // the one picker (an installed copy by any of its files)
 }
 
-// An install or update done (docs/launcher.md, Games on demand): in use at once, or why not on the status line.
-void Launcher::game_work_ended(const core::Job::Ended& e, const GameWork& w) {
-  using upgrades::update::game_info;
-  using upgrades::update::game_version;
-  const own::Result& r = e.r;
-  const sdlfe::games::Done& d = *w.done;
-  const int g = static_cast<int>(d.game);
-  const bool file = w.count == "file";
-  if (e.closing) {  // a copy that updated itself: as it says at the next start
-    if (!w.itself) game_installed(d, w.placed, file, true);
-    return;
-  }
-  status_ = r.summary, status_good_ = r.ok || r.cancelled, screen_ = kMain;
-  if (r.ok) start_catalog_fetch("an install or update");  // put in use once the work is done (catalog_waits_for)
-  // An UPDATE or a DOWNLOAD, installed and checked (docs/launcher.md, Counts); a file's below, its game known then.
-  if (r.ok && w.game == g && !w.to.empty() && !w.count.empty() && !file)
-    counts_.update(counts_to(), {w.count, game_info(d.game).key, game_version(w.from), game_version(w.to), d.github ? "github" : "mirror"});
-  if (w.itself) {  // the game's own: its linked copy read again (version, card)
-    resolve_game(g, true);
-    layout();
-    return after_game_work(r);
-  }
-  if (r.ok) {
-    const bool first = !games_[g].has_own && w.game == g;  // a card's DOWNLOAD: not an UPDATE, not a file of the player's
-    game_installed(d, w.placed, file);
-    if (file)  // INSTALL FROM A FILE: the player downloaded it, so src=none; the version its record names
-      counts_.update(counts_to(), {"install", game_info(d.game).key, "", game_version(tag_of(g)), "none"});
-    if (first && get_original(g)) return;  // its original files first; the queue after them
-  }
-  layout();
-  after_game_work(r);
-}
-
 // Matches: installed; no SHA256SUMS: asked; does not match: refused.
-void Launcher::file_checked(const core::Job::Ended& e, const std::shared_ptr<sdlfe::games::FileCheck>& check) {
+void Launcher::file_checked(const core::FilePicked& file, const sdlfe::games::FileCheck& check) {
   using FC = sdlfe::games::FileCheck;
-  if (e.closing) return;
-  file_check_ = check;
-  if (check->kind == FC::kMatches) return install_file_go();
-  if (check->kind == FC::kMismatch) {
-    status_ = check->words, status_good_ = false, screen_ = kMain;
+  if (check.kind == FC::kMatches) return install_file_go(file);
+  if (check.kind == FC::kMismatch) {
+    status_ = check.words, status_good_ = false, screen_ = kMain;
     layout();
     return;
   }
-  ask(core::UncheckedFile{check->words}), status_.clear();
+  ask(core::UncheckedFile{check.words, file}), status_.clear();
   layout();
   check_install_anyway();
 }
@@ -5803,7 +5598,7 @@ void Launcher::activate(int id) {
       ask_file(kInstallFile, kPackageFiles, 1);
       break;
     case kInstallFileGo:  // ADD ANYWAY: a file nothing could check, the player's choice
-      install_file_go();
+      if (const auto* f = asked<core::UncheckedFile>()) install_file_go(f->file);
       break;
     case kBack:
       if (screen_ == kConfirm) return ask_back();
@@ -5887,12 +5682,11 @@ void Launcher::activate(int id) {
                     (fs::path(where.folder) / "install").make_preferred().string().c_str());
         return fetch_files(i);
       }
-      placed_ = where;
       if (where.what == core::Where::kFromFile) {
-        install_file_go();
+        install_file_go(where.picked, where);
         break;
       }
-      install_game_now(i);
+      install_game_now(i, where);
       break;
     }
     case kGo: {
@@ -6701,14 +6495,10 @@ LauncherChoice Launcher::run() {
     take_catalog();
     job_tick();
     for (int i = 0; i < upgrades::update::game_count() && !work(); ++i)  // an UPDATE that waited for its game's end
-      if (update_after_[i] && !running(i)) {
-        std::error_code ec;  // never put back what the player took away; nothing else is made of it: a drive may be unplugged
-        if (!fs::exists(game_bin(i), ec)) {
-          drop_waiting_update(i, "its program is not there");
-          layout();
-          continue;
-        }
-        update_after_[i] = false, install_game(i);
+      switch (installs_.turn(i)) {
+        case core::Installs::kNow: install_game(i); break;
+        case core::Installs::kDropped: layout(); break;
+        case core::Installs::kNotYet: break;
       }
     if (needs_wait_ >= 0 && !work() && screen_ == kMain && !needs_asking(needs_wait_)) {  // a DOWNLOAD that waited for a need's check
       const int g = needs_wait_;

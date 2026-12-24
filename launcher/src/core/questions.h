@@ -25,8 +25,14 @@ struct MoveData {
 struct RemoveOldData {
   std::string moved, from;  // how the move ended; where the old copy is
 };
+// A release's file the player picked, with what its check found. `game`: whose page it was picked on, -1 none.
+struct FilePicked {
+  std::string path, sha256;
+  int game = -1;
+};
 struct UncheckedFile {
   std::string words;
+  FilePicked file;
 };
 // where: the folder an install goes into.
 struct Where {
@@ -37,6 +43,7 @@ struct Where {
   // Its words'.
   std::string name, version;       // kGame, kFromFile; kFiles: what the files are called
   std::string file;                // kFromFile: its name
+  FilePicked picked;               // ... and the file
   std::string usual, usual_why;    // the usual folder, and why it isn't the one it would be
   std::string saves;               // what the family calls what the player keeps
   const std::string& goes_into() const { return folder.empty() ? usual : folder; }

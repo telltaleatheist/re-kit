@@ -38,6 +38,7 @@ add_library(rekit_launcher STATIC
   src/frontend/sdl/sdl_update.cpp
   src/frontend/sdl/sdl_games.cpp
   src/frontend/sdl/game_setup.cpp
+  src/frontend/sdl/file_work.cpp
   src/frontend/sdl/sdl_catalog.cpp
   src/frontend/sdl/crash_report.cpp
   src/frontend/sdl/log_start.cpp

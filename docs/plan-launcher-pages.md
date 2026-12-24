@@ -442,14 +442,14 @@ so a page that only draws the state still shows it.
 |---|---|---|---|
 | `play` | game | `before_play`, `no_music` when they apply | `running`, `needs_files`, `needs_games`, `graphics`, `no_answer`, `busy` |
 | `install` | game, change_folder? | `needs` when others are missing, then `where` (below) | `offline`, `no_release`, `no_build` |
-| `update` | game | | `running` (then done once it closes: `{ok: true, held: true}`) |
+| `update` | game | | `no_release`. The game runs: no error, done once it closes, `{ok: true, held: true}` |
 | `update_all` | games (keys), launcher (yes or no) | | |
 | `uninstall` | game | `uninstall`, always | `running`, `no_uninstaller` |
 | `repair` | game | `repair` | `offline`, `running` |
 | `cancel` | job, or group | | `too_late` |
 | `job_close` | job | | |
 | `install_file` | game | the file window, `unchecked_file`, `where` | `not_this_game`, `damaged` |
-| `locate` | game | the file window; `where` for a release's file | `not_this_game` |
+| `locate` | game | the file window; `where` for a release's file | `not_this_game`, `launchers_own` (the pick is the copy the launcher installed: nothing to link) |
 | `unlink` | game | | |
 | `open_folder` | game, or "data" | | `not_installed` |
 | `configure` | game | | `running` |
@@ -474,8 +474,8 @@ so a page that only draws the state still shows it.
 
 The other error codes: `failed` (anything else), `server`, `damaged`, `unsigned`, `disk_full`, `no_write`, `needs_admin`,
 `did_not_start`, `stopped` (a game ended at its start), `crashed`, `not_finished` (an update handed to a helper),
-`declined`, `canceled`, `busy` (this game is being changed), `busy_elsewhere` (by another launcher or a command),
-`bad_input`, `unknown_action`.
+`declined`, `canceled`, `busy` (this game is being changed, in the background too), `busy_elsewhere` (by another launcher or a command),
+`bad_input`, `unknown_action`. `no_release`: nothing newer than the copy here, or no release at all.
 
 A page asks twice for the same thing? It gets the job already there.
 
@@ -646,7 +646,18 @@ it needs) comes as a finished sentence, code `game_says`. The contract would hav
 - **The base's own plain page** also shows when the family's page doesn't load or crashes twice in ten seconds. It lists
   the games with PLAY, says what happened and offers UPDATE THE LAUNCHER, so a bad page can always be replaced. If
   Chromium itself won't start, a system box says so and the update still runs at the start by itself.
-- Pages and base ship in one package, so in practice they match. This is for a family that lags behind the kit.
+- Pages and base ship in one package, so in practice they match. This is for a family that lags behind the kit, and for
+  later, when pages are updated on their own (BT-258).
+- **What a page may rely on,** from the first release on, as long as the number stays the same: an action's name, its
+  input and what it does; the names and meaning of fields, statuses, questions and their choices, events and error codes;
+  and the order in 2.1. Since step 8 `install`, `update`, `uninstall`, `install_file`, `locate` and `unlink` have these
+  names in the C++ too (`core/installs.h`).
+- **What it may not rely on:** any words, how long something takes, which job runs first beyond 2.6, or the lists being
+  complete. A page shows a code it doesn't know as `failed`, with the words that came with it, and passes over a status,
+  event or field it doesn't know.
+- **Open, for BT-258:** adding doesn't raise the number, so a newer page can meet an older base that lacks an action or
+  field it uses. It gets `unknown_action`, or nothing. Pages updated on their own need a way to say the oldest launcher
+  they work with.
 
 ### 2.12 The same actions from a terminal
 

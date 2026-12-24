@@ -34,7 +34,7 @@ runs there, so there are no locks in the logic.
 | **Games** | For each game: where its copy is, its record, what its program said, linked or ours, what blocks it | `resolve_games`, `find_link`, `gone`, `kit_refresh`, `ask_later`, `asks_collect`, `blocked`, `need_where`; `installed_`, `linked_`, `source_`, `kit_status_`, `later_`, `games_place_`, `files_place_` |
 | **Catalog** | The catalog in use, a fetched one that waits, newest versions, online or not | `start_catalog_fetch`, `take_catalog`, `start_games_check`, `take_games_check`, `recheck`, sdl_catalog; `checks_`, `self_check_`, `offline_` |
 | **Jobs** | The two lines, groups, progress, results | `core/jobs.h`, `job::Job`, `update_queue_`, `upd_rows_`, `next_update`, `BgGame`, `auto_original` |
-| **Installs** | Nothing of its own: the jobs that change a game | `install_game_now`, `install_file_go`, `uninstall_go`, `get_original`, `needs_go`, `game_installed`, sdl_games |
+| **Installs** | What each action was asked with, until its job ends; the updates that wait for their game to close | `core/installs.h`; still in the launcher: `get_original`, `needs_go`, `game_installed` |
 | **Finder** | One search for the player's own copy | `open_kit_files`, `kit_look`, `kit_looked`, `kit_install`, `find_copies_served`, `search`, `add_disc`; `kit_files_`, `kit_ask_`, `copies_`, `files_into_` |
 | **Questions** | The one open question and what it was asked about | `confirm_go_`, `ask_needs`, `ask_place`, `notes_once`, `Launcher::moved`'s ask |
 | **Runs** | A game each: its process, ready file, log | `track`, `start_game`, `run_kit`, `watch_game`, `game_exited`, `configure_game`, `mount_wait`; `runs_` |
@@ -49,6 +49,7 @@ A small set of functions given to it at the start, so tests and the terminal can
 
 | Asks | A window gives | The terminal gives | A test gives |
 |---|---|---|---|
+| Write or remove a game's files | `file_work.cpp`: sdl_games' and game_setup's functions, unchanged | The same | Stand-ins that say what they were asked for |
 | Put this question | RmlUi's confirm screen, or the base's dialog box | Printed, answer typed | The next answer from a list |
 | Pick a file or folder | The system's window | Not asked; the command names it | A path, or "canceled" |
 | Open this folder or link | The system | Printed | Noted |
@@ -72,7 +73,7 @@ them as the interface's `Question`: words, folder, choices, the one picked first
 is the one open on the confirm screen; `before_play`, `uninstall` and `quit` are asked in places of their own. The
 screens draw a question from that data, and one table (`kChoices` in launcher.cpp) says which button each choice is. A new
 question needs its type, its words and its rows there. Vulkan's help is drawn the same way, though a page gets it as the
-error `graphics`. When `where` is answered, the answer is kept as `placed_` until that install ends, however it ends.
+error `graphics`. When `where` is answered, the answer goes with the action it starts, until that ends (step 8).
 
 **Which games list may be used since step 5 (BT-211):** the types say it, so an unchecked one doesn't compile.
 `signed_list` is the one place a list's signature is checked, and the only one that makes a `SignedList`. What is put in
@@ -95,6 +96,25 @@ list in use. There is no fixed number of games.
 `tick()` empties the inbox, moves the jobs on and says what changed. The inbox wakes the main loop, so nothing polls:
 today about ten "is it done?" flags are read every frame. The calls that stop the picture today (a game's
 `--describe`, `--copies`, `--search`, `--controls`) become asks.
+
+**Changing a game since step 8 (BT-213):** `core::Installs` has the actions by the interface's names: `install`, `update`,
+`uninstall`, `install_file` (after `check_file`), `locate` (links a copy) and `unlink`.
+- **Asked with.** An action copies all it needs at the press: the release, the folders, the picked file, the program's
+  arguments. A second press, another game's question or a new games list can't change it half way.
+- **The file code** is a table of functions (`FileWork`), so the core links no SDL. The launcher and the hub's tests fill
+  it from `games::file_work()`. The core's tests use stand-ins, which prove order, refusals and stops; what is on the
+  disk afterwards is proven only in the hub, with the real code.
+- **What others do about it** is asked and told through `InstallEvents`, named for what happened ("the files will
+  change", "the install ended"). What stops a background update, fetches original files and starts the next waiting
+  download sits behind them, so step 9 changes who listens and not `Installs`.
+- **A function missing from either** is looked for once, at the start: logged, and every action is refused, so it is
+  never met half way through one.
+- **A refusal** has the interface's own name (plan-launcher-pages.md, 2.3) and today's words, empty where today says
+  nothing: `busy`, `no_release`, `no_uninstaller`, `not_this_game`, `launchers_own`, `bad_input`, and `failed` for a
+  missing function. An UPDATE that waits for its game is no refusal: it is `held`.
+- **An UPDATE of a running game waits,** one a game. It is forgotten when it starts, when the game's program is gone at
+  the moment its turn comes, when the game is uninstalled, another copy is linked or its copy is unlinked, and when the
+  launcher quits. A program that is gone is taken for nothing more than that: its drive may only be unplugged.
 
 **A game's `--status` since step 4 (BT-211):** always asked on a thread, one ask a game, its answer taken on the main
 thread. An ask belongs to the copy it was begun for: an install, an update (in place too), a removal, a link, the data
@@ -162,8 +182,8 @@ in the hub); log lines stay.
 | 5 | **Catalog and newest versions** | takes_a_fetched_catalog, takes_only_a_signed_catalog, takes_a_catalog_while_open, rechecks_while_open, checks_for_updates | Medium: signed data. The reader and its checks don't change | 3 |
 | 6 | **Questions.** `confirm_go_`'s numbers become named questions with choices, `quit` (BT-196) among them; the confirm screen draws any of them. `ask_where` | downloads_go_where_asked, installs_what_a_game_needs, says_what_vulkan_needs, page_after_an_uninstall | Low | 3 |
 | 7 | **Jobs (BT-212).** `Work` becomes a job with an id; each branch of `finish_work` becomes that job's own end (2.1). Still one at a time, on the same work screen; the lines come with step 9 | shows_one_bar_for_a_download, `launcher_job_*`, quits_without_waiting_on_the_network | High: everything ends in `finish_work`, and the order it sets things in matters | 5 |
-| 8 | **Install, update, uninstall, from a file, link** as actions with jobs | installs_*, asks_its_own_copy_to_*, asks_a_linked_copy_to_update, moves_its_copies_into_the_game_folder, `sdl_games_*` | High: the player's files. BT-174's code in sdl_games is called, not changed | 5 |
-| 9 | **Needed games, original files, UPDATE ALL and background updates** as groups in the two lines | installs_what_a_game_needs, fetches_missing_original_files, updates_all, updates_games_in_the_background, uninstall_stops_a_background_update | High: the most timing. BT-175's rules are the test | 5 |
+| 8 | **Install, update, uninstall, from a file, link (BT-213)** as actions with jobs; what step 9 moves is reached through named events | installs_*, asks_its_own_copy_to_*, asks_a_linked_copy_to_update, moves_its_copies_into_the_game_folder, `sdl_games_*` | High: the player's files. BT-174's code in sdl_games is called, not changed | 5 |
+| 9 | **Needed games, original files, UPDATE ALL and background updates (BT-213)** as groups in the two lines, behind step 8's events | installs_what_a_game_needs, fetches_missing_original_files, updates_all, updates_games_in_the_background, uninstall_stops_a_background_update | High: the most timing. BT-175's rules are the test | 5 |
 | 10 | **Finder:** search, copies, picks, adding from a disc | sets_a_kit_game_up, gets_a_games_original_files, says_the_picker_is_opening | Medium | 5 |
 | 11 | **Runs:** play, configure, watching and how a game ended; `last_played` | starts_mw3_as_its_own_program, stays_when_the_game_fails_or_is_slow, says_why_*, waits_for_the_game_in_an_appimage, tells_a_game_its_update, `launcher_configure_*` | Medium: the Linux package's mount | 3 |
 | 12 | **The launcher's own update and the data folder's move.** The old update screen goes (`kUpdateScreen`, `kSelfUpdate`, `kUpdateNotNow`, `show_update`, the "update" shot): no player reaches it, but the end of the launcher's own update still falls back on it | `sdl_update_*`, updates_all | Medium: a broken own update strands players. sdl_update isn't changed | 3 |
@@ -216,7 +236,7 @@ starts no game after it (`Ended::alone`).
 | 7 | A kit game's files in (`kit_ready`): back to its page, or on to the game it was for. Failed: said on the find screen | sets_a_kit_game_up, page_lists_its_game_files, sets_its_game_up_and_plays_it |
 | 8 | Uninstalled: `install=` or `pm_install=` emptied, only if the game files went too and all went well; then the game looked for again (after the emptying); its page | page_after_an_uninstall; the settings: uninstall_forgets_only_the_files_it_removed * |
 | 9 | Original files (`got_original`): the main screen; failed: kept on the card with why, CANCEL ends the waiting downloads; in: where they came from is noted, MechWarrior 3's and Pirate's Moon's put in use; then the next waiting download | gets_a_games_original_files, fetches_missing_original_files, installs_what_a_game_needs. The note and the two games' own way: nothing |
-| 10a | Game installed or updated (`game_work_ended`): words, main screen, the catalog asked for again | the words; not the catalog |
+| 10a | Game installed or updated (`Installs::ended`): words, main screen, the catalog asked for again | work_on_a_game_ends_in_its_order |
 | 10b | Counted: only when it went well, by what its start noted | counts_updates, updates_all (one that failed isn't) |
 | 10c | Failed: the folder picked for it forgotten (its job took it with it, so the next DOWNLOAD asks) | asks_for_the_download_after_a_file_that_failed |
 | 10d | The game updated itself: looked for again, the next one, and no more | asks_a_linked_copy_to_update_itself, asks_its_own_copy_to_update_itself |
