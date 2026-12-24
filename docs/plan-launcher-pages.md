@@ -675,10 +675,9 @@ it needs) comes as a finished sentence, code `game_says`. The contract would hav
 - A family's pages say what they were written for in `page.json`: `{"interface": 1, "start": "index.html",
   "questions": "questions.css"}`. The base keeps answering the version before its own, in one small translating
   layer.
-- Pages for a newer interface than the base has are not opened. The base's own plain page shows instead.
-- **The base's own plain page** also shows when the family's page doesn't load or crashes twice in ten seconds. It lists
-  the games with PLAY, says what happened and offers UPDATE THE LAUNCHER, so a bad page can always be replaced. If
-  Chromium itself won't start, a system box says so and the update still runs at the start by itself.
+- Pages for a newer interface than the base has are not opened.
+- When the family's page doesn't load or keeps crashing, pages it had before are shown (3.4). When there are none, a
+  system box says so (launcher-window.md) and the launcher's own update still runs, so a bad page can always be replaced.
 - Pages and base ship in one package, so at a release they match. Between releases pages can be updated on their own
   (section 3, BT-258).
 - **What a page may rely on,** from the first release on, as long as the number stays the same: an action's name, its
@@ -834,14 +833,20 @@ A line in the signed games list, beside `latest` and `next`:
 
 - **An older package never replaces a newer one, without exception.** To take 14 back, 13's pages are published as 15 (3.7).
   Then one rule covers every case, also a launcher that was closed for a month or is offline.
-- **After a launcher update** the same rule holds: the app's own pages win if they are newer or the same, else the package stays.
+- **After a launcher update** the same rule holds. A package stays only if it names at least the launcher the app's own pages
+  name, and has a higher number. **A higher number alone isn't enough:** if 3.1.0's own pages name 3.1.0, a later package
+  that names 3.0.0 is never shown on 3.1.0. It would lack what 3.1.0's pages use. So such a change needs a package for each,
+  or one that names 3.1.0, and `publish` works out who would see what (3.7).
 - An entry taken out of the list changes nothing for those who have the package.
 
 ### 3.4 When new pages come in, and when one doesn't come up
 
 **At the next start, never while the launcher is open.** Fetched and checked in the background, the package waits. A page
-closed while a game runs and opened again gets the same pages, as they are in memory. `launcher.pages` in the state says
-`{number: 14, waiting: 15}`, for a page that wants to tell the player.
+closed while a game runs and opened again gets the same pages, as they are in memory. The state has
+`launcher.pages: {number: 13, waiting: 15, passed: [{number: 14, why: "a script's error: ..."}]}`.
+
+**The log, the crash report and the version line say the same:** `3.0.0, pages 13; passed over 14: a script's error: ...`.
+So a report from a player says which pages he saw, and which were passed over and why.
 
 **A page has come up when all of this is true.** Today's `drawn` means only that two frames have passed, which an empty page
 reaches too.
@@ -870,7 +875,23 @@ once a page has drawn. Chromium isn't started again.
   the note already says what to avoid.
 - **What can't be noticed:** a page that comes up but where, say, the UPDATE button does nothing. For that there is a newer
   package, which the C++ fetches whatever the page does, and `--own-pages`, a start with the app's own pages.
-- The base's own plain page (2.11) isn't built. With this chain it isn't needed: I'd drop it.
+- **The base's own plain page is dropped** (decided). When the app's own pages fail too, the system box comes, and the launcher's
+  own update runs from there without a window.
+
+**Questions come with a style from the package** (`questions.css`, 2.4), and no style may hide one or make it impossible to
+answer. The words, the buttons and what they do are the base's. What guards the rest:
+
+| A style that | Is stopped by |
+|---|---|
+| hides, covers, moves out of sight or shrinks a word or button, takes its press away, adds words, hides behind see-through color | today: rules no style can override (`ask.css`), and `ask.js`, which measures every word before the question is shown, each second after, and at each new size. If one fails, the default style is used |
+| has words in the color of what is behind them | **new:** the contrast of each word against the colors behind it, at least 3 to 1, in the same measuring |
+| turns or mirrors words, or blurs, darkens or blends them | **new:** `filter` and `mix-blend-mode` can't be set, and a turned or mirrored word fails the measuring |
+| has a picture behind the words, or a font without letters in it | **new, before publishing only:** `--check-pages` draws every question with and without its words and compares the pictures. A word that makes no difference fails |
+
+**`--check-pages` shows every kind of question once** with the package's style, at a small, a usual and a large window, and
+fails when the default style had to be used. The eleven kinds and the box for a dragged file are in the kit
+(`docs/examples/questions.json`), with long texts and every button they can have. While running, a bad style costs a player
+the look of a question, never the question.
 
 ### 3.5 When something is in the way
 
@@ -889,8 +910,8 @@ copy it is where `catalog/` is.
 | Two launchers | Each reads into memory, so neither can take pages from the other. A lock covers fetching and removing: the second does without. `trying` is a locked file, so an open one isn't taken for a crash |
 | The launcher closes during a fetch | The fetch stops at once, as every other does |
 
-**The switch "update the launcher by itself":** when it is off, I'd not fetch pages either, and take them with UPDATE ALL.
-Pages are code, and a player who said no to updates means that too. *Open: 3.9.*
+**The switch "update the launcher by itself"** (decided): when it is off, no pages are fetched either. They are offered with UPDATE
+ALL. Pages are code, and a player who said no to updates means that too.
 
 ### 3.6 How the window serves them
 
@@ -913,8 +934,19 @@ Pages are code, and a player who said no to updates means that too. *Open: 3.9.*
 | `pack <folder>` | Checks names, types and limits, and that no page has inline script or a web address to load from. Writes the zip; the same files give the same bytes. Refuses a number that is already out |
 | `check <zip>` | Runs it on **the oldest launcher it names** and the newest, and keeps the result with the zip's sum. Once on each system |
 | `sign <zip>` | With `sign.py`'s keys. The lead's |
-| `publish <zip>` | Refuses without a good check from all three systems. Puts the file on its addresses, fetches it back from each and compares; only then writes the entry into `games.json`. The list goes out as always (`publish_catalog.py`) |
+| `publish <zip>` | Refuses without a good check from all three systems. Puts the file on its addresses, fetches it back from each and compares; only then writes the entry into `games.json`. The list goes out as always (`publish_catalog.py`). First it says who sees what (below) |
+| `released <version> <page.json>` | After a launcher's release: notes the pages it has in it |
 | `take-back <n>` | Makes a new package, with the next number, from the pages before `<n>`. `launcher` stays `<n>`'s, so it wins wherever `<n>` did. Then `check`, `sign` and `publish` as for any other |
+
+**Who sees what.** `catalog/pages.json` in each launcher's repo has every released launcher from 3.0.0 on with its own pages'
+`page.json`, and every package. `publish` works out by the launcher's own rule what each launcher would show after this package,
+and prints it:
+
+```
+3.0.0   pages 21 (this package)
+3.1.0   pages 20 (its own: they name launcher 3.1.0, this package 3.0.0)
+refused: 3.1.0, the newest launcher, would not show this package. Name launcher 3.1.0 in page.json, or give --not-for-newest
+```
 
 **The check with the oldest launcher** needs that launcher's help, so this has to be in 3.0.0 itself:
 `<launcher> --check-pages <zip>`. It opens the window hidden, with a made-up state and no core behind it: every action is
@@ -923,6 +955,18 @@ launcher lacks. It needs no signature, as nothing can happen and nothing is show
 - It finds an action only when the page asks for it. So the tool also compares every `launcher.ask("name"` in the scripts
   with the names that launcher has (`--check-pages --names`). A name put together while running escapes both.
 - How it looks is for a person: `page-picture`, built from that release's tag and kept, makes the pictures.
+- **Where the released launchers are kept:** for good in their own GitHub release, and on the mirror. `check` takes them from one
+  folder on each computer (`--launchers`), `<version>/<system>`, and fetches one that is missing from the release, by the signed
+  `SHA256SUMS`. What it starts there:
+
+  | System | From the release | Kept as |
+  |---|---|---|
+  | `windows` | the portable zip | its folder |
+  | `mac-arm64`, `mac-intel` | that Mac's disk image | the app, copied out |
+  | `linux` | the AppImage | the file |
+
+  An Intel Mac's launcher runs on the Apple one through Rosetta. `page-picture` for the version is beside them. Our own places are
+  in the release notes we keep apart, not here.
 - A release of the launcher packs its own pages with the same tool, so its `number` is always right.
 
 **A bad package, step by step:** `take-back 14` makes 15; check; the lead signs; publish. A launcher that is open
@@ -938,10 +982,10 @@ Everything new is in the kit: `launcher/src/pages/` (a part of its own, no SDL, 
 | 1 | `Zip` from memory, with limits | Bad sizes, two files of one name, cut short; today's zip tests | Mac, Windows, Linux |
 | 2 | The list's `pages` | Good, bad and too many entries; an older launcher's reading (hub) | the three; released launchers: Mac |
 | 3 | The package and the keeper: check, keep, choose, `trying`, giving up, locks | Every row of 3.3 to 3.5, with made-up versions, a test key, a revoked key, a full disk, a folder that can't be written, two at once | the three |
-| 4 | The window: a list of pages, zips from memory, up or passed over | Each way of not coming up; the limits on a package; the file removed or changed while open, then back from a game | the three, hidden |
+| 4 | The window: a list of pages, zips from memory, up or passed over, the questions' new guards | Each way of not coming up; the limits on a package; the file removed or changed while open, then back from a game; a style for each row of the table in 3.4; all pages failing: the system box, and UPDATE from it | the three, hidden |
 | 5 | Fetching: a thread of its own, stopped at a quit or a move | Stand-in server: wrong sum, too large, stops halfway, first address down | the three |
-| 6 | `--check-pages`, `--own-pages` | The example page, one with a missing action, one with a script's error | the three |
-| 7 | `pages.py` | Each refusal; the same bytes twice; `take-back` wins over what it takes back | Mac; `check` on the three |
+| 6 | `--check-pages`, `--own-pages` | The example page, one with a missing action, one with a script's error, one whose style hides a question | the three |
+| 7 | `pages.py` | Each refusal; the same bytes twice; `take-back` wins over what it takes back; 3.1.0 with its own pages for 3.1.0, and a later package that names 3.0.0: refused, and taken when told so | Mac; `check` on the three |
 | 8 | The calls from the launcher (below) | A whole run: list, fetch, next start, bad package, taken back | the three, hidden |
 
 A rehearsal comes last, before 3.0.0 is published: a real package for each launcher, signed with a test key, onto the
@@ -952,17 +996,17 @@ finished 3.0.0 on the three systems, then a bad one and its taking back. Each ne
 2. When a list is put in use, at the start and later: give the keeper `launcher.pages`.
 3. `Handlers` for `up` and `passed`: hand them to the keeper.
 4. Quitting, and before the data folder moves: stop the fetch. After the move: the new folder.
-5. `launcher.pages` in the state, and the number beside the version, in the log and the crash report.
-6. UPDATE ALL and `update_launcher` take waiting pages too, if the switch works as in 3.5.
+5. `launcher.pages` in the state, and its words beside the version, in the log and the crash report.
+6. UPDATE ALL and `update_launcher` take offered pages too (3.5).
 
 Commits 1 to 7 don't wait for it. Commit 4 changes what `Options.pages` is, before anything uses it.
 
 ### 3.9 Open
 
-1. **The switch.** Do pages come when "update the launcher by itself" is off? I'd say no (3.5).
-2. **The repo `launcher-pages`** on GitHub and the mirror. Without it the site is the only address, which would do for a first try.
-3. **Retro's key:** the same as BattleTech's or its own? A package names its launcher, so sharing one is safe; two keys keep a leak
-   of one from reaching the other.
-4. **To try first:** whether 20 seconds is enough on a slow computer at a first start with a virus scanner. A wrong
+1. **The repo `launcher-pages`** on GitHub and the mirror: asked of the owner. The addresses are a list, so everything works with
+   the site alone.
+2. **Retro's key:** the same as BattleTech's or its own. Keys are per launcher in `family.json`, and a package names its
+   launcher, so either works.
+3. **To try first:** whether 20 seconds is enough on a slow computer at a first start with a virus scanner. A wrong
    answer costs one start with the earlier pages, or two and that package.
-5. **To try first:** a window on the Mac going from one page set to the next before it has shown itself.
+4. **To try first:** a window on the Mac going from one page set to the next before it has shown itself.
