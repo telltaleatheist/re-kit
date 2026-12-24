@@ -30,7 +30,6 @@ add_library(rekit_launcher STATIC
   src/frontend/sdl/launcher_ui.cpp
   src/frontend/sdl/launcher_own.cpp
   src/frontend/sdl/launcher_job.cpp
-  src/frontend/sdl/launcher_settings.cpp
   src/frontend/sdl/settings_list.cpp
   src/frontend/sdl/launcher_folder.cpp
   src/frontend/sdl/launcher_pins.cpp

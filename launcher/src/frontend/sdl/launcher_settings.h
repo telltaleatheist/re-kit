@@ -83,7 +83,9 @@ std::vector<std::string> load(const std::string& shipped_dir, const std::string&
 void apply(const std::string& text, const std::string& from, std::vector<std::string>* lines);
 // Every value back to its default (the checks).
 void reset();
-// The shipped file's text: every key at its default, its range and unit beside it.
+// The shipped file's text: every key at its default, its range and unit beside it. `counts_host`: the counts' site in
+// its words; the family's without one (settings_list.cpp).
+std::string shipped_text(const std::string& counts_host);
 std::string shipped_text();
 
 // BT-152: one value set from the launcher (its settings switches): fitted as `apply` fits it, in use at once, and

@@ -1,5 +1,4 @@
 #include "frontend/sdl/launcher_settings.h"
-#include "frontend/sdl/family.h"
 
 #include <cmath>
 #include <cstdio>
@@ -8,11 +7,11 @@
 #include <fstream>
 #include <iterator>
 
-#include "upgrades/update/json_reader.h"
+#include "core/json_text.h"
 
 namespace sdlfe::settings {
 namespace fs = std::filesystem;
-using upgrades::update::detail::Json;
+using core::Json, core::json_quote, core::text_of;
 
 namespace {
 // Today's values as defaults, the ranges from docs/launcher-config.md. Servers' floors: the catalog's 4 h, the counts.
@@ -93,47 +92,10 @@ double fit(const Key& k, double x) {
   return use;
 }
 
-// JSON text again (save's): strings escaped, numbers as they were written, objects and arrays below the top on one line.
-std::string json_quote(const std::string& s) {
-  std::string o = "\"";
-  for (const unsigned char c : s) {
-    if (c == '"' || c == '\\') o += '\\', o += static_cast<char>(c);
-    else if (c == '\n') o += "\\n";
-    else if (c == '\r') o += "\\r";
-    else if (c == '\t') o += "\\t";
-    else if (c < 0x20) {
-      char b[8];
-      std::snprintf(b, sizeof b, "\\u%04x", c);
-      o += b;
-    } else o += static_cast<char>(c);
-  }
-  return o + "\"";
-}
-
 // A file's text less the byte-order mark an editor put before it (BT-176).
 std::string unmarked(std::string text) {
   if (text.rfind("\xef\xbb\xbf", 0) == 0) text.erase(0, 3);
   return text;
-}
-
-std::string text_of(const Json& v) {
-  switch (v.type) {
-    case Json::kNull: return "null";
-    case Json::kBool: return v.b ? "true" : "false";
-    case Json::kNumber: return v.s;
-    case Json::kString: return json_quote(v.s);
-    case Json::kArray: {
-      std::string o = "[";
-      for (size_t i = 0; i < v.items.size(); ++i) o += (i ? ", " : "") + text_of(v.items[i]);
-      return o + "]";
-    }
-    case Json::kObject: {
-      std::string o = "{";
-      for (size_t i = 0; i < v.fields.size(); ++i) o += (i ? ", " : "") + json_quote(v.fields[i].first) + ": " + text_of(v.fields[i].second);
-      return o + "}";
-    }
-  }
-  return "null";
 }
 }  // namespace
 
@@ -212,7 +174,7 @@ std::vector<std::string> load(const std::string& shipped_dir, const std::string&
   return lines;
 }
 
-std::string shipped_text() {
+std::string shipped_text(const std::string& counts_host) {
   std::string s = "{\n  \"version\": " + std::to_string(kFormatVersion) + ",\n";
   s += "  \"_read_me\": \"The launcher's settings, each at its default. To change one, copy this file into the launcher's "
        "data folder and edit that copy (this one is replaced by every update). Out of range: the nearest end is used; "
@@ -220,7 +182,7 @@ std::string shipped_text() {
   for (size_t i = 0; i < kKeys.size(); ++i) {
     const Key& k = kKeys[i];
     std::string what = k.what;
-    if (const size_t at = what.find("{counts}"); at != std::string::npos) what.replace(at, 8, sdlfe::family::get().counts_host);
+    if (const size_t at = what.find("{counts}"); at != std::string::npos) what.replace(at, 8, counts_host);
     for (size_t at = 0; (at = what.find('"', at)) != std::string::npos; at += 2) what.insert(at, "\\");
     s += "  \"" + std::string(k.name) + "\": " + num(k.def) + ",\n";
     s += "  \"_" + std::string(k.name) + "\": \"" + num(k.min) + " to " + num(k.max) + (k.off_zero ? " (or 0, off)" : "") + ", " +
