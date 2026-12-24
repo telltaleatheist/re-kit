@@ -40,7 +40,7 @@ runs there, so there are no locks in the logic.
 | **Runs** | A game each: its process, first frame, own words, log, how it ended; the day it was last played | `core/runs.h`, `core/played.h`; still in the launcher: what must be true before a start (`run_kit`, `play`, `start_pm`), and its files offered after a failed one (`game_ended`) |
 | **Own update** | The launcher's newer version, a staged one | `core/own_update.h`; the asking, the download and putting it in place: sdl_update, called through `OwnUpdateWork` |
 | **Kept** | Settings, notes seen, a page's store, mw3.cfg's keys, the data folder and its move | launcher_settings, `seen`, `keep_notes`, `core/data_move.h`, own:: |
-| **Controllers** | One device being set up | `open_controls`, `ctl_start`, `ctl_event`, `ctl_step_done` |
+| **Controllers** | One device being set up | `core/controllers.h`; still in the launcher: SDL's side, which controllers it has and their events as names |
 | **Counts** | What is still to send | `count_update`, `report_start_try`, `report_play` |
 
 ### 1.2 What the core asks of the outside

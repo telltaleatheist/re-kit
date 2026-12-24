@@ -215,23 +215,23 @@ std::optional<state::Finder> Launcher::fill_finder() {
 }
 
 std::optional<state::Controls> Launcher::fill_controls() {
-  if (screen_ != kControls || ctl_game_ < 0) return {};
+  if (screen_ != kControls || controllers_.game() < 0) return {};
   state::Controls c;
-  c.game = entry(ctl_game_).key;
-  const bool keys = ctl_toml_.has_table(rekit::kKeyboardTable);
+  c.game = entry(controllers_.game()).key;
+  const bool keys = controllers_.settings().has_table(rekit::kKeyboardTable);
   c.devices.push_back({"d0", "Keyboard", keys ? "set_up" : "usual", keys ? "Set up" : "The game's keys"});
-  for (const CtlPad& p : ctl_pads_) {
-    const bool set = p.gp && ctl_toml_.has_table(std::string(rekit::kDeviceTable) + "." + p.guid);
-    c.devices.push_back({"d" + std::to_string(c.devices.size()), p.name, !p.gp ? "unknown" : set ? "set_up" : "usual",
-                         !p.gp ? "Not set up: an unknown controller" : set ? "Set up" : "Ready (the game's buttons)"});
+  for (const core::Controller& p : controllers_.controllers()) {
+    const bool set = p.known && controllers_.settings().has_table(std::string(rekit::kDeviceTable) + "." + p.guid);
+    c.devices.push_back({"d" + std::to_string(c.devices.size()), p.name, !p.known ? "unknown" : set ? "set_up" : "usual",
+                         !p.known ? "Not set up: an unknown controller" : set ? "Set up" : "Ready (the game's buttons)"});
   }
-  if (ctl_cap_) {
+  if (const rekit::Capture* cap = controllers_.capture()) {
     state::Controls::SettingUp& up = c.setting_up.emplace();
-    up.device = "d" + std::to_string(ctl_dev_), up.layout = ctl_generic_, up.stop = ctl_stop_words();
-    if (!ctl_cap_->done()) {
-      const rekit::CaptureStep& s = ctl_cap_->steps()[ctl_cap_->at()];
+    up.device = "d" + std::to_string(controllers_.device()), up.layout = controllers_.layout(), up.stop = ctl_stop_words();
+    if (!cap->done()) {
+      const rekit::CaptureStep& s = cap->steps()[cap->at()];
       up.words = (s.stick ? "MOVE THE STICK FOR " : "PRESS ") + s.label, up.can_skip = s.skippable;
-      up.step = static_cast<int>(ctl_cap_->at()) + 1, up.steps = static_cast<int>(ctl_cap_->steps().size());
+      up.step = static_cast<int>(cap->at()) + 1, up.steps = static_cast<int>(cap->steps().size());
     }
   }
   return c;

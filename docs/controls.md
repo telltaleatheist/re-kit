@@ -159,3 +159,9 @@ has (set up, the game's buttons, or an unknown controller). A controller SDL has
 generic pass first; its layout is saved under `[gamepad_mapping]` and it is a gamepad from then on, then the game's
 own buttons are asked. While a device is set up it takes all its inputs: CANCEL by mouse, Esc for a controller, a
 controller's B for the keyboard. Keys and a pad keep their focus through it (CANCEL, then the device's SET UP).
+Stopped, the game's file is as it was. One thing stays: an unknown controller's own layout, once it is complete. It
+describes the device, not the game, and saves asking again.
+The hold's bar fills as a button is held and the step is skipped when its second is up. When that was the last step, the
+setup is saved once the button is let go: held on, its repeats would press what the next screen has.
+The setup itself is the core's (`launcher/src/core/controllers.h`, `core::Controllers`): inputs come in by name, and SDL's
+side (the controllers it has open, their events, a new layout given to it) stays in `launcher.cpp`.

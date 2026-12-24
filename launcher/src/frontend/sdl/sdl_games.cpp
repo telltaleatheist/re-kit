@@ -1402,7 +1402,7 @@ static std::string kit_object(const std::string& said) {
   return said.substr(a, b - a + 1);
 }
 
-bool kit_controls(const std::string& bin, rekit::Controls* out, std::string* file, int seconds, std::string* why) {
+bool kit_controls(const std::string& bin, rekit::Controls* out, std::string* file, int seconds, std::string* why, const std::atomic<bool>* stop, bool* late) {
   std::string said, error;
   auto no = [&](const std::string& w) {
     if (why) *why = w;
@@ -1410,7 +1410,8 @@ bool kit_controls(const std::string& bin, rekit::Controls* out, std::string* fil
   };
   if (bin.empty()) return no("no program");
   Ran ran = Ran::kEnded;
-  const int code = run_program({bin, "--controls"}, seconds, &said, &ran, true);
+  const int code = run_program({bin, "--controls"}, seconds, &said, &ran, true, stop);
+  if (late) *late = ran == Ran::kTimedOut;
   const std::string object = kit_object(said);
   if (ran == Ran::kNotStarted) return no(std::string("it did not start (") + SDL_GetError() + ")");
   if (ran == Ran::kTimedOut) return no("no answer in " + std::to_string(seconds) + " s: stopped");

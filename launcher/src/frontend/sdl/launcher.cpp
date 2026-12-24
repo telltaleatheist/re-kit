@@ -37,6 +37,7 @@
 #include <thread>
 
 #include "core/counts.h"
+#include "core/controllers.h"
 #include "core/data_move.h"
 #include "core/finder.h"
 #include "core/games.h"
@@ -377,7 +378,7 @@ class Launcher {
     counts_.stop();  // its curls stopped by stop_asking above: at once
     // Work still going, told to stop: done all the same when that came too late. What it did is kept (BT-212); its count
     // isn't sent: a quit never waits on the network. The window is gone: a Setup's end may take a while.
-    finder_.end();
+    finder_.end(), controllers_.end();
     jobs_.close();
   }
   LauncherChoice run();
@@ -459,7 +460,7 @@ class Launcher {
   std::optional<state::Finder> fill_finder();
   std::optional<state::Controls> fill_controls();
   std::string ctl_stop_words() const {  // what stops a device's setup, by the letter printed (BT-198)
-    return ctl_dev_ ? "Esc on the keyboard stops it." : "Every key is the game's here: CANCEL with the mouse or a controller's " + rekit::sdl::pad_back_words() + ".";
+    return controllers_.device() ? "Esc on the keyboard stops it." : "Every key is the game's here: CANCEL with the mouse or a controller's " + rekit::sdl::pad_back_words() + ".";
   }
   std::optional<state::Question> question();
   std::optional<state::Notes> notes_answer() const;
@@ -857,31 +858,19 @@ class Launcher {
     SDL_JoystickID id = 0;
     SDL_Gamepad* gp = nullptr;   // a pad SDL knows
     SDL_Joystick* js = nullptr;  // one it doesn't: the generic pass first
-    std::string guid, name;
   };
-  rekit::Controls ctl_;
-  rekit::Toml ctl_toml_;
-  std::string ctl_file_;
-  int ctl_game_ = -1;
-  std::vector<CtlPad> ctl_pads_;
-  std::unique_ptr<rekit::Capture> ctl_cap_;
+  std::vector<CtlPad> ctl_pads_;  // each of controllers_.controllers(), as SDL has it
   rekit::sdl::InputReader ctl_rd_;
-  int ctl_dev_ = -1;  // being set up: 0 the keyboard, n the nth controller
-  bool ctl_generic_ = false;
-  std::string ctl_said_, ctl_asked_;
-  bool ctl_said_bad_ = false;
+  core::ControllersWork controllers_work();
+  core::ControllersEvents controllers_events();
   bool ctl_offered(int i);
   bool cfg_offered(int i);
   void configure_game(int i);
   std::string output_file(int i, const char* end) const;  // for what a game prints: in the data folder, its key first
   void open_controls(int i);
   void ctl_find_pads();
-  void ctl_start(int dev);
-  void ctl_cancel(const char* why);
   void ctl_layout(int id);
   bool ctl_event(const SDL_Event& e);
-  void ctl_step_done();
-  void ctl_tick();
   void resolve_game(int i, bool refresh);
   void read_places(int i);
   bool gone(int i);
@@ -947,6 +936,7 @@ class Launcher {
   core::InstallEvents install_events();
   core::Installs installs_{&games_, &jobs_, sdlfe::games::file_work(), install_events()};
   core::Finder finder_{&jobs_, setup_work(), finder_events()};
+  core::Controllers controllers_{&jobs_, controllers_work(), controllers_events()};
   core::OwnUpdate own_update_{&jobs_, sdlfe::family::get().product, own_work(), own_events()};
   core::DataMove data_move_{&games_, &jobs_, own::data_game(), data_events()};
   Pick pick_;
@@ -2220,7 +2210,7 @@ core::Where Launcher::where_for(core::Where::What what, int i, const std::string
 // one at a time, in the background; a copy elsewhere (an older launcher's, to be moved) keeps its UPDATE button.
 void Launcher::auto_update_games() {
   using namespace upgrades::update;
-  jobs_.give([this](int i) { return running(i); }, [this](int i) { return wait_.game() == i || finder_.at_work(i); });
+  jobs_.give([this](int i) { return running(i); }, [this](int i) { return wait_.game() == i || finder_.at_work(i) || controllers_.at_work(i); });
   if (jobs_.now(core::Job::kBackground)) return;
   if (!settings::on(settings::kAutoUpdateGames) || o_.write_dir.empty() || work()) return;
   if ((o_.hidden || !o_.shot.empty()) && !sdlfe::family::sdl_env("GAMES_AUTO_UPDATE")) return;  // checks: MW3_GAMES_AUTO_UPDATE
@@ -3451,7 +3441,7 @@ void Launcher::layout() {
   else if (upd_box_ != kRunBox) upd_box_ = kNoBox;  // asking or done: another screen closes the box
   if (screen_ != kMain || upd_box_ != kNoBox) settings_open_ = false;  // another screen or UPDATE ALL's box puts it away
   // The same screen drawn again (BT-175: a check that answered, a download done): the button a key or a pad picked stays so.
-  const std::array<int, 8> place = {screen_, page_game_, page_confirm_, static_cast<int>(asked_.index()), upd_box_, settings_open_, ctl_cap_ != nullptr, quit_box_};
+  const std::array<int, 8> place = {screen_, page_game_, page_confirm_, static_cast<int>(asked_.index()), upd_box_, settings_open_, controllers_.capture() != nullptr, quit_box_};
   const bool same = std::exchange(laid_, place) == place && focus_ >= 0 && focus_ < static_cast<int>(buttons_.size());
   const int kept_id = same ? buttons_[focus_].id : -1;
   const std::string kept_group = same ? buttons_[focus_].group : std::string();
@@ -3954,17 +3944,17 @@ void Launcher::layout() {
     }
     case kControls: {  // a device a plate: SET UP <IT>, what it has; none while the game runs (its exit would write
                        // its file over this one)
-      if (ctl_cap_) {
+      if (controllers_.capture()) {
         add(kCtlCancel, "foot", "CANCEL");
         break;
       }
-      const bool run = ctl_game_ >= 0 && running(ctl_game_);
-      for (size_t d = 0; d <= ctl_pads_.size() && d < 20; ++d) {
-        std::string name = "KEYBOARD", state = ctl_toml_.has_table(rekit::kKeyboardTable) ? "Set up" : "The game's keys";
+      const bool run = controllers_.game() >= 0 && running(controllers_.game());
+      for (size_t d = 0; d <= controllers_.controllers().size() && d < 20; ++d) {
+        std::string name = "KEYBOARD", state = controllers_.settings().has_table(rekit::kKeyboardTable) ? "Set up" : "The game's keys";
         if (d > 0) {
-          const CtlPad& c = ctl_pads_[d - 1];
+          const core::Controller& c = controllers_.controllers()[d - 1];
           name = caps(c.name);
-          state = !c.gp ? "Not set up: an unknown controller" : ctl_toml_.has_table(std::string(rekit::kDeviceTable) + "." + c.guid)
+          state = !c.known ? "Not set up: an unknown controller" : controllers_.settings().has_table(std::string(rekit::kDeviceTable) + "." + c.guid)
                                                                 ? "Set up" : "Ready (the game's buttons)";
         }
         Button& b = add(kCtlSetUp + static_cast<int>(d), "plates", "SET UP " + name, run ? "Close the game first" : state, !run);
@@ -4038,7 +4028,7 @@ int Launcher::header_game() const {
   switch (screen_) {
     case kMain:
     case kGamePage: return page_game_;
-    case kControls: return ctl_game_;
+    case kControls: return controllers_.game();
     case kConfirm:
       if (asked<core::Graphics>() || asked<core::UncheckedFile>()) return -1;  // a download checked, its game not known yet
       if (const auto* w = asked<core::Where>()) return w->game;
@@ -4212,28 +4202,29 @@ UiModel Launcher::model() {
       break;
     }
     case kControls: {
-      const std::string game = ctl_game_ >= 0 ? upgrades::update::catalog_game(upgrades::update::game_at(ctl_game_)).name : std::string();
+      const std::string game = controllers_.game() >= 0 ? upgrades::update::catalog_game(upgrades::update::game_at(controllers_.game())).name : std::string();
       m.title = "CONTROLLERS";
-      if (!ctl_cap_) {
+      if (!controllers_.capture()) {
         m.words = "Set up a controller or the keyboard for " + game + ": press each button it asks for. Hold a button to skip one "
                   "that can be skipped. In the game, the controller's hotkey and its top button open the menu; the hotkey and "
                   "Start held a second quit.";
-        if (ctl_pads_.empty()) m.path = "No controller is connected.";
+        if (controllers_.controllers().empty()) m.path = "No controller is connected.";
         break;
       }
-      const rekit::Capture& c = *ctl_cap_;
-      const std::string who = ctl_dev_ == 0 ? std::string("THE KEYBOARD") : caps(ctl_pads_[static_cast<size_t>(ctl_dev_ - 1)].name);
-      m.words = "Setting up " + who + (ctl_generic_ ? ": its layout first, then the game's buttons." : ".");
+      const rekit::Capture& c = *controllers_.capture();
+      const int dev = controllers_.device();
+      const std::string who = dev == 0 ? std::string("THE KEYBOARD") : caps(controllers_.controllers()[static_cast<size_t>(dev - 1)].name);
+      m.words = "Setting up " + who + (controllers_.layout() ? ": its layout first, then the game's buttons." : ".");
       if (!c.done()) {
         const rekit::CaptureStep& s = c.steps()[c.at()];
         m.path = (s.stick ? "MOVE THE STICK FOR " : "PRESS ") + s.label;
         m.words += " Step " + std::to_string(c.at() + 1) + " of " + std::to_string(c.steps().size()) + "." +
-                   (s.skippable ? ctl_dev_ == 0 ? " Hold any key to skip this one." : " Hold any button to skip this one." : "");
+                   (s.skippable ? dev == 0 ? " Hold any key to skip this one." : " Hold any button to skip this one." : "");
         const double held = c.hold(SDL_GetTicks());
         if (held > 0) m.path += "  " + std::string(static_cast<size_t>(held * 10), '|');
       }
       m.words += " " + ctl_stop_words();
-      if (!ctl_said_.empty()) status_ = ctl_said_, status_good_ = !ctl_said_bad_;
+      if (!controllers_.said().empty()) status_ = controllers_.said(), status_good_ = !controllers_.said_bad();
       m.status = status_, m.status_kind = status_good_ ? "good" : "bad";
       break;
     }
@@ -4884,7 +4875,10 @@ void Launcher::activate(int id) {
     return run_kit(id - kKitPlay);
   }
   if (id >= kGear && id < kGear + upgrades::update::game_count()) return open_game_page(id - kGear);
-  if (id >= kCtlSetUp && id < kCtlCancel) return ctl_start(id - kCtlSetUp);
+  if (id >= kCtlSetUp && id < kCtlCancel) {
+    if (screen_ == kControls) controllers_.start(id - kCtlSetUp);  // grayed when it is refused
+    return;
+  }
   if (screen_ == kGamePage) {  // its page (Escape is BACK; on the confirm, KEEP IT)
     if (id == kBack && page_confirm_) id = kUninstallBack;
     switch (id) {
@@ -5043,12 +5037,15 @@ void Launcher::activate(int id) {
     case kInstallFileGo:  // ADD ANYWAY: a file nothing could check, the player's choice
       if (const auto* f = asked<core::UncheckedFile>()) install_file_go(f->file);
       break;
-    case kCtlCancel: return ctl_cancel("CANCEL");
+    case kCtlCancel: return controllers_.cancel("CANCEL");
     case kBack:
       if (screen_ == kConfirm) return ask_back();
       if (screen_ == kNotes) return activate(kNotesOk);  // Escape on the notes: as OK
       if (screen_ == kDataScreen) screen_ = kSetupScreen, status_.clear(), layout();
-      else if (screen_ == kControls) ctl_cancel(""), open_game_page(ctl_game_);
+      else if (screen_ == kControls) {
+        const int g = controllers_.game();
+        controllers_.close(), open_game_page(g);
+      }
       else if (screen_ == kCopies) screen_ = kSetupScreen, status_.clear(), layout();
       else if (screen_ == kSetupScreen && files_page_ >= 0) from_files_ = false, open_game_page(files_page_);  // its page
       else screen_ = kMain, from_files_ = false, status_.clear(), layout();
@@ -5321,80 +5318,88 @@ bool Launcher::ctl_offered(int i) {
   return i >= 0 && games_[i].known && games_[i].status.controls >= rekit::kServedControls && !game_bin(i).empty();
 }
 
+core::ControllersWork Launcher::controllers_work() {
+  core::ControllersWork w;
+  w.recipe = [](const std::string& bin, const std::atomic<bool>& stop) {
+    core::Recipe r;
+    bool late = false;
+    if (sdlfe::games::kit_controls(bin, &r.controls, &r.file, 10, &r.why, &stop, &late)) r.how = core::Recipe::kRead;
+    else if (late) r.how = core::Recipe::kNoAnswer;
+    return r;
+  };
+  w.read = [](const std::string& path) { return rekit::sdl::read_controls_text(path); };
+  w.write = [](const std::string& path, const std::string& text) { return rekit::sdl::write_controls_text(path, text); };
+  return w;
+}
+
+core::ControllersEvents Launcher::controllers_events() {
+  using E = core::ControllersEvents;
+  E on;
+  on.about = [this](int i) {
+    const auto& g = upgrades::update::game_info(upgrades::update::game_at(i));
+    return core::ControllersGame{g.key, g.name, game_bin(i), ctl_offered(i), running(i)};
+  };
+  on.opened = [this](int i, const rekit::Toml& settings) {
+    rekit::sdl::add_gamepad_mappings(settings, [](const std::string& l) { std::printf("mw3: launcher: %s\n", l.c_str()); });
+    std::printf("mw3: launcher: controls: %s, %zu entries, file %s\n", upgrades::update::game_info(upgrades::update::game_at(i)).key, controllers_.entries(), controllers_.file().c_str());
+    ctl_find_pads();
+    const bool keys = focus_ >= 0;
+    status_.clear(), screen_ = kControls;
+    layout();
+    for (const char* group : {"plates", "foot"})  // keys or a pad: the first device's SET UP (all greyed: BACK)
+      for (size_t b = 0; keys && b < buttons_.size() && focus_ < 0; ++b)
+        if (buttons_[b].group == group && buttons_[b].enabled) focus_ = static_cast<int>(b);
+  };
+  on.not_opened = [this](int, const core::Refused& r) { status_ = r.words, status_good_ = r.good, layout(); };
+  on.starts = [this](int device) {
+    status_.clear(), pad_dir_ = -1;
+    ctl_rd_.reset();
+    if (device) ctl_rd_.rest_from(ctl_pads_[static_cast<size_t>(device - 1)].js);
+    ctl_layout(kCtlCancel);
+  };
+  on.learn = [this](size_t n, const std::string& mapping) {
+    if (SDL_AddGamepadMapping(mapping.c_str()) < 0) return E::kRefused;
+    CtlPad& c = ctl_pads_[n];
+    if (SDL_IsGamepad(c.id)) c.gp = SDL_OpenGamepad(c.id), c.js = c.gp ? SDL_GetGamepadJoystick(c.gp) : c.js;
+    return c.gp ? E::kKnown : E::kStillUnknown;
+  };
+  on.asks = [this] { sync_ui(); };
+  on.ended = [this](int device, E::End how, const std::string& words) {
+    if (!words.empty()) status_ = words, status_good_ = how == E::kSaved;
+    ctl_layout(kCtlSetUp + device);
+  };
+  return on;
+}
+
 void Launcher::open_controls(int i) {
   if (!ctl_offered(i)) return;
-  std::string why;
-  rekit::Controls c;
-  std::string file;
-  if (!sdlfe::games::kit_controls(game_bin(i), &c, &file, 10, &why)) {
-    std::printf("mw3: launcher: controls: %s gave no setup (%s)\n", upgrades::update::game_info(upgrades::update::game_at(i)).key, why.c_str());
-    status_ = "This game's controller setup could not be read.", status_good_ = false;
-    return layout();
-  }
-  ctl_ = c, ctl_file_ = file, ctl_game_ = i, ctl_toml_ = rekit::Toml{};
-  ctl_toml_.text = rekit::sdl::read_controls_text(ctl_file_);
-  rekit::sdl::add_gamepad_mappings(ctl_toml_, [](const std::string& s) { std::printf("mw3: launcher: %s\n", s.c_str()); });
-  std::printf("mw3: launcher: controls: %s, %zu entries, file %s\n", upgrades::update::game_info(upgrades::update::game_at(i)).key, c.entries.size(), file.c_str());
-  ctl_find_pads();
-  const bool keys = focus_ >= 0;
-  status_.clear(), ctl_said_.clear(), screen_ = kControls;
-  layout();
-  for (const char* group : {"plates", "foot"})  // keys or a pad: the first device's SET UP (all greyed: BACK)
-    for (size_t b = 0; keys && b < buttons_.size() && focus_ < 0; ++b)
-      if (buttons_[b].group == group && buttons_[b].enabled) focus_ = static_cast<int>(b);
+  if (const auto no = controllers_.open(i)) return told(no);
+  controllers_.wait();  // today's screens have no picture of an open question
 }
 
 void Launcher::ctl_find_pads() {
   int n = 0;
   SDL_JoystickID* ids = SDL_GetJoysticks(&n);
   std::vector<CtlPad> pads;
+  std::vector<core::Controller> named;
+  std::string said;
   for (int k = 0; ids && k < n; ++k) {
     if (vpad_ && !SDL_IsJoystickVirtual(ids[k])) continue;  // a check (LAUNCHER_VPAD) sees its own pad only
     CtlPad c;
-    c.id = ids[k], c.guid = rekit::sdl::joystick_guid(ids[k]);
+    c.id = ids[k];
     const char* name = SDL_GetJoystickNameForID(ids[k]);
-    c.name = name && *name ? name : "Controller";
     if (SDL_IsGamepad(ids[k])) {
       c.gp = SDL_GetGamepadFromID(ids[k]);
       if (!c.gp) c.gp = SDL_OpenGamepad(ids[k]);  // closed with the subsystem
     }
     c.js = c.gp ? SDL_GetGamepadJoystick(c.gp) : SDL_GetJoystickFromID(ids[k]);
     if (!c.js) c.js = SDL_OpenJoystick(ids[k]);
-    pads.push_back(c);
+    pads.push_back(c), named.push_back({rekit::sdl::joystick_guid(ids[k]), name && *name ? name : "Controller", c.gp != nullptr});
+    said += (said.empty() ? "" : ", ") + named.back().name + (c.gp ? "" : " (unknown)");
   }
   SDL_free(ids);
-  ctl_pads_ = pads;
-  std::string said;
-  for (const CtlPad& c : ctl_pads_) said += (said.empty() ? "" : ", ") + c.name + (c.gp ? "" : " (unknown)");
+  ctl_pads_ = std::move(pads), controllers_.set_controllers(std::move(named));
   std::printf("mw3: launcher: controls: controllers: %s\n", said.empty() ? "none" : said.c_str());
-}
-
-void Launcher::ctl_start(int dev) {
-  if (screen_ != kControls || ctl_game_ < 0 || running(ctl_game_) || dev < 0 || dev > static_cast<int>(ctl_pads_.size())) return;
-  ctl_dev_ = dev, ctl_said_.clear(), status_.clear(), pad_dir_ = -1;
-  ctl_rd_.reset();
-  if (dev == 0) {
-    ctl_generic_ = false;
-    ctl_cap_ = std::make_unique<rekit::Capture>(rekit::capture_steps(ctl_, rekit::Input::kKeyboard), rekit::Input::kKeyboard);
-  } else {
-    const CtlPad& c = ctl_pads_[static_cast<size_t>(dev - 1)];
-    ctl_generic_ = !c.gp;
-    ctl_rd_.rest_from(c.js);
-    ctl_cap_ = ctl_generic_ ? std::make_unique<rekit::Capture>(rekit::generic_capture_steps(), rekit::Input::kJoystick)
-                            : std::make_unique<rekit::Capture>(rekit::capture_steps(ctl_, rekit::Input::kPad), rekit::Input::kPad);
-  }
-  std::printf("mw3: launcher: controls: set up %s%s\n", dev ? ctl_pads_[static_cast<size_t>(dev - 1)].name.c_str() : "the keyboard",
-              ctl_generic_ ? " (its layout first)" : "");
-  ctl_asked_.clear();
-  ctl_layout(kCtlCancel);
-}
-
-void Launcher::ctl_cancel(const char* why) {
-  if (!ctl_cap_) return;
-  if (*why) std::printf("mw3: launcher: controls: setting up stopped (%s)\n", why);
-  const int dev = ctl_dev_;
-  ctl_cap_.reset(), ctl_dev_ = -1, ctl_said_.clear();
-  ctl_layout(kCtlSetUp + dev);
 }
 
 // CONTROLLERS laid out again, a key's or a pad's focus kept: on `id` (CANCEL while one is set up; after, the device's
@@ -5412,80 +5417,21 @@ void Launcher::ctl_layout(int id) {
 // An input while one is set up: the device's (true: taken); the mouse's never (CANCEL stays clickable). A pad other than
 // the one set up: its B or Back stops a keyboard's setup.
 bool Launcher::ctl_event(const SDL_Event& e) {
-  if (!ctl_cap_) return false;
+  const int dev = controllers_.device();
+  if (dev < 0) return false;
   const uint64_t now = SDL_GetTicks();
-  auto in = [&](rekit::Input::Device d, const std::string& name, bool down) {
-    if (name.empty() || !ctl_cap_) return;
-    const std::string s = down ? ctl_cap_->press({d, name}, now) : ctl_cap_->release({d, name}, now);
-    if (!s.empty()) ctl_said_ = s, ctl_said_bad_ = s != "SKIPPED";
-    else if (down) ctl_said_.clear();
-    ctl_step_done();
-  };
+  const auto in = [&](rekit::Input::Device d, const std::string& name, bool down) { controllers_.input({d, name}, down, now); };
   const bool key = e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP;
-  if (ctl_dev_ == 0) {
+  if (dev == 0) {
     if (key && !(e.type == SDL_EVENT_KEY_DOWN && e.key.repeat)) in(rekit::Input::kKeyboard, SDL_GetKeyName(e.key.key), e.type == SDL_EVENT_KEY_DOWN);
     else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && (rekit::sdl::pad_press(e.gbutton.which, e.gbutton.button) == rekit::sdl::PadPress::kBack || e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK))
-      ctl_cancel("a controller's B");
+      controllers_.cancel("a controller's B");
     return key || (e.type >= SDL_EVENT_JOYSTICK_AXIS_MOTION && e.type < SDL_EVENT_FINGER_DOWN);
   }
-  if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_ESCAPE && !e.key.repeat) return ctl_cancel("Esc"), true;
-  const size_t k = static_cast<size_t>(ctl_dev_ - 1);
-  if (k >= ctl_pads_.size()) return false;
-  const CtlPad& c = ctl_pads_[k];
-  ctl_rd_.pad(e, c.id, c.gp, ctl_generic_, in);
+  if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_ESCAPE && !e.key.repeat) return controllers_.cancel("Esc"), true;
+  const CtlPad c = ctl_pads_[static_cast<size_t>(dev - 1)];
+  ctl_rd_.pad(e, c.id, c.gp, controllers_.layout(), in);
   return key || (e.type >= SDL_EVENT_JOYSTICK_AXIS_MOTION && e.type < SDL_EVENT_FINGER_DOWN);
-}
-
-// A capture finished: a generic pass's layout added (then the game's pass on the pad it makes), or the bindings saved.
-void Launcher::ctl_step_done() {
-  if (!ctl_cap_) return;
-  if (!ctl_cap_->done()) {
-    const rekit::CaptureStep& s = ctl_cap_->steps()[ctl_cap_->at()];
-    if (s.label == ctl_asked_) return sync_ui();
-    ctl_asked_ = s.label, std::printf("mw3: launcher: controls: asks %s (step %zu of %zu)\n", s.label.c_str(), ctl_cap_->at() + 1, ctl_cap_->steps().size());
-    return sync_ui();
-  }
-  if (ctl_generic_) {
-    CtlPad& c = ctl_pads_[static_cast<size_t>(ctl_dev_ - 1)];
-    const std::string mapping = rekit::generic_mapping(*ctl_cap_, c.guid, c.name);
-    ctl_toml_.set(rekit::kMappingTable, c.guid, rekit::toml_quote(mapping));
-    const bool added = SDL_AddGamepadMapping(mapping.c_str()) >= 0;
-    std::printf("mw3: launcher: controls: %s's layout %s\n", c.name.c_str(), added ? "added" : "refused by SDL");
-    if (added && !rekit::sdl::write_controls_text(ctl_file_, ctl_toml_.text)) std::printf("mw3: launcher: controls: the layout not saved\n");
-    if (added && SDL_IsGamepad(c.id)) c.gp = SDL_OpenGamepad(c.id), c.js = c.gp ? SDL_GetGamepadJoystick(c.gp) : c.js;
-    if (!added || !c.gp) {
-      ctl_cancel("");
-      status_ = "This controller could not be set up.", status_good_ = false;
-      return sync_ui();
-    }
-    const int dev = ctl_dev_;
-    ctl_start(dev);
-    ctl_said_ = "LAYOUT SAVED", ctl_said_bad_ = false;
-    return sync_ui();
-  }
-  const bool kb = ctl_dev_ == 0;
-  const CtlPad* c = kb ? nullptr : &ctl_pads_[static_cast<size_t>(ctl_dev_ - 1)];
-  rekit::save_capture(&ctl_toml_, *ctl_cap_, kb ? rekit::Input::kKeyboard : rekit::Input::kPad, kb ? "" : c->guid, kb ? "" : c->name);
-  const std::string who = kb ? std::string("The keyboard") : c->name;
-  const int dev = ctl_dev_;
-  ctl_cap_.reset(), ctl_dev_ = -1, ctl_said_.clear();
-  if (rekit::sdl::write_controls_text(ctl_file_, ctl_toml_.text)) {
-    std::printf("mw3: launcher: controls: %s saved in %s\n", who.c_str(), ctl_file_.c_str());
-    status_ = who + " is set up.", status_good_ = true;
-  } else {
-    std::printf("mw3: launcher: controls: not saved\n");
-    status_ = "Could not save " + ctl_file_ + ".", status_good_ = false;
-  }
-  ctl_layout(kCtlSetUp + dev);
-}
-
-// The last step skipped is saved once its button is let go: held on, its repeats would press what the next screen has.
-void Launcher::ctl_tick() {
-  if (!ctl_cap_ || screen_ != kControls || quit_box_) return;
-  const std::string s = ctl_cap_->tick(SDL_GetTicks());
-  if (!s.empty()) ctl_said_ = s, ctl_said_bad_ = s != "SKIPPED";
-  if (ctl_cap_->hold(SDL_GetTicks()) > 0 || !s.empty()) sync_ui();  // the hold's bar
-  if (!s.empty() && !ctl_cap_->done()) ctl_step_done();
 }
 
 // A pad's d-pad held, its left stick and its shoulders (BT-164); its A, B, Start and Back as before (the run loop).
@@ -5779,7 +5725,7 @@ LauncherChoice Launcher::run() {
         continue;
       }
       if (screen_ == kControls && ctl_event(e)) continue;  // a device being set up takes its own inputs
-      if (screen_ == kControls && (e.type == SDL_EVENT_JOYSTICK_ADDED || e.type == SDL_EVENT_JOYSTICK_REMOVED) && !ctl_cap_) {
+      if (screen_ == kControls && (e.type == SDL_EVENT_JOYSTICK_ADDED || e.type == SDL_EVENT_JOYSTICK_REMOVED) && !controllers_.capture()) {
         ctl_find_pads(), layout();
         continue;
       }
@@ -5877,7 +5823,7 @@ LauncherChoice Launcher::run() {
         continue;
       }
     }
-    if (!done_) finder_.frame();
+    if (!done_) finder_.frame(), controllers_.frame();
     if (!done_) jobs_.finish();  // closing: jobs_.close
     take_games_check();
     take_self_check();
@@ -5920,7 +5866,7 @@ LauncherChoice Launcher::run() {
     mouse_steps();
     vpad_steps();
     pad_tick();
-    ctl_tick();
+    if (screen_ == kControls && !quit_box_) controllers_.tick(SDL_GetTicks());
     ++frames_, draw_ms_ += ms(ta, tb), present_ms_ += ms(tb, tc);
     if (check_frames_over()) done_ = true;
     // No vsync: the rest of a frame at the settings' rate (60 a second), to the nanosecond. With it, never faster than a little over the display:
@@ -5944,7 +5890,7 @@ LauncherChoice Launcher::run() {
     std::printf("mw3: launcher: paced by %s%s\n", vsync_ ? "vsync" : "a timed sleep to ",
                 vsync_ ? "" : (std::to_string(settings::whole(settings::kFramesWithoutVsync)) + " a second").c_str());
   }
-  finder_.leave(), jobs_.leave();
+  finder_.leave(), controllers_.leave(), jobs_.leave();
   runs_.leave([this] {  // quit while a game runs: it goes on, we stop watching, but not from under one in this AppImage
     if (win_) SDL_HideWindow(win_);
   });
