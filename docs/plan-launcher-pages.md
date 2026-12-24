@@ -907,7 +907,7 @@ copy it is where `catalog/` is.
 | `pages.json` lost or damaged | Every kept package counts as untried |
 | The data folder can't be written | Nothing is fetched, and the app's own pages are used, as `trying` can't be written |
 | The data folder is moved, or its drive goes away | The open window has its pages in memory. A move first stops a fetch, and the kept zips are copied with the rest |
-| Two launchers | Each reads into memory, so neither can take pages from the other. A lock covers fetching and removing: the second does without. `trying` is a locked file, so an open one isn't taken for a crash |
+| Two launchers | Each reads into memory, so neither can take pages from the other. A lock covers fetching and removing: the second does without. `trying` is a folder with the note and a lock, so an open launcher isn't taken for a crash; the second one then takes only what has come up before |
 | The launcher closes during a fetch | The fetch stops at once, as every other does |
 
 **The switch "update the launcher by itself"** (decided): when it is off, no pages are fetched either. They are offered with UPDATE

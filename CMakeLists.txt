@@ -239,6 +239,7 @@ endif()
 option(REKIT_LAUNCHER "build the launcher module (a family's launcher)" OFF)
 if(REKIT_LAUNCHER OR PROJECT_IS_TOP_LEVEL)
   add_subdirectory(launcher/src/core)
+  add_subdirectory(launcher/src/pages)
 endif()
 if(PROJECT_IS_TOP_LEVEL AND TARGET rekit_sdl)
   add_subdirectory(launcher/src/app)  # the launcher with no screen, alone: its tests link nothing that could draw
