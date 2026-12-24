@@ -1,6 +1,7 @@
 #include "window/cef/test_tool.h"
 
 #include <algorithm>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <map>
@@ -138,7 +139,7 @@ class Tool : public TestTool, public CefDevToolsMessageObserver {
     CefRefPtr<CefBinaryValue> png = image->GetAsPNG(1.0f, false, w, h);
     std::vector<char> bytes(png ? png->GetSize() : 0);
     if (png) png->GetData(bytes.data(), bytes.size(), 0);
-    std::ofstream out(file, std::ios::binary);
+    std::ofstream out(std::filesystem::u8path(file), std::ios::binary);
     return png && out.write(bytes.data(), static_cast<std::streamsize>(bytes.size())).good();
   }
 

@@ -738,6 +738,57 @@ TEST(window_drop) {
   l.nothing_failed();
 }
 
+// The page authors' tool (tools/page_picture): what it is given reaches the page, and what went wrong is said.
+TEST(window_page_picture) {
+  const fs::path at = fs::path(REKIT_TEST_TMP) / "p i";
+  fs::create_directories(at / "pages"), fs::create_directories(at / "art/one");
+  fs::copy_file(REKIT_SOURCE_DIR "/tests/window/pages/limits/cover.png", at / "art/one/cover.png");
+  std::ofstream(at / "pages/page.json") << R"({"interface": 1})";
+  std::ofstream(at / "pages/index.html") << "<!DOCTYPE html><title>x</title><body><img id=i src='launcher://art/one/cover'><script src=a.js></script>";
+  std::ofstream(at / "pages/a.js") << "const s = launcher.state, i = document.getElementById('i'); document.body.style.background = s.store.color || 'red'; launcher.on('back', () => launcher.ask('quit'));"
+                                      "i.decode().then(() => console.log([innerWidth, innerHeight, s.launcher.title, s.games.length, i.naturalWidth > 0, s.asking].join())); if (s.store.wrong) throw Error('a mistake of mine');";
+  std::ofstream(at / "good.json") << R"({"store": {"color": "blue"}})";
+  std::ofstream(at / "wrong.json") << R"({"store": {"wrong": true}, "games": []})";
+  std::ofstream(at / "none.json") << R"({"gams": []})";
+  std::ofstream(at / "ask.json") << state::to_json(uninstall());
+#if defined(__APPLE__)
+  const std::string tool = REKIT_PAGE_PICTURE "/page-picture.app/Contents/MacOS/page-picture";
+#else
+  const std::string tool = REKIT_PAGE_PICTURE "/page-picture";
+#endif
+  std::string said;
+  const auto run = [&](const std::string& pages, const std::string& picture, const std::string& more) {
+    const auto q = [&](const std::string& name) { return "\"" + (at / name).make_preferred().string() + "\""; };
+    std::string line = "\"" + fs::path(tool).make_preferred().string() + "\" " + q(pages) + " " + q(picture) + " --art " + q("art") + " " + more + " > " + q("said") + " 2>&1";
+#if defined(_WIN32)
+    line = "\"" + line + "\"";  // cmd takes the outer pair away
+#endif
+    const int code = std::system(line.c_str());
+    std::ifstream in(at / "said");
+    said.assign(std::istreambuf_iterator<char>(in), {});
+#if defined(_WIN32)
+    return code;
+#else
+    return code / 256;
+#endif
+  };
+  const auto has = [&](const std::string& what) { return said.find(what) != std::string::npos || (std::printf("  it said: %s\n", said.c_str()), false); };
+  const auto file = [&](const char* name) {
+    std::ifstream in(at / name, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+  };
+  const auto quoted = [&](const char* name) { return "\"" + (at / name).string() + "\""; };
+  EXPECT(run("pages", "new/a.png", "--size 640x480 --press back --state " + quoted("good.json")) == 0);
+  EXPECT(has("log: 640,480,EXAMPLE,4,true,false") && has("asked: quit {}"));
+  const std::string a = file("new/a.png");
+  EXPECT(a.size() > 24 && a.substr(16, 8) == std::string("\0\0\x02\x80\0\0\x01\xE0", 8));  // a PNG's own width and height
+  EXPECT(run("pages", "b.png", "--size 640x480 --question " + quoted("ask.json") + " --state " + quoted("wrong.json")) == 2);
+  EXPECT(has("log: 640,480,EXAMPLE,0,true,true") && has("error: ") && has("a mistake of mine"));
+  EXPECT(!file("b.png").empty() && file("b.png") != a);
+  EXPECT(run("pages", "b.png", "--state " + quoted("none.json")) == 1 && has("has no \"gams\""));
+  EXPECT(run("art", "b.png", "") == 1 && has("no page.json") && !fs::exists(at / "b.png"));  // the old picture isn't left as if it were the new
+}
+
 // REKIT_WINDOW_TEST_SCREEN: an Xvfb's, for the real window (Linux). "": none, so hidden.
 namespace {
 std::string given_screen() {

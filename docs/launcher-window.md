@@ -211,10 +211,44 @@ The profile's form was tried on Ubuntu 24.04 with the prototype, also inside an 
 The window ends when its link does, whatever ended the launcher. On Windows a job object ends it as well, with all of
 Chromium's processes. Started by hand, the window program says what it is and ends.
 
+## A picture of a page
+
+For whoever writes a launcher's pages: `page-picture` shows a page folder in the launcher's own Chromium and saves a picture
+of it. The same command on Windows, the Mac and Linux. No window opens, there is no sound, and the graphics card isn't used.
+
+1. **Build it once:** `cmake -B build -DREKIT_WINDOW=ON -DCEF_ROOT=<CEF>`, then `cmake --build build --target page-picture`.
+   `build/page-picture/` can be copied whole to another computer of the same system (Windows: one with the Visual C++ runtime).
+2. **Take a picture:** `page-picture docs/examples/launcher-page out.png`. The page gets a made-up state with four games.
+3. **Give it your own state:** `page-picture --made-up-state > state.json`, change it (plan-launcher-pages.md, 2.2 has every
+   field), then `page-picture my-pages out.png --state state.json --size 1920x1080`. The file may hold only the parts you
+   change: `{"messages": [...]}`. A part is replaced whole.
+
+| Also | |
+|---|---|
+| `--art FOLDER` | pictures: `FOLDER/one/cover.png` is `launcher://art/one/cover` |
+| `--press more,down,press` | a controller's presses first, to get to another screen |
+| `--question FILE.json` | a question over the page (2.4), in your `questions.css` |
+| `--wait 2000` | milliseconds before the picture, for what moves; 500 if left out |
+
+It prints the page's errors, its `console.log`, and what it asked the launcher for. Everything it asks is answered "ok" and
+nothing is done, but `store_set` changes the store. It ends with 0, with 2 when there is a picture but the page had errors,
+and with 1 when there is none. Each picture is 1:1; there is no setting for a screen of higher density yet. Fonts are the
+computer's own, so a page without its own font looks a little different on each system. On Windows, Chromium writes a key
+of its own to the registry, `HKCU\Software\Chromium`. Lines beginning with `[` are Chromium's own and can be ignored.
+
 ## Open
 
-- **The launcher doesn't use any of this yet.** Its update without a window has to be joined to `ask_plainly`, and a second
-  start has to call `front()` in the first.
+- **The launcher doesn't use any of this yet.** What launcher.cpp has to join up:
+  1. `failed`: `window_failed()` and `ask_plainly()`, then UPDATE runs the launcher's own update without a window and starts it
+     again, TRY AGAIN opens the window again (on the Mac after `graphics`: starts the launcher again), QUIT ends.
+  2. A second start: `front()` in the first one.
+  3. A game: `rest(true)` when it starts, `rest(false)` when it has ended, with `launcher.quiet` in the state.
+  4. The controller: `PadInput::event()` for SDL's events, `tick()` for how long `wait()` may sleep, `listen(false)` while a game
+     starts, a file window is open, a controller is being set up or the window isn't in front.
+  5. `using_` and the controller: `input.using` and `input.hints` in the state.
+  6. File windows: over `handle()`, with `picking` in the state meanwhile.
+  7. `close`: the question when a job is running, then `close()`. `front`: `launcher.front`. `dropped`, with `drop_words`.
+  8. `Options.app_id`: the AppUserModelID it has today, so the taskbar button and its pin stay the same.
 - **A real graphics driver that fails** hasn't been seen: the test ends the graphics process again and again instead, and
   the order of tries with a card is from one run on the Mac.
 - **Never seen yet:** the visible window on the Mac and on Windows, with a question over the page (does the page show
@@ -228,4 +262,4 @@ Hidden and silent, without the graphics card, each test in a process of its own.
 `window_shown` opens the real window, with a question over it and files dragged from another program, and only on a screen
 given to it: `REKIT_WINDOW_TEST_SCREEN=:97`, an Xvfb's. With one, `window_rests` and `window_without_graphics` use a real window
 too, and need it: in slice 3 a question's browser stayed behind after its answer, which no hidden run could show.
-`window_controller_words` and `window_plain_box` are there when the build has SDL, with virtual controllers alone.
+`window_page_picture` tries the tool above, from `build/page-picture`. `window_controller_words` and `window_plain_box` are there when the build has SDL, with virtual controllers alone.

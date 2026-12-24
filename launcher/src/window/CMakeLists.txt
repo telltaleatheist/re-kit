@@ -22,6 +22,8 @@ target_include_directories(rekit_window PUBLIC .. PRIVATE ${CMAKE_CURRENT_SOURCE
 set_target_properties(rekit_window PROPERTIES CXX_STANDARD 20)
 find_package(Threads REQUIRED)
 target_link_libraries(rekit_window PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
+set(THROWS $<$<CXX_COMPILER_ID:MSVC>:/EHsc>)  # find_package(CEF) below empties the flags of all that is built here
+target_compile_options(rekit_window PRIVATE ${THROWS})
 
 if(NOT EXISTS "${CEF_ROOT}/include/cef_version.h")
   message(FATAL_ERROR "REKIT_WINDOW needs -DCEF_ROOT=<an unpacked CEF ${CEF_WANTED} minimal build>")
@@ -112,20 +114,51 @@ else()
   add_custom_target(rekit_window_files ALL DEPENDS rekit_window_side ${COPY} ${START} COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:rekit_window_side> ${TO}/ ${STRIP_IT} VERBATIM)
 endif()
 
+# The target page-picture: ${CMAKE_BINARY_DIR}/page-picture, a folder that works on any computer of the same system.
+if(PROJECT_IS_TOP_LEVEL AND REKIT_WINDOW_TEST)
+  set(P ${HERE}/../../../tools/page_picture)
+  set(STATE ${HERE}/../../../docs/examples/launcher-state.json)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${STATE})
+  file(READ ${STATE} state)
+  file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/gen/page_picture_state.h
+       CONTENT "// Written by the build from docs/examples/launcher-state.json: do not edit.\n#pragma once\ninline constexpr char kMadeUpState[] = R\"rekit(@state@)rekit\";\n" @ONLY)
+  add_executable(rekit_page_picture ${P}/main.cpp)
+  target_include_directories(rekit_page_picture PRIVATE .. ${HERE}/../../../src ${CMAKE_CURRENT_BINARY_DIR}/gen)
+  target_link_libraries(rekit_page_picture PRIVATE rekit_window)
+  target_compile_options(rekit_page_picture PRIVATE ${THROWS})
+  target_compile_definitions(rekit_page_picture PRIVATE REKIT_WINDOW_CHROMIUM="${REKIT_WINDOW_CHROMIUM}")
+  set(OUT ${CMAKE_BINARY_DIR}/page-picture)
+  if(APPLE)
+    set(APP ${OUT}/page-picture.app/Contents)
+    set(LAY_OUT COMMAND ${CMAKE_COMMAND} -E make_directory ${APP}/MacOS
+                COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:rekit_page_picture> ${APP}/MacOS/page-picture
+                COMMAND ${CMAKE_COMMAND} -E copy ${P}/Info.plist ${APP}/Info.plist
+                COMMAND ${CMAKE_COMMAND} -E copy ${P}/page-picture.sh ${OUT}/page-picture
+                COMMAND ${CMAKE_COMMAND} -E rm -rf ${APP}/Frameworks
+                COMMAND ditto ${REKIT_WINDOW_DIR} ${APP}/Frameworks)
+  else()
+    set(LAY_OUT COMMAND ${CMAKE_COMMAND} -E make_directory ${OUT}
+                COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:rekit_page_picture> ${OUT}/page-picture$<TARGET_FILE_SUFFIX:rekit_page_picture>
+                COMMAND ${CMAKE_COMMAND} -E copy_directory ${REKIT_WINDOW_DIR}/${REKIT_WINDOW_CHROMIUM} ${OUT}/${REKIT_WINDOW_CHROMIUM})
+  endif()
+  add_custom_target(page-picture DEPENDS rekit_page_picture rekit_window_files ${LAY_OUT} VERBATIM)
+endif()
+
 if(PROJECT_IS_TOP_LEVEL AND REKIT_WINDOW_TEST)
   set(T ${HERE}/../../../tests)
   add_executable(rekit_window_tests ${T}/window/main.cpp ${T}/window/test_window.cpp ${T}/window/window_support.cpp ${HERE}/../frontend/sdl/launcher_state.cpp)
   target_include_directories(rekit_window_tests PRIVATE ${T} .. ${HERE}/../../../src)
   target_link_libraries(rekit_window_tests PRIVATE rekit_window)
+  target_compile_options(rekit_window_tests PRIVATE ${THROWS})
   if(WIN32)
     target_link_libraries(rekit_window_tests PRIVATE ws2_32)
   endif()
-  target_compile_definitions(rekit_window_tests PRIVATE REKIT_SOURCE_DIR="${HERE}/../../.." REKIT_TEST_TMP_ROOT="${CMAKE_BINARY_DIR}" REKIT_WINDOW_DIR="${REKIT_WINDOW_DIR}" REKIT_WINDOW_CHROMIUM="${REKIT_WINDOW_CHROMIUM}")
+  target_compile_definitions(rekit_window_tests PRIVATE REKIT_SOURCE_DIR="${HERE}/../../.." REKIT_TEST_TMP_ROOT="${CMAKE_BINARY_DIR}" REKIT_WINDOW_DIR="${REKIT_WINDOW_DIR}" REKIT_WINDOW_CHROMIUM="${REKIT_WINDOW_CHROMIUM}" REKIT_PAGE_PICTURE="${CMAKE_BINARY_DIR}/page-picture")
   if(TARGET rekit_sdl)  # controllers, and the box for a launcher without its window
     target_sources(rekit_window_tests PRIVATE ${T}/window/test_window_sdl.cpp ${HERE}/../frontend/sdl/pad_input.cpp ${HERE}/../frontend/sdl/plain_box.cpp)
     target_link_libraries(rekit_window_tests PRIVATE rekit_sdl)
   endif()
-  add_dependencies(rekit_window_tests rekit_window_files)
+  add_dependencies(rekit_window_tests rekit_window_files page-picture)
   if(APPLE)  # Chromium wants to be in an app: the tests are one
     set(APP ${CMAKE_BINARY_DIR}/rekit_window_tests.app/Contents)
     set_target_properties(rekit_window_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${APP}/MacOS)
