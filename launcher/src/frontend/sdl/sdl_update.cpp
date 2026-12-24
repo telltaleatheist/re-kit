@@ -1,6 +1,7 @@
 #include "frontend/sdl/sdl_update.h"
 #include "frontend/sdl/family.h"
 #include "frontend/sdl/launcher_settings.h"
+#include "frontend/sdl/sdl_catalog.h"  // cache_dir
 #include "frontend/sdl/run_log.h"    // hand_over
 #include "frontend/sdl/sdl_games.h"  // detach_soon
 
@@ -527,6 +528,12 @@ Fetched download_checked(const upgrades::update::Release& r, const std::string& 
       c.why = Fetched::kCancelled;
       return c;
     }
+    if (const uint64_t came = fs::file_size(path, ec); !r.next.empty() && (ec || came != file->size)) {  // BT-206: its size too
+      fs::remove(path, ec);
+      f.why = Fetched::kMismatch, f.want = want;
+      fail(f, k, "it has " + std::to_string(came) + " bytes, the signed catalog says " + std::to_string(file->size));
+      continue;
+    }
     const std::string got = rekit::sha256_path_hex(fs::path(path));  // made by path.string(): back the same way, as curl wrote it
     if (got != want) {
       fs::remove(path, ec);
@@ -543,7 +550,35 @@ Fetched download_checked(const upgrades::update::Release& r, const std::string& 
   return first;
 }
 
-Downloaded download_update(const upgrades::update::Release& r, const std::string& dir, const DownloadFn& progress) {
+namespace {
+std::mutex g_next_mutex;
+bool g_next_known = false;
+std::string g_next_id;
+const char* const kWithdrawn = "This version was taken back, so nothing was installed.";
+}  // namespace
+
+void note_next(const std::string& id) {
+  std::lock_guard<std::mutex> lock(g_next_mutex);
+  g_next_known = true, g_next_id = id;
+}
+
+bool next_withdrawn(const upgrades::update::Release& r) {
+  std::lock_guard<std::mutex> lock(g_next_mutex);
+  return !r.next.empty() && g_next_known && g_next_id != r.next;
+}
+
+std::string too_old_said(const std::string& dir, const upgrades::update::Verdict& v, bool asked) {
+  if (asked) return v.too_old.substr(0, v.too_old.find(" You keep "));  // after "Everything is up to date."
+  if (v.too_old.empty() || dir.empty()) return {};
+  const fs::path p = fs::u8path(dir) / "launcher-too-old.txt";
+  const std::string said = v.too_old.substr(0, v.too_old.find(" needs "));  // the version, not the system's own
+  std::string line;
+  if (std::ifstream f(p, std::ios::binary); std::getline(f, line) && line == said) return {};
+  std::ofstream(p, std::ios::binary | std::ios::trunc) << said << "\n";
+  return v.too_old;
+}
+
+Downloaded download_update(const upgrades::update::Release& r, const std::string& dir, const DownloadFn& asked) {
   namespace u = upgrades::update;
   Downloaded d;
   const bool allow_file = sdlfe::family::env("UPDATE_API") != nullptr;  // checks: a fixture's file:// assets
@@ -554,7 +589,9 @@ Downloaded download_update(const upgrades::update::Release& r, const std::string
   std::error_code ec;
   fs::create_directories(dir, ec);
   const std::string path = (fs::path(dir) / package->name).string();
+  const DownloadFn progress = [&](double x, uint64_t got, bool checking) { return !next_withdrawn(r) && (!asked || asked(x, got, checking)); };
   const Fetched f = download_checked(r, package->name, path, progress, allow_file, "update download");
+  if (next_withdrawn(r)) return fs::remove(path, ec), d.words = kWithdrawn, d;
   switch (f.why) {
     case Fetched::kOk:
       d.ok = true, d.path = path, d.github = f.github;
@@ -562,6 +599,7 @@ Downloaded download_update(const upgrades::update::Release& r, const std::string
       break;
     case Fetched::kCancelled: d.cancelled = true, d.words = "The download was canceled. Nothing was installed."; break;
     case Fetched::kMismatch:
+      d.damaged = true;
       d.words = "The download arrived damaged, so nothing was installed. Try again; if it happens again, download it from the release's page.";
       break;
     default: d.words = fetched_words(f, package->name), d.detail = f.error; break;
@@ -1160,9 +1198,15 @@ std::vector<upgrades::update::Answer> ask_lists(const std::vector<ReleaseList>& 
 // MechWarrior 3's own repo after the split; each in every home (the catalog's homes, then GitHub; 2026-11-26);
 // the newest package on any of them wins. MW3_UPDATE_API: one list or two (release_lists), for checks.
 upgrades::update::Verdict check_for_updates(const std::string& current) {
+  std::string not_next, too_old;
+  if (upgrades::update::Verdict v; upgrades::update::judge_launcher_next(current, upgrades::update::this_platform(), &v, &not_next, &too_old)) {
+    std::printf("mw3: launcher: update check: %s from the catalog's next, nothing asked\n", v.release.tag.c_str());  // BT-206
+    return v;
+  }
+  if (!not_next.empty()) std::printf("mw3: launcher: update check: the next one not offered: %s\n", not_next.c_str());
   if (upgrades::update::Verdict v; upgrades::update::judge_launcher_latest(current, upgrades::update::this_platform(), &v)) {
     std::printf("mw3: launcher: update check: %s from the catalog, nothing asked\n", v.release.tag.c_str());  // BT-97
-    return v;
+    return v.too_old = too_old, v;
   }
   const char* api = sdlfe::family::env("UPDATE_API");
   std::vector<upgrades::update::Answer> answers;
@@ -1174,7 +1218,8 @@ upgrades::update::Verdict check_for_updates(const std::string& current) {
       for (ReleaseList& l : release_lists(nullptr, repo, sdlfe::settings::whole(sdlfe::settings::kUpdateCount))) lists.push_back(std::move(l));
     answers = ask_lists(lists, sdlfe::settings::whole(sdlfe::settings::kUpdateSeconds), false, "update check");
   }
-  return upgrades::update::judge(current, answers);
+  upgrades::update::Verdict v = upgrades::update::judge(current, answers);
+  return v.too_old = too_old, v;
 }
 
 #ifndef REKIT_LAUNCHER_VERSION
@@ -1271,7 +1316,7 @@ bool same_file(const std::string& a, const std::string& b) {
 void write_stage(const std::string& dir, const Stage& s) {
   std::ofstream f(stage_note(dir), std::ios::binary | std::ios::trunc);
   f << "tag=" << s.tag << "\nway=" << s.way << "\nstaged=" << s.staged << "\ntarget=" << s.target << "\nprogram=" << s.program
-    << "\nsha256=" << s.sha256 << "\nstarted=" << (s.started ? 1 : 0) << "\n";
+    << "\nsha256=" << s.sha256 << (s.next.empty() ? "" : "\nnext=") << s.next << "\nstarted=" << (s.started ? 1 : 0) << "\n";
 }
 
 // A staged copy left by an earlier try, removed only when it is ours (an app with our program, a file, our staging).
@@ -1327,6 +1372,18 @@ int days_to_wait(const std::string& dir, const std::string& tag, const std::stri
   if (x.tag != tag || x.target != target || x.tries < 1) return 0;
   const long long day = 24 * 3600, wait = (x.tries > 3 ? 7 : 1 << (x.tries - 1)) * day, gone = static_cast<long long>(std::time(nullptr)) - x.at;
   return gone < 0 || gone >= wait ? 0 : static_cast<int>((wait - gone + day - 1) / day);
+}
+
+// A staged "next" (BT-206) the cached catalog, the newest signed one fetched, no longer names. No catalog read: not so.
+// Read without its signature: whoever can write the cache can write the staged copy too.
+bool stage_withdrawn(const std::string& dir, const Stage& s) {
+  if (s.next.empty()) return false;
+  std::ifstream f(fs::u8path(catalog::cache_dir(dir)) / "games.json", std::ios::binary);
+  const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+  rekit::Catalog c;
+  std::string why;
+  std::vector<std::string> ignored;
+  return !text.empty() && rekit::read_catalog(text, &c, &why, &ignored) && upgrades::update::next_id(c.launcher_next) != s.next;
 }
 
 std::string stage_target(AutoWay w) {
@@ -1389,6 +1446,7 @@ bool read_stage(const std::string& dir, Stage* s) {
     else if (k == "target") s->target = v;
     else if (k == "program") s->program = v;
     else if (k == "sha256") s->sha256 = v;
+    else if (k == "next") s->next = v;
     else if (k == "started") s->started = v == "1";
   }
   return !s->tag.empty() && !s->way.empty() && !s->staged.empty();
@@ -1407,13 +1465,14 @@ bool stage_update(const std::string& dir, const upgrades::update::Release& r, co
   const AutoWay way = auto_way(&why);
   if (way == AutoWay::kNoWay) return *words = "not staged: " + why, false;
   Stage s;
-  if (read_stage(dir, &s) && s.tag == r.tag && s.way == auto_way_name(way)) return *words = r.tag + " is staged already", true;
+  if (read_stage(dir, &s) && s.tag == r.tag && s.next == r.next && s.way == auto_way_name(way)) return *words = r.tag + " is staged already", true;
   if (!s.tag.empty()) drop_stage(dir, "a newer release (" + r.tag + ") is staged in its place");
   if (const int days = days_to_wait(dir, r.tag, stage_target(way)); days > 0)
     return *words = "not staged: " + r.tag + " failed before: tried again in " + std::to_string(days) + (days == 1 ? " day" : " days") + " (UPDATE installs it now)", false;
   std::error_code ec;
   const std::string tmp = (fs::temp_directory_path(ec) / (sdlfe::family::get().temp_stem + "update")).string();
   const Downloaded d = download_update(r, tmp, [&](double, uint64_t, bool) { return go_on(); });
+  if (d.damaged && !r.next.empty()) note_failed(dir, r.tag, stage_target(way));  // not the whole of it again at every start
   if (!d.ok) return *words = "not staged: " + (d.cancelled ? std::string("stopped") : d.words + (d.detail.empty() ? "" : " (" + d.detail + ")")), false;
   s = {};
   s.tag = r.tag, s.way = auto_way_name(way), s.target = stage_target(way);
@@ -1490,6 +1549,8 @@ bool stage_update(const std::string& dir, const upgrades::update::Release& r, co
   }
   s.sha256 = rekit::sha256_path_hex(program);
   if (s.sha256.empty()) return fail("it could not be read back");
+  if (next_withdrawn(r)) return clear_staged_copy(s.staged), *words = "not staged: " + r.tag + " was taken back", false;
+  s.next = r.next;
   write_stage(dir, s);
   fs::remove(fs::u8path(dir) / kStageFailed, ec);
   return *words = r.tag + " staged (" + s.way + "): put in place at the next " + (way == AutoWay::kSetup ? "exit" : "start"), true;
@@ -1542,6 +1603,7 @@ bool apply_stage_at_start(const std::string& dir, int argc, char** argv) {
   }
 #endif
   if (way == AutoWay::kNoWay) return drop_stage(dir, "this copy no longer updates on its own (" + why + ")"), false;
+  if (stage_withdrawn(dir, s)) return drop_stage(dir, "it was taken back"), false;
   if (s.way != auto_way_name(way) || !same_file(s.target, stage_target(way))) return drop_stage(dir, "staged for another copy (" + s.target + ")"), false;
   if (upgrades::update::compare_versions(s.tag, self_version()) <= 0) return drop_stage(dir, "not newer than this copy (" + self_version() + ")"), false;
   if (!settings::on(settings::kAutoUpdateLauncher)) return drop_stage(dir, "update_launcher_automatically is off"), false;
@@ -1624,6 +1686,7 @@ void apply_stage_at_exit(const std::string& dir) {
   std::string why;
   if (auto_way(&why) != AutoWay::kSetup || !settings::on(settings::kAutoUpdateLauncher)) return drop_stage(dir, why.empty() ? "update_launcher_automatically is off" : why);
   if (upgrades::update::compare_versions(s.tag, self_version()) <= 0) return drop_stage(dir, "not newer than this copy");
+  if (stage_withdrawn(dir, s)) return drop_stage(dir, "it was taken back");
   if (rekit::sha256_path_hex(fs::u8path(s.staged)) != s.sha256) return note_failed(dir, s.tag, s.target), drop_stage(dir, "its Setup does not match the sum taken when it was staged");
   std::vector<std::string> args;
   if (const char* a = sdlfe::family::env("UPDATE_SETUP_ARGS"); a && *a) {  // checks: the twin's scratch folders

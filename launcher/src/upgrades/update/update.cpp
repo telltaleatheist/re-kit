@@ -11,7 +11,15 @@
 #include <cstdlib>
 #include <cstring>
 #include <utility>
-
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#elif defined(__APPLE__)
+#include <sys/sysctl.h>
+#elif defined(__GLIBC__)
+#include <gnu/libc-version.h>
+#endif
 
 namespace upgrades::update {
 namespace {
@@ -154,15 +162,82 @@ const Asset* self_named(const Release& r, const std::string& middle, const char*
       if (a.name.rfind(stem + middle, 0) == 0 && ends_with(a.name, end) && !a.url.empty()) return &a;
   return nullptr;
 }
+const Asset* next_named(const Release& r, const char* end) {
+  for (const std::string& stem : sdlfe::family::get().self_stems)
+    for (const Asset& a : r.assets)
+      if (a.name == stem + r.tag + "-" + end && !a.url.empty()) return &a;
+  return nullptr;
+}
+
+#if defined(__APPLE__)
+std::string sysctl_text(const char* name) {
+  char buf[64] = {};
+  size_t n = sizeof buf - 1;
+  return sysctlbyname(name, buf, &n, nullptr, 0) == 0 ? std::string(buf) : std::string();
+}
+#endif
 }  // namespace
 
+bool mac_arm64() {
+  if (const char* c = sdlfe::family::env("MAC_CPU"); c && *c) return std::string(c) == "arm64";
+#if defined(__APPLE__)
+  int yes = 0;  // hw.optional.arm64: 1 on Apple silicon whatever this program was built for
+  size_t n = sizeof yes;
+  return sysctlbyname("hw.optional.arm64", &yes, &n, nullptr, 0) == 0 && yes == 1;
+#else
+  return false;
+#endif
+}
+
+std::string system_version() {
+  if (const char* v = sdlfe::family::env("SYSTEM_VERSION")) return v;
+#if defined(_WIN32)
+  using Get = LONG(WINAPI*)(OSVERSIONINFOW*);  // GetVersionEx gives a program without a manifest an old one
+  const HMODULE nt = GetModuleHandleW(L"ntdll.dll");
+  const Get get = nt ? reinterpret_cast<Get>(reinterpret_cast<void*>(GetProcAddress(nt, "RtlGetVersion"))) : nullptr;
+  OSVERSIONINFOW v{};
+  v.dwOSVersionInfoSize = sizeof v;
+  if (!get || get(&v) != 0) return {};
+  return std::to_string(v.dwMajorVersion) + "." + std::to_string(v.dwMinorVersion) + "." + std::to_string(v.dwBuildNumber);
+#elif defined(__APPLE__)
+  return sysctl_text("kern.osproductversion");
+#elif defined(__GLIBC__)
+  return gnu_get_libc_version();
+#else
+  return {};
+#endif
+}
+
+Fits system_fits(const std::string& needs, const std::string& here) {
+  const auto dotted = [](const std::string& v) {
+    return !v.empty() && v.size() <= 24 && std::isdigit(static_cast<unsigned char>(v.front())) && std::isdigit(static_cast<unsigned char>(v.back())) &&
+           v.find("..") == std::string::npos && v.find_first_not_of("0123456789.") == std::string::npos;
+  };
+  if (!dotted(needs) || !dotted(here)) return Fits::kUnknown;
+  return compare_versions(here, needs) >= 0 ? Fits::kYes : Fits::kTooOld;
+}
+
+std::string too_old_words(const std::string& version, const std::string& needs, const std::string& here, Platform p) {
+  std::string n = needs;
+  while (n.size() > 2 && n.compare(n.size() - 2, 2, ".0") == 0) n.resize(n.size() - 2);  // "macOS 13"
+  const std::string start = "Version " + version + " of the " + sdlfe::family::get().launcher + " needs ";
+  const std::string end = " You keep this version, and it goes on updating your games.";
+  if (p == Platform::kMac) return start + "macOS " + n + " or newer, and this Mac has " + here + "." + end;
+  if (p == Platform::kWindows) return start + "a newer Windows than this computer has." + end;
+  return start + "a newer Linux than this computer has (glibc " + n + ", and this is " + here + ")." + end;
+}
+
 const Asset* platform_asset(const Release& r, Platform p) {
+  if (!r.next.empty())
+    return next_named(r, p == Platform::kWindows ? "windows-setup.exe" : p == Platform::kLinux ? "linux.AppImage"
+                         : mac_arm64()           ? "mac-arm64.dmg"
+                                                 : "mac-intel.dmg");
   return p == Platform::kWindows ? self_named(r, "Setup-", ".exe")
          : p == Platform::kMac   ? self_named(r, "", "-mac.dmg")
                                  : self_named(r, "", "-x86_64.AppImage");
 }
 
-const Asset* portable_zip(const Release& r) { return self_named(r, "", "-win64.zip"); }
+const Asset* portable_zip(const Release& r) { return r.next.empty() ? self_named(r, "", "-win64.zip") : next_named(r, "windows.zip"); }
 
 const char* platform_package_words(Platform p) {
   return p == Platform::kWindows ? "the Windows Setup" : p == Platform::kMac ? "the Mac app (.dmg)" : "the Linux AppImage";

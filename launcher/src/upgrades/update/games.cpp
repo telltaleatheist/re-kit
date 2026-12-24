@@ -98,7 +98,7 @@ const Active& active() {
     const Active* a = make_active(builtin_catalog(), &missing);
     if (!a) {  // a build's own data: the catalog test stops this first
       std::fprintf(stderr, "the built-in games catalog (games.json) has no %s\n", missing.c_str());
-      std::abort();
+      std::_Exit(1);
     }
     g_active.store(a, std::memory_order_release);
   }
@@ -118,24 +118,33 @@ static rekit::CatalogChecks catalog_checks() {
 
 bool parse_catalog(const std::string& json, Catalog* out, std::string* why) { return rekit::read_catalog(json, out, why, nullptr, catalog_checks()); }
 
+// A repo of the family's own owner, "<owner>/name" or its name alone: cut to its name.
+static bool own_repo(std::string* repo, const std::string& owner) {
+  const size_t slash = repo->find('/');
+  if (slash != std::string::npos && repo->substr(0, slash) != owner) return false;
+  if (slash != std::string::npos) *repo = repo->substr(slash + 1);
+  bool plain = !repo->empty() && repo->find("..") == std::string::npos;
+  for (char c : *repo) plain = plain && (std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' || c == '.');
+  return plain;
+}
+
 bool read_fetched_catalog(const std::string& json, const std::string& launcher_version, Catalog* out,
                           std::vector<std::string>* ignored, std::string* why) {
   ignored->clear();
   if (!rekit::read_catalog(json, out, why, ignored, catalog_checks())) return false;
   std::vector<CatalogGame> kept;
   const std::string owner = catalog_owner();
+  if (std::string& repo = out->launcher_next.repo; !repo.empty()) {  // BT-206: the same rule as a game's repo
+    const std::string said = repo;
+    if (!own_repo(&repo, owner)) {
+      ignored->push_back("launcher next: its repo " + said + " is not a repo under " + owner + " (left out)");
+      out->launcher_next = {};
+    }
+  }
   for (CatalogGame& g : out->games) {
     const std::string where = "games (" + g.key + "): ";
-    const size_t slash = g.repo.find('/');
-    if (slash != std::string::npos && g.repo.substr(0, slash) != owner) {
-      ignored->push_back(where + "its repo " + g.repo + " is not under " + owner);
-      continue;
-    }
-    if (slash != std::string::npos) g.repo = g.repo.substr(slash + 1);
-    bool plain_repo = !g.repo.empty();
-    for (char c : g.repo) plain_repo = plain_repo && (std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' || c == '.');
-    if (!plain_repo || g.repo.find("..") != std::string::npos) {
-      ignored->push_back(where + "its repo " + g.repo + " is not a repo's name");
+    if (const std::string said = g.repo; !own_repo(&g.repo, owner)) {
+      ignored->push_back(where + "its repo " + said + (said.find('/') != std::string::npos && said.rfind(owner + "/", 0) != 0 ? " is not under " + owner : " is not a repo's name"));
       continue;
     }
     bool plain = plain_name(g.key, "_-") && plain_name(g.program, "_-") && plain_name(g.tag_prefix, "_-.");
@@ -195,6 +204,7 @@ std::string catalog_owner() {
 Catalog merged_catalog(const Catalog& builtin, const Catalog& fetched, std::vector<std::string>* ignored) {
   if (fetched.revision < builtin.revision) return builtin;
   Catalog out = builtin;
+  out.launcher_next = fetched.launcher_next;
   out.launcher_latest = fetched.launcher_latest;  // the newest releases (BT-97): a fetched one's, the built-in has none
   if (fetched.revision == builtin.revision) {  // the built-in is the live one less its latest entries (check_catalog.py)
     for (CatalogGame& g : out.games)
@@ -250,7 +260,7 @@ const Catalog& builtin_catalog() {
     std::string why;
     if (!parse_catalog(builtin_catalog_text(), &out, &why)) {  // a build's own data: the catalog test stops this first
       std::fprintf(stderr, "the built-in games catalog (games.json) cannot be read: %s\n", why.c_str());
-      std::abort();
+      std::_Exit(1);
     }
     return out;
   }();
@@ -474,6 +484,44 @@ bool judge_latest(Game g, const std::string& installed, Platform p, GameCheck* o
   }
   *out = std::move(c);
   return true;
+}
+
+std::string next_id(const LauncherNext& n) {
+  std::string id = n.release.tag;
+  if (!id.empty())
+    for (const Latest::File& f : n.release.files) id += " " + f.sha256;
+  return id;
+}
+
+bool judge_launcher_next(const std::string& current, Platform p, Verdict* out, std::string* why, std::string* too_old) {
+  const LauncherNext& n = active_catalog().launcher_next;
+  const auto& fam = sdlfe::family::get();
+  why->clear(), too_old->clear();
+  if (n.release.tag.empty() || fam.self_repos.empty()) return false;
+  if (const std::string& l = active_catalog().launcher_latest.tag; !l.empty() && compare_versions(n.release.tag, l) <= 0)
+    return *why = n.release.tag + " is not newer than " + l, false;
+  if (release_version(current) && compare_versions(current, n.release.tag) > 0) return false;
+  Verdict v;
+  v.release = latest_release(n.release, active_homes(), n.repo.empty() ? fam.self_repos.front() : n.repo);
+  v.release.next = next_id(n);
+  if (v.release.tag.empty()) return *why = "no home has a downloads address", false;
+  if (!platform_asset(v.release, p)) return *why = n.release.tag + " has no file for this computer", false;
+  v.notes.push_back({n.release.tag, n.release.notes});
+  if (release_version(current) && compare_versions(n.release.tag, current) <= 0) {
+    v.kind = Verdict::kUpToDate;
+    v.words = "This is the newest " + fam.product + " (" + plain_version(current) + ").";
+    return *out = std::move(v), true;
+  }
+  const std::string& needs = p == Platform::kWindows ? n.needs_windows : p == Platform::kMac ? n.needs_mac : n.needs_linux;
+  const std::string here = system_version();
+  if (const Fits f = system_fits(needs, here); f != Fits::kYes) {
+    *why = n.release.tag + " needs " + (needs.empty() ? "a system it doesn't name" : needs) + ", this is " + (here.empty() ? "unknown" : here);
+    if (f == Fits::kTooOld) *too_old = too_old_words(plain_version(n.release.tag), needs, here, p);
+    return false;
+  }
+  v.kind = Verdict::kNewer;
+  v.words = fam.product + " " + plain_version(n.release.tag) + " is out (this is " + plain_version(current) + ").";
+  return *out = std::move(v), true;
 }
 
 bool judge_launcher_latest(const std::string& current, Platform p, Verdict* out) {

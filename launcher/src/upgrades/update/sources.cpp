@@ -78,7 +78,7 @@ Sources load_sources(const std::string& path, bool allow_file, std::string* said
   std::string built_why;
   if (!read_sources(builtin_sources_text(), false, &s, &built_why)) {  // a build's own data: its test stops this first
     std::fprintf(stderr, "the built-in sources.json cannot be read: %s\n", built_why.c_str());
-    std::abort();
+    std::_Exit(1);
   }
   *said = path.empty() ? std::string("sources: the built-in copy") : "sources: the built-in copy (" + path + ": " + why + ")";
   return s;

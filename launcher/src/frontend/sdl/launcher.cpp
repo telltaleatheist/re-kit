@@ -604,6 +604,7 @@ class Launcher {
   void offline_words();
   upgrades::update::Verdict::Kind self_kind_ = upgrades::update::Verdict::kFailed;  // the last answer about the launcher
   std::string self_words_ = "Could not check for updates";
+  std::string self_too_old_;  // the next launcher needs a newer system than this one
   std::vector<int> game_updates() const;  // the games whose UPDATE is there
   std::vector<int> update_queue_;         // INSTALL ALL: a DOWNLOAD's needs still to go, then the game
   void next_update();
@@ -1820,6 +1821,9 @@ void Launcher::take_self_check() {
 
 void Launcher::self_verdict(const upgrades::update::Verdict& v) {
   self_kind_ = v.kind, self_words_ = v.words;
+  self_too_old_ = sdlfe::too_old_said(o_.write_dir, v, rechecking_);  // BT-206; CHECK FOR UPDATES' in recheck_done
+  if (!self_too_old_.empty()) std::printf("mw3: launcher: update: %s\n", self_too_old_.c_str());
+  if (!rechecking_ && status_.empty()) status_ = self_too_old_, status_good_ = true;
   std::printf("mw3: launcher: update%s: %s\n", rechecking_ ? "" : " check at the start", v.words.c_str());  // at the start a failure is in the log only
   if (v.kind != upgrades::update::Verdict::kNewer) return;
   self_update_ = std::make_shared<upgrades::update::Verdict>(v);
@@ -1900,6 +1904,13 @@ void Launcher::take_catalog() {
   self_count_try(true);
   report_start_try(true);
   if (!applied) return;
+  if (self_update_ && sdlfe::next_withdrawn(self_update_->release)) {  // BT-206: no longer offered; asked again
+    std::printf("mw3: launcher: update: %s was taken back\n", self_update_->release.tag.c_str());
+    self_update_.reset();
+    if (bg_stage_ && bg_stage_->done) bg_stage_.reset();
+    if (upd_box_ == kAskBox) upd_box_ = kNoBox, upd_rows_.clear();
+    if (!self_check_) start_self_check();
+  }
   for (int i = before; i < upgrades::update::game_count(); ++i) {  // the new games looked up as at the start
     if (!o_.write_dir.empty())
       games_place_[i] = cfg_path(o_.write_dir, std::string("games_") + upgrades::update::game_info(upgrades::update::game_at(i)).key),
@@ -2140,6 +2151,7 @@ void Launcher::recheck_done() {
   if (!games.empty()) status_ = "Ready to update: " + games + ".", status_good_ = true;
   else if (unasked.empty()) status_ = "Everything is up to date.", status_good_ = true;
   else status_ = "Couldn't check " + unasked + ". Check your connection and try again.", status_good_ = false;
+  if (!self_too_old_.empty()) status_ += " " + self_too_old_;
   offline_words();  // offline with nothing installed: that, not "up to date"
   std::printf("mw3: launcher: updates: %s\n", status_.c_str());
   if (screen_ != kMain || work_ || upd_box_ != kNoBox) return;

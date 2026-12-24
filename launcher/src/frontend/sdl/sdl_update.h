@@ -113,11 +113,18 @@ std::string exit_words(int code);
 // line (download_checked: GitHub first, git.owenmorgan.com when it fails). `path` the checked file; on any failure
 // nothing is left in `dir` and `words` say why in plain words.
 struct Downloaded {
-  bool ok = false, cancelled = false;
+  bool ok = false, cancelled = false, damaged = false;  // damaged: whole, but not its sum's
   std::string path, words, detail;  // detail: what went wrong, for the log and checks (never on screen)
   bool github = false;  // Fetched's
 };
 Downloaded download_update(const upgrades::update::Release& r, const std::string& dir, const DownloadFn& progress);
+// The catalog's "next" taken back (BT-206). `id` (next_id): what the newest signed catalog fetched names, noted by
+// catalog::fetch on its thread; a release offered from another one is withdrawn: its download stops, nothing of it is
+// installed, and a copy of it already staged is thrown away (apply_stage_at_start, apply_stage_at_exit).
+void note_next(const std::string& id);
+bool next_withdrawn(const upgrades::update::Release& r);
+// A next one this system is too old for, said once a release (<dir>/launcher-too-old.txt), or whenever `asked`; "" not now.
+std::string too_old_said(const std::string& dir, const upgrades::update::Verdict& v, bool asked);
 
 // Sitting 4: the checked download installed the platform's normal way. Windows: the new Setup started (it upgrades
 // in place; the launcher then quits). The Mac: the DMG attached read-only, its app swapped in for the running one
@@ -208,6 +215,7 @@ AutoWay auto_way(std::string* why);
 constexpr const char* kStageNote = "launcher-staged.txt";
 struct Stage {
   std::string tag, way, staged, target, program, sha256;
+  std::string next;      // Release::next: staged only while the catalog names it
   bool started = false;  // Windows: its Setup started at the last exit
 };
 // A release that arrived whole and could not be staged or put in place (BT-199): its tag, the copy it was for, how often

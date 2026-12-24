@@ -372,6 +372,7 @@ bool fetch(const Here& h, bool allow_file) {
     fs::rename(part, dir / name, ec);
     if (ec) return fs::remove(part, ec), false;
   }
+  sdlfe::note_next(u::next_id(best.launcher_next));
   write_learned(h.write_dir, best.next_keys, best.revoked_keys);
   std::printf("mw3: launcher: catalog: revision %d cached\n", best.revision);
   return true;

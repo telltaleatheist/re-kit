@@ -27,6 +27,7 @@ using rekit::kMaxNextKeys;
 using rekit::kMaxOriginals;
 using rekit::kMaxRevokedKeys;
 using rekit::Latest;
+using rekit::LauncherNext;
 using rekit::kMaxLatestFiles;
 using rekit::kMaxLatestNotes;
 // The key `featured` names on `today` (YYYY-MM-DD) among the games `shown`; "" none.
@@ -149,6 +150,11 @@ bool judge_latest(Game g, const std::string& installed, Platform p, GameCheck* o
 // The launcher's own check from the catalog in use (BT-97), as judge_latest: true with `out` set when the catalog
 // names the launcher's newest release with a package for `p` a home can serve and `current` is not newer.
 bool judge_launcher_latest(const std::string& current, Platform p, Verdict* out);
+// The same from the catalog's "next" (BT-206), asked first: false when it names none, none newer than its latest and
+// this one, no file for this computer (platform_asset), or a system newer than this one or not read: `why` for the
+// log, and `too_old` the words for a player whose system is too old for it.
+bool judge_launcher_next(const std::string& current, Platform p, Verdict* out, std::string* why, std::string* too_old);
+std::string next_id(const LauncherNext& n);  // its tag and its files' sums: another one is another release; "" none
 
 // A tag as a player reads it: "1.2.3" from "pm-v1.2.3", "1.0.7" from "mw1-v1.0.7".
 std::string game_version(const std::string& tag);

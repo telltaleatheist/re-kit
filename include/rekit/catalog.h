@@ -87,6 +87,12 @@ struct CatalogGame {
   std::vector<Original> compact;
   Latest latest;  // a fetched catalog's only (BT-97): the built-in one's never used
 };
+// `needs`: the oldest system each platform's file runs on, as written ("13.0"; "" none given or not a text): whoever
+// offers it reads them, and one it can't read is not met. `repo`: the release's own, when not the launcher's.
+struct LauncherNext {
+  Latest release;  // its tag empty: none
+  std::string repo, needs_windows, needs_mac, needs_linux;
+};
 constexpr int kMaxOriginals = 4;
 // A home (2026-11-26, docs/launcher.md, Where the launcher looks): where a repo's releases list is asked, as an
 // address with {repo} in it (and {count}, the releases wanted), e.g.
@@ -126,6 +132,9 @@ struct Catalog {
   // "launcher": {"latest": ...} (BT-97): the launcher's own newest release, as a game's. A fetched catalog's only: the
   // built-in one is made before its launcher's release exists.
   Latest launcher_latest;
+  // "launcher": {"next": ...} (BT-206): the release that comes after `latest`, whose files have other names (docs/
+  // launcher.md, The next launcher). Launchers that can't take it never see it; taken out, it is no longer offered.
+  LauncherNext launcher_next;
 };
 // What a check may name besides https:// (a stand-in catalog or release): file:/// addresses for the catalog's homes,
 // catalog_sources and counts; file:/// downloads for its original and compact sources.

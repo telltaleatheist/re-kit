@@ -200,6 +200,21 @@ void read_latest(const Json& v, const std::string& prefix, Latest* out, std::str
   *out = std::move(l);
 }
 
+// "launcher.next" (BT-206): a latest with "repo" and "needs"; bad, `out` untouched and `why` set.
+void read_next(const Json& v, LauncherNext* out, std::string* why) {
+  LauncherNext n;
+  read_latest(v, "v", &n.release, why);
+  if (!why->empty()) return;
+  if (const Json* r = v.at("repo")) {
+    if (r->type != Json::kString || r->s.empty()) return void(*why = "its repo is not a repo's name");
+    n.repo = r->s;
+  }
+  if (const Json* needs = v.at("needs"); needs && needs->type == Json::kObject)
+    for (const auto& [key, to] : {std::pair<const char*, std::string*>{"windows", &n.needs_windows}, {"mac", &n.needs_mac}, {"linux", &n.needs_linux}})
+      if (const Json* s = needs->at(key); s && s->type == Json::kString) *to = s->s;
+  *out = std::move(n);
+}
+
 bool read_catalog(const std::string& json, Catalog* out, std::string* why, std::vector<std::string>* ignored, CatalogChecks checks) {
   *out = {}, why->clear();
   detail::Reader r(json);
@@ -267,6 +282,11 @@ bool read_catalog(const std::string& json, Catalog* out, std::string* why, std::
     if (!l) bad_latest = "launcher has no latest";
     else read_latest(*l, "v", &out->launcher_latest, &bad_latest);
     if (!bad_latest.empty()) ignored->push_back("launcher: " + bad_latest + " (left out)");
+    if (const Json* n = v->type == Json::kObject ? v->at("next") : nullptr) {
+      std::string bad_next;
+      read_next(*n, &out->launcher_next, &bad_next);
+      if (!bad_next.empty()) ignored->push_back("launcher next: " + bad_next + " (left out)");
+    }
   }
   if (const Json* v = root.at("featured")) {  // 2.5.0: bad, refused (strict) or left out
     std::string bad_featured;

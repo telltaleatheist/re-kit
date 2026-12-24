@@ -24,6 +24,7 @@ struct Release {
   // a signed one (SHA256SUMS.sig) is taken from any home. `other_unsigned_sums` parallel to other_homes.
   bool unsigned_sums = false;
   std::vector<bool> other_unsigned_sums;
+  std::string next;  // the catalog's "next" (BT-206, next_id), whose files have the new names; "" any other release
   bool first_home = false;  // `assets` are GitHub's (the list a download asks first); false: another home's (2.1.0, counts)
 };
 
@@ -56,6 +57,7 @@ struct Verdict {
   enum Kind { kNewer, kUpToDate, kFailed } kind = kFailed;
   Release release;
   std::string words;
+  std::string too_old;  // the words for a next one this system is too old for (BT-206); "" none
   std::vector<Notes> notes;  // every package release's notes, newest first (2.2.0: the UPDATE box's versions between)
 };
 // From what the fetch gave: `json` (empty when it failed, `fetch_error` saying why) against `current` (REKIT_LAUNCHER_VERSION).
@@ -97,7 +99,16 @@ std::vector<std::string> notes_lines(const std::string& markdown);
 // The package each platform installs (docs/release.md, the packages' names): Windows' BattleTech-Launcher-Setup-<v>.exe,
 // the Mac's BattleTech-Launcher-<v>-mac.dmg, Linux's BattleTech-Launcher-<v>-x86_64.AppImage; MW3-Rebuild-... before
 // 2.3.0, taken when a release has no new name. The games' own downloads on the same release are other names, never taken.
+// The catalog's "next" (Release::next, BT-206) has other names, which no released launcher looks for, taken whole:
+// BattleTech-Launcher-<v>-windows-setup.exe, -windows.zip (a portable copy's), -mac-arm64.dmg, -mac-intel.dmg, -linux.AppImage.
 Platform this_platform();
+bool mac_arm64();  // Apple silicon, also from a program Rosetta runs; MW3_MAC_CPU (checks): "arm64" or "intel"
+// This system's version as the catalog's "needs" names one: macOS' ("13.0"), Windows' ("10.0.19045"), Linux's glibc
+// ("2.35"); "" unknown. MW3_SYSTEM_VERSION: checks.
+std::string system_version();
+enum class Fits { kYes, kTooOld, kUnknown };  // kUnknown: a side that isn't numbers and dots, never offered
+Fits system_fits(const std::string& needs, const std::string& here);
+std::string too_old_words(const std::string& version, const std::string& needs, const std::string& here, Platform p);
 const Asset* platform_asset(const Release& r, Platform p);
 // The Windows zip of the launcher's bundle (BattleTech-Launcher-<v>-win64.zip, MW3-Rebuild- before): what a portable copy updates from (2026-11-28,
 // a copy unpacked from the zip, no Setup beside it: sdl_update.h portable_copy). Null when the release has none.
