@@ -1030,7 +1030,10 @@ class Launcher {
   bool running(int i) const { return i >= 0 && runs_[i].p; }
   bool any_running() const;
   bool any_starting() const;  // a game before its first frame: the launcher waits for it, as it always has
-  core::PerGame<bool> update_after_;  // an UPDATE pressed while its game ran: done when it exits
+  // An UPDATE pressed while its game ran: done when it exits; dropped when the game's program is gone by then, or the
+  // player uninstalls the game, links another copy or unlinks it (BT-213). A launcher that quits forgets it.
+  core::PerGame<bool> update_after_;
+  void drop_waiting_update(int i, const char* why);
   void track(int i, SDL_Process* p, const std::string& name, bool kit);
   void game_exited(int i, int code);
   void mount_wait(Run& r);
@@ -1623,6 +1626,7 @@ void Launcher::link_picked(const std::string& path) {
   }
   own::save_config_value(o_.write_dir, "link_" + key, prog), own::save_config_value(o_.write_dir, "unlinked_" + key, "");
   catalog::keep(o_.write_dir, key);  // its entry kept should a catalog drop it
+  drop_waiting_update(i, "another copy was linked");
   resolve_game(i, true);
   const std::string shown = upgrades::update::game_version(v);
   status_ = games_[i].source == kLinked ? "Linked " + shown + ": PLAY starts it."
@@ -1637,6 +1641,7 @@ void Launcher::unlink_game() {
   if (i < 0 || games_[i].linked.empty()) return;
   const std::string key = upgrades::update::game_info(upgrades::update::game_at(i)).key, prog = games_[i].linked;
   own::save_config_value(o_.write_dir, "link_" + key, ""), own::save_config_value(o_.write_dir, "unlinked_" + key, prog);
+  drop_waiting_update(i, "its copy was unlinked");
   std::printf("mw3: launcher: games: %s: unlinked %s\n", key.c_str(), prog.c_str());
   resolve_game(i, true);
   status_ = "Unlinked. Nothing was deleted.", status_good_ = true;
@@ -1694,6 +1699,7 @@ void Launcher::uninstall_go(bool files) {
       if (i == kPmAt) own::save_config_value(o_.write_dir, "pm_install", ""), own::save_config_value(pm_wd(), "install", "");
     }
     if (e.closing) return;
+    if (e.r.ok) drop_waiting_update(i, "the game was uninstalled");
     resolve_game(i, true);
     status_ = e.r.summary, status_good_ = e.r.ok, page_confirm_ = false, screen_ = kGamePage;
     layout();
@@ -2523,6 +2529,11 @@ void Launcher::take_bg_game() {
   }
   if (status_.empty() || status_good_) status_ = std::string(game_info(game_at(i)).name) + " is updated to " + game_version(b->to) + ".", status_good_ = true;
   if (screen_ == kMain) layout();
+}
+
+void Launcher::drop_waiting_update(int i, const char* why) {
+  if (!std::exchange(update_after_[i], false)) return;
+  std::printf("mw3: launcher: games: %s: its waiting update is dropped: %s\n", upgrades::update::game_info(upgrades::update::game_at(i)).key, why);
 }
 
 void Launcher::install_game_now(int i) {
@@ -6690,7 +6701,15 @@ LauncherChoice Launcher::run() {
     take_catalog();
     job_tick();
     for (int i = 0; i < upgrades::update::game_count() && !work(); ++i)  // an UPDATE that waited for its game's end
-      if (update_after_[i] && !running(i)) update_after_[i] = false, install_game(i);
+      if (update_after_[i] && !running(i)) {
+        std::error_code ec;  // never put back what the player took away; nothing else is made of it: a drive may be unplugged
+        if (!fs::exists(game_bin(i), ec)) {
+          drop_waiting_update(i, "its program is not there");
+          layout();
+          continue;
+        }
+        update_after_[i] = false, install_game(i);
+      }
     if (needs_wait_ >= 0 && !work() && screen_ == kMain && !needs_asking(needs_wait_)) {  // a DOWNLOAD that waited for a need's check
       const int g = needs_wait_;
       needs_wait_ = -1;
