@@ -43,6 +43,7 @@ add_library(rekit_launcher STATIC
   src/frontend/sdl/log_start.cpp
   src/frontend/sdl/sdl_child.cpp
   src/frontend/sdl/sdl_focus.cpp
+  src/frontend/sdl/sdl_quit.cpp
   src/frontend/sdl/text_fit.cpp
   src/frontend/sdl/vulkan_check.cpp)
 target_include_directories(rekit_launcher PUBLIC src)

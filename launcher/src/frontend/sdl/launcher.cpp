@@ -35,6 +35,7 @@
 #include "frontend/sdl/launcher_own.h"
 #include "rekit/portable.h"
 #include "frontend/sdl/sdl_update.h"
+#include "frontend/sdl/sdl_quit.h"
 #include "frontend/sdl/sdl_report.h"
 #include "frontend/sdl/sdl_catalog.h"
 #include "frontend/sdl/launcher_job.h"
@@ -253,6 +254,7 @@ enum Id {
   kFixFiles = 230,   // + the game: GET GAME FILES, its catalog's original files fetched now (after a failure: its files screen)
   kPageFiles = 300,  // + the game: a page's GAME FILES row's FIND YOUR COPY / CHANGE (BT-112): that game's find screen, back here
   kGameControls = 320,  // a game's page's CONTROLLERS (BT-164): a kit game whose status says `controls`
+  kQuitStay = 360, kQuitStop,  // the box on every way out while something installs (BT-196): KEEP GOING, QUIT AND STOP
   kGameConfigure = 321, // a game's page's CONFIGURE (BT-133): a kit game whose status says `configure`
   kCtlSetUp = 330,      // + the device (0 the keyboard, then each controller): CONTROLLERS' SET UP
   kCtlCancel = 352,     // its CANCEL while one is set up
@@ -444,6 +446,7 @@ class Launcher {
   void mouse_steps();
   static bool SDLCALL exposed(void* user, SDL_Event* e) {
     auto* l = static_cast<Launcher*>(user);
+    if (e->type == SDL_EVENT_QUIT && system_quits()) l->system_quits_ = true;  // only known as it is sent
     if (e->type == SDL_EVENT_WINDOW_EXPOSED && e->window.data1 == 1 && l->ren_ && l->win_ && SDL_GetWindowID(l->win_) == e->window.windowID)
       l->draw(), SDL_RenderPresent(l->ren_);
     return true;
@@ -480,6 +483,15 @@ class Launcher {
   void notes_refresh_older();
   std::string in_use() const;
   void add_disc(const std::string& source);
+  // BT-196 (docs/launcher.md, Quitting while something installs): every way out but the computer's own. Asked while
+  // work the player would lose goes on; it goes on behind the box, which closes by itself when that work ends.
+  void ask_quit(const char* how);
+  bool quit_loses_work() const;
+  std::string quit_words();
+  void close_quit_box(const char* why);
+  bool quit_box_ = false;
+  int quit_from_ = -1;  // the button picked before the box, picked again after it
+  std::atomic<bool> system_quits_{false};
   void nav(int action);  // 1 next, -1 previous, 2 press, 3 back (keys and a pad)
   // BT-164: the arrows, the d-pad and the left stick move to the nearest button that way (0 up, 1 down, 2 left,
   // 3 right), as drawn, within 45 degrees of it; none there: nav's next or previous.
@@ -515,7 +527,7 @@ class Launcher {
   std::vector<std::string> notes_;  // the first start's (launcher_notes)
   std::vector<Button> buttons_;
   int hot_ = -1, focus_ = -1;
-  std::array<int, 7> laid_{};  // what the last layout showed (layout): the same again keeps the focus
+  std::array<int, 8> laid_{};  // what the last layout showed (layout): the same again keeps the focus
   int press_ = -1;             // the button (its id) under the mouse as it went down
   int frames_ = 0;                    // frames shown, and their draw and present times (the log)
   bool vsync_ = false;
@@ -3801,7 +3813,7 @@ void Launcher::layout() {
   else if (upd_box_ != kRunBox) upd_box_ = kNoBox;  // asking or done: another screen closes the box
   if (screen_ != kMain || upd_box_ != kNoBox) settings_open_ = false;  // another screen or UPDATE ALL's box puts it away
   // The same screen drawn again (BT-175: a check that answered, a download done): the button a key or a pad picked stays so.
-  const std::array<int, 7> place = {screen_, page_game_, page_confirm_, confirm_go_, upd_box_, settings_open_, ctl_cap_ != nullptr};
+  const std::array<int, 8> place = {screen_, page_game_, page_confirm_, confirm_go_, upd_box_, settings_open_, ctl_cap_ != nullptr, quit_box_};
   const bool same = std::exchange(laid_, place) == place && focus_ >= 0 && focus_ < static_cast<int>(buttons_.size());
   const int kept_id = same ? buttons_[focus_].id : -1;
   const std::string kept_group = same ? buttons_[focus_].group : std::string();
@@ -4439,6 +4451,15 @@ void Launcher::layout() {
       break;
     }
   }
+  if (quit_box_) {  // over any screen, which waits
+    for (Button& b : buttons_) b.enabled = false;
+    add(kQuitStay, "quit", "KEEP GOING").kind = "amber", first_focus = static_cast<int>(buttons_.size()) - 1, asked_focus = -1;
+    add(kQuitStop, "quit", "QUIT AND STOP").kind = "flat";
+  } else if (quit_from_ >= 0) {
+    for (size_t b = 0; b < buttons_.size() && asked_focus < 0; ++b)
+      if (buttons_[b].id == quit_from_ && buttons_[b].enabled) asked_focus = static_cast<int>(b);
+    quit_from_ = -1;
+  }
   {  // the screen and its plates (the checks follow them)
     static const char* const kNames[] = {"main", "find", "confirm", "work", "notes", "data", "update", "copies", "game", "controls"};
     std::string labels;
@@ -4774,6 +4795,16 @@ UiModel Launcher::model() {
     default:
       break;
   }
+  if (quit_box_) {  // its bar: the one it covers, still moving
+    m.quit = "QUIT NOW?", m.quit_text = quit_words();
+    double at = 0;
+    if (work_) {
+      std::lock_guard<std::mutex> g(work_->m);
+      at = work_->progress.fraction;
+    }
+    if (job_) at = job_->view(static_cast<double>(SDL_GetTicks()) / 1000.0).fraction;
+    m.quit_fraction = static_cast<float>(std::clamp(at, 0.0, 1.0));
+  }
   // Left on screen while the system's picker comes up.
   if (ask_pending_) m.picker = ask_is_folder_ ? "Opening the folder picker..." : "Opening the file picker...";
   return m;
@@ -4809,7 +4840,7 @@ void Launcher::save_frame(const std::string& path) {
 }
 
 // MW3_LAUNCHER_MOUSE (checks): "move 712,130;click 712,130;wheel -2;down 800,120;up 800,300;still 712,130" (a click with
-// no move before it) and "key Escape;wait /file" (a key; held until that file is there), a step a few frames, at
+// no move before it), "key Escape;wait /file" (a key; held until that file is there) and "close;quit" (BT-196), a step a few frames, at
 // the layout's 854x480, as the window's own events.
 void Launcher::mouse_steps() {
   static const char* const at = sdlfe::family::sdl_env("LAUNCHER_MOUSE");
@@ -4820,6 +4851,14 @@ void Launcher::mouse_steps() {
   std::error_code ec;
   if (step.rfind("wait ", 0) == 0 && !fs::exists(step.substr(5), ec)) return;  // held until that file is there
   left = end == std::string::npos ? std::string() : left.substr(end + 1);
+  if (step == "close" || step == "quit") {  // the window's X; the Mac's Cmd+Q or its Dock's Quit
+    std::printf("mw3: launcher: step %s\n", step.c_str());
+    SDL_Event e{};
+    e.type = step == "close" ? SDL_EVENT_WINDOW_CLOSE_REQUESTED : SDL_EVENT_QUIT;
+    if (step == "close") e.window.windowID = SDL_GetWindowID(win_);
+    SDL_PushEvent(&e);
+    return;
+  }
   if (step.rfind("key ", 0) == 0) {  // a key pressed, by SDL's name for it ("key Escape")
     const int at = focus_ >= 0 ? focus_ : hot_;
     std::printf("mw3: launcher: %s, at %s\n", step.c_str(), at >= 0 && at < static_cast<int>(buttons_.size()) ? buttons_[at].log_name().c_str() : "(none)");
@@ -5733,7 +5772,14 @@ void Launcher::activate(int id) {
       else if (!status_for(0)) older_game(0, kMw3);  // b6: only its update finds its files
       else from_files_ = false, screen_ = kSetupScreen, status_.clear(), layout();  // its files to find first
       break;
-    case kQuit: done_ = true; break;
+    case kQuit: ask_quit("QUIT"); break;
+    case kQuitStay: close_quit_box("kept going"); break;
+    case kQuitStop:
+      if (work_ && work_->done) finish_work();  // it ended as this was pressed: never thrown away
+      if (!quit_loses_work()) return close_quit_box("the work had ended");
+      std::printf("mw3: launcher: quit: QUIT AND STOP\n");
+      done_ = true;
+      break;
     case kData:
       status_.clear();
       screen_ = kDataScreen, layout();
@@ -6040,6 +6086,60 @@ void Launcher::activate(int id) {
   }
 }
 
+// Work a quit stops: what the player pressed for, or a game's original files on its card. A look at a pick changes
+// nothing; the old copy's removal ends before we do; the launcher's own update restarts it.
+bool Launcher::quit_loses_work() const {
+  if (work_ && work_->kind == Work::kUpdateDownload) return false;
+  if (upd_box_ == kRunBox) return true;
+  if (!work_) return false;
+  switch (work_->kind) {
+    case Work::kOther:
+    case Work::kLook:
+    case Work::kKitLook:
+    case Work::kRemoveData: return false;
+    default: return true;
+  }
+}
+
+void Launcher::ask_quit(const char* how) {
+  if (quit_box_) return void(std::printf("mw3: launcher: quit: %s: asked already\n", how));
+  if (!quit_loses_work()) return void(done_ = true);
+  quit_box_ = true, quit_from_ = focus_ >= 0 && focus_ < static_cast<int>(buttons_.size()) ? buttons_[focus_].id : -1;
+  std::printf("mw3: launcher: quit: %s: asked: %s\n", how, quit_words().c_str());
+  layout();
+  if (o_.hidden || !win_) return;
+  if (SDL_GetWindowFlags(win_) & SDL_WINDOW_MINIMIZED) SDL_RestoreWindow(win_);  // Quit from the Dock or the taskbar: the question seen
+  SDL_RaiseWindow(win_);
+}
+
+void Launcher::close_quit_box(const char* why) {
+  quit_box_ = false;
+  std::printf("mw3: launcher: quit: %s\n", why);
+  layout();
+}
+
+// What stops, and what is left then (each work's own cancel).
+std::string Launcher::quit_words() {
+  if (upd_box_ == kRunBox) return "Your updates are still being installed. If you quit now, the one at work stops, and what is not updated yet keeps the version it has.";
+  if (!work_) return "";
+  const auto name = [](int i) { return i >= 0 ? std::string(upgrades::update::game_info(upgrades::update::game_at(i)).name) : std::string("The game"); };
+  switch (work_->kind) {
+    case Work::kGameInstall:
+      return work_game_ >= 0 && !game_bin(work_game_).empty()
+                 ? name(work_game_) + " is still being updated. If you quit now, the update stops and the version you have stays."
+                 : name(work_game_) + " is still being installed. If you quit now, the install stops and is undone.";
+    case Work::kGameFileCheck: return "The game is still being installed. If you quit now, the install stops and is undone.";
+    case Work::kOriginal: return name(work_game_) + "'s game files are still coming. If you quit now, that stops, and it starts over the next time.";
+    case Work::kInstallIt:
+    case Work::kKitInstall: return "Your game files are still being copied in. If you quit now, the copy stops and is undone.";
+    case Work::kAddDisc: return "The files from your disc are still being added. If you quit now, that stops.";
+    case Work::kConvert: return "The movies are still being converted. If you quit now, that stops, and it goes on the next time.";
+    case Work::kMoveData: return "Your data is still being moved. If you quit now, the move stops and everything stays where it was.";
+    case Work::kUninstall: return name(page_game_) + " is still being uninstalled. If you quit now, a part of it may stay.";
+    default: return "";
+  }
+}
+
 void Launcher::nav(int action) {
   const int n = static_cast<int>(buttons_.size());
   const int at = focus_ >= 0 ? focus_ : hot_;
@@ -6054,7 +6154,7 @@ void Launcher::nav(int action) {
   } else if (action == 2 && at >= 0 && at < n && buttons_[at].enabled) {
     activate(buttons_[at].id);
   } else if (action == 3) {
-    activate(screen_ != kMain ? kBack : upd_box_ == kEndBox ? kUpdateClose : upd_box_ != kNoBox ? kUpdateCancel : settings_open_ ? kSettings : kQuit);
+    activate(quit_box_ ? kQuitStay : screen_ != kMain ? kBack : upd_box_ == kEndBox ? kUpdateClose : upd_box_ != kNoBox ? kUpdateCancel : settings_open_ ? kSettings : kQuit);
   }
 }
 
@@ -6679,6 +6779,8 @@ LauncherChoice Launcher::run() {
   // Drawn while its edge is dragged too: the system holds the loop below then (the Mac, Windows) and only asks for the
   // window's picture.
   SDL_AddEventWatch(&Launcher::exposed, this);
+  SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");  // its X is the window's event alone, never a quit beside it (BT-196)
+  listen_for_quits();
   // Paced by the display ("pretty slow"): a fixed SDL_Delay(15) was
   // 16 to 31 ms on Windows' 15.6 ms timer, and no vsync let frames tear.
   // MW3_LAUNCHER_NOVSYNC (checks): the timed sleep instead, to compare.
@@ -6733,15 +6835,19 @@ LauncherChoice Launcher::run() {
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
       SDL_ConvertEventToRenderCoordinates(ren_, &e);
-      if (e.type == SDL_EVENT_QUIT) done_ = true;
+      if (e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && e.window.windowID == SDL_GetWindowID(win_)) ask_quit("the window's close button");
+      if (e.type == SDL_EVENT_QUIT) {  // the Mac's Cmd+Q and Dock, or the computer's (sdl_quit.h)
+        if (system_quits_) done_ = true, std::printf("mw3: launcher: quit: told to by the system: not asked\n");
+        else ask_quit("the app's Quit");
+      }
       if (e.type == SDL_EVENT_GAMEPAD_ADDED) open_pad(e.gdevice.which);  // plugged in at any time: a download, a game's start (BT-175)
       if (asking_ && !ask_shown_ && e.type == SDL_EVENT_WINDOW_FOCUS_LOST) {  // the panel up (a sheet takes the focus)
         ask_shown_ = true;
         std::printf("mw3: launcher: the picker took the focus %.0f ms after it was asked for\n",
                     static_cast<double>(SDL_GetTicksNS() - ask_at_) / 1e6);
       }
-      if (any_starting()) continue;  // a game is starting: the launcher waits for its first frame
-      if (asking_ || screen_ == kWorking) {
+      if (any_starting() && !quit_box_) continue;  // a game is starting: the launcher waits for its first frame
+      if (asking_ || (screen_ == kWorking && !quit_box_)) {
         if (screen_ == kWorking && e.type == SDL_EVENT_MOUSE_BUTTON_UP && e.button.button == SDL_BUTTON_LEFT) {
           sync_ui();
           ui_.mouse_move(e.button.x, e.button.y);
@@ -6751,7 +6857,7 @@ LauncherChoice Launcher::run() {
         continue;
       }
       if (e.type == SDL_EVENT_DROP_FILE && e.drop.data) {  // a file or a folder dropped: as picked on this screen
-        dropped(e.drop.data);
+        if (!quit_box_) dropped(e.drop.data);
         continue;
       }
       if (screen_ == kControls && ctl_event(e)) continue;  // a device being set up takes its own inputs
@@ -6783,7 +6889,7 @@ LauncherChoice Launcher::run() {
         hot_ = ui_.over();
         if (hot_ >= 0 && buttons_[hot_].id != press_) continue;  // not the button pressed: dragged to, or drawn there since
         // The settings' panel (BT-152): a click outside it puts it away (on the gear: the gear's own press does).
-        if (settings_open_ && !ui_.over_any("#drop .box") && !(hot_ >= 0 && buttons_[hot_].id == kSettings)) {
+        if (settings_open_ && !quit_box_ && !ui_.over_any("#drop .box") && !(hot_ >= 0 && buttons_[hot_].id == kSettings)) {
           activate(kSettings);
           continue;
         }
@@ -6857,6 +6963,7 @@ LauncherChoice Launcher::run() {
     take_self_check();
     take_bg_game();
     update_bg_row();
+    if (quit_box_ && !quit_loses_work()) close_quit_box("the work ended: the launcher stays open");
     auto_update_games();
     take_notes_ask();
     take_catalog();
@@ -6961,6 +7068,7 @@ LauncherChoice Launcher::run() {
                        (any_running() && !(SDL_GetWindowFlags(win_) & SDL_WINDOW_INPUT_FOCUS))))
       SDL_WaitEventTimeout(nullptr, settings::whole(settings::kHiddenWakeMs));
   }
+  SDL_ResetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE);  // the window may go on to the game
   if (const char* path = sdlfe::family::sdl_env("LAUNCHER_FRAME_SHOT")) save_frame(path);  // checks: the last frame, as this renderer draws it
   if (frames_) {
     const double secs = ms(t0, SDL_GetTicksNS()) / 1000.0;

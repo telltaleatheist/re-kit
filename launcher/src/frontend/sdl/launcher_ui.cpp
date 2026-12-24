@@ -299,7 +299,7 @@ struct LauncherUi::Impl {
     // The words' size on each screen (launcher.rcss).
     const bool small = m.screen == "find" || m.screen == "update" || m.screen == "copies";
     w(m.words, small ? 13 : m.variant == "found" || m.variant == "place" ? 14 : m.variant == "nomusic" ? 15 : 16), w(m.path, 14), w(m.status, m.screen == "main" ? 12 : 13), w(m.package, 12);
-    w(m.stage, 13), w(m.message, 10), w(m.picker, 13);
+    w(m.stage, 13), w(m.message, 10), w(m.picker, 13), w(m.quit, 20);
     for (UiLine& l : m.lines) w(l.text, 13);
     for (UiItem& l : m.items) w(l.name, 14), w(l.version, 14);
     for (std::string& n : m.notes) w(n, m.screen == "update" ? 13 : m.notes_size);
@@ -327,9 +327,9 @@ struct LauncherUi::Impl {
         {"screen", &m.screen}, {"head", &m.head}, {"heading", &m.heading}, {"heading_kind", &m.heading_kind}, {"game", &m.game}, {"badge", &m.badge},
         {"title", &m.title}, {"words", &m.words}, {"text", &m.text}, {"path", &m.path}, {"status", &m.status},
         {"status_kind", &m.status_kind}, {"package", &m.package}, {"stage", &m.stage}, {"message", &m.message},
-        {"percent", &m.percent}, {"picker", &m.picker}, {"variant", &m.variant}};
+        {"percent", &m.percent}, {"picker", &m.picker}, {"variant", &m.variant}, {"quit", &m.quit}, {"quit_text", &m.quit_text}};
     for (const auto& [name, s] : strings) c.Bind(name, s);
-    c.Bind("fraction", &m.fraction);
+    c.Bind("fraction", &m.fraction), c.Bind("quit_fraction", &m.quit_fraction);
     c.Bind("notes_size", &m.notes_size), c.Bind("notes_width", &m.notes_width);
     c.Bind("notes_gap", &m.notes_gap), c.Bind("notes_line", &m.notes_line);
     c.Bind("lines", &m.lines), c.Bind("items", &m.items), c.Bind("notes", &m.notes), c.Bind("panels", &m.panels), c.Bind("rows", &m.rows), c.Bind("files", &m.files);
