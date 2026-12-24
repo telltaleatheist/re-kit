@@ -58,6 +58,13 @@ A small set of functions given to it at the start, so tests and the terminal can
 Running programs and fetching stay direct calls. Today's tests already swap those with stand-in programs and `file://`
 addresses, which tests more of the real code than a fake would.
 
+**The data folder comes with each call,** as do the catalog's addresses and the switches: a part never keeps them from
+the start. The player can move the folder while the launcher is open, and a kept path would go on writing to the old one.
+
+**Where a part lives:** `launcher/src/core`. Its library links the kit alone, no SDL, and so does its test program, so a
+call to a window, a drawing or a family's name fails the link. In it since step 3 (BT-210): Clock, Counts, Notes, the
+settings with their rows, and Store.
+
 ### 1.3 Threads
 
 | Thread | May touch |
@@ -119,7 +126,7 @@ in the hub); log lines stay.
 |---|---|---|---|---|
 | 1 | **Dead code out (BT-194).** `setup_only`, `pm`, `choose_again`, `kPatch`, `kGameBack`, `kGameRemove`, `movies_to_convert`, question 5. The check variables' presses (in `run()` and spread around) go into a file of their own | All pictures; the launcher tests that reach what moved | Low. A check that quietly used one | 3 |
 | 2 | **The state, written out (BT-195).** The interface's types, `Launcher` fills them each time something changes, a JSON writer, a check variable that saves it. Nothing reads it yet but tests. The table of sentences starts here; each later step moves its own into it. Codes for sentences not moved yet are left out | New: the state beside what each screen shows, for every picture | Low; finds the interface's mistakes early | 5 |
-| 3 | **Small parts:** Kept (settings, notes seen, the store) and Counts. The clock | settings_gear_panel, whats_new_*, sends_its_report, counts_updates, `launcher_settings_*` | Low | 3 |
+| 3 | **Small parts (BT-210):** Kept (settings, notes seen, the store) and Counts. The clock | settings_gear_panel, whats_new_*, sends_its_report, counts_updates, `launcher_settings_*` | Low | 3 |
 | 4 | **Games.** What is installed and what each game says, with asks through the inbox. No fixed number of games | family_cards, page_lists_its_game_files, never_plays_an_unread_status, sees_a_game_removed_while_open, asks_together, says_an_unknown_status_is_not_older | Medium: many functions read these arrays | 5 |
 | 5 | **Catalog and newest versions** | takes_a_fetched_catalog, takes_only_a_signed_catalog, takes_a_catalog_while_open, rechecks_while_open, checks_for_updates | Medium: signed data. The reader and its checks don't change | 3 |
 | 6 | **Questions.** `confirm_go_`'s numbers become named questions with choices, `quit` (BT-196) among them; the confirm screen draws any of them. `ask_where` | downloads_go_where_asked, installs_what_a_game_needs, says_what_vulkan_needs, page_after_an_uninstall | Low | 3 |
