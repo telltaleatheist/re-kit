@@ -171,6 +171,7 @@ class GameMenu {
   static SDL_Keymod keys();
   // The hint's words on this system ("Shift + Alt + F1").
   static std::string keys_words();
+  static std::string reset_words();  // the RESET SETTINGS page's, naming what the family's games keep (rekit/family.h)
 
   struct Impl;
 

@@ -1,4 +1,5 @@
 #include "rekit/sdl/game_menu.h"
+#include "rekit/family.h"
 #include "rekit/files.h"
 #include "rekit/settings.h"
 
@@ -1862,9 +1863,7 @@ struct GameMenu::Impl {
       para(body, name + " resets its settings in its own options.", 17, t.dim, x, top, w);
       return;
     }
-    top += para(body, "Puts every setting back to its default: controls, video, sound and the game's options. Your "
-                "saves and pilots stay as they are. A copy of the settings is kept first, in Backups in your data folder.",
-                17, t.dim, x, top, w) + 14;
+    top += para(body, GameMenu::reset_words(), 17, t.dim, x, top, w) + 14;
     if (!confirm_reset) {
       page_button(kResetAsk, "RESET SETTINGS", x, top);
       return;
@@ -2192,6 +2191,12 @@ SDL_Keymod GameMenu::keys() {
   return SDL_KMOD_ALT | SDL_KMOD_SHIFT;
 #endif
 }
+std::string GameMenu::reset_words() {
+  const char* saves = family().saves;
+  return std::string("Puts every setting back to its default: controls, video, sound and the game's options. Your ") + (saves ? saves : "saves") +
+         " stay as they are. A copy of the settings is kept first, in Backups in your data folder.";
+}
+
 std::string GameMenu::keys_words() {
 #if defined(__APPLE__)
   return "Cmd + Shift + F1";

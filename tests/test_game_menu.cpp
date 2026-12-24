@@ -782,6 +782,41 @@ TEST(game_menu_reset_settings_asks_and_backs_up) {
   EXPECT(n.is_open() && bare.said == std::vector<std::string>{"pause"});
 }
 
+// What RESET SETTINGS leaves alone is named in the family's words (BT-220): BattleTech's as they were, another's its own,
+// "saves" when it names none; and the page draws them.
+TEST(game_menu_reset_names_what_the_family_keeps) {
+  Env env;
+  env.set("RE_KIT_TEST", nullptr), env.set("RE_LAUNCHER", "2.2.0");
+  static constexpr rekit::Family kPlain{"Other Works", nullptr, "other-root.txt", "Other launcher", "C:/Games/Other"};
+  static constexpr rekit::Family kOwn{"Other Works", nullptr, "other-root.txt", "Other launcher", "C:/Games/Other", nullptr, "save slots"};
+  struct Back {
+    ~Back() { rekit::use_family(rekit::kBattleTechFamily); }
+  } back;
+  const auto page = [](const rekit::Family& f) {  // its words, and a sum of the page's pixels
+    rekit::use_family(f);
+    Host host;
+    MenuHooks h = host.hooks();
+    h.reset_settings = [] { return true; };
+    GameMenu m(std::move(h), {});
+    m.show();
+    down(m, 4);
+    host.game_and_menu(m);
+    uint64_t sum = 1469598103934665603ull;
+    if (SDL_Surface* s = SDL_RenderReadPixels(host.ren, nullptr)) {
+      for (int y = 0; y < s->h; ++y)
+        for (int x = 0; x < s->pitch; ++x) sum = (sum ^ static_cast<const uint8_t*>(s->pixels)[y * s->pitch + x]) * 1099511628211ull;
+      SDL_DestroySurface(s);
+    }
+    SDL_RenderPresent(host.ren);
+    return std::pair<std::string, uint64_t>{GameMenu::reset_words(), sum};
+  };
+  const auto battletech = page(rekit::kBattleTechFamily), plain = page(kPlain), own = page(kOwn), again = page(rekit::kBattleTechFamily);
+  EXPECT(battletech.first == "Puts every setting back to its default: controls, video, sound and the game's options. Your saves and pilots stay as "
+                             "they are. A copy of the settings is kept first, in Backups in your data folder.");
+  EXPECT(plain.first.find("Your saves stay as they are.") != std::string::npos && own.first.find("Your save slots stay as they are.") != std::string::npos);
+  EXPECT(battletech.second == again.second && battletech.second != plain.second && plain.second != own.second);
+}
+
 // Game files with no record (a player's own copy, or installed before records): the game's own check says what it finds;
 // when it finds nothing, the record is kept in the user folder, nothing in the files' own folder (BT-216), and the next
 // check uses it. Its files the game rewrites are never reported.

@@ -11,10 +11,11 @@ struct Family {
   const char* launcher;      // the launcher in text: "for the <launcher>", "in the <launcher>"
   const char* example_root;  // the made-up root of the setup screen's example rows
   const char* theme = nullptr;  // its theme file's text (BT-85); nullptr: the one built into this program
+  const char* saves = nullptr;  // what its games keep of a player's, in the menu: "Your <saves> stay as they are"; nullptr: "saves"
 };
 
 inline constexpr Family kBattleTechFamily{"BattleTech", "MicroProse", "battletech-root.txt", "BattleTech launcher",
-                                          "C:/Games/BattleTech"};
+                                          "C:/Games/BattleTech", nullptr, "saves and pilots"};
 
 const Family& family();
 void use_family(const Family& f);  // `f` must outlive every lookup (a constant)
