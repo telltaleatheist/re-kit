@@ -5,6 +5,7 @@
 #   stopped_setup_cases.ps1 -Work <empty folder under E:\claude-files\scratch> -Game <its .psd1> -Repo <its checkout>
 #                           -IssBefore <its installer.iss before the fix> -Old <a released package's folder>
 #                           -New <a later package's folder> [-Iscc <iscc.exe>] [-Look] [-Only stops,first,failed,shared,break]
+# The first case also uninstalls: a player's files in the package's folders stay (BT-219).
 # -Look: one install and one start only, then what they touched (run it first on a new game). -Only: some of the cases.
 #
 # Every Setup is a twin (twin_safe.ps1): a stand-in AppId, its shortcuts and user folders under -Work, always /DIR under
@@ -161,8 +162,8 @@ Build 'prev' $textBefore $Old '0.1.0'
 if (-not $Look) {
   Build 'whole' $textNew $DistNew '99.0.0'
   Build 'stop' (Stop-Text $textNew) $DistNew '99.0.0'
-  Build 'fail' (Fail-Text $textNew) $DistNew '99.0.0'
-  Build 'stopbefore' (Stop-Text $textBefore) $DistNew '99.0.0'
+  if ($Only -contains 'failed') { Build 'fail' (Fail-Text $textNew) $DistNew '99.0.0' }
+  if ($Only -contains 'break') { Build 'stopbefore' (Stop-Text $textBefore) $DistNew '99.0.0' }
   Build 'wholebefore' $textBefore $DistNew '99.0.0'
 }
 Built
@@ -171,13 +172,14 @@ Log ("built in {0:N0} s; stand-in AppId $Stand, {1} old files, {2} new" -f $cloc
 
 # --- Running ------------------------------------------------------------------------------------------------------
 $runs = 0
-function Run-Setup([string]$exe, [string]$mode, [string]$dir, [string]$after = '') {
+function Run-Setup([string]$exe, [string]$mode, [string]$dir, [string]$after = '', [string]$more = '') {
   if (-not $dir.StartsWith("$Work\", 'OrdinalIgnoreCase')) { throw "never outside Work: $dir" }
   $script:runs++
   $log = Join-Path $Work ('logs\{0:D2}-{1}.log' -f $script:runs, (Split-Path -Leaf (Split-Path -Parent $exe)))
   New-Item -ItemType Directory -Force (Split-Path $log) | Out-Null
   $line = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /$mode /DIR=`"$dir`" /LOG=`"$log`""
   if ($after) { $line += " `"/STOPAFTER=$after`"" }
+  if ($more) { $line += " $more" }
   $p = Start-Process -FilePath $exe -ArgumentList $line -Wait -PassThru -WindowStyle Hidden
   return [pscustomobject]@{ Code = $p.ExitCode; Log = $(if (Test-Path -LiteralPath $log) { [IO.File]::ReadAllText($log) } else { '' }) }
 }
@@ -193,6 +195,27 @@ function Start-Game([string]$dir) {
   } finally { $env:APPDATA = $RealAppData; $env:LOCALAPPDATA = $RealLocal }
   $said = ([IO.File]::ReadAllText($out) + [IO.File]::ReadAllText($err)).Trim()
   return [pscustomobject]@{ Ok = $ended -and $p.ExitCode -eq 0; Said = $said; Code = $(if ($ended) { $p.ExitCode } else { 'stopped after 30 s' }) }
+}
+# The uninstall as Windows' Apps list starts it, silent; its exit code.
+function Run-Uninstall() {
+  $un = (Get-ItemProperty $Keys[0]).UninstallString.Trim('"')
+  if (-not $un.StartsWith("$Work\", 'OrdinalIgnoreCase')) { throw "an uninstaller outside Work: $un" }
+  $p = Start-Process -FilePath $un -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru -WindowStyle Hidden
+  for ($i = 0; $i -lt 120 -and ((Test-Path $Keys[0]) -or (Test-Path -LiteralPath $un)); $i++) { Start-Sleep -Milliseconds 250 }
+  return $p.ExitCode
+}
+# Uninstalled: only $keep is left, no empty folder, and the mark while anything is.
+function Uninstall([string]$case, [string]$dir, [string[]]$keep) {
+  $code = Run-Uninstall
+  Row $case 'the uninstall ends without an error' ($code -eq 0 -and -not (Test-Path $Keys[0])) $code
+  $rest = @(Get-ChildItem -LiteralPath $dir -Recurse -Force -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName.Substring($dir.Length + 1) } | Sort-Object)
+  $want = @($keep) + @($(if ($keep.Count) { $mark }))
+  Row $case "only the player's files are left, and the mark with them" (-not (Compare-Object @($rest + '') @($want + ''))) ($rest -join ', ')
+  if (-not $keep.Count) { Row $case 'the folder is gone' (-not (Test-Path -LiteralPath $dir)) }
+  $empty = @(Get-ChildItem -LiteralPath $dir -Recurse -Force -Directory -ErrorAction SilentlyContinue | Where-Object { -not @(Get-ChildItem -LiteralPath $_.FullName -Force).Count } | ForEach-Object { $_.FullName.Substring($dir.Length + 1) })
+  Row $case 'no empty folder left' (-not $empty.Count) ($empty -join ', ')
+  $links = @(Get-ChildItem -LiteralPath "$Twin\desktop", "$Twin\programs" -Force | ForEach-Object { $_.Name })
+  Row $case 'no shortcut left' (-not $links.Count) ($links -join ', ')
 }
 # Between cases: this run's registration and folder, and the twin's user folders.
 function Clean([string]$dir) {
@@ -245,6 +268,8 @@ try {
   }
 
   # The order the files go in, and a whole update.
+  $order = @($treeNew.Keys | Where-Object { $_ -ne $G.Exe } | Sort-Object) + $G.Exe  # until a Setup says it
+  if ($Only | Where-Object { $_ -ne 'first' }) {
   $dir = Join-Path $Work 'g\order'
   Run-Setup $Prev 'CURRENTUSER' $dir | Out-Null; Plant $dir
   $oldSays = (Start-Game $dir).Said
@@ -255,6 +280,7 @@ try {
   if ($G.Quiet -eq '--version') { Row 'whole update' 'the two versions say different names' ($oldSays -ne $newSays) $oldSays }
   Log "  $($order.Count) files, the last $($order[-1]); $($G.Exe) $($G.Quiet) says '$(@($oldSays -split "`n")[0].Trim())', the new one '$(@($newSays -split "`n")[0].Trim())'"
   Clean $dir
+  }
 
   # The stops.
   $at = [ordered]@{ 'first' = $order[0]; 'middle' = $order[[int]($order.Count / 2)]; 'last but one' = $order[-2]; 'last' = $order[-1] }
@@ -291,16 +317,41 @@ try {
   Row $case 'the next Setup finishes it' ($r.Code -eq 0 -and -not $bad.Count) "$($r.Code) $($bad -join ', ')"
   $un = @(Get-ChildItem -LiteralPath $dir -Filter 'unins*' | ForEach-Object { $_.Name })
   Row $case 'one uninstaller, with its list' (($un -join ' ') -eq 'unins000.dat unins000.exe') ($un -join ' ')
-  # Then uninstalled, with a half-written file of a stopped update there: only the player's files are left.
-  $keep = @($stay | Where-Object { $_ -notlike "$($own[0])\*" })
-  foreach ($f in $keep + $half) { Put (Join-Path $dir $f) "planted $f" }
-  $un = (Get-ItemProperty $Keys[0]).UninstallString.Trim('"')
-  if (-not $un.StartsWith("$Work\", 'OrdinalIgnoreCase')) { throw "an uninstaller outside Work: $un" }
-  Start-Process -FilePath $un -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait
-  for ($i = 0; $i -lt 120 -and ((Test-Path $Keys[0]) -or (Test-Path -LiteralPath $un)); $i++) { Start-Sleep -Milliseconds 250 }
-  $rest = @(Get-ChildItem -LiteralPath $dir -Recurse -Force -File | ForEach-Object { $_.FullName.Substring($dir.Length + 1) } | Where-Object { $_ -ne $mark } | Sort-Object)
-  Row 'uninstalled' "only the player's files are left" (-not (Compare-Object $rest @($keep | Sort-Object))) ($rest -join ', ')
+  # Then uninstalled, with a half-written file of a stopped update there and the player's in every folder of the
+  # package's: only the player's files are left, each in its folder, and the mark.
+  # Emptied: that game's uninstaller also removes by name what earlier versions had.
+  $mine = @($own + 'licenses' | Select-Object -Unique | ForEach-Object { "$_\my file.txt" })
+  $keep = @($stay + $mine | Select-Object -Unique)
+  foreach ($f in $keep + $half + @(if ($G.Emptied) { $dropped })) { Put (Join-Path $dir $f) "planted $f" }
+  Uninstall 'uninstalled' $dir $keep
   Clean (Join-Path $Work 'g\new')
+
+  # An update of an earlier version uninstalled: Inno adds an update's list to the one before, with what that one deleted.
+  $case = 'updated, then uninstalled'; $dir = Join-Path $Work 'g\updated'
+  Run-Setup $Prev 'CURRENTUSER' $dir | Out-Null
+  Run-Setup $Stop 'CURRENTUSER' $dir $at['middle'] | Out-Null
+  Row $case 'a stopped update leaves the uninstaller its list' ((Get-Item -LiteralPath "$dir\unins000.dat").Length -gt 0)
+  Run-Setup $Whole 'CURRENTUSER' $dir '' '/MERGETASKS="!desktopicon"' | Out-Null
+  Row $case 'the desktop shortcut the update was told not to make is the earlier one' (@(Get-ChildItem -LiteralPath "$Twin\desktop" -Force).Count -eq 1)
+  foreach ($f in $mine) { Put (Join-Path $dir $f) "planted $f" }
+  Uninstall $case $dir $mine
+  $r = Run-Setup $Whole 'CURRENTUSER' $dir
+  Row $case 'the next Setup takes the folder again' ($r.Code -eq 0) $r.Code
+  foreach ($f in $mine) { Remove-Item -LiteralPath (Join-Path $dir $f) }
+  Uninstall 'installed again, then uninstalled' $dir @()
+  Clean $dir
+
+  # The break: the uninstaller of the Setup before, where that one still deleted a folder whole.
+  if ($textBefore -match '(?m)^Type: filesandordirs; Name: "\{app\}\\') {
+    $dir = Join-Path $Work 'g\before'
+    Run-Setup $WholeBefore 'CURRENTUSER' $dir | Out-Null
+    foreach ($f in $mine) { Put (Join-Path $dir $f) "planted $f" }
+    $null = Run-Uninstall
+    $gone = @($mine | Where-Object { -not (Test-Path -LiteralPath (Join-Path $dir $_)) })
+    Row 'break' "the uninstaller before deletes a player's file" ($gone.Count -gt 0)
+    Log "  break: the uninstaller before deletes $($gone -join ', ')"
+    Clean $dir
+  }
   }
   if ($Only -contains 'failed') {
   $case = 'first install, failed'; $dir = Join-Path $Work 'g\failed\first'
