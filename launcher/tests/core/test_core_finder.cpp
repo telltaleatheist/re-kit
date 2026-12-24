@@ -249,6 +249,11 @@ TEST(launcher_core_finder_gives_a_search_up) {
   w.hangs.clear(), w.held = false, w.deaf = false;
   EXPECT(w.until([&] { return !w.jobs.now(); }) && w.until([&] { return w.ended == 4; }) && w.jobs.given_up(-1).empty());
   EXPECT((w.take() == Said{"work", "work", "offered new (A copy.) 0"}) && w.finder.offered()->where == "new");
+  // Just as its look has answered.
+  EXPECT(!w.finder.pick("late"));
+  for (int k = 0; k < 3000 && !w.jobs.now()->done; ++k) nap(1);
+  w.finder.close(), w.finder.set_game(0), w.run();
+  EXPECT((w.take() == Said{"work"}) && !w.finder.offered());
   // In an older game's search, by leaving.
   w.hang("--search");
   EXPECT(!w.finder.search() && w.until([&] { return w.running == 1; }));
