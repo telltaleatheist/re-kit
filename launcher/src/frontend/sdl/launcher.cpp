@@ -4903,7 +4903,6 @@ void Launcher::activate(int id) {
       case kPageTabNotes: page_notes_ = id == kPageTabNotes; return layout();
       case kGameControls: return open_controls(page_game_);
       case kGameConfigure: return configure_game(page_game_);
-      case kCtlCancel: return ctl_cancel("CANCEL");
       case kUninstallGo:
       case kUninstallAll: return uninstall_go(id == kUninstallAll);
       default: return;
@@ -5044,6 +5043,7 @@ void Launcher::activate(int id) {
     case kInstallFileGo:  // ADD ANYWAY: a file nothing could check, the player's choice
       if (const auto* f = asked<core::UncheckedFile>()) install_file_go(f->file);
       break;
+    case kCtlCancel: return ctl_cancel("CANCEL");
     case kBack:
       if (screen_ == kConfirm) return ask_back();
       if (screen_ == kNotes) return activate(kNotesOk);  // Escape on the notes: as OK
@@ -5479,12 +5479,13 @@ void Launcher::ctl_step_done() {
   ctl_layout(kCtlSetUp + dev);
 }
 
+// The last step skipped is saved once its button is let go: held on, its repeats would press what the next screen has.
 void Launcher::ctl_tick() {
-  if (!ctl_cap_ || screen_ != kControls) return;
+  if (!ctl_cap_ || screen_ != kControls || quit_box_) return;
   const std::string s = ctl_cap_->tick(SDL_GetTicks());
   if (!s.empty()) ctl_said_ = s, ctl_said_bad_ = s != "SKIPPED";
   if (ctl_cap_->hold(SDL_GetTicks()) > 0 || !s.empty()) sync_ui();  // the hold's bar
-  ctl_step_done();
+  if (!s.empty() && !ctl_cap_->done()) ctl_step_done();
 }
 
 // A pad's d-pad held, its left stick and its shoulders (BT-164); its A, B, Start and Back as before (the run loop).
@@ -5919,6 +5920,7 @@ LauncherChoice Launcher::run() {
     mouse_steps();
     vpad_steps();
     pad_tick();
+    ctl_tick();
     ++frames_, draw_ms_ += ms(ta, tb), present_ms_ += ms(tb, tc);
     if (check_frames_over()) done_ = true;
     // No vsync: the rest of a frame at the settings' rate (60 a second), to the nanosecond. With it, never faster than a little over the display:
