@@ -1231,8 +1231,12 @@ std::string Launcher::record_folder(int i) {
   if (i == 0) return o_.write_dir;
   if (i == 1) return check && !sdlfe::family::sdl_env("PM_WRITE_DIR") && !sdlfe::family::sdl_env("USUAL_FOLDER") ? std::string() : pm_wd();
   if (check && !sdlfe::family::sdl_env("USUAL_FOLDER")) return {};
-  const std::string mw3 = own::usual_folder();  // every other game's: beside it, by its catalog name (BT-176)
-  return mw3.empty() ? std::string() : (fs::path(mw3).parent_path() / upgrades::update::game_info(upgrades::update::game_at(i)).name).string();
+  const std::string mw3 = own::usual_folder();  // every other game's: beside it, by its folder name (BT-176)
+  if (mw3.empty()) return {};
+  const std::string all = fs::path(mw3).parent_path().string();
+  const upgrades::update::Game g = upgrades::update::game_at(i);
+  const std::vector<std::string> kept = sdlfe::games::folders_with(all, sdlfe::games::kProgramRecord, g);
+  return kept.empty() ? (fs::path(all) / sdlfe::games::game_folder_name(g)).string() : kept.front();
 }
 
 // A copy installed without the launcher (2026-11-24, docs/launcher.md, Copies installed without the launcher): the

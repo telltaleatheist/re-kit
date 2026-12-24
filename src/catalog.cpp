@@ -50,6 +50,9 @@ bool plain_file_name(const std::string& n) {
   return true;
 }
 
+// A folder's name on every system: as a file's, not ending with a dot or a space (Windows drops them).
+bool plain_folder_name(const std::string& n) { return plain_file_name(n) && n.back() != '.' && n.back() != ' '; }
+
 // A game's "original" or "compact" (`key`, a list of sources) into `out`; the first thing wrong in `why` (and `out`
 // left empty).
 void read_original(const Json& o, const std::string& key, std::vector<CatalogGame::Original>* out, std::string* why, const CatalogChecks& checks) {
@@ -309,8 +312,13 @@ bool read_catalog(const std::string& json, Catalog* out, std::string* why, std::
           !f.text("heading_badge_sha256", &g.heading_badge_sha256, false) || !f.text("card_sha256", &g.card_sha256, false) || !f.text("section", &g.section, false) || !f.text("series", &g.series, false) ||
           !f.text("cover", &g.cover, false) || !f.text("cover_sha256", &g.cover_sha256, false) || !f.text("banner", &g.banner, false) ||
           !f.text("banner_sha256", &g.banner_sha256, false) || !f.text("files_title", &g.files_title, false) ||
-          !f.text("credit", &g.credit, false) || !f.text("credit_url", &g.credit_url, false))
+          !f.text("credit", &g.credit, false) || !f.text("credit_url", &g.credit_url, false) || !f.text("folder", &g.folder, false))
         return false;
+      if (!g.folder.empty() && !plain_folder_name(g.folder)) {  // BT-204; bad: refused (strict) or left out, the game kept
+        if (!ignored) return f.fail("folder " + g.folder + " is not a plain folder name");
+        ignored->push_back(f.where + ": folder " + g.folder + " is not a plain folder name (left out, the game kept)");
+        g.folder.clear();
+      }
       if (!g.credit_url.empty() && !https_address(&g.credit_url, true)) return f.fail("credit_url " + g.credit_url + " is not an https:// address");
       if (state == "coming_soon") g.state = CatalogGame::kComingSoon;
       else if (state == "released") g.state = CatalogGame::kReleased;

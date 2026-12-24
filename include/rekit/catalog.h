@@ -33,6 +33,7 @@ struct CatalogGame {
   int order = 0;            // its panel's place, top to bottom
   enum State { kComingSoon, kReleased, kRemoved } state = kReleased;  // read only, until the fetched catalog (b7)
   std::string name;         // "Pirate's Moon", for the words
+  std::string folder;       // its folder's name in the family folder ("Pirate's Moon"); "" its name (BT-204)
   std::string title;        // its panel's name: "PIRATE'S MOON"
   std::string heading;      // its screens' header: "MECHWARRIOR 3: PIRATE'S MOON"
   std::string button;       // its panel button's name (the log's, a pad's): "PIRATE'S MOON"

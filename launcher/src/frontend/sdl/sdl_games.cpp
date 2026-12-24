@@ -39,6 +39,7 @@ extern char** environ;
 #include <filesystem>
 #include <map>
 #include <set>
+#include <sstream>
 #include <fstream>
 #include <iterator>
 #include <string_view>
@@ -1061,7 +1062,41 @@ std::string program_in(const std::string& dir, u::Game g) {
 
 std::string family_place(u::Game g, bool hidden, std::string* why) {
   const std::string root = family_folder(hidden, why);
-  return root.empty() ? std::string() : (fs::path(root) / game_folder_name(g)).string();
+  return root.empty() ? std::string() : place_in(root, g);
+}
+
+std::vector<std::string> folders_with(const std::string& root, const char* file, u::Game g) {
+  std::vector<std::string> out;
+  std::error_code ec;
+  if (root.empty()) return out;
+  const fs::path usual = fs::path(root) / game_folder_name(g);
+  const std::string line = "game=" + std::string(u::game_info(g).key);
+  const auto of_g = [&](const fs::path& dir) {
+    std::istringstream text(read_text(dir / file));
+    for (std::string l; std::getline(text, l);) {
+      if (!l.empty() && l.back() == '\r') l.pop_back();
+      if (l == line) return true;
+    }
+    return false;
+  };
+  const bool first = of_g(usual);
+  for (auto it = fs::directory_iterator(root, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+    std::error_code e2;
+    if (it->is_directory(e2) && of_g(it->path()) && !(first && fs::equivalent(it->path(), usual, e2))) out.push_back(it->path().string());
+  }
+  std::sort(out.begin(), out.end());
+  if (first) out.insert(out.begin(), usual.string());
+  return out;
+}
+
+std::string place_in(const std::string& root, u::Game g) {
+  const std::vector<std::string> marked = folders_with(root, rekit::kGameFolderMark, g);
+  std::string best, tag, why;
+  for (const std::string& dir : marked)
+    if (u::InstalledGame rec; installed(dir, g, &rec, nullptr) && (best.empty() || u::compare_game(rec.tag, tag) > 0)) best = dir, tag = rec.tag;
+  for (const std::string& dir : marked)
+    if (best.empty() && can_place(dir, g, &why)) best = dir;  // no copy in it: the player's files, or a stopped install
+  return best.empty() ? (fs::path(root) / game_folder_name(g)).string() : best;
 }
 
 std::string family_folder(bool hidden, std::string* why) {
@@ -1423,16 +1458,31 @@ Done install_file(const std::string& root, const std::function<std::string(u::Ga
   return d;
 }
 
-// The game's folder name, the same everywhere (re-setup-kit's DESIGN.md, The family folder): its catalog name.
-// FIX (bug), 2026-11-28: a fixed table of six, read past its end for a catalog's seventh game (Revenge Rebuild).
-std::string game_folder_name(u::Game g) { return u::game_info(g).name; }
+// The game's folder name, the same everywhere (re-setup-kit's DESIGN.md, The family folder): its catalog "folder",
+// else its name. FIX (bug), 2026-11-28: a fixed table of six, read past its end for a catalog's seventh game (Revenge
+// Rebuild). FIX (bug), BT-204: its name alone, so "MechWarrior 3: Pirate's Moon" (12-17) lost every copy in "Pirate's
+// Moon" and could not be made on Windows.
+std::string game_folder_name(u::Game g) {
+  if (const std::string& f = u::catalog_game(g).folder; !f.empty()) return f;
+  const std::string safe = folder_safe(u::game_info(g).name);
+  return safe.empty() ? std::string(u::game_info(g).key) : safe;
+}
+
+std::string folder_safe(const std::string& name) {
+  std::string out;
+  for (const char c : name)
+    if (c == ':') out += out.empty() || out.back() == ' ' ? "-" : " -";
+    else out += static_cast<unsigned char>(c) < 32 || std::strchr("\\/*?\"<>|", c) ? '-' : c;
+  while (!out.empty() && (out.back() == '.' || out.back() == ' ')) out.pop_back();
+  return out;
+}
 
 std::string game_folder_in(const std::string& picked, u::Game g) {
   std::error_code ec;
   const fs::path p(picked), mark = p / rekit::kGameFolderMark;
   if (!fs::exists(p, ec) || fs::is_empty(p, ec)) return picked;
   if (fs::is_regular_file(mark, ec) && read_text(mark).find("game=" + std::string(u::game_info(g).key) + "\n") != std::string::npos) return picked;
-  return (p / game_folder_name(g)).string();
+  return place_in(picked, g);
 }
 
 bool claim_game_folder(const std::string& dir, u::Game g, std::string* error) {
@@ -2083,12 +2133,9 @@ std::vector<Found> found_elsewhere(u::Game g, const std::string& user_folder, bo
 #else
     for (const bool all : {false, true}) roots.push_back(rekit::default_family_root(all));
 #endif
-    for (const std::string& root : roots) {
-      if (root.empty()) continue;
-      const fs::path dir = fs::path(root) / game_folder_name(g);
-      if (read_text(dir / rekit::kGameFolderMark).find("game=" + std::string(u::game_info(g).key) + "\n") == std::string::npos) continue;
-      if (const std::string prog = program_in(dir.string(), g); !prog.empty()) take(prog, "the family folder", !*kit_id(g));
-    }
+    for (const std::string& root : roots)
+      for (const std::string& dir : folders_with(root, rekit::kGameFolderMark, g))
+        if (const std::string prog = program_in(dir, g); !prog.empty()) take(prog, "the family folder", !*kit_id(g));
   }
 #if defined(_WIN32)
   if (system && *setup_id(g) && !rekit::portable().on) {  // a portable launcher reads no registry (rekit/portable.h)
