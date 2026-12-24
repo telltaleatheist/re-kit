@@ -157,6 +157,21 @@ std::string slashed(const fs::path& p) {  // in a file:// address
   return s.empty() || s[0] == '/' ? s : "/" + s;
 }
 
+// A release of the game whose files aren't what it says; where the launcher asks for it.
+std::string damaged_release(const World& w) {
+  std::string assets;
+  for (const char* n : {"win64.zip", "mac.dmg", "x86_64.AppImage"}) {
+    const fs::path file = w.root / (std::string("Kite-kite-v0.3.0-") + n);
+    std::ofstream(file) << "damaged";
+    assets += "{\"name\": \"" + file.filename().string() + "\", \"size\": 7, \"browser_download_url\": \"file://" + slashed(file) + "\"}, ";
+    std::ofstream(w.root / "SHA256SUMS", std::ios::app) << std::string(64, 'a') << "  " << file.filename().string() << "\n";
+  }
+  fs::create_directories(w.root / "api");
+  std::ofstream(w.root / "api" / "kite.json") << "[{\"tag_name\": \"kite-v0.3.0\", \"draft\": false, \"prerelease\": false, \"body\": \"x\", \"assets\": [" << assets
+                                             << "{\"name\": \"SHA256SUMS\", \"size\": 10, \"browser_download_url\": \"file://" << slashed(w.root / "SHA256SUMS") << "\"}]}]";
+  return "file://" + slashed(w.root / "api") + "/{repo}.json";
+}
+
 }  // namespace
 
 // Every screen, option and answer it has: what it says, its log, and what it makes on the disk.
@@ -374,27 +389,33 @@ TEST(one_family_launcher_leaves_a_stopped_installs_folder_as_it_was) {
   }
   for (const char* was : {"empty", "missing", "marked"}) {
     World w((std::string("stop_") + was).c_str());
-    const fs::path to = w.root / "picked", api = w.root / "api";
-    fs::create_directories(api);
+    const fs::path to = w.root / "picked";
     if (std::string(was) != "missing") fs::create_directories(to);
     if (std::string(was) == "marked")
       std::ofstream(to / "rebuild-games.txt") << "# x\n", std::ofstream(to / "rebuild-game-folder.txt") << "game=kite\n";
-    std::string assets;
-    for (const char* n : {"win64.zip", "mac.dmg", "x86_64.AppImage"}) {
-      const fs::path file = w.root / (std::string("Kite-kite-v0.3.0-") + n);
-      std::ofstream(file) << "damaged";
-      assets += "{\"name\": \"" + file.filename().string() + "\", \"size\": 7, \"browser_download_url\": \"file://" + slashed(file) + "\"}, ";
-      std::ofstream(w.root / "SHA256SUMS", std::ios::app) << std::string(64, 'a') << "  " << file.filename().string() << "\n";
-    }
-    std::ofstream(api / "kite.json") << "[{\"tag_name\": \"kite-v0.3.0\", \"draft\": false, \"prerelease\": false, \"body\": \"x\", \"assets\": [" << assets
-                                     << "{\"name\": \"SHA256SUMS\", \"size\": 10, \"browser_download_url\": \"file://" << slashed(w.root / "SHA256SUMS") << "\"}]}]";
-    const World::Ran r = w.start({{"ZEPHYR_GAMES_API", "file://" + slashed(api) + "/{repo}.json"}, {"ZEPHYR_LAUNCHER_GAME_INSTALL", "kite"},
+    const std::string from = damaged_release(w);
+    const World::Ran r = w.start({{"ZEPHYR_GAMES_API", from}, {"ZEPHYR_LAUNCHER_GAME_INSTALL", "kite"},
                                   {"ZEPHYR_LAUNCHER_INSTALL_TO", to.string()}, {"ZEPHYR_LAUNCHER_FRAMES", "240"}});
     const bool said = has(r.log, "nothing was installed"), there = fs::exists(to);
     const bool ok = r.code == 0 && said && (std::string(was) == "missing" ? !there : there && holds(to).empty() == (std::string(was) == "empty"));
     if (!ok) std::printf("  %s: exit %d, said %d, there %d, holds %s\n%s\n", was, r.code, said, there, there ? holds(to).c_str() : "", r.log.c_str());
     EXPECT(ok && foreign(r.log + "\n" + r.state).empty());
   }
+}
+
+// A file of the player's that couldn't be installed is not asked about again: the next DOWNLOAD asks for the newest release
+// (BT-212: it said INSTALL KITE FROM that file, and installed it).
+TEST(one_family_launcher_asks_for_the_download_after_a_file_that_failed) {
+  World w("file_failed");
+  fs::create_directories(w.root / "mine");
+  const fs::path file = w.root / "mine" / "Kite-kite-v0.2.0-win64.zip";
+  std::ofstream(file) << "damaged";
+  const World::Ran r = w.start({{"ZEPHYR_GAMES_API", damaged_release(w)}, {"ZEPHYR_LAUNCHER_PRESS", "KITE SETTINGS"}, {"ZEPHYR_LAUNCHER_PRESS_THEN", "DROP " + file.string() + "|KITE"},
+                                {"ZEPHYR_LAUNCHER_INSTALL_ANYWAY", "1"}, {"ZEPHYR_LAUNCHER_INSTALL_TO", (w.root / "picked").string()}, {"ZEPHYR_LAUNCHER_FRAMES", "300"}});
+  const std::string asks = "screen confirm: CHANGE FOLDER, ", file_first = asks + "INSTALL, BACK", then = asks + "DOWNLOAD, BACK";
+  const bool ok = r.code == 0 && has(r.log, file_first) && has(r.log, then) && has(r.state, "\"DOWNLOAD KITE 0.3.0?\"");
+  if (!ok) std::printf("%s\n", r.log.c_str());
+  EXPECT(ok && foreign(r.log + "\n" + r.state).empty());
 }
 
 // An error line is in the log a player sends, beside the others (BT-222: on Windows only a start with an output to inherit

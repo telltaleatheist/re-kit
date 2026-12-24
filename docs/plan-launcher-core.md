@@ -36,7 +36,7 @@ runs there, so there are no locks in the logic.
 | **Jobs** | The two lines, groups, progress, results | `Work`, `finish_work`, `job::Job`, `update_queue_`, `upd_rows_`, `next_update`, `BgGame`, `auto_original` |
 | **Installs** | Nothing of its own: the jobs that change a game | `install_game_now`, `install_file_go`, `uninstall_go`, `get_original`, `needs_go`, `game_installed`, sdl_games |
 | **Finder** | One search for the player's own copy | `open_kit_files`, `kit_look`, `kit_looked`, `kit_install`, `find_copies_served`, `search`, `add_disc`; `kit_files_`, `kit_ask_`, `copies_`, `files_into_` |
-| **Questions** | The one open question and what waits for it | `confirm_go_`, `ask_needs`, `ask_place`, `notes_once`, `Launcher::moved`'s ask |
+| **Questions** | The one open question and what it was asked about | `confirm_go_`, `ask_needs`, `ask_place`, `notes_once`, `Launcher::moved`'s ask |
 | **Runs** | A game each: its process, ready file, log | `track`, `start_game`, `run_kit`, `watch_game`, `game_exited`, `configure_game`, `mount_wait`; `runs_` |
 | **Own update** | The launcher's newer version, a staged one | `start_self_check`, `start_bg_stage`, `kUpdateGo`'s work, sdl_update |
 | **Kept** | Settings, notes seen, a page's store, mw3.cfg's keys, the data folder and its move | launcher_settings, `seen`, `keep_notes`, `ask_move`, `start_move`, own:: |
@@ -64,7 +64,15 @@ the start. The player can move the folder while the launcher is open, and a kept
 **Where a part lives:** `launcher/src/core`. Its library links the kit alone, no SDL, and so does its test program, so a
 call to a window, a drawing or a family's name fails the link. In it since step 3 (BT-210): Clock, Counts, Notes, the
 settings with their rows, and Store. Since steps 4 and 5 (BT-211): Games (`core/games.h`), the asks (`core/asks.h`), the
-games list (`core/catalog.h`) and the newest versions (`core/newest.h`).
+games list (`core/catalog.h`) and the newest versions (`core/newest.h`). Since step 6 (BT-212): the questions
+(`core/questions.h`) and the interface's types (`launcher_state.h`).
+
+**The questions since step 6 (BT-212):** each is a type that holds what it was asked about, and `question_of` gives any of
+them as the interface's `Question`: words, folder, choices, the one picked first, the one Escape gives. `Launcher::asked_`
+is the one open on the confirm screen; `before_play`, `uninstall` and `quit` are asked in places of their own. The
+screens draw a question from that data, and one table (`kChoices` in launcher.cpp) says which button each choice is. A new
+question needs its type, its words and its rows there. Vulkan's help is drawn the same way, though a page gets it as the
+error `graphics`. When `where` is answered, the answer is kept as `placed_` until that install ends, however it ends.
 
 **Which games list may be used since step 5 (BT-211):** the types say it, so an unchecked one doesn't compile.
 `signed_list` is the one place a list's signature is checked, and the only one that makes a `SignedList`. What is put in

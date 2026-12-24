@@ -119,23 +119,23 @@ copy to use: ..." or why the pick was refused, in the game's words. A file dropp
 **Copies screen (`kCopies`, "copies"):** up to four copies found: folder, "IN USE", version, "nothing missing" or
 "missing: music, movies". Pick one, PICK A FILE, PICK A FOLDER, BACK.
 
-**USE THESE GAME FILES? (`confirm_go_` 1, "found"):** what was found, "Your own files are only read, and may be deleted
+**USE THESE GAME FILES? (`use_files`, "found"):** what was found, "Your own files are only read, and may be deleted
 afterwards.", the folder they go into. CHANGE FOLDER, INSTALL, BACK, or a click on the find to pick others. "Nothing was
 copied: why."
 
-### 1.5 The other questions (`kConfirm`, by `confirm_go_`)
+### 1.5 The other questions (`kConfirm`; core/questions.h)
 
-| No. | Question | Answers |
+| Name | Question | Answers |
 |---|---|---|
-| 2 | Move your data to X? N files, S GB, F GB free there. The old copy stays until you choose. | MOVE, BACK |
-| 3 | Your data is now in X. The old copy is still in Y. Remove it? | REMOVE THE OLD COPY, KEEP IT (Escape too) |
-| 4 | Vulkan is missing (Linux): which packages to install | TRY AGAIN, BACK |
-| 6 | This file has nothing to check it against. Install it anyway? Only install a file from someone you trust. | ADD ANYWAY, BACK |
-| 7 | DOWNLOAD X V? / INSTALL X FROM FILE? / DOWNLOAD its files? Into this folder. | CHANGE FOLDER, DOWNLOAD or INSTALL, BACK |
-| 8 | No music: play without it, or add it from the disc | PLAY WITHOUT MUSIC, PICK A FILE, PICK A FOLDER, BACK |
-| 9 | X needs A and B. Install all three? Up to 1.4 GB. Also when one of them can't be downloaded now | INSTALL ALL, INSTALL, INSTALL ANYWAY, CANCEL |
+| `move_data` | Move your data to X? N files, S GB, F GB free there. The old copy stays until you choose. | MOVE, BACK |
+| `remove_old_data` | Your data is now in X. The old copy is still in Y. Remove it? | REMOVE THE OLD COPY, KEEP IT (Escape too) |
+| `graphics` | Vulkan is missing (Linux): which packages to install | TRY AGAIN, BACK |
+| `unchecked_file` | This file has nothing to check it against. Install it anyway? Only install a file from someone you trust. | ADD ANYWAY, BACK |
+| `where` | DOWNLOAD X V? / INSTALL X FROM FILE? / DOWNLOAD its files? Into this folder. | CHANGE FOLDER, DOWNLOAD or INSTALL, BACK |
+| `no_music` | No music: play without it, or add it from the disc | PLAY WITHOUT MUSIC, PICK A FILE, PICK A FOLDER, BACK |
+| `needs` | X needs A and B. Install all three? Up to 1.4 GB. Also when one of them can't be downloaded now | INSTALL ALL, INSTALL, INSTALL ANYWAY, CANCEL |
 
-5 is unused. BT-196 adds one to today's launcher, `quit`: closing it while an install or update the player started is
+BT-196 adds one to today's launcher, `quit`: closing it while an install or update the player started is
 running. KEEP GOING (picked first) or QUIT AND STOP. The work goes on behind it, and shutting down isn't held up.
 
 ### 1.6 Work, data, notes, update, controllers
@@ -225,7 +225,7 @@ Every value of `enum Id` in launcher.cpp. The right column is section 2's action
 | settings panel | `settings` |
 | game, both tabs | `games[]`, `notes_get` |
 | find, copies | `finder` |
-| confirm 1 to 9, notes | a question the base draws (2.4) |
+| the confirm screen's, notes | a question the base draws (2.4) |
 | work | `jobs[]` |
 | data | `launcher.data_folders`, `data_move` |
 | update | dropped |

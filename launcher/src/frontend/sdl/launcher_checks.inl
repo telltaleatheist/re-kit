@@ -16,7 +16,7 @@ void Launcher::check_start() {
   if (const char* to = sdlfe::family::sdl_env("LAUNCHER_MOVE_TO")) {  // checks: the data folder's move, its MOVE pressed
     from_files_ = true;
     picked(kDataPick, to);
-    if (screen_ == kConfirm && confirm_go_ == 2) activate(kMoveGo);
+    if (asked<core::MoveData>()) activate(kMoveGo);
   }
   if (const char* add = sdlfe::family::sdl_env("LAUNCHER_ADD")) add_disc(add);  // checks: ADD FROM MY DISC's pick
   const char* pick = sdlfe::family::sdl_env("LAUNCHER_PICK");

@@ -190,7 +190,7 @@ void Launcher::fill_jobs(state::State* s) {
 
 std::optional<state::Finder> Launcher::fill_finder() {
   const bool looks = work_ && (work_->kind == Work::kLook || work_->kind == Work::kKitLook);
-  const bool offered = screen_ == kConfirm && confirm_go_ == 1;
+  const auto* offered = asked<core::UseFiles>();
   if (screen_ != kSetupScreen && screen_ != kCopies && !offered && !looks) return {};
   const int i = files_game();
   if (i < 0) return {};
@@ -201,7 +201,7 @@ std::optional<state::Finder> Launcher::fill_finder() {
     for (const Copy& c : copies_)
       f.found.push_back({"c" + std::to_string(f.found.size() + 1), fs::path(c.path).filename().string(), (files_pm_ ? "Pirate's Moon " : "MechWarrior 3 ") + c.version,
                          c.version, c.path, c.in_use, false, c.missing});
-  if (offered) f.found.push_back({"c1", found_name_, files_words_, "", "", false, false, {}});
+  if (offered) f.found.push_back({"c1", offered->name, offered->words, "", "", false, false, {}});
   if (screen_ == kSetupScreen && !status_good_ && !status_.empty()) f.refused = state::Error{"", {}, status_, {}};
   if (kit_files_ < 0 && files_pm_ && !pm_dir_.empty()) {
     if (pm_lacks_music_) f.can_add.push_back("music");
@@ -237,77 +237,12 @@ std::optional<state::Controls> Launcher::fill_controls() {
   return c;
 }
 
-// The question on screen, as step 6 of docs/plan-launcher-core.md will ask it; Vulkan's help is an error there, not one.
+// The question on screen (core/questions.h); Vulkan's help is an error for a page, not one.
 std::optional<state::Question> Launcher::question() {
-  state::Question q;
-  const auto two = [&](const char* yes, const char* yes_words, const char* no_words) {
-    q.choices = {{yes, yes_words, "", false}, {"no", no_words, "", false}}, q.start_on = yes, q.back = "no";
-  };
-  if (quit_box_) {
-    q.id = "quit", q.title = "QUIT NOW?", q.lines = {quit_words()};
-    q.choices = {{"no", "KEEP GOING", "", false}, {"yes", quit_by_itself_ ? "QUIT" : "QUIT AND STOP", "", !quit_by_itself_}}, q.start_on = q.back = "no";
-    return q;
-  }
-  if (screen_ == kNotes) {
-    q.id = "before_play", q.title = "BEFORE YOU PLAY", q.lines = notes_;
-    if (files_pm_ ? pm_lacks_music_ || pm_lacks_sounds_ : lacks_music_ || lacks_movies_) q.choices.push_back({"add", "ADD FROM MY DISC", kAddDiscSub, false});
-    q.choices.push_back({"yes", "OK", "", false}), q.start_on = "yes", q.back = "no";
-    return q;
-  }
-  if (screen_ == kGamePage && page_confirm_ && page_game_ >= 0) {
-    const int i = page_game_;
-    const std::string own = own_files(i);
-    q.id = "uninstall", q.title = "UNINSTALL " + caps(entry(i).name) + "?";
-    q.lines = {"Removes " + (fs::path(game_root(i)) / entry(i).key).make_preferred().string()};
-    if (!own.empty()) q.lines.push_back((own_rest_.listed ? "Its game files: " : "No list says which files are the game's, so these stay: ") + own);
-    else if (own_path(i) && has(kMw1At)) q.lines.push_back("MechWarrior 1 Remake plays these game files too, so they stay.");
-    q.lines.push_back(std::string(games_[i].has_own && !games_[i].linked.empty() ? "Your other copy, " : "Your ") + sdlfe::family::get().saves_words + ", settings and mods stay.");
-    q.choices.push_back({"yes", "UNINSTALL", !own.empty() || !own_path(i) ? "Your game files stay" : "", true});
-    if (own_rest_.listed) q.choices.push_back({"all", "UNINSTALL AND REMOVE GAME FILES", kept_words(0), true});
-    q.choices.push_back({"no", "KEEP IT", "", false}), q.start_on = q.back = "no";
-    return q;
-  }
-  if (screen_ != kConfirm) return {};
-  for (size_t at = 0; at != std::string::npos;) {  // its paragraphs
-    const size_t end = confirm_text_.find("\n\n", at);
-    if (const std::string line = confirm_text_.substr(at, end == std::string::npos ? end : end - at); !line.empty()) q.lines.push_back(line);
-    at = end == std::string::npos ? end : end + 2;
-  }
-  switch (confirm_go_) {
-    case 1:
-      q.id = "use_files", q.title = "USE THESE GAME FILES?", q.folder = confirm_into_, two("yes", "INSTALL", "BACK");
-      q.choices.insert(q.choices.begin(), {"other", found_name_, found_sub_, false});
-      return q;
-    case 2: q.id = "move_data", two("yes", "MOVE", "BACK"); return q;
-    case 3: q.id = "remove_old_data", two("yes", "REMOVE THE OLD COPY", "KEEP IT"), q.choices[0].danger = true, q.start_on = "no"; return q;
-    case 6: q.id = "unchecked_file", two("yes", "ADD ANYWAY", "BACK"), q.choices[0].danger = true, q.start_on = "no"; return q;
-    case 7: {
-      if (place_game_ < 0) return {};
-      const upgrades::update::CatalogGame& e = entry(place_game_);
-      q.id = "where", two("yes", place_file_ ? "INSTALL" : "DOWNLOAD", "BACK"), q.folder = fs::path(place_.empty() ? games_[place_game_].family : place_).make_preferred().string();
-      q.title = place_files_  ? "DOWNLOAD " + caps(e.files_title.empty() ? e.title : e.files_title) + "?"
-                : place_file_ ? "INSTALL " + caps(e.name) + " FROM " + caps(fs::u8path(install_file_).filename().string()) + "?"
-                              : "DOWNLOAD " + caps(e.name) + " " + upgrades::update::game_version(checks_[place_game_].release.tag) + "?";
-      q.lines = {place_files_ ? "The original game files go into the install folder inside this one. Beside the game unless you change it."
-                              : "The game and its game files go into this folder. Your " + sdlfe::family::get().saves_words + ", settings and mods stay in your user folder."};
-      if (std::string why = place_.empty() ? games_[place_game_].family_why : std::string(); !why.empty())
-        why[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(why[0]))), q.lines.push_back(why + ".");
-      return q;
-    }
-    case 8:
-      q.id = "no_music", q.title = "NO MUSIC ADDED", two("yes", "PLAY WITHOUT MUSIC", "BACK");
-      q.choices.insert(q.choices.begin() + 1, {{"file", "PICK A FILE", "An image, a .zip, or any file of it", false}, {"folder", "PICK A FOLDER", "The disc's, or its image's", false}});
-      return q;
-    case 9: {
-      if (needs_game_ < 0) return {};
-      const bool none = needs_missing_.empty();
-      q.id = "needs", q.title = "DOWNLOAD " + caps(entry(needs_game_).name) + "?";
-      two("yes", none ? "INSTALL ANYWAY" : needs_play_ ? "INSTALL" : "INSTALL ALL", none && needs_play_ ? "BACK" : "CANCEL");
-      if (none && needs_play_) q.choices.erase(q.choices.begin()), q.start_on = "no";
-      return q;
-    }
-    default: return {};
-  }
+  if (quit_box_) return core::question_of(core::Quit{quit_words(), quit_by_itself_});
+  if (screen_ == kNotes) return core::question_of(core::BeforePlay{notes_, (files_pm_ ? pm_lacks_music_ || pm_lacks_sounds_ : lacks_music_ || lacks_movies_) ? kAddDiscSub : ""});
+  if (screen_ == kGamePage && page_confirm_ && page_game_ >= 0) return core::question_of(uninstall_asked(0));
+  return asked<core::Graphics>() ? std::nullopt : confirm_question();
 }
 
 // notes_get's answer for the page that shows its WHAT'S NEW.
@@ -377,8 +312,8 @@ state::State Launcher::fill() {
     for (const settings::Key& k : settings::keys())
       if (k.id == r.id) s.settings.push_back({k.name, r.name, r.line, r.brief, settings::on(r.id), k.def != 0});
 
-  const bool graphics = screen_ == kConfirm && confirm_go_ == 4;  // Vulkan's help: an error, not a question (2.4)
-  const std::string& said = graphics ? confirm_text_ : status_;
+  const auto* graphics = asked<core::Graphics>();  // Vulkan's help: an error, not a question (2.4)
+  const std::string& said = graphics ? graphics->words : status_;
   if (state_said_ != said && !said.empty()) {
     messages_.push_back({messages_.empty() ? 1 : messages_.back().id + 1, !graphics && status_good_ ? "good" : "bad", graphics ? "graphics" : "", said});
     if (messages_.size() > 5) messages_.erase(messages_.begin());

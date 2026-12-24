@@ -26,7 +26,6 @@ set_target_properties(rekit_launcher_update PROPERTIES CXX_STANDARD 17)
 
 add_library(rekit_launcher STATIC
   src/frontend/sdl/launcher.cpp
-  src/frontend/sdl/launcher_state.cpp
   src/frontend/sdl/launcher_ui.cpp
   src/frontend/sdl/launcher_own.cpp
   src/frontend/sdl/launcher_job.cpp
