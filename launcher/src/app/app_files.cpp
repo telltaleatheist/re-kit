@@ -27,9 +27,9 @@ void App::files_into_changed(core::UseFiles* f) {
 }
 
 // These screens have no picture of a game being asked for its words: waited for.
-void App::open_kit_files(int i, bool play) {
+void App::open_kit_files(int i, bool play, bool wait) {
   if (const auto no = finder_.open(i, play)) return told(no);
-  finder_.wait();
+  if (wait) finder_.wait();
 }
 
 core::SetupWork App::setup_work() {
@@ -81,7 +81,7 @@ core::FinderEvents App::finder_events() {
     screen_ = kSetupScreen, changed();
   };
   on.not_opened = [this](int, const core::Refused& no) {
-    status_ = no.words, status_good_ = false;
+    status_ = no.words, status_good_ = false, refusal_ = no.code;
     std::printf("mw3: launcher: %s\n", status_.c_str());
     screen_ = kMain, changed();
   };
@@ -96,7 +96,7 @@ core::FinderEvents App::finder_events() {
                                  " found on this computer or in a disc drive. Pick it: a disc image, a download, or Mech3.exe.";
     status_good_ = true;
     screen_ = kSetupScreen, changed();
-    pick_file(kPoint, Picks::kGameFiles);
+    if (!by_name_) pick_file(kPoint, Picks::kGameFiles);  // a page has its own button for it
   };
   on.refused = [this](int, const core::Refused& no) {
     status_ = no.words, status_good_ = no.good;
@@ -265,7 +265,7 @@ bool App::data_elsewhere() {
 void App::ask_move(const std::string& to) {
   core::MoveData q;
   if (const auto no = data_move_.look(own_files_game(), to, &q)) {
-    status_ = no->words, status_good_ = false;
+    status_ = no->words, status_good_ = false, refusal_ = no->code;
     screen_ = kDataScreen, changed();
     return;
   }
@@ -375,19 +375,19 @@ void App::look_at(const std::string& path) {
 void App::search() {
   if (kit_files() < 0) finder_.set_game(own_files_game());
   told(finder_.search());
-  finder_.wait();
+  if (!by_name_) finder_.wait();
 }
 
 core::Here App::known_copy(int i) {
   if (i == kPmAt) {  // Pirate's Moon's: found again where it is, as at the start
     const std::string had = pm_dir_;
     pm_dir_.clear(), o_.cfg_pm_install = had;
-    ask_now(kPmAt);
+    if (!by_name_) ask_now(kPmAt);  // else asked before this (Actions::files_search)
     find_pm();
     if (pm_dir_.empty() && !pm_found_.empty()) return {core::Here::kLook, pm_found_};  // offered, to copy in or pass over
     if (!pm_dir_.empty() && !from_files_) return use_pm(pm_dir_, "Found Pirate's Moon at " + pm_dir_ + "."), core::Here{core::Here::kDone, ""};
   } else {
-    ask_now(kMw3At);
+    if (!by_name_) ask_now(kMw3At);
     find_install();
     if (install_.ok && install_.elsewhere) return {core::Here::kLook, install_.dir};  // offered, to copy in or pass over
     if (install_.ok && !from_files_)  // SETUP's own copy (or mw3.cfg's): in use as before

@@ -108,6 +108,7 @@ class Finder {
   std::function<bool(const own::ProgressFn&)> ends_first(int game);
 
   // A program of its is asked now, given up or not: no update of it goes in meanwhile (Jobs::give).
+  bool asking() const { return ask_ != nullptr; }  // its program, for its words, its search or its copies
   bool at_work(int game) const;
 
   int game() const { return game_; }  // whose search is open; -1 none

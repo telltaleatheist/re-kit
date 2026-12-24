@@ -1,0 +1,38 @@
+{
+  "family": 1,
+  "name": "Meadow Works",
+  "title": "MEADOW WORKS",
+  "window_title": "Meadow Works",
+  "launcher": "Meadow launcher",
+  "program": "meadow",
+  "program_words": "meadow (launcher)",
+  "temp_stem": "Meadow-",
+  "user_agent": "meadow-launcher",
+  "env_prefix": "MEADOW_",
+  "owner_address": "github.com/meadow-works",
+  "product": "Meadow Works",
+  "app": "Meadow Works",
+  "box_title": "Meadow Works",
+  "own_folder": "Launcher",
+  "old_folder": "",
+  "root_record": "meadow-root.txt",
+  "settings_file": "meadow.cfg",
+  "counts_host": "example.invalid",
+  "report_name": "meadow",
+  "saves_words": "saves",
+  "setup_app_id": "00000000-0000-4000-8000-0000000FEED0",
+  "self_repos": [
+    "meadow"
+  ],
+  "self_stems": [
+    "Meadow-Launcher-"
+  ],
+  "sources": {
+    "sources": 1,
+    "catalog": [
+      "https://example.invalid/catalog.json"
+    ],
+    "keys": [],
+    "unsigned_sums": []
+  }
+}

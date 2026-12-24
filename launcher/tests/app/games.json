@@ -1,0 +1,192 @@
+{
+ "catalog": 1,
+ "revision": 1,
+ "homes": [
+  {
+   "key": "gh",
+   "releases": "https://example.invalid/{repo}?per_page={count}",
+   "order": 1
+  }
+ ],
+ "featured": [],
+ "catalog_sources": [],
+ "families": [
+  {
+   "key": "meadow",
+   "name": "Meadow",
+   "order": 1
+  }
+ ],
+ "games": [
+  {
+   "key": "mw3",
+   "downloads": true,
+   "family": "meadow",
+   "section": "MEADOW",
+   "series": "MEADOW",
+   "state": "released",
+   "name": "Oak",
+   "title": "MW3",
+   "heading": "MW3",
+   "button": "MW3",
+   "description": "A game.",
+   "files_title": "MW3",
+   "repo": "mw3",
+   "report": "https://example.invalid/r",
+   "tag_prefix": "v",
+   "program": "mw3",
+   "assets": {
+    "windows": "Mw3-{tag}-win64.zip",
+    "mac": "Mw3-{tag}-mac.dmg",
+    "linux": "Mw3-{tag}-x86_64.AppImage"
+   },
+   "min_launcher": "0.1.0",
+   "order": 1,
+   "badge": "emblem.png"
+  },
+  {
+   "key": "pm",
+   "downloads": true,
+   "family": "meadow",
+   "section": "MEADOW",
+   "series": "MEADOW",
+   "state": "released",
+   "name": "Pine",
+   "title": "PM",
+   "heading": "PM",
+   "button": "PM",
+   "description": "A game.",
+   "files_title": "PM",
+   "repo": "pm",
+   "report": "https://example.invalid/r",
+   "tag_prefix": "pm-v",
+   "program": "pm",
+   "assets": {
+    "windows": "Pm-{tag}-win64.zip",
+    "mac": "Pm-{tag}-mac.dmg",
+    "linux": "Pm-{tag}-x86_64.AppImage"
+   },
+   "min_launcher": "0.1.0",
+   "order": 2,
+   "badge": "emblem.png"
+  },
+  {
+   "key": "kite",
+   "downloads": true,
+   "family": "meadow",
+   "section": "MEADOW",
+   "series": "MEADOW",
+   "state": "released",
+   "name": "Red Kite",
+   "title": "RED KITE",
+   "heading": "RED KITE",
+   "button": "RED KITE",
+   "description": "A game.",
+   "files_title": "RED KITE",
+   "repo": "kite",
+   "report": "https://example.invalid/r",
+   "tag_prefix": "kite-v",
+   "program": "kite",
+   "assets": {
+    "windows": "Kite-{tag}-win64.zip",
+    "mac": "Kite-{tag}-mac.dmg",
+    "linux": "Kite-{tag}-x86_64.AppImage"
+   },
+   "min_launcher": "0.1.0",
+   "order": 3,
+   "badge": "emblem.png",
+   "credit": "Kites by the wind.",
+   "credit_url": "https://example.invalid/wind"
+  },
+  {
+   "key": "lark",
+   "downloads": true,
+   "family": "meadow",
+   "section": "MEADOW",
+   "series": "MEADOW",
+   "state": "released",
+   "name": "Lark",
+   "title": "LARK",
+   "heading": "LARK",
+   "button": "LARK",
+   "description": "A game.",
+   "files_title": "LARK",
+   "repo": "lark",
+   "report": "https://example.invalid/r",
+   "tag_prefix": "lark-v",
+   "program": "lark",
+   "assets": {
+    "windows": "Lark-{tag}-win64.zip",
+    "mac": "Lark-{tag}-mac.dmg",
+    "linux": "Lark-{tag}-x86_64.AppImage"
+   },
+   "min_launcher": "0.1.0",
+   "order": 4,
+   "badge": "emblem.png",
+   "needs": [
+    "kite"
+   ]
+  },
+  {
+   "key": "moth",
+   "downloads": true,
+   "family": "meadow",
+   "section": "MEADOW",
+   "series": "MEADOW",
+   "state": "released",
+   "name": "Moth",
+   "title": "MOTH",
+   "heading": "MOTH",
+   "button": "MOTH",
+   "description": "A game.",
+   "files_title": "MOTH",
+   "repo": "moth",
+   "report": "https://example.invalid/r",
+   "tag_prefix": "moth-v",
+   "program": "moth",
+   "assets": {
+    "windows": "Moth-{tag}-win64.zip",
+    "mac": "Moth-{tag}-mac.dmg",
+    "linux": "Moth-{tag}-x86_64.AppImage"
+   },
+   "min_launcher": "0.1.0",
+   "order": 5,
+   "badge": "emblem.png",
+   "original": [
+    {
+     "url": "https://example.invalid/moth.zip",
+     "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "size": 1000,
+     "name": "moth.zip",
+     "note": "nowhere"
+    }
+   ]
+  },
+  {
+   "key": "wren",
+   "downloads": true,
+   "family": "meadow",
+   "section": "MEADOW",
+   "series": "MEADOW",
+   "state": "coming_soon",
+   "name": "Wren",
+   "title": "WREN",
+   "heading": "WREN",
+   "button": "WREN",
+   "description": "A game.",
+   "files_title": "WREN",
+   "repo": "wren",
+   "report": "https://example.invalid/r",
+   "tag_prefix": "wren-v",
+   "program": "wren",
+   "assets": {
+    "windows": "Wren-{tag}-win64.zip",
+    "mac": "Wren-{tag}-mac.dmg",
+    "linux": "Wren-{tag}-x86_64.AppImage"
+   },
+   "min_launcher": "0.1.0",
+   "order": 6,
+   "badge": "emblem.png"
+  }
+ ]
+}

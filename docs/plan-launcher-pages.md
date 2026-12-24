@@ -481,9 +481,19 @@ moment it is given the game, just before its files go in, until it has ended. Wh
 game to close, both work. `no_release`: nothing newer than the copy here, or no release at all.
 
 **A page always gets an answer** (BT-214), so it never has to stop waiting by itself. An action this launcher doesn't have,
-though the interface names it (`repair` for now), gives `unknown_action`; one that was started and forgotten gives `failed`.
+though the interface names it (`repair` and `banner_hide`, until their state is there), gives `unknown_action`; one that was started and forgotten gives `failed`.
 
-A page asks twice for the same thing? It gets the job already there.
+A page asks twice for the same thing? It gets the job already there. While its question is open, both get that one's answer.
+
+**One thing is asked at a time** (BT-215). While a question or the file window is open, an action that could ask something
+itself, or would change what is on the screen, is refused as `busy`. The others are answered as ever: `cancel`,
+`job_close`, `notes_get`, the settings, `check_updates`, links, folders, messages, the store, `full_screen` and `quit`.
+One that only waits for a program to say something gives way to the next, and is answered `canceled`.
+
+- `files_search` that finds nothing says so and sets `finder.searched`. It never opens the file window by itself.
+- `cancel` with one job of a press stops all of that press's, as CANCEL does today.
+- `files_open` doesn't start a search. Pirate's Moon's own data folder has no `data_move` yet.
+- `play` of a game without its files is refused as `needs_files`; the page opens them with `files_open`.
 
 **`where` is asked once.** A family's settings file says `ask_where`: `first` or `always`. With `first`, the first install
 asks, the answer is kept as the launcher's setting `games_folder`, and later games go beside it without a question.

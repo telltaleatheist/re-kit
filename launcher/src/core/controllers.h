@@ -87,6 +87,7 @@ class Controllers {
   void end();    // and waited for
   bool at_work(int game) const;  // its program is asked now, given up or not: no update of it goes in meanwhile
 
+  bool asking() const { return ask_ != nullptr; }  // its program, for its controls
   int game() const { return game_; }  // whose setup is open; -1 none
   const rekit::Toml& settings() const { return toml_; }
   const std::string& file() const { return file_; }

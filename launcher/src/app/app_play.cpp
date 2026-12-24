@@ -28,7 +28,7 @@ void App::mw1_too_old() {
               mw1_program_.empty() ? "(unknown)" : mw1_program_.c_str(), checks_[kMw1At].kind == GC::kNewer ? "its update offered" : "said");
   if (checks_[kMw1At].kind == GC::kNewer && !work()) return install_game(kMw1At);
   status_ = "This MechWarrior 1 Remake is older than the launcher: update it to set up your MechWarrior (1989).";
-  status_good_ = false;
+  status_good_ = false, refusal_ = "too_old";
   changed();
 }
 
@@ -43,7 +43,7 @@ void App::older_game(int i, int play) {
               checks_[i].kind == GC::kNewer ? "its update offered" : "said");
   if (checks_[i].kind == GC::kNewer && !work()) return install_game(i);
   status_ = "This " + name + " is older than the launcher: update it to set up its game files.";
-  status_good_ = false, screen_ = kMain;
+  status_good_ = false, screen_ = kMain, refusal_ = "too_old";
   changed();
 }
 
@@ -62,7 +62,11 @@ void App::run_kit(int i, bool set_up) {
   // again once it answers; still unread, its setup is offered (kit_unreadable), never a plain start.
   if (games_.held(i)) return void(play_waits(i, kKitPlay + i));
   if (!set_up && !games_[i].known) return not_answered(i, kKitPlay + i);
-  if (!set_up && kit_serves(i) && !kit_set_up(i)) return open_kit_files(i, true);
+  if (!set_up && kit_serves(i) && !kit_set_up(i)) {
+    if (!by_name_) return open_kit_files(i, true);
+    status_ = state::sentence("needs_files", {{"name", name}}), status_good_ = false, refusal_ = "needs_files";
+    return changed();
+  }
   if (running(i)) return;
   if (needs_vulkan(i) && (vulkan_ = vulkan_check()) != Vulkan::kOk) return show_vulkan(name);
   core::RunAsk ask;
@@ -78,7 +82,7 @@ bool App::begin_run(core::RunAsk ask) {
   const int i = ask.game;
   const bool play = ask.kind != core::RunAsk::kConfigure;
   ask.key = upgrades::update::game_info(upgrades::update::game_at(i)).key;
-  if (!runs_.start(std::move(ask))) return false;
+  if (!runs_.start(std::move(ask))) return refusal_ = "did_not_start", false;
   if (!play) return true;
   counts_.play(counts_to(), report_game(i));
   played_.mark(o_.write_dir, upgrades::update::game_info(upgrades::update::game_at(i)).key, upgrades::update::today_date());
@@ -159,8 +163,9 @@ void App::kit_unreadable(int i) {
   const std::string name = asked_name(i), why = games_[i].why;
   std::printf("mw3: launcher: games: %s: its status could not be read again (%s): its setup offered, not started\n",
               upgrades::update::game_info(upgrades::update::game_at(i)).key, why.c_str());
-  open_kit_files(i, true);
+  if (!by_name_) open_kit_files(i, true);
   if (screen_ == kSetupScreen) return;
+  refusal_ = "no_answer";
   status_ = name + " was not started: its status could not be read (see " + sdlfe::family::get().program + ".log).", status_good_ = false;
   changed();
 }
@@ -320,7 +325,7 @@ void App::game_ended(const core::RunEnd& e) {
   const Screen at = screen_;
   const auto rest = [this, i, kit, early = e.at_start, at, line = status_, name, secs = e.seconds] {
     const bool offer = kit ? kit_serves(i) : can_open_files(i) && status_for(i);
-    if (early && offer && screen_ == at && (at == kMain || at == kGamePage) && !work() && !wait_.on() && !quit_box_ && upd_box_ == kNoBox) {
+    if (early && offer && screen_ == at && (at == kMain || at == kGamePage) && !work() && !wait_.on() && !quit_box_ && !box_open()) {
       std::printf("mw3: launcher: %s failed %.1f s after its start: its game files offered\n", name.c_str(), secs);
       if (kit) open_kit_files(i, true);  // its setup's own screen, PLAY again from there (its describe failing: said in the log)
       else open_files(i);

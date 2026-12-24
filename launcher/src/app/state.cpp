@@ -89,28 +89,7 @@ state::Game App::fill_game(int i, const std::string& featured) {
   std::string missing;
   for (const std::string& m : b.missing) missing += (missing.empty() ? "" : ", ") + m;
   const std::string busy = state::sentence("busy", {}), runs = state::sentence("running", name);
-  // While something is at work no action waits its turn yet, but for MechWarrior 3's and Pirate's Moon's PLAY (step 7).
-  const std::string play_why = running(i) ? runs : at_work && !own_path(i) ? busy : needs ? state::sentence("needs_games", {{"name", e.name}, {"missing", missing}})
-                               : g.status == "needs_files" ? state::sentence("needs_files", name) : std::string();
-  const auto can = [&](const char* action, bool applies, const std::string& why = {}) { g.can.push_back({action, applies && why.empty(), applies ? why : std::string()}); };
-  const std::string held = at_work ? busy : running(i) ? runs : std::string();  // none under a running game, nor beside other work
-  can("play", here, play_why);
-  can("install", !here && g.status != "coming", g.problem ? g.problem->words : g.status == "checking" ? state::sentence("checking", name) : at_work ? busy : std::string());
-  can("update", g.update.has_value(), at_work ? busy : installs_.waits(i) ? state::sentence("held", name) : std::string());
-  std::string stays;
-  if (games_[i].source == kLinked) {
-    stays = sdlfe::games::removal_of(games_[i].linked, upgrades::update::game_at(i)).why;
-    if (stays.empty()) stays = state::sentence("linked", name);
-    else stays = static_cast<char>(std::toupper(static_cast<unsigned char>(stays[0]))) + stays.substr(1) + ".";
-  } else if (games_[i].source == kBeside) {
-    stays = state::sentence("with_launcher", name);
-  }
-  can("uninstall", here, stays.empty() ? held : stays);
-  can("unlink", games_[i].source == kLinked, held);
-  can("locate", games_[i].source != kBeside, held), can("install_file", games_[i].source != kBeside, held);
-  can("files_open", can_open_files(i), held), can("files_download", own.can_download, held);
-  can("configure", cfg_offered(i), held), can("controls_open", ctl_offered(i));  // while it runs too: only controls_start waits
-  can("open_folder", here), can("repair", false), can("notes_get", true);
+  g.can = offers(i, g, needs ? missing : std::string());
 
   state::Game::Next& next = g.next;
   next.missing = b.missing, next.why = running(i) ? runs : at_work && (!here || !own_path(i)) ? busy : std::string();
@@ -131,6 +110,41 @@ state::Game App::fill_game(int i, const std::string& featured) {
   next.can = next.action != "none" && next.why.empty();
   if (here) g.unseen_notes = upgrades::update::land_on_whats_new(whats_new_.seen(o_.write_dir, e.key), tag_of(i));
   return g;
+}
+
+// Each action of a game, whether it applies and, when it can't be done now, why: what a page may light, and what act()
+// refuses with. `missing`: the games it needs and hasn't, in words.
+std::vector<state::Can> App::offers(int i, const state::Game& g, const std::string& missing) {
+  const upgrades::update::CatalogGame& e = entry(i);
+  const state::Values name = {{"name", e.name}};
+  const bool here = !game_bin(i).empty(), at_work = work() != nullptr;
+  std::vector<state::Can> out;
+  const auto offer = [&](const char* action, bool applies, const std::string& code = {}, const std::string& words = {}) {
+    out.push_back({action, applies && code.empty(), !applies || code.empty() ? std::string() : !words.empty() ? words : state::sentence(code, name), applies ? code : std::string()});
+  };
+  // While something is at work no action waits its turn yet, but for MechWarrior 3's and Pirate's Moon's PLAY (step 7).
+  offer("play", here, running(i) ? "running" : at_work && !own_path(i) ? "busy" : !missing.empty() ? "needs_games" : g.status == "needs_files" ? "needs_files" : "",
+        !running(i) && !(at_work && !own_path(i)) && !missing.empty() ? state::sentence("needs_games", {{"name", e.name}, {"missing", missing}}) : "");
+  if (g.problem) offer("install", !here && g.status != "coming", g.problem->code.empty() ? "failed" : g.problem->code, g.problem->words);
+  else offer("install", !here && g.status != "coming", g.status == "checking" ? "busy" : at_work ? "busy" : "", g.status == "checking" ? state::sentence("checking", name) : "");
+  offer("update", g.update.has_value(), at_work ? "busy" : installs_.waits(i) ? "held" : "");
+  std::string stays;
+  if (games_[i].source == kLinked) {
+    stays = sdlfe::games::removal_of(games_[i].linked, upgrades::update::game_at(i)).why;
+    if (stays.empty()) stays = state::sentence("linked", name);
+    else stays = static_cast<char>(std::toupper(static_cast<unsigned char>(stays[0]))) + stays.substr(1) + ".";
+  } else if (games_[i].source == kBeside) {
+    stays = state::sentence("with_launcher", name);
+  }
+  const std::string held = at_work ? "busy" : running(i) ? "running" : "";  // none under a running game, nor beside other work
+  offer("uninstall", here, stays.empty() ? held : "no_uninstaller", stays);
+  offer("unlink", games_[i].source == kLinked, held);
+  offer("locate", games_[i].source != kBeside, held), offer("install_file", games_[i].source != kBeside, held);
+  offer("files_open", can_open_files(i), held);
+  offer("files_download", files_row(i, true).can_download || (!original_failed_[i].empty() && can_fetch_original(i)), held);
+  offer("configure", cfg_offered(i), held), offer("controls_open", ctl_offered(i), screen_ == kWorking ? "busy" : "");  // while it runs too: only controls_start waits
+  offer("open_folder", here), offer("repair", false), offer("notes_get", true);
+  return out;
 }
 
 // The work under way and the background's, UPDATE ALL's rows as the jobs of one press. What ended is not kept yet (step 7).
@@ -203,7 +217,7 @@ std::optional<state::Finder> App::fill_finder() {
   state::Finder f;
   const rekit::SetupMessage words = find_words(i);
   f.game = entry(i).key, f.words = words.find_words;
-  f.pick_words = words.find_sub, f.searching = looks, f.searched = finder_.game() == i && finder_.searched(), f.takes_folder = words.folders;
+  f.pick_words = words.find_sub, f.searching = looks || finder_.asking() || (by_name_ && then_.count(i)), f.searched = finder_.game() == i && finder_.searched(), f.takes_folder = words.folders;
   if (screen_ == kCopies)
     for (const Copy& c : finder_.copies())
       f.found.push_back({"c" + std::to_string(f.found.size() + 1), fs::path(c.path).filename().string(), (files_pm_ ? "Pirate's Moon " : "MechWarrior 3 ") + c.version,
@@ -244,6 +258,24 @@ std::optional<state::Controls> App::fill_controls() {
   return c;
 }
 
+// The status line as one of the last five messages, once.
+void App::keep_message() {
+  const auto* graphics = asked<core::Graphics>();  // Vulkan's help: an error, not a question (2.4)
+  const std::string& said = graphics ? graphics->words : status_;
+  if (state_said_ != said && !said.empty()) add_message(!graphics && status_good_ ? "good" : "bad", graphics ? "graphics" : "", said);
+  state_said_ = said;
+}
+
+void App::add_message(const std::string& kind, const std::string& code, const std::string& words) {
+  messages_.push_back({++message_, kind, code, words});
+  if (messages_.size() > 5) messages_.erase(messages_.begin());
+}
+
+bool App::asking() const {
+  return quit_box_ || screen_ == kNotes || (screen_ == kGamePage && page_confirm_ && page_game_ >= 0) ||
+         (screen_ == kConfirm && !asked<core::Graphics>() && !std::holds_alternative<std::monostate>(asked_));
+}
+
 // The question on screen (core/questions.h); Vulkan's help is an error for a page, not one.
 std::optional<state::Question> App::question() {
   if (quit_box_) return core::question_of(core::Quit{quit_words(), quit_by_itself_});
@@ -252,18 +284,22 @@ std::optional<state::Question> App::question() {
   return asked<core::Graphics>() ? std::nullopt : confirm_question();
 }
 
-// notes_get's answer for the page that shows its WHAT'S NEW.
+// notes_get's answer: today's screens for the page that shows its WHAT'S NEW.
 std::optional<state::Notes> App::notes_answer() const {
-  using namespace upgrades::update;
   if (screen_ != kGamePage || !page_notes_ || page_confirm_ || page_game_ < 0) return {};
+  return notes_of(page_game_);
+}
+
+state::Notes App::notes_of(int i) const {
+  using namespace upgrades::update;
   state::Notes n;
-  const CatalogGame& e = entry(page_game_);
+  const CatalogGame& e = entry(i);
   std::string at = e.credit_url;
   if (at.rfind("https://", 0) == 0) at.erase(0, 8);
   n.credit = e.credit.empty() || at.empty() ? e.credit : e.credit + " " + at;
   static const char* const kKinds[] = {"text", "heading", "item", "blank"};
-  for (const upgrades::update::Notes& shown : notes_shown(page_game_, &n.words)) {
-    state::Notes::Version v{game_version(shown.tag), shown.tag == tag_of(page_game_), {}};
+  for (const upgrades::update::Notes& shown : notes_shown(i, &n.words)) {
+    state::Notes::Version v{game_version(shown.tag), shown.tag == tag_of(i), {}};
     for (const NoteLine& l : whats_new_lines(shown.text)) v.lines.push_back({kKinds[l.kind], l.text});
     n.versions.push_back(std::move(v));
   }
@@ -298,7 +334,7 @@ state::State App::fill() {
   if (kPmAt >= 0 && !o_.pm_write_dir.empty()) s.data_folders.push_back({entry(kPmAt).key, o_.pm_write_dir, true, elsewhere(o_.pm_write_dir, pm_usual())});
   const Window w = window();
   s.front = w.front, s.full_screen = w.full_screen, s.quiet = runs_.any() || w.hidden;
-  s.picking = picking(), s.asking = question().has_value();
+  s.picking = picking(), s.asking = asking();
 
   const std::string featured = featured_game();
   std::vector<int> games = shown_games();
@@ -318,13 +354,7 @@ state::State App::fill() {
     for (const settings::Key& k : settings::keys())
       if (k.id == r.id) s.settings.push_back({k.name, r.name, r.line, r.brief, settings::on(r.id), k.def != 0});
 
-  const auto* graphics = asked<core::Graphics>();  // Vulkan's help: an error, not a question (2.4)
-  const std::string& said = graphics ? graphics->words : status_;
-  if (state_said_ != said && !said.empty()) {
-    messages_.push_back({messages_.empty() ? 1 : messages_.back().id + 1, !graphics && status_good_ ? "good" : "bad", graphics ? "graphics" : "", said});
-    if (messages_.size() > 5) messages_.erase(messages_.begin());
-  }
-  state_said_ = said;
+  keep_message();
   s.messages = messages_;
   return s;
 }

@@ -40,8 +40,8 @@ target_link_libraries(one_family_tests PRIVATE rekit rekit_test_build rekit_laun
 set_target_properties(one_family_tests PROPERTIES CXX_STANDARD 20)
 add_dependencies(one_family_tests zephyr zephyr_forgot kite)
 
-if(NOT WIN32)  # every run watched for reads and writes out of bounds
-  foreach(t rekit_launcher zephyr zephyr_forgot)
+if(NOT WIN32)  # every run watched for reads and writes out of bounds: all of the launcher or none, they share containers
+  foreach(t rekit_launcher_core rekit_launcher_update rekit_launcher_app rekit_launcher zephyr zephyr_forgot)
     target_compile_options(${t} PRIVATE -fsanitize=address)
   endforeach()
   target_link_options(zephyr PRIVATE -fsanitize=address)

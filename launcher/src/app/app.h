@@ -38,6 +38,7 @@
 #include "core/played.h"
 #include "core/questions.h"
 #include "core/runs.h"
+#include "core/store.h"
 #include "frontend/sdl/family.h"
 #include "frontend/sdl/family_games.h"
 #include "frontend/sdl/file_work.h"
@@ -165,6 +166,17 @@ class App {
   void leave(const std::function<void()>& waiting);  // before the end; `waiting`: a game started from this AppImage runs on
   bool done() const { return done_; }
 
+  // ---- by name: what a page and a terminal ask for (docs/plan-launcher-pages.md, 2.3 and 2.4; actions.cpp) ----
+  // Every action is answered once, by JSON: at once, or when what it asked the player is answered. The first one says
+  // that no screen of ours is open: what is left open then goes back to the games by itself.
+  using Give = std::function<void(const std::string& answer)>;
+  void act(const std::string& name, const std::string& input, Give give);
+  std::optional<state::Question> question();
+  bool answer(const std::string& question, const std::string& choice);  // false: it isn't the one open, or has no such choice
+  static constexpr const char* kChangeFolder = "change_folder";         // a choice of every question that names a folder
+  state::State fill();
+  static int button_of(const std::string& question, const std::string& choice);  // kBack: a plain way back
+
  protected:
   void stop();  // a quit never waits on the network
 
@@ -185,6 +197,8 @@ class App {
   virtual std::string fitted(const std::string& s, int size, int width) const { return (void)size, (void)width, s; }  // a path or name with its middle cut out
   virtual std::vector<std::string> wrapped(const std::string& s) const { return {s}; }  // an update's notes, a log line each
   virtual bool let_to_front(SDL_Process* game) { return (void)game, false; }  // over the launcher's window
+  virtual void open(const std::string& target) { (void)target; }  // a folder, or an address in the player's browser
+  virtual void set_full_screen(bool on) { (void)on; }
   virtual void crash_box(const std::string& title, const std::string& words) { (void)title, (void)words; }
   struct Window { bool front = false, full_screen = false, hidden = true; };
   virtual Window window() const { return {}; }
@@ -272,9 +286,8 @@ class App {
   static bool featured_new(const std::string& key);
   std::string kept_words(int width) const;
   std::string original_line();  // a card fetching its game files: the stage it is at
-  // Everything the screens show, as data (BT-195, launcher_state.h; state.cpp). Filled for MW3_LAUNCHER_STATE
-  // (checks) alone so far.
-  state::State fill();
+  // Everything the screens show, as data (BT-195, launcher_state.h; state.cpp): fill()'s parts.
+  std::vector<state::Can> offers(int i, const state::Game& g, const std::string& missing);
   state::Game fill_game(int i, const std::string& featured);
   void fill_jobs(state::State* s);
   std::optional<state::Finder> fill_finder();
@@ -283,9 +296,35 @@ class App {
     return controllers_.device() ? "Esc on the keyboard stops it." : "Every key is the game's here: CANCEL with the mouse or a controller's " + pad_back_words() + ".";
   }
   bool disc_adds() const { return files_pm_ ? pm_lacks_music_ || pm_lacks_sounds_ : lacks_music_ || lacks_movies_; }  // ADD FROM MY DISC is offered
-  std::optional<state::Question> question();
+  bool asking() const;  // question() has one
   std::optional<state::Notes> notes_answer() const;
+  state::Notes notes_of(int i) const;
+  void keep_message();
+  void add_message(const std::string& kind, const std::string& code, const std::string& words);
   std::vector<state::Message> messages_;  // the last five status lines
+  int message_ = 0;                       // the last one's id
+  // An action asked for by name that is not answered yet (actions.cpp). One at a time asks the player anything.
+  struct Actions;
+  struct Wanted {
+    std::string name, input;
+    int game = -1;
+    std::vector<Give> gives;   // asked for again meanwhile: the same answer
+    int job = 0;               // the last job when it began: a later one is its own
+    std::string status;        // the status line then
+    bool picks = false;        // the system's file window is open for it
+    bool said_no = false, held = false;
+  };
+  std::optional<Wanted> wanted_;
+  std::vector<Give> checks_wanted_, quits_wanted_;
+  std::vector<std::pair<int, Give>> notes_wanted_;
+  bool by_name_ = false;
+  std::string refusal_;  // the name of the last refusal said
+  void settle();         // what has come to its end is answered
+  bool still_open() const;
+  std::string refused(const std::string& code, const std::string& words);  // the answer, and its message
+  void leave_screens();
+  bool box_open() const { return upd_box_ != kNoBox && !(by_name_ && upd_box_ == kEndBox); }  // by name its rows stay, over nothing
+  core::Store store_;
   std::string state_said_, state_saved_;  // the status line as last filled; the last line written
   int header_game() const;
   void dropped(const std::string& path);
@@ -446,7 +485,8 @@ class App {
   bool kit_serves(int i) const {  // MechWarrior 1 Remake's too (b5)
     return i >= 0 && !own_path(i) && games_[i].known && games_[i].status.setup >= rekit::kServedSetup;
   }
-  void open_kit_files(int i, bool play);
+  void open_kit_files(int i, bool play, bool wait);
+  void open_kit_files(int i, bool play) { open_kit_files(i, play, !by_name_); }
   void kit_ready(int i, bool play, const std::string& summary);
   // The games here, and what each program says of itself (core/games.h): MechWarrior 3's and Pirate's Moon's too, for
   // their panels (b2, docs/launcher-split.md). Always asked on a thread; asks_collect takes the answers each frame. At
@@ -609,6 +649,7 @@ class App {
   void read_places(int i);
   bool gone(int i);
   void clear_old_files(const std::string& own, const char* what);
+  void read_own_rest();          // own_rest_, for the page's game
   std::string own_files(int i);  // the game files UNINSTALL may remove with the program (see its definition)
   core::Newest checks_;
   // The catalog fetched while open (2026-11-27, docs/launcher.md, A catalog fetched while open): one fetch at a time on

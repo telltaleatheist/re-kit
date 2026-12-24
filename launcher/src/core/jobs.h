@@ -93,6 +93,7 @@ class Jobs {
       : games_(games), ask_(std::move(ask)), ending_(std::move(ending)) {}
 
   Job& begin(Job::Kind kind, int game = -1, Job::Line line = Job::kPlayer);  // one still going in its line is stopped first
+  int last() const { return last_; }  // the last one begun: its id, 0 none
   Job* now(Job::Line line = Job::kPlayer) const { return now_[line].get(); }  // null: none
   // The line's job done and its game's answer in: its end run. False: not yet.
   bool finish(Job::Line line = Job::kPlayer);

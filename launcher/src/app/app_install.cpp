@@ -452,8 +452,11 @@ void App::ask_where(core::Where::What what, int i, const std::string& folder, co
 
 void App::fetch_files(int i) {
   original_state_changed(i), original_auto_ = true;
-  if (get_original(i)) return;
-  original_auto_ = false;
+  if (get_original(i)) {
+    if (by_name_ && screen_ == kConfirm) asked_ = {}, screen_ = kMain, changed();  // asked where: answered
+    return;
+  }
+  original_auto_ = false, refusal_ = catalog_.start_waits() ? "busy" : "failed";
   if (screen_ == kConfirm) asked_ = {}, screen_ = kGamePage;  // asked where, and nothing to fetch after all: its page says why
   changed();
 }
@@ -751,7 +754,7 @@ void App::original_state_changed(int i) {
 // MW3_LAUNCHER_AUTO_ORIGINAL=1 (checks) or a live check, so no other check fetches anything it did not ask for.
 bool App::auto_original() {
   if (catalog_.start_waits()) return false;
-  if (work() || wait_.on() || screen_ != kMain || picking() || upd_box_ != kNoBox || group_.needs_wait()) return false;
+  if (work() || wait_.on() || screen_ != kMain || picking() || wanted_ || box_open() || group_.needs_wait()) return false;
   if (o_.check && !sdlfe::family::sdl_env("LAUNCHER_AUTO_ORIGINAL") && !live_check()) return false;
   for (int i = 0; i < upgrades::update::game_count(); ++i) {
     if (original_tried_[i] || game_bin(i).empty() || running(i) || games_.asking(i) || !games_[i].known) continue;
@@ -820,7 +823,7 @@ void App::file_checked(const core::FilePicked& file, const sdlfe::games::FileChe
   using FC = sdlfe::games::FileCheck;
   if (check.kind == FC::kMatches) return install_file_go(file);
   if (check.kind == FC::kMismatch) {
-    status_ = check.words, status_good_ = false, screen_ = kMain;
+    status_ = check.words, status_good_ = false, screen_ = kMain, refusal_ = "damaged";
     changed();
     return;
   }

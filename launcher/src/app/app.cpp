@@ -88,6 +88,7 @@ bool App::first_notes() {
 void App::answers() {
   games_.frame();
   asks_collect();
+  settle();
 }
 
 void App::step() {
@@ -120,11 +121,14 @@ void App::step() {
   }
   auto_original();
   check_presses();
+  settle();
   runs_.look();
+  settle();
 }
 
 void App::leave(const std::function<void()>& waiting) {
   finder_.leave(), controllers_.leave(), jobs_.leave();
+  settle();
   runs_.leave(waiting);  // quit while a game runs: it goes on, we stop watching, but not from under one in this AppImage
 }
 
@@ -377,6 +381,8 @@ void App::auto_update_games() {
 
 bool App::began(const core::Started& s) {
   const std::string words = s.refused ? s.refused->words : s.held;
+  if (s.refused) refusal_ = s.refused->code;
+  if (wanted_) wanted_->held = !s.held.empty();
   if (!words.empty()) status_ = words, status_good_ = !s.refused || s.refused->good, changed();
   return s.job != 0;
 }
@@ -460,6 +466,7 @@ std::string App::output_file(int i, const char* end) const {
 
 void App::told(const std::optional<core::Refused>& no) {
   if (!no) return;
+  refusal_ = no->code;
   if (no->code == "too_old") return older_game(own_files_game());  // b6: only a game that serves its setup
   if (!no->words.empty()) status_ = no->words, status_good_ = no->good, std::printf("mw3: launcher: %s\n", status_.c_str());
   changed();
@@ -522,9 +529,10 @@ int App::header_game() const {
 
 // A picked path: what the button that asked does with it.
 void App::picked(int what, const std::string& path) {
+  if (wanted_) wanted_->picks = false;
   // Before Windows 10 1903 such a name cannot be used (docs/program.md, Names on Windows).
   if (!own::narrow_paths_utf8() && !std::all_of(path.begin(), path.end(), [](char c) { return static_cast<unsigned char>(c) < 0x80; })) {
-    status_ = "This version of Windows needs a folder with plain English letters in its name.", status_good_ = false;
+    status_ = "This version of Windows needs a folder with plain English letters in its name.", status_good_ = false, refusal_ = "bad_input";
     changed();
     return;
   }
@@ -533,7 +541,7 @@ void App::picked(int what, const std::string& path) {
     if (!release_file(path)) return link_picked(path);
   }
   if (what == kInstallFile || what == kGameLocate) {  // its SHA256SUMS line looked for on the worker (the file may be large)
-    if (!began(installs_.check_file({path, "", what == kGameLocate ? page_game_ : -1}))) return;
+    if (!began(installs_.check_file({path, "", what == kGameLocate || by_name_ ? page_game_ : -1}))) return;
     screen_ = kWorking, changed();
     return;
   }
@@ -687,7 +695,7 @@ core::ControllersEvents App::controllers_events() {
     std::printf("mw3: launcher: controls: %s, %zu entries, file %s\n", upgrades::update::game_info(upgrades::update::game_at(i)).key, controllers_.entries(), controllers_.file().c_str());
     controls_opened(settings);
   };
-  on.not_opened = [this](int, const core::Refused& r) { status_ = r.words, status_good_ = r.good, changed(); };
+  on.not_opened = [this](int, const core::Refused& r) { status_ = r.words, status_good_ = r.good, refusal_ = r.code, changed(); };
   on.starts = [this](int device) { controls_starts(device); };
   on.learn = [this](size_t n, const std::string& mapping) { return controls_learn(n, mapping); };
   on.asks = [this] { controls_asks(); };
@@ -701,7 +709,7 @@ core::ControllersEvents App::controllers_events() {
 void App::open_controls(int i) {
   if (!ctl_offered(i)) return;
   if (const auto no = controllers_.open(i)) return told(no);
-  controllers_.wait();  // today's screens have no picture of an open question
+  if (!by_name_) controllers_.wait();  // today's screens have no picture of an open question
 }
 
 // A file or a folder dropped on the window (2026-11-24): what this screen's picker would have answered.
@@ -978,7 +986,7 @@ void App::activate(int id) {
       if (!where.folder.empty()) {
         std::string error;
         if (!sdlfe::games::claim_game_folder(where.folder, upgrades::update::game_at(i), &error)) {
-          status_ = (where.what == core::Where::kFiles ? "Nothing was downloaded: " : "Nothing was installed: ") + error + ".", status_good_ = false;
+          status_ = (where.what == core::Where::kFiles ? "Nothing was downloaded: " : "Nothing was installed: ") + error + ".", status_good_ = false, refusal_ = "no_write";
           std::printf("mw3: launcher: %s\n", status_.c_str());
           changed();
           break;

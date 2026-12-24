@@ -59,6 +59,20 @@ A small set of functions given to it at the start, so tests and the terminal can
 Running programs and fetching stay direct calls. Today's tests already swap those with stand-in programs and `file://`
 addresses, which tests more of the real code than a fake would.
 
+**All of it together since step 14 (BT-215):** `launcher/src/app`, library `rekit_launcher_app`, class `App`. It is the
+launcher without a screen: the core's parts, what holds them together, the state, and every action by name
+(`actions.cpp`). It links SDL for processes, files and time, and nothing that draws: no RmlUi, no window, not rekit_sdl.
+Today's screens are a class over it (`Launcher` in launcher.cpp), and so will the pages' window and the commands be. What
+a screen does for it are hooks named for what they mean: the file and folder windows, opening a folder or a link, full
+screen, coming to the front.
+
+**An action by name** goes in with `act(name, input, give)`, and `give` is called once with the answer, soon or when
+the player has answered. One that can ask something has the place alone: while a question or the file window is open,
+another is refused as `busy`; one that only waits for a program's answer gives way to the next and gets `canceled`. The
+same one asked for twice gets the one answer. `answer(question, choice)` takes what the player chose; its choice
+`change_folder` opens the folder window over a question with a folder. Nothing by name waits on the thread for a program,
+but for the status of a game just installed, or just picked, when nothing else may go on.
+
 **The data folder comes with each call,** as do the catalog's addresses and the switches: a part never keeps them from
 the start. The player can move the folder while the launcher is open, and a kept path would go on writing to the old one.
 
@@ -156,7 +170,9 @@ Quitting keeps today's rule: network asks are stopped, not waited for.
 
 ### 1.4 Testing without a window
 
-A new test program in the kit, `rekit_launcher_core_tests`. The launcher's tests all live in the hub now, though its
+Two test programs in the kit: `rekit_launcher_core_tests` for each part, and since step 14 `rekit_launcher_app_tests`
+(`launcher/tests/app`), with a small family of its own, for every action by name. It links the app library alone. The names
+come from the interface's own table, so one added there without an answer here fails a test. The launcher's tests all live in the hub now, though its
 code is here. Each test gets a scratch folder, stand-in games (small programs that answer `--status` and `--setup`, as
 the hub's tests have), `file://` addresses, a clock it moves and a list of answers. It calls an action by name, ticks
 until quiet, and compares the state as JSON. The terminal's `--json` prints the same shapes, so the finished program can
@@ -209,7 +225,7 @@ in the hub); log lines stay.
 | 11 | **Runs (BT-214):** play, configure, watching and how a game ended; `last_played` | starts_mw3_as_its_own_program, stays_when_the_game_fails_or_is_slow, says_why_*, waits_for_the_game_in_an_appimage, tells_a_game_its_update, `launcher_configure_*` | Medium: the Linux package's mount | 3 |
 | 12 | **The launcher's own update and the data folder's move (BT-214).** The old update screen went (`kUpdateScreen`, `kSelfUpdate`, `kUpdateNotNow`, `show_update`, the "update" shot): no player reached it; an own update that fails outside UPDATE ALL's box ends on the main screen | `sdl_update_*`, updates_all | Medium: a broken own update strands players. sdl_update isn't changed | 3 |
 | 13 | **Controllers,** and A and B by their printed letter, with the kit's setup screen and in-game menu | `launcher_controllers_page_*`, `launcher_pad_*`. New: a virtual controller with a Switch Pro's numbers | Low; players with a Nintendo controller must be told in the release notes | 3 |
-| 14 | **The core stands alone.** Its own library that links no RmlUi, actions by name, the windowless test program with a test for every action. `activate()` is a table from button to action; launcher.cpp is only the RmlUi screens | The new tests, all pictures | Medium: whatever still reaches across shows here, as link errors | 5 |
+| 14 | **The core stands alone (BT-215).** `launcher/src/app`, a library that links no RmlUi, actions by name, the windowless test program with a test for every action; launcher.cpp is only the RmlUi screens. Today's screens still press buttons (`activate()`); one table (`button_of`) says which button each question's choice is, for both | The new tests, all pictures | Medium: whatever still reaches across shows here, as link errors | 5 |
 | 15 | **Locks,** and an open launcher seeing what another changed | New: two copies at once, one killed while it holds a lock | Medium: on Windows and network folders | 3 |
 | | **Together** | | | **59** |
 

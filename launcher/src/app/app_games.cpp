@@ -131,12 +131,13 @@ bool App::gone(int i) {
   resolve_game(i, true);
   status_ = games_[i].source == kNoCopy ? std::string(g.name) + " was removed outside the launcher: it is not installed now."
                                   : std::string(g.name) + "'s copy at " + bin + " is gone: the other copy here is used now.";
-  status_good_ = false;
+  status_good_ = false, refusal_ = "not_installed";
   return true;
 }
 
 // A game's page, from its panel's gear (2026-11-24, docs/launcher.md, A game's page).
 void App::open_game_page(int i) {
+  if (by_name_) return page_game_ = i, page_confirm_ = false, files_page_ = -1, screen_ = kMain, changed();
   page_game_ = i, page_confirm_ = false, files_page_ = -1, status_.clear(), screen_ = kGamePage;
   gone(i);  // removed outside the launcher since it last looked: the page shows what is here now
   // WHAT'S NEW once after an update (2.2.0): the version the page last knew installed against the one now.
@@ -293,11 +294,11 @@ void App::link_picked(const std::string& path) {
   std::string shown;
   if (const auto no = installs_.locate(i, path, &shown)) {
     if (no->code == "not_this_game" && kit_serves(i) && !game_bin(i).empty()) {  // perhaps the player's own copy of the game (2026-11-24: a .zip of it was picked here)
-      open_kit_files(i, false);
+      open_kit_files(i, false, true);
       if (screen_ == kSetupScreen) told(finder_.pick(path));
       return;
     }
-    status_ = no->words, status_good_ = no->good;
+    status_ = no->words, status_good_ = no->good, refusal_ = no->code;
     return changed();
   }
   status_ = games_[i].source == kLinked ? "Linked " + shown + ": PLAY starts it."
@@ -309,6 +310,7 @@ void App::link_picked(const std::string& path) {
 // UNLINK: the launcher forgets the copy (its folder is never touched) and does not link it again by itself.
 void App::unlink_game() {
   if (const auto no = installs_.unlink(page_game_)) {
+    refusal_ = no->code;
     if (!no->words.empty()) status_ = no->words, status_good_ = no->good, changed();
     return;
   }
@@ -339,6 +341,11 @@ void App::uninstall_go(bool files) {
   if (page_game_ < 0 || work() || !games_[page_game_].has_own) return;
   if (!began(installs_.uninstall({page_game_, files ? own_files(page_game_) : std::string()}))) return;
   screen_ = kWorking, changed();
+}
+
+void App::read_own_rest() {
+  const std::string own = own_files(page_game_);
+  own_rest_ = own.empty() ? rekit::InstallFiles() : rekit::install_files(own, sdlfe::games::kInstallMark);
 }
 
 core::Uninstall App::uninstall_asked(int width) {
@@ -454,13 +461,13 @@ void App::asks_collect(bool lay) {
     const core::PlayWait w = wait_;
     if (w.game() == i) wait_.end();
     if (w.game() == i && std::exchange(wait_said_, false) && !games_[i].known) {
-      status_ = asked_name(i) + " did not answer the launcher (see " + sdlfe::family::get().program + ".log).", status_good_ = false;
+      status_ = asked_name(i) + " did not answer the launcher (see " + sdlfe::family::get().program + ".log).", status_good_ = false, refusal_ = "no_answer";
       if (lay) std::printf("mw3: launcher: %s\n", status_.c_str());
     } else if (w.game() == i) {
       status_.clear();
     }
     if (!lay) continue;
-    const bool here = screen_ == kMain && !work() && !quit_box_ && upd_box_ == kNoBox && !picking();
+    const bool here = screen_ == kMain && !work() && !quit_box_ && !box_open() && !picking();
     if (w.game() == i && w.press() && here) {
       const bool own = w.press() == kMw3 || w.press() == kPm;  // these two start without an answer too: their own check says why
       if (!w.may_start(SDL_GetTicks(), in_sight())) {
@@ -504,7 +511,7 @@ void App::asks_wait() {
 // Pressed while its status is unknown: asked again, "Checking ..." meanwhile, pressed again once it answers.
 void App::not_answered(int i, int play) {
   if (!ask_later(i)) {
-    status_ = asked_name(i) + " is not installed here.", status_good_ = false;
+    status_ = asked_name(i) + " is not installed here.", status_good_ = false, refusal_ = "not_installed";
     return changed();
   }
   wait_.begin(i, play, SDL_GetTicks()), wait_said_ = true;

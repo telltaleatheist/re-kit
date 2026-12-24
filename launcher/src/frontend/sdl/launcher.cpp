@@ -10,7 +10,7 @@
 #include "core/runs.h"
 #include "frontend/sdl/launcher_state.h"
 #include "frontend/sdl/launcher_settings.h"
-#include "frontend/sdl/settings_list.h"
+#include "frontend/sdl/settings_buttons.h"
 #include "frontend/sdl/log_start.h"
 #include "frontend/sdl/sdl_focus.h"
 #include "frontend/sdl/launcher_folder.h"
@@ -210,27 +210,25 @@ struct Button {
   const std::string& log_name() const { return name.empty() ? label : name; }
 };
 
-// Each question's choices (core/questions.h) as this launcher's screens draw them: the press, where the document has it,
-// and its kind. One not listed is a plain way back.
+// Each question's choices (core/questions.h) as this launcher's screens draw them (App::button_of is the press): where the
+// document has it, and its kind. One not listed is a plain way back.
 struct ChoiceButton {
-  const char *question, *choice;
-  int id;
-  const char *group, *kind;
+  const char *question, *choice, *group, *kind;
 };
 constexpr ChoiceButton kChoices[] = {
-    {"use_files", "other", kPickOther, "found", ""},      {"use_files", "yes", kGo, "go", "amber"},
-    {"move_data", "yes", kMoveGo, "go", ""},              {"remove_old_data", "yes", kRemoveOld, "go", ""},
-    {"remove_old_data", "no", kKeepOld, "go", ""},        {"unchecked_file", "yes", kInstallFileGo, "go", ""},
-    {"where", "yes", kPlaceGo, "go", "amber"},            {"no_music", "yes", kPlayNoMusic, "plates", "amber"},
-    {"no_music", "file", kPickOther, "pick", ""},         {"no_music", "folder", kPickFolder, "pick", ""},
-    {"no_music", "no", kBack, "foot", ""},                {"needs", "yes", kNeedsGo, "go", "amber"},
-    {"graphics", "yes", kVulkanAgain, "go", ""},          {"before_play", "add", kAddDisc, "disc", ""},
-    {"before_play", "yes", kNotesOk, "foot", ""},         {"uninstall", "yes", kUninstallGo, "plates", ""},
-    {"uninstall", "all", kUninstallAll, "plates", ""},    {"uninstall", "no", kBack, "foot", ""},
-    {"quit", "no", kQuitStay, "quit", "amber"},           {"quit", "yes", kQuitStop, "quit", "flat"},
+    {"use_files", "other", "found", ""},      {"use_files", "yes", "go", "amber"},
+    {"move_data", "yes", "go", ""},              {"remove_old_data", "yes", "go", ""},
+    {"remove_old_data", "no", "go", ""},        {"unchecked_file", "yes", "go", ""},
+    {"where", "yes", "go", "amber"},            {"no_music", "yes", "plates", "amber"},
+    {"no_music", "file", "pick", ""},         {"no_music", "folder", "pick", ""},
+    {"no_music", "no", "foot", ""},                {"needs", "yes", "go", "amber"},
+    {"graphics", "yes", "go", ""},          {"before_play", "add", "disc", ""},
+    {"before_play", "yes", "foot", ""},         {"uninstall", "yes", "plates", ""},
+    {"uninstall", "all", "plates", ""},    {"uninstall", "no", "foot", ""},
+    {"quit", "no", "quit", "amber"},           {"quit", "yes", "quit", "flat"},
 };
 const ChoiceButton& choice_button(const std::string& question, const std::string& choice) {
-  static constexpr ChoiceButton kOther{"", "", kBack, "go", ""};
+  static constexpr ChoiceButton kOther{"", "", "go", ""};
   for (const ChoiceButton& c : kChoices)
     if (question == c.question && choice == c.choice) return c;
   return kOther;
@@ -597,7 +595,7 @@ void Launcher::layout() {
     for (const state::Question::Choice& c : q.choices) {
       const ChoiceButton& look = choice_button(q.id, c.id);
       if (q.folder && c.id == "yes") add(kInstallTo, "go", "CHANGE FOLDER");
-      Button& b = add(look.id, look.group, c.words, c.more);
+      Button& b = add(button_of(q.id, c.id), look.group, c.words, c.more);
       if (!*look.kind) continue;
       b.kind = look.kind;
       if (b.kind == "amber") first_focus = static_cast<int>(buttons_.size()) - 1;
@@ -986,8 +984,7 @@ void Launcher::layout() {
       removal_[i] = games_[i].linked.empty() ? sdlfe::games::Removal() : sdlfe::games::removal_of(games_[i].linked, upgrades::update::game_at(i));
       rows_.clear(), files_.clear();
       if (page_confirm_) {
-        const std::string own = own_files(i);
-        own_rest_ = own.empty() ? rekit::InstallFiles() : rekit::install_files(own, sdlfe::games::kInstallMark);
+        read_own_rest();
         add_choices(core::question_of(uninstall_asked(100)));
         break;
       }

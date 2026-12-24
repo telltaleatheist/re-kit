@@ -21,6 +21,7 @@ endif()
 add_library(rekit_launcher STATIC
   src/frontend/sdl/launcher.cpp
   src/frontend/sdl/launcher_ui.cpp
+  src/frontend/sdl/settings_buttons.cpp
   src/frontend/sdl/data_folder_start.cpp
   src/frontend/sdl/launcher_pins.cpp
   src/frontend/sdl/pad_input.cpp
@@ -54,6 +55,7 @@ set(REKIT_LAUNCHER_DIR ${CMAKE_CURRENT_SOURCE_DIR} CACHE INTERNAL "the launcher 
 # catalog, both built in as text, with the family's own sources (its hooks). VERSION is the program's (--version, the
 # update check); ASSETS_DIR its art's folder in a development build (a package carries its art beside the program);
 # PACKAGE a build for players.
+include(${CMAKE_CURRENT_LIST_DIR}/family_source.cmake)
 function(rekit_add_launcher target)
   cmake_parse_arguments(A "PACKAGE" "FAMILY;CATALOG;VERSION;ASSETS_DIR" "SOURCES" ${ARGN})
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${A_FAMILY} ${A_CATALOG})
@@ -68,22 +70,11 @@ function(rekit_add_launcher target)
     message(FATAL_ERROR "${A_FAMILY}: report_name \"${report_name}\": lowercase letters, digits and - only")
   endif()
   string(JSON sources GET "${family}" sources)
-  file(READ ${A_CATALOG} catalog)
-  # One raw literal each: MSVC takes up to 16380 bytes in one.
-  foreach(v family sources catalog)
-    string(LENGTH "${${v}}" n)
-    if(n GREATER 16000 OR "${${v}}" MATCHES "\\)rekit\"")
-      message(FATAL_ERROR "rekit_add_launcher: the ${v} text is ${n} bytes, or holds the literal's end: split the literal")
-    endif()
-  endforeach()
   if(NOT sources MATCHES "\"keys\"[ \t\r\n]*:[ \t\r\n]*\\[[ \t\r\n]*\"[0-9a-fA-F]")
     message(WARNING "${A_FAMILY}: its sources list no signing key: this build takes no fetched catalog (the built-in one only)")
   endif()
-  set(gen ${CMAKE_CURRENT_BINARY_DIR}/${target}_family)
-  file(CONFIGURE OUTPUT ${gen}/family_json.cpp
-       CONTENT "// Written by rekit_add_launcher from ${A_FAMILY}: do not edit.\nnamespace sdlfe::family {\nextern const char kFamilyJson[];\nconst char kFamilyJson[] = R\"rekit(@family@)rekit\";\n}  // namespace sdlfe::family\nnamespace upgrades::update {\nextern const char kBuiltinSources[];\nconst char kBuiltinSources[] = R\"rekit(@sources@)rekit\";\nextern const char kBuiltinCatalog[];\nconst char kBuiltinCatalog[] = R\"rekit(@catalog@)rekit\";\n}  // namespace upgrades::update\n"
-       @ONLY)
-  add_library(${target}_family OBJECT ${gen}/family_json.cpp ${A_SOURCES})
+  rekit_family_source(${CMAKE_CURRENT_BINARY_DIR}/${target}_family/family_json.cpp ${A_FAMILY} ${A_CATALOG})
+  add_library(${target}_family OBJECT ${CMAKE_CURRENT_BINARY_DIR}/${target}_family/family_json.cpp ${A_SOURCES})
   target_link_libraries(${target}_family PUBLIC rekit_launcher)
   set_target_properties(${target}_family PROPERTIES CXX_STANDARD 17)
   add_executable(${target} ${REKIT_LAUNCHER_DIR}/src/frontend/sdl/launcher_main.cpp $<TARGET_OBJECTS:${target}_family>)

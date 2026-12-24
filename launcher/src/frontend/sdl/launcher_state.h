@@ -27,6 +27,7 @@ struct Can {
   std::string action;
   bool can = false;
   std::string why;
+  std::string code;  // the refusal's name; not in the JSON
 };
 struct FileSet {
   std::string game, name;
