@@ -33,7 +33,7 @@ runs there, so there are no locks in the logic.
 | **State** | The numbered snapshot, who listens | new; takes over what `model()` works out |
 | **Games** | For each game: where its copy is, its record, what its program said, linked or ours, what blocks it | `resolve_games`, `find_link`, `gone`, `kit_refresh`, `ask_later`, `asks_collect`, `blocked`, `need_where`; `installed_`, `linked_`, `source_`, `kit_status_`, `later_`, `games_place_`, `files_place_` |
 | **Catalog** | The catalog in use, a fetched one that waits, newest versions, online or not | `start_catalog_fetch`, `take_catalog`, `start_games_check`, `take_games_check`, `recheck`, sdl_catalog; `checks_`, `self_check_`, `offline_` |
-| **Jobs** | The two lines, groups, progress, results | `core/jobs.h`, `job::Job`, `update_queue_`, `upd_rows_`, `next_update`, `BgGame`, `auto_original` |
+| **Jobs** | The two lines, groups, progress, results | `core/jobs.h`, `core/group.h`; still in the launcher: `job::Job`, `upd_rows_` (the box's rows and words), `auto_original` |
 | **Installs** | What each action was asked with, until its job ends; the updates that wait for their game to close | `core/installs.h`; still in the launcher: `get_original`, `needs_go`, `game_installed` |
 | **Finder** | One search for the player's own copy | `open_kit_files`, `kit_look`, `kit_looked`, `kit_install`, `find_copies_served`, `search`, `add_disc`; `kit_files_`, `kit_ask_`, `copies_`, `files_into_` |
 | **Questions** | The one open question and what it was asked about | `confirm_go_`, `ask_needs`, `ask_place`, `notes_once`, `Launcher::moved`'s ask |
@@ -105,8 +105,7 @@ today about ten "is it done?" flags are read every frame. The calls that stop th
   it from `games::file_work()`. The core's tests use stand-ins, which prove order, refusals and stops; what is on the
   disk afterwards is proven only in the hub, with the real code.
 - **What others do about it** is asked and told through `InstallEvents`, named for what happened ("the files will
-  change", "the install ended"). What stops a background update, fetches original files and starts the next waiting
-  download sits behind them, so step 9 changes who listens and not `Installs`.
+  change", "the install ended"). What fetches original files and goes on with a group sits behind them.
 - **A function missing from either** is looked for once, at the start: logged, and every action is refused, so it is
   never met half way through one.
 - **A refusal** has the interface's own name (plan-launcher-pages.md, 2.3) and today's words, empty where today says
@@ -251,13 +250,26 @@ starts no game after it (`Ended::alone`).
 | 15 | MechWarrior 3's or Pirate's Moon's look (`served_looked`): in use as it is, or the question | the question: puts_the_players_own_copy_in_use * |
 | 16 | Their own files installed (`served_installed`): `install=` or `pm_install=` saved before the copies are looked for, then in use | puts_the_players_own_copy_in_use * |
 
+**Several at once since step 9 (BT-213):**
+- **Two lines.** `core::Jobs` runs one job for the player and one in the background (`Job::kBackground`), which neither
+  shows on the bar nor hears CANCEL. The launcher's own quiet download stays beside them until step 12.
+- **One press, one group.** `core::GroupRun` begins a group's jobs one after another: UPDATE ALL's games and the launcher
+  (`kEach`: a failure stops none), or a game's needs and the game (`kNeeded`: a failure leaves out the rest). A new
+  game's original files belong to its own turn; if only they fail, the group goes on. The states are
+  plan-launcher-pages.md's (2.6). The launcher keeps the words and the box.
+- **A background update** (`Installs::update_by_itself`) downloads at once, then asks for its game (`Job::wait_to_put`).
+  It gets it (`Jobs::give`) when the game is closed, no PLAY waits for it and the player's job isn't on it. From then to
+  its end nothing stops it half way.
+- **Taken over** (`Jobs::take`) by an uninstall or a picked file, it is told to stop, and that work waits for it
+  (`end_first`). It may have gone in all the same, so its end runs after the other's, however that went: the game is
+  looked at again, and counted.
+
 **The folder marks** (`expect_claim`, `keep_claim`, `undo_claim`) are not in the ends but on the job's thread, at
 the end of each: leaves_a_stopped_installs_folder_as_it_was (a game's release, a kit game's own copy),
 leaves_the_folder_of_stopped_game_files_as_it_was * (9), puts_the_players_own_copy_in_use * (16).
 
 **Still read at an end from outside its job:** the screen it goes back to and what that screen is for (`disc_back_`,
-`from_files_`, `original_auto_`, and `files_pm_` in 15), UPDATE ALL's rows and the waiting downloads. They belong to the
-one work screen and to the groups (step 9).
+`from_files_`, `original_auto_`, and `files_pm_` in 15). They belong to the one work screen.
 
 **Closing.** Work still going when the run loop ends is told to stop and waited for (`Jobs::close`). If it went well
 all the same, its end runs up to where it would show, ask or start something: 5, 8, 9, 10f, 12 and 16 keep what they

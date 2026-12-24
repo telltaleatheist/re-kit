@@ -476,7 +476,9 @@ The other error codes: `failed` (anything else), `server`, `damaged`, `unsigned`
 `did_not_start`, `stopped` (a game ended at its start), `crashed`, `not_finished` (an update handed to a helper),
 `declined`, `canceled`, `busy` (this game is being changed, in the background too), `busy_elsewhere` (by another launcher or a command),
 `bad_input`, `unknown_action`. `locate` and `unlink` have no job of their own, but are refused as `busy` while one
-changes that game: looking for its copies then would read a half made one. `no_release`: nothing newer than the copy here, or no release at all.
+changes that game: looking for its copies then would read a half made one. A background update changes its game from the
+moment it is given the game, just before its files go in, until it has ended. While it only downloads, or waits for the
+game to close, both work. `no_release`: nothing newer than the copy here, or no release at all.
 
 A page asks twice for the same thing? It gets the job already there.
 
@@ -562,12 +564,29 @@ packages, and pressing PLAY again is the TRY AGAIN.
 - **One line of jobs for the player, one behind it for the background.** In each, one job runs and the rest wait in
   order. A player's press never waits for a background download, as today.
 - **Never two jobs on one game.** A press on a game the background is updating takes that job over: it moves into the
-  player's line. Canceling it then puts it back in the background rather than stopping it (BT-175's rule).
+  player's line. Canceling it then puts it back in the background rather than stopping it (BT-175's rule). *Not there
+  yet:* today such an UPDATE is refused as `busy`, "<Game> is updating in the background." The takeover comes with the
+  pages, as a story of its own. An uninstall or a picked file does stop the background's job, and begins once that has
+  ended: a job that is putting its files in finishes first, also when the player cancels or quits meanwhile.
 - **UPDATE ALL and an install with needed games** are several jobs with one `group`. A failure doesn't stop the rest of
   an UPDATE ALL; it does stop the games that needed the failed one. The launcher's own job comes last, and only starts
   by itself if nothing in the group failed.
+- **How each job of a group stands** is its `status`. Pages rely on these names, so they stay:
+
+  | `status` | Means | Its words |
+  |---|---|---|
+  | `waiting` | its turn hasn't come; after a failure, the launcher's own update, which waits for a press | |
+  | `working` | at work, or the background is at it and the group waits for that | the step |
+  | `done` | in place, and it stays whatever comes after | |
+  | `failed` | it changed nothing | `error.words`, why |
+  | `canceled` | by the player: the one at work undone, or one that had not begun | |
+  | `skipped` | left out: "it's running", "it's up to date already", "it updates once it's closed", or a game it needs could not be installed | why |
+
+  A game the player unticked in UPDATE ALL is no job of the group.
 - **Games running** are not jobs. A game that runs can't be changed. Its update waits (`held`).
-- **Cancel** works until the new files are being put in place; then `can_cancel` is false for that second or two.
+- **Cancel** works until the new files are being put in place; then `can_cancel` is false for that second or two (*not
+  there yet:* it stays true). Canceling a group stops the job at work and cancels those that wait. What is done stays. A
+  cancel that comes too late for the one at work keeps that one, and nothing after it starts.
 - **Quitting** stops jobs and undoes what was half done; games go on.
 
 ### 2.7 Mouse, keys and controller
