@@ -30,9 +30,9 @@ inline constexpr const char* kInstallMark = "mw3-install.txt";
 
 // The games folder: MW3_GAMES_DIR (checks), else per user: %LOCALAPPDATA%\BattleTech\games,
 // ~/Library/Application Support/BattleTech/games, $XDG_DATA_HOME (~/.local/share)/BattleTech/games (
-// 2026-11-22: the family's folder, no longer MicroProse/BattleTech). Empty for a hidden run (checks) without
+// 2026-11-22: the family's folder, no longer MicroProse/BattleTech). Empty for a check run (own::check_run) without
 // MW3_GAMES_DIR, so a check never sees the player's games.
-std::string root(bool hidden);
+std::string root(bool check);
 
 // The games folder of 1.3.x, <base>/MicroProse/BattleTech/games for `root`'s <base>/BattleTech/games: renamed to
 // `root` once in a package (rekit::move_once), the saved paths in `cfg` that named it following, and the empty
@@ -47,11 +47,11 @@ std::string program_in(const std::string& dir, u::Game g);
 
 // The game's folder L (2026-11-28, re-setup-kit's family folder; docs/launcher.md, The game's folder): where a copy
 // the launcher installs goes, its program directly in it, as a Setup's or a dmg's copy. MW3_GAMES_DIR/<Game> in the
-// checks, none for a hidden run without it, else rekit::family_root's (the recorded root, else the default; `why` its
+// checks, none for a check run without it, else rekit::family_root's (the recorded root, else the default; `why` its
 // fallback) /<Game>.
-std::string family_place(u::Game g, bool hidden, std::string* why = nullptr);
+std::string family_place(u::Game g, bool check, std::string* why = nullptr);
 // The folder every <Game> above is in. Asks nothing of the catalog, so it is safe before one is in use (BT-176).
-std::string family_folder(bool hidden, std::string* why = nullptr);
+std::string family_folder(bool check, std::string* why = nullptr);
 // A swap or a removal in g's folder L that a stop left part way, mended (only in a folder marked g's, or an older
 // launcher's <folder>/<key>): the new copy whole when its record is in, else the old one back; leftovers of ours
 // cleared. Only files the copy's own list names are deleted (BT-174; docs/launcher.md, The player's files).
@@ -65,8 +65,8 @@ std::string copy_dir(const std::string& place, u::Game g);
 bool can_place(const std::string& folder, u::Game g, std::string* why);
 
 // After an install into `folder` (L): its parent recorded as the family root (battletech-root.txt, by "launcher")
-// when rekit::may_record_run allows it; never in the checks (MW3_GAMES_DIR) or a hidden run.
-void record_family_root(const std::string& folder, bool hidden);
+// when rekit::may_record_run allows it; never in a check run.
+void record_family_root(const std::string& folder, bool check);
 // The launcher's older copy of g (`old`: an older launcher's <games>/<key> or <L>/<key>, put aside in L for the swap)
 // once its copy in `folder` (L) is in place (2026-11-28: "remove the old one, transfer old saves over"): removed when
 // L's program answers --status for g with its files ready, and only while `old` carries the launcher's record. Its data

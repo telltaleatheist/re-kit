@@ -32,7 +32,7 @@ std::string portable_root() {
 }
 
 std::string usual_folder(const char* game) {
-  if (const char* env = sdlfe::family::env("USUAL_FOLDER")) return env;
+  if (const char* env = sdlfe::family::env("USUAL_FOLDER"); env && *env) return env;
   if (!game) game = sdlfe::family::get().own_folder.c_str();
   // Portable (2026-11-30): the game's own portable folder, as the copy installed beside the launcher finds it
   // (<launcher folder>\<game>\user-data), so the launcher and the game share it as they share the usual one.
@@ -55,6 +55,20 @@ std::string usual_folder(const char* game) {
 #else
   return rekit::data_folder::family_move(dir, data_game(), false);
 #endif
+}
+
+bool check_run(bool hidden, bool shot) {
+  if (hidden || shot) return true;
+  for (const char* n : {"PREF_ROOT", "LAUNCHER_FRAMES", "LIVE_CHECK", "LAUNCHER_APP_ID", "USUAL_FOLDER", "GAMES_DIR"})
+    if (const char* v = sdlfe::family::env(n); v && *v) return true;
+  return false;
+}
+
+std::string check_run_lacks() {
+  const char *usual = sdlfe::family::env("USUAL_FOLDER"), *root = sdlfe::family::env("PREF_ROOT");
+  if ((usual && *usual) || (root && *root) || rekit::portable().on) return {};  // a portable copy has its own folder
+  return "a check run never uses the player's own folders: " + sdlfe::family::var("USUAL_FOLDER") + " is missing (a scratch folder in place of the usual " +
+         sdlfe::family::get().own_folder + " folder; or " + sdlfe::family::var("PREF_ROOT") + ", in place of the one all the games' are in). Not started.";
 }
 
 namespace {

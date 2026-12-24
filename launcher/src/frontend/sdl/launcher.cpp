@@ -1223,9 +1223,9 @@ void Launcher::resolve_games() {
   for (int i = 0; i < upgrades::update::game_count() && !o_.write_dir.empty(); ++i)
     games_place_[i] = cfg_path(o_.write_dir, std::string("games_") + upgrades::update::game_info(upgrades::update::game_at(i)).key),
     files_place_[i] = cfg_path(o_.write_dir, std::string("files_") + upgrades::update::game_info(upgrades::update::game_at(i)).key);
-  games_root_ = sdlfe::games::root_moved(sdlfe::games::root(o_.hidden), (fs::path(o_.write_dir) / sdlfe::family::get().settings_file).string());
+  games_root_ = sdlfe::games::root_moved(sdlfe::games::root(o_.check), (fs::path(o_.write_dir) / sdlfe::family::get().settings_file).string());
   for (int i = 0; i < upgrades::update::game_count(); ++i)
-    family_[i] = sdlfe::games::family_place(upgrades::update::game_at(i), o_.hidden, &family_why_[i]);
+    family_[i] = sdlfe::games::family_place(upgrades::update::game_at(i), o_.check, &family_why_[i]);
   if (!family_[0].empty())
     std::printf("mw3: launcher: games: the family folder: %s%s\n", fs::path(family_[0]).parent_path().string().c_str(),
                 family_why_[0].empty() ? "" : (" (" + family_why_[0] + ")").c_str());
@@ -1280,8 +1280,7 @@ void Launcher::resolve_game(int i, bool refresh) {
 // BattleTech/MechWarrior 1 Remake beside MechWarrior 3's, and MechWarrior 1 Rebuild since its 1.0.0, in its own there,
 // as Revenge Rebuild; read by path: the launcher never makes or moves them).
 std::string Launcher::record_folder(int i) {
-  // A check run (hidden, a shot) reads only folders it was given, never this computer's own.
-  const bool check = o_.hidden || !o_.shot.empty();
+  const bool check = o_.check;  // reads only folders it was given, never this computer's own
   if (i == 0) return o_.write_dir;
   if (i == 1) return check && !sdlfe::family::sdl_env("PM_WRITE_DIR") && !sdlfe::family::sdl_env("USUAL_FOLDER") ? std::string() : pm_wd();
   if (check && !sdlfe::family::sdl_env("USUAL_FOLDER")) return {};
@@ -1299,7 +1298,7 @@ void Launcher::find_link(int i) {
   linked_[i].clear(), linked_tag_[i].clear();
   const std::string prog = cfg_path(o_.write_dir, "link_" + key);
   const std::string skip = cfg_path(o_.write_dir, "unlinked_" + key);
-  const bool system = !o_.hidden && o_.shot.empty();
+  const bool system = !o_.check;
   if (!prog.empty()) {
     const std::string v = sdlfe::games::identify(prog, g, kit_game(i) || is_appimage(prog));
     if (!v.empty()) {
@@ -2694,7 +2693,7 @@ void Launcher::game_installed(const sdlfe::games::Done& d) {
   if (has_installed_[i]) catalog::keep(o_.write_dir, game_info(d.game).key);  // its entry kept should a catalog drop it
   if (!d.moved.words.empty()) finish_move(i, d.moved);
   if (has_installed_[i] && sdlfe::games::copy_dir(game_root(i), d.game) == game_root(i)) {  // in its folder L (2026-11-28)
-    sdlfe::games::record_family_root(game_root(i), o_.hidden);
+    sdlfe::games::record_family_root(game_root(i), o_.check);
     if (work_game_ < 0)  // from a file: an older launcher's copy in the games folder goes as an UPDATE's would
       if (const std::string older = sdlfe::games::copy_dir(games_root_, d.game); games_place_[i].empty() && older != games_root_)
         finish_move(i, sdlfe::games::finish_move(game_root(i), d.game, older, repoint(i)));
@@ -2846,7 +2845,7 @@ void Launcher::original_state_changed(int i) {
 bool Launcher::auto_original() {
   if (catalog_start_wait_) return false;
   if (work_ || screen_ != kMain || asking_ || ask_pending_ || upd_box_ != kNoBox || !update_queue_.empty()) return false;
-  if ((o_.hidden || !o_.shot.empty()) && !sdlfe::family::sdl_env("LAUNCHER_AUTO_ORIGINAL") && !live_check()) return false;
+  if (o_.check && !sdlfe::family::sdl_env("LAUNCHER_AUTO_ORIGINAL") && !live_check()) return false;
   for (int i = 0; i < upgrades::update::game_count(); ++i) {
     if (original_tried_[i] || game_bin(i).empty() || running(i) || checking(i) || !kit_known_[i]) continue;
     if (kit_status_[i].state != rekit::Status::kMissing || !can_fetch_original(i)) continue;
@@ -6762,12 +6761,12 @@ LauncherChoice Launcher::run() {
 // fetched meanwhile, on a thread, for the next start (a check run fetches first, from a stand-in only).
 // Why game `key` is on this computer, for the catalog's kept entries: its record in its folder (the one its INSTALL
 // picked, else any in the family's folder, else an older launcher's games folder), or a link to a program still there.
-static std::string game_here(const std::string& write_dir, const std::string& games_root, bool hidden, const std::string& key) {
+static std::string game_here(const std::string& write_dir, const std::string& games_root, bool check, const std::string& key) {
   std::error_code ec;
   const std::string place = cfg_path(write_dir, "games_" + key);
   for (const std::string& root : {place, games_root})
     if (!root.empty() && sdlfe::games::copy_of(root, key)) return "installed here";
-  if (const std::string family = sdlfe::games::family_folder(hidden); !family.empty())
+  if (const std::string family = sdlfe::games::family_folder(check); !family.empty())
     for (const auto& e : fs::directory_iterator(family, ec))
       if (e.is_directory(ec) && sdlfe::games::copy_of(e.path().string(), key)) return "installed here";
   const std::string link = cfg_path(write_dir, "link_" + key);
@@ -6782,9 +6781,9 @@ LauncherChoice run_launcher(const LauncherOptions& given) {
   sdlfe::games::clear_old_mounts();  // Mac: a disk image an earlier install's detach left (2.0.1)
   LauncherOptions o = given;
   if (!o.window_given) o.win_w = settings::whole(settings::kWindowWidth), o.win_h = settings::whole(settings::kWindowHeight);
-  const std::string games_root = sdlfe::games::root(o.hidden);
+  const std::string games_root = sdlfe::games::root(o.check);
   const catalog::Here here{o.write_dir, REKIT_LAUNCHER_VERSION, assets_dir(),
-                           [w = o.write_dir, games_root, hidden = o.hidden](const std::string& key) { return game_here(w, games_root, hidden, key); }};
+                           [w = o.write_dir, games_root, check = o.check](const std::string& key) { return game_here(w, games_root, check, key); }};
   const bool check_run = o.hidden || !o.shot.empty();
   catalog::at_start(here, check_run);
   LauncherChoice c;

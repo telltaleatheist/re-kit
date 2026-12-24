@@ -815,9 +815,9 @@ void detach_soon(const std::string&) {}
 int clear_old_mounts() { return 0; }
 #endif
 
-std::string root(bool hidden) {
+std::string root(bool check) {
   if (const char* d = sdlfe::family::env("GAMES_DIR")) return d;
-  if (hidden) return {};
+  if (check) return {};
 #if defined(_WIN32)
   const char* base = std::getenv("LOCALAPPDATA");
   if (!base || !*base) return {};
@@ -880,15 +880,15 @@ std::string program_in(const std::string& dir, u::Game g) {
   return {};
 }
 
-std::string family_place(u::Game g, bool hidden, std::string* why) {
-  const std::string root = family_folder(hidden, why);
+std::string family_place(u::Game g, bool check, std::string* why) {
+  const std::string root = family_folder(check, why);
   return root.empty() ? std::string() : (fs::path(root) / game_folder_name(g)).string();
 }
 
-std::string family_folder(bool hidden, std::string* why) {
+std::string family_folder(bool check, std::string* why) {
   if (why) why->clear();
   if (const char* d = sdlfe::family::env("GAMES_DIR")) return d;
-  if (hidden) return {};
+  if (check) return {};
   // A portable launcher's family root is its own folder (rekit/portable.h): nothing outside it, no record looked up.
   if (const rekit::Portable& p = rekit::portable(); p.on) return fs::path(p.data).parent_path().string();
   std::string w;
@@ -935,8 +935,8 @@ bool can_place(const std::string& folder, u::Game g, std::string* why) {
   return true;
 }
 
-void record_family_root(const std::string& folder, bool hidden) {
-  if (hidden || sdlfe::family::env("GAMES_DIR") || folder.empty() || !rekit::may_record_run(folder, false)) return;
+void record_family_root(const std::string& folder, bool check) {
+  if (check || sdlfe::family::env("GAMES_DIR") || folder.empty() || !rekit::may_record_run(folder, false)) return;
   const std::string root = fs::path(folder).parent_path().string();
   rekit::FamilyRoot was;
   if (rekit::read_family_root(&was) && was.root == root) return;

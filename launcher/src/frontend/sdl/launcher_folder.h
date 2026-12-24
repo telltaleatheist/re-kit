@@ -22,6 +22,12 @@ std::string portable_root();
 // MW3_PREF_ROOT (checks): SDL's pref path is <it>/<family>/<game> instead.
 std::string usual_folder(const char* game = nullptr);
 
+// A check run (BT-201): hidden, a shot, or started with one of the checks' variables. It never reads or writes the
+// player's own folders: no game looked for on this computer, no family record, no taskbar pins.
+bool check_run(bool hidden, bool shot);
+// Why a check run can't start, naming the variable missing; "" when it has a stand-in for the usual folder.
+std::string check_run_lacks();
+
 // `dir` set to the folder to use, through the pointer. One that cannot be used is said and asked about again (a
 // drive to connect), never replaced by a fresh folder: false when the player quits, or at once when `ask` is false.
 bool data_folder_at_start(std::string* dir, bool ask, bool* pointer = nullptr);

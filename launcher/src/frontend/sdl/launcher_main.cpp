@@ -165,6 +165,19 @@ int main(int argc, char** argv) {
   const rekit::Portable portable = rekit::portable_mode(own_dir().string());
   rekit::use_portable(portable);
   const bool write_dir_given = !o.write_dir.empty();
+  o.check = sdlfe::own::check_run(o.hidden, hidden_log);
+  if (const std::string lacks = o.check ? sdlfe::own::check_run_lacks() : std::string(); !lacks.empty()) {
+    sdlfe::RunLog refused;
+    if (write_dir_given && !hidden_log) {  // its log too: a Windows launcher has no console
+      std::error_code made;
+      fs::create_directories(o.write_dir, made);
+      if (!sdlfe::log_to_file(o.write_dir, sdlfe::family::get().program.c_str())) refused.open(o.write_dir, sdlfe::family::get().program.c_str());
+    }
+    std::printf("%s: %s\n", sdlfe::family::get().program.c_str(), lacks.c_str());
+    std::fflush(nullptr);
+    SDL_Quit();
+    return 2;
+  }
   o.write_dir_fixed = write_dir_given;
   bool pointer = false;  // --write-dir wins; else the usual folder, or the one its pointer names
   if (!write_dir_given && !sdlfe::own::data_folder_at_start(&o.write_dir, !hidden_log && !o.hidden, &pointer)) {
@@ -185,7 +198,7 @@ int main(int argc, char** argv) {
 #if defined(_WIN32)
   // The player's taskbar pins to a launcher copy that is gone, pointed here: only by the Setup's registered install,
   // so a portable or development copy never takes them (launcher_pins.h).
-  if (sdlfe::registered_scope()) {
+  if ((!o.check || sdlfe::family::env("PINS_DIR")) && sdlfe::registered_scope()) {
     wchar_t self[4096];
     const DWORD len = GetModuleFileNameW(nullptr, self, 4096);
     if (len > 0 && len < 4096) sdlfe::pins::repoint_missing(sdlfe::pins::start_dir(), fs::path(std::wstring(self, len)).u8string());

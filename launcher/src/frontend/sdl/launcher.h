@@ -52,6 +52,7 @@ struct LauncherOptions {
   std::vector<std::string> pm_args;
   std::vector<std::string> game_args;
   bool hidden = false;  // --hidden: the window never shown (checks), passed on to the game
+  bool check = false;   // own::check_run: never the player's own folders (BT-201)
   bool no_import = false;  // --no-import: no movie conversion here (passed on to the game)
   bool play = false;  // --launcher-play: MECHWARRIOR 3 pressed once the window is up (checks)
   bool quit_after_game = false;  // with play: quit when the game exits (checks)
