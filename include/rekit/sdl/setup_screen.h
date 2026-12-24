@@ -7,9 +7,9 @@
 // this computer is used at once, else the catalog's original files download at once, each in a small window (what
 // is coming, its size, the progress, CANCEL and USE MY OWN COPY INSTEAD); the game's files in, it ends ready. A look or
 // download that fails or is cancelled, the link, or no source turn it into the setup window, on GAME FILES: FOUND ON
-// THIS COMPUTER (USE THIS), USE MY OWN COPY (PICK A FILE, PICK A FOLDER, SEARCH AGAIN) and DOWNLOAD THEM. Choosing
-// again (files in use), a find to look at first and REKIT_SETUP_FIND open the setup window at once. It is always an
-// ordinary window, never fullscreen, so the system's pickers behave.
+// THIS COMPUTER (USE THIS), USE MY OWN COPY (PICK A FILE, PICK A FOLDER, SEARCH AGAIN) and, for a game that names one,
+// DOWNLOAD THEM. Choosing again (files in use), a find to look at first and REKIT_SETUP_FIND open the setup window at
+// once. It is always an ordinary window, never fullscreen, so the system's pickers behave.
 //
 // In a run no player is at (unattended(), pickers.h) no picker opens. The checks drive it through REKIT_SETUP_*:
 //   REKIT_SETUP_FRAMES=n        end (cancelled) after n frames
@@ -27,8 +27,8 @@
 //   REKIT_SETUP_DOWNLOAD=1      DOWNLOAD pressed once it is offered (a fresh setup with none found starts it anyway)
 //   REKIT_SETUP_ALLOW_FILE=1    file:/// addresses taken for the catalog and its sources (checks only)
 //   REKIT_SETUP_PREVIEW=download|copy|asking|files|needs-ask|needs-get|needs   a review's picture: the small window downloading, copying a
-//                               found copy or asking the catalog, or the setup window with a find and a download
-//                               offered, held with made-up numbers until REKIT_SETUP_FRAMES (nothing read or fetched)
+//                               found copy or asking the catalog, or the setup window with a find and (a game
+//                               that names one) a download offered, held with made-up numbers until REKIT_SETUP_FRAMES (nothing read or fetched)
 //   REKIT_SETUP_NEEDS=a,b,...  the needs' presses in order: download or later at the question; on the rows,
 //                               row<i>:get|search|folder|file and play (a folder or file through REKIT_SETUP_PICKER)
 //   RE_KIT_TEST=1               a game's test run: no network at all (only file:/// with REKIT_SETUP_ALLOW_FILE)
@@ -117,7 +117,7 @@ struct Game {
   // USB drives too (search.h, scan_usb). Off: neither.
   struct FileList {
     bool on = false;
-    bool folders = true;  // false: the game takes no folder, and PICK A FOLDER is left out
+    bool folders = true;  // false (`on` or not): the game takes no folder; no PICK A FOLDER, no words of one
     // Files shown besides the kit's kinds (disc images with a disc clue, archives), `program`, `rules.programs` and
     // `hints.known_files`: {".cia", ".3ds"}. Empty with `find` set: every file.
     std::vector<std::string> extensions;

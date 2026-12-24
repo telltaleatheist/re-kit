@@ -66,7 +66,7 @@ SetupResult serve_setup(const Game& g, const SetupOptions& o, const std::vector<
   const std::string ask = args.empty() ? std::string() : args[0];
   if (ask == "--describe") {
     m.ok = true, m.title = g.title, m.pick_words = detail::what_to_pick(g), m.find_sub = detail::find_sub(g);
-    m.find_words = detail::find_words(g), m.into = o.default_out;
+    m.find_words = detail::find_words(g), m.into = o.default_out, m.folders = g.file_list.folders;
     result.exit = kSetupReady;
     return send(m), result;
   }

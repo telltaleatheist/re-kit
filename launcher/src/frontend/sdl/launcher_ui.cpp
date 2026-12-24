@@ -412,6 +412,29 @@ struct LauncherUi::Impl {
     }
     return changed;
   }
+  // The find screen's words are the game's own, and some need more lines than the box a family's stylesheet gives them:
+  // the box then grows to hold them, and what is under it, down to BACK's row, moves down by as much.
+  void make_room() {
+    Rml::Element* box = m.screen == "find" ? doc->QuerySelector(".find .box") : nullptr;
+    if (!box) return;
+    const std::string key = m.words + "|" + std::to_string(renderer.scale);
+    if (box->GetAttribute<Rml::String>("room", "") == key) return;
+    box->SetAttribute("room", key);
+    std::vector<Rml::Element*> under;
+    for (int i = 0; i < box->GetParentNode()->GetNumChildren(); ++i)
+      if (Rml::Element* e = box->GetParentNode()->GetChild(i); e != box && !e->IsClassSet("foot")) under.push_back(e);
+    box->RemoveProperty(Rml::PropertyId::Height), box->RemoveProperty(Rml::PropertyId::MinHeight);
+    for (Rml::Element* e : under) e->RemoveProperty(Rml::PropertyId::MarginTop);
+    context->Update();
+    const float given = box->GetOffsetHeight();
+    box->SetProperty(Rml::PropertyId::MinHeight, Rml::Property(given, Rml::Unit::PX));
+    box->SetProperty(Rml::PropertyId::Height, Rml::Property(Rml::Style::Height::Auto));
+    context->Update();
+    const float more = std::ceil(box->GetOffsetHeight() - given);
+    if (more > 0)
+      for (Rml::Element* e : under) e->SetProperty(Rml::PropertyId::MarginTop, Rml::Property(more, Rml::Unit::PX));
+    context->Update();
+  }
   void light() {
     Rml::ElementList all;
     doc->QuerySelectorAll(all, "btn, .panel");
@@ -550,6 +573,7 @@ bool LauncherUi::update() {
     p_->fill(), p_->filled = true;
     p_->context->Update();
   }
+  p_->make_room();
   p_->light();
   p_->pulse();
   for (int k = 0; k < 3 && p_->fit(); ++k) p_->context->Update();

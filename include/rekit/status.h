@@ -101,6 +101,7 @@ struct SetupMessage {
   std::string where;    // --install: the folder now holding the game's files
   std::string summary;  // a sentence for the player
   std::string title, pick_words, find_sub, find_words;  // --describe: the find screen's words
+  bool folders = true;  // --describe: false, written only then: the game takes no folder (Game::file_list)
   // --copies (2026-11-25): before `done`, a line for each copy of the game on this computer (not done, no progress):
   // its folder, its data's version, whether it is the copy in use, and what the game would lack with it.
   std::string copy;     // the copy's folder; "" on any other line

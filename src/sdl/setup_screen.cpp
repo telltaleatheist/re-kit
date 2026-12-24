@@ -16,6 +16,7 @@
 
 #include "rekit/archive.h"
 #include "rekit/game_folder.h"
+#include "rekit/name_kept.h"
 #include "rekit/needs.h"
 #include "rekit/own_file.h"
 #include "rekit/sdl/child.h"
@@ -132,6 +133,13 @@ class Screen {
   void layout();
   void draw();
   void draw_head(int w, int h, int badge, int size);
+  // GAME FILES' boxes: each one's top and height, and the top its words and buttons are placed from.
+  struct FileRooms {
+    int found = 166, found_h = 92, found_in = 166, own = 270, own_h = 108, own_in = 270;
+    bool download = true;
+  } rooms_;
+  FileRooms file_rooms();
+  std::string status_words();
   void draw_files();
   void draw_progress(int x, int y, int w, bool small);
   void panel(int y, int h, const char* label);
@@ -249,7 +257,7 @@ class Screen {
   std::thread catalog_th_;
   std::mutex catalog_m_;
   std::atomic<bool> catalog_done_{false}, stop_{false};
-  bool catalog_wanted_ = false, catalog_asked_ = false, auto_download_ = false, allow_file_ = false;
+  bool catalog_asked_ = false, auto_download_ = false, allow_file_ = false;
   bool download_at_once_ = false;  // the first start with none found: the offer downloads as it comes
   std::vector<OriginalSource> catalog_answer_, offer_;  // the thread's answer; the sources offered
   std::string catalog_why_, original_dir_, downloaded_;  // downloaded_: the fetched file, deleted after its look/install
@@ -339,10 +347,11 @@ void Screen::layout() {
       case kFiles:
       case kAsking:
         screen_ = kFiles;
-        if (!found_here_.empty()) add(kUseFound, {kCx + kCw - 16 - 140, 196, 140, 40}, "USE THIS", kPrimary);
-        add(kPickFile, {kCx + 16, 332, 160, 36}, "PICK A FILE");
-        if (!g_.file_list.on || g_.file_list.folders) add(kPickFolder, {kCx + 188, 332, 160, 36}, "PICK A FOLDER");
-        add(kSearch, {kCx + (!g_.file_list.on || g_.file_list.folders ? 360 : 188), 332, 160, 36}, "SEARCH AGAIN");
+        rooms_ = file_rooms();
+        if (!found_here_.empty()) add(kUseFound, {kCx + kCw - 16 - 140, rooms_.found_in + 30, 140, 40}, "USE THIS", kPrimary);
+        add(kPickFile, {kCx + 16, rooms_.own_in + 62, 160, 36}, "PICK A FILE");
+        if (g_.file_list.folders) add(kPickFolder, {kCx + 188, rooms_.own_in + 62, 160, 36}, "PICK A FOLDER");
+        add(kSearch, {kCx + (g_.file_list.folders ? 360 : 188), rooms_.own_in + 62, 160, 36}, "SEARCH AGAIN");
         // The accent for the one suggested action: USE THIS when a copy was found, else DOWNLOAD.
         if (!offer_.empty()) add(kDownload, {kCx + kCw - 16 - 160, 414, 160, 40}, "DOWNLOAD", found_here_.empty() ? kPrimary : kPlain);
         break;
@@ -388,6 +397,8 @@ void Screen::layout() {
   say("screen %s: %s", name, labels);
   say("header %s", t_.header.empty() ? upper(g_.title) : t_.header);
   say("status %s", status_.empty() ? "(none)" : status_);
+  if (screen_ == kFiles && !small_)
+    if (const std::string shown = status_words(); shown != status_) say("status, on one line: %s", shown);
   if (screen_ == kFiles && !small_ && !o_.notice.empty()) say("notice %s", o_.notice);
   if (screen_ == kNeedAsk && small_ && !needs_asked_ && !work_) say("question %s", needs_question());
   if (screen_ == kNeeds && !small_)
@@ -479,32 +490,54 @@ void Screen::panel(int y, int h, const char* label) {
   title_.draw(ren_, label, 14, t_.accent, kCx + 16, y + 18, -1);
 }
 
+// The status line, the path in use in it shortened so that it is one line and the file's name can be read.
+std::string Screen::status_words() {
+  const size_t at = o_.in_use.empty() || body_.width(status_, 15) <= kCw ? std::string::npos : status_.find(o_.in_use);
+  if (at == std::string::npos) return status_;
+  std::string words = status_;
+  const int room = kCw - body_.width(words.erase(at, o_.in_use.size()), 15);
+  return words.insert(at, rekit::name_kept(o_.in_use, body_.fit(o_.in_use, 15, room, 3), room,
+                                           [this](const std::string& s) { return body_.width(s, 15); }));
+}
+
+// With no download to offer, two boxes share the three's room, below the words and the status whatever they need.
+Screen::FileRooms Screen::file_rooms() {
+  FileRooms r;
+  if (r.download = detail::offers_download(g_); r.download) return r;
+  const int skip = body_.line_skip(15), end = 478, gap = 12;
+  const size_t lines = body_.wrap(find_words(), 15, kCw).size(), status = body_.wrap(status_words(), 15, kCw).size();
+  r.found = std::max(r.found, 96 + 6 + static_cast<int>(lines + status) * skip - skip / 2 + 4);
+  const int spare = (end - gap - r.found - r.found_h - r.own_h) / 2;
+  r.found_h += spare, r.own = r.found + r.found_h + gap, r.own_h = end - r.own;
+  r.found_in = r.found + spare / 2, r.own_in = r.own + spare / 2;
+  return r;
+}
+
 void Screen::draw_files() {
   int y = 96;
   y += body_.draw_wrapped(ren_, find_words(), 15, t_.text, kCx, y, kCw, -1);
-  if (!status_.empty()) body_.draw_wrapped(ren_, status_, 15, status_good_ ? t_.good : t_.bad, kCx, y + 6, kCw, -1);
-  panel(166, 92, "FOUND ON THIS COMPUTER");
+  if (!status_.empty()) body_.draw_wrapped(ren_, status_words(), 15, status_good_ ? t_.good : t_.bad, kCx, y + 6, kCw, -1);
+  panel(rooms_.found, rooms_.found_h, "FOUND ON THIS COMPUTER");
   if (!found_here_.empty()) {
-    title_.draw(ren_, "A COPY OF " + upper(g_.title), 15, t_.ready, kCx + 16, 202, -1);
-    body_.draw(ren_, body_.fit(found_here_, 14, kCw - 200, 3), 14, t_.dim, kCx + 16, 226, -1);
+    title_.draw(ren_, "A COPY OF " + upper(g_.title), 15, t_.ready, kCx + 16, rooms_.found_in + 36, -1);
+    body_.draw(ren_, body_.fit(found_here_, 14, kCw - 200, 3), 14, t_.dim, kCx + 16, rooms_.found_in + 60, -1);
   } else {
     body_.draw(ren_, searched_ ? "No copy was found on this computer." : "SEARCH AGAIN looks on this computer.", 15, t_.dim,
-               kCx + 16, 214, -1);
+               kCx + 16, rooms_.found_in + 48, -1);
   }
-  panel(270, 108, "USE MY OWN COPY");
-  body_.draw(ren_, body_.fit("Pick " + what_to_pick() + ", or the folder it is installed in.", 15, kCw - 32), 15, t_.dim,
-             kCx + 16, 308, -1);
-  panel(390, 88, "DOWNLOAD THEM");
-  if (!offer_.empty()) {
-    const OriginalSource& o = offer_.front();
-    title_.draw(ren_, "THE ORIGINAL GAME FILES", 15, t_.text, kCx + 16, 424, -1);
-    body_.draw(ren_, body_.fit((o.note.empty() ? std::string("From the game's catalog") : "From " + o.note) + "  \xC2\xB7  " +
-                                   detail::megabytes(o.size), 14, kCw - 220),
-               14, t_.dim, kCx + 16, 448, -1);
-  } else {
-    body_.draw(ren_, catalog_asked_ ? "Asking the game's catalog..." : catalog_wanted_ ? "No download is available right now."
-                                                                                        : "This game offers no download.",
-               15, t_.dim, kCx + 16, 436, -1);
+  panel(rooms_.own, rooms_.own_h, "USE MY OWN COPY");
+  body_.draw(ren_, body_.fit(detail::own_words(g_), 15, kCw - 32), 15, t_.dim, kCx + 16, rooms_.own_in + 38, -1);
+  if (rooms_.download) {
+    panel(390, 88, "DOWNLOAD THEM");
+    if (!offer_.empty()) {
+      const OriginalSource& o = offer_.front();
+      title_.draw(ren_, "THE ORIGINAL GAME FILES", 15, t_.text, kCx + 16, 424, -1);
+      body_.draw(ren_, body_.fit((o.note.empty() ? std::string("From the game's catalog") : "From " + o.note) + "  \xC2\xB7  " +
+                                     detail::megabytes(o.size), 14, kCw - 220),
+                 14, t_.dim, kCx + 16, 448, -1);
+    } else {
+      body_.draw(ren_, catalog_asked_ ? "Asking the game's catalog..." : "No download is available right now.", 15, t_.dim, kCx + 16, 436, -1);
+    }
   }
   std::string notice = o_.notice;
   if (const size_t at = own_at_.empty() ? std::string::npos : notice.find(own_at_); at != std::string::npos)
@@ -941,8 +974,7 @@ void Screen::picked(int what, const std::string& path) {
 
 // The game's catalog asked for its original sources, on a thread of its own (the screen is usable meanwhile).
 void Screen::ask_catalog() {
-  if (g_.original_catalogs.empty() || g_.original_key.empty() || g_.catalog_keys.empty()) return;
-  catalog_wanted_ = true;
+  if (!detail::offers_download(g_)) return;
   std::vector<std::string> catalogs = g_.original_catalogs;
   if (kit_test_mode()) {  // a game's test run: no network (only a check's file:/// catalog)
     catalogs.erase(std::remove_if(catalogs.begin(), catalogs.end(),
@@ -1682,8 +1714,9 @@ void Screen::preview(const std::string& what) {
   o.note = "the Internet Archive", o.size = 625000000;
   if (what == "files") {
     found_here_ = (fs::path("C:/Games") / g_.title).make_preferred().string(), searched_ = true;
-    offer_ = {o};
-    status_ = "No game files are set up yet. Use the copy found here, pick your own, or download them.", status_good_ = true;
+    if (detail::offers_download(g_)) offer_ = {o};
+    status_ = std::string("No game files are set up yet. Use the copy found here") + (offer_.empty() ? " or pick your own." : ", pick your own, or download them.");
+    status_good_ = true;
     return layout();
   }
   if (what.rfind("needs", 0) == 0 && !g_.needs.empty()) {  // needs-ask, needs-get, needs: made-up rows

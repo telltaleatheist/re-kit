@@ -154,6 +154,16 @@ screen's words for what to pick. A game that sets none of these has the screen a
 was. `file_list.on` lets the screen show the kit's own file list where the system's
 file window is no use (The kit's own file list).
 
+GAME FILES shows only what the recipe says the game can do (BT-237). A recipe that
+names no download (`original_catalogs`, `original_key` and `catalog_keys`) has no
+DOWNLOAD THEM, and the other two boxes share its room; one that names a download that
+can't be had now keeps the box and says so. `file_list.folders = false`: no PICK A
+FOLDER and no word of a folder, here and in the launcher, which `--describe` tells
+(`"folders": false`, left out otherwise). The path in use is one line, cut in its middle
+so that the file's name stays whole (`rekit/name_kept.h`). In the launcher the find
+screen's words get up to six lines: their box grows past the stylesheet's three, and
+what is under it moves down.
+
 ## The launcher contract
 
 Each game program answers:
@@ -312,8 +322,8 @@ Nothing is fetched unless the catalog lists a source and the player asks.
   cancel, the link or no source opens the setup window (an ordinary
   window, never fullscreen, so the system's pickers behave) on GAME FILES:
   FOUND ON THIS COMPUTER (USE THIS), USE MY OWN COPY (PICK A FILE, PICK A
-  FOLDER, SEARCH AGAIN) and DOWNLOAD THEM. A game that already has its
-  files never opens the setup at all.
+  FOLDER, SEARCH AGAIN) and DOWNLOAD THEM (for a game that names one). A
+  game that already has its files never opens the setup at all.
 - **No source is offered no button (BT-63).** When the signed catalog has no
   `original` or `compact` for a game's entry (its `"downloads"` switched off),
   the first start goes straight to its pickers, and the Needs screen's row for

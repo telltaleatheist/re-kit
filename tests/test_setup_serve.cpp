@@ -116,6 +116,9 @@ TEST(setup_messages_round_trip) {
   EXPECT(rekit::parse_setup_message(rekit::setup_message_json(m), &b) && b.done && b.ok && b.in_place && !b.cancelled && b.path == m.path &&
          b.words == "w" && b.into == "i" && b.where == "x" && b.summary == "s" && b.title == "t" && b.pick_words == "p" &&
          b.find_sub == "f" && b.find_words == "q");
+  EXPECT(b.folders && rekit::setup_message_json(m).find("folders") == std::string::npos);  // every older game's answer
+  m.folders = false;
+  EXPECT(rekit::parse_setup_message(rekit::setup_message_json(m), &b) && !b.folders && b.find_words == "q");
   for (const char* bad : {"", "setup: font x", "{}", "{\"done\": true", "{\"done\": true} x", "[1]"}) EXPECT(!rekit::parse_setup_message(bad, &b));
   // In the status: told only when set, read back, and not there in an earlier game's.
   rekit::Status st, back;
@@ -157,6 +160,11 @@ TEST(setup_is_served_without_a_screen) {
   const Served d = ask(g, {"--describe"});
   EXPECT(d.r.exit == rekit::kSetupReady && d.last.ok && d.last.title == "Demo Game" && d.last.find_words.find("Demo Game needs your own copy") == 0 &&
          d.last.pick_words.find("DEMO.EXE") != std::string::npos && !d.last.find_sub.empty() && d.last.into == (fs::path(tmp("user")) / "install").string());
+  EXPECT(d.last.folders && d.last.find_words.find("the folder where it is installed") != std::string::npos);
+  Game file = g;  // one that takes no folder (BT-237): said so, and no word of one
+  file.file_list.folders = false;
+  const Served fd = ask(file, {"--describe"});
+  EXPECT(fd.last.ok && !fd.last.folders && fd.last.find_words.find("folder where") == std::string::npos && fd.last.find_sub.find("installed") == std::string::npos);
   const Served s = ask(g, {"--search"});
   EXPECT(s.r.exit == rekit::kSetupReady && s.last.ok && s.last.path == tmp("found"));
 

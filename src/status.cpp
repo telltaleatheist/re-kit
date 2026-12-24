@@ -214,6 +214,7 @@ std::string setup_message_json(const SetupMessage& m) {
                                {"where", &m.where}, {"summary", &m.summary}, {"title", &m.title}, {"pick_words", &m.pick_words},
                                {"find_sub", &m.find_sub}, {"find_words", &m.find_words}})
     if (!v->empty()) o += std::string(", \"") + key + "\": " + quoted(*v);
+  if (!m.folders) o += ", \"folders\": false";
   return o + "}";
 }
 
@@ -225,7 +226,7 @@ bool parse_setup_message(const std::string& json, SetupMessage* out) {
   if (r.i != json.size() || !r.scalars.count("done")) return false;
   SetupMessage m;
   m.done = r.scalars["done"] == "true", m.ok = r.scalars["ok"] == "true", m.cancelled = r.scalars["cancelled"] == "true";
-  m.in_place = r.scalars["in_place"] == "true";
+  m.in_place = r.scalars["in_place"] == "true", m.folders = r.scalars["folders"] != "false";
   m.fraction = std::atoi(r.scalars["at"].c_str()) / 1000000.0;
   m.stage = r.scalars["stage"], m.message = r.scalars["message"], m.path = r.scalars["path"], m.words = r.scalars["words"];
   m.into = r.scalars["into"], m.where = r.scalars["where"], m.summary = r.scalars["summary"], m.title = r.scalars["title"];

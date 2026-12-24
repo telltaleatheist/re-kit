@@ -13,6 +13,9 @@ std::string what_to_pick(const Game& g);
 std::string megabytes(uint64_t bytes);
 std::string find_sub(const Game& g);    // FIND THE GAME's second line
 std::string find_words(const Game& g);  // the find screen's sentences
+std::string own_words(const Game& g);   // USE MY OWN COPY's sentence
+// Whether the recipe names a download of the game's files at all (whatever a catalog answers now).
+bool offers_download(const Game& g);
 std::string found_words(const Game& g, const Found& f);
 
 // Whether the automatic search looks in Downloads (and on Windows and Linux the Desktop and Documents): only when it

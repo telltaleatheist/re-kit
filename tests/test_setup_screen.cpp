@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <memory>
 #include <stdexcept>
@@ -30,6 +31,7 @@
 #include "rekit/game_folder.h"
 #include "rekit/hash.h"
 #include "rekit/manifest.h"
+#include "rekit/name_kept.h"
 #include "rekit/needs.h"
 #include "rekit/sdl/pickers.h"
 #include "rekit/sdl/setup_screen.h"
@@ -143,6 +145,12 @@ Game demo(Run& run, bool install_fails = false) {
     return r;
   };
   return g;
+}
+
+// One that names a download of its files.
+Game downloads(Run& run) {
+  Game g = demo(run);
+  return g.original_catalogs = {"https://example.invalid/catalog.json"}, g.original_key = "demo", g.catalog_keys = {"a key"}, g;
 }
 
 SetupOptions options(Run& run, const std::string& user) {
@@ -708,7 +716,7 @@ TEST(setup_screen_default_look) {
   fs::create_directories(fs::path(shot).parent_path());
   env.set("REKIT_SETUP_SHOT", shot);
   env.set("REKIT_SETUP_PREVIEW", "files");
-  go(run, demo(run), Theme{}, options(run, tmp("u-default")));
+  go(run, downloads(run), Theme{}, options(run, tmp("u-default")));
   EXPECT(run.has("font the kit's Saira Condensed Bold") && run.has("font the kit's Saira Condensed Medium"));
   EXPECT(run.has("screen files: USE THIS, PICK A FILE, PICK A FOLDER, SEARCH AGAIN, DOWNLOAD, QUIT"));
   const Shot s(shot, 960, 540);
@@ -723,9 +731,126 @@ TEST(setup_screen_default_look) {
   Run run2;
   Theme t;
   t.accent = {10, 200, 90, 255};
-  go(run2, demo(run2), t, options(run2, tmp("u-default2")));
+  go(run2, downloads(run2), t, options(run2, tmp("u-default2")));
   const Shot s2(shot, 960, 540);
   EXPECT(s2.s && s2.at(783, 199) == 0xF2A51F);
+}
+
+namespace {
+// A game that takes one file, never downloads and reads it where it is (BT-237).
+Game one_file(Run& run) {
+  Game g = demo(run);
+  g.title = "The Kite Chronicles: A Wind Between Towers", g.program.clear(), g.rules.programs.clear();
+  g.file_in_place = true, g.file_list.on = true, g.file_list.folders = false, g.file_list.extensions = {".kite"};
+  return g;
+}
+// The furthest right pixel of `y0` to `y1` from `x0` to `x1` that isn't the box's inside or the window; -1 none.
+int last_ink(const Shot& s, int x0, int x1, int y0, int y1) {
+  for (int x = x1; x >= x0; --x)
+    for (int y = y0; y <= y1; ++y)
+      if (const int c = s.at(x, y); c != 0x141920 && c != 0x0B0E13) return x;
+  return -1;
+}
+}  // namespace
+
+// GAME FILES shows what the game's recipe has to offer (BT-237): no download named, no box of one, and the other two
+// have its room; one named and not to be had now (a test run asks no catalog) keeps its box and its words.
+TEST(setup_screen_a_download_box_only_for_a_game_that_names_one) {
+  const auto shot_of = [](const char* name, const std::function<Game(Run&)>& game, const char* preview, Run& run) {
+    Env env;
+    const std::string shot = tmp(std::string(name) + ".bmp");
+    fs::create_directories(fs::path(shot).parent_path());
+    env.set("RE_KIT_TEST", "1"), env.set("REKIT_SETUP_SHOT", shot), env.set("REKIT_SETUP_FRAMES", "2");
+    if (preview) env.set("REKIT_SETUP_PREVIEW", preview);
+    go(run, game(run), Theme{}, options(run, tmp(std::string("u-") + name)));
+    return shot;
+  };
+  constexpr int kInside = 0x141920, kWindow = 0x0B0E13, kEdge = 0x3C4552;
+  Run a, b, c;
+  const Shot none(shot_of("offers-none", [](Run& r) { return demo(r); }, nullptr, a), 960, 540);
+  const Shot offline(shot_of("offers-offline", downloads, nullptr, b), 960, 540);
+  const Shot found(shot_of("offers-none-found", [](Run& r) { return demo(r); }, "files", c), 960, 540);
+  EXPECT(none.s && offline.s && found.s);
+  if (!none.s || !offline.s || !found.s) return;
+  EXPECT(b.has("original: not asked (RE_KIT_TEST: no network)"));
+  EXPECT(offline.at(900, 384) == kWindow && offline.at(900, 390) == kEdge && offline.at(900, 400) == kInside);  // its box
+  EXPECT(last_ink(offline, 220, 900, 428, 446) > 300);                                                          // its words
+  for (const Shot* s : {&none, &found}) {  // two boxes: the second to where the third ended, no gap in it, nothing under its buttons
+    EXPECT(s->at(900, 384) == kInside && s->at(900, 390) == kInside && s->at(900, 477) == kEdge && s->at(900, 480) == kWindow);
+    EXPECT(last_ink(*s, 220, 900, 448, 474) == -1);
+  }
+  EXPECT(a.has("screen files: PICK A FILE, PICK A FOLDER, SEARCH AGAIN, QUIT"));
+  EXPECT(c.has("screen files: USE THIS, PICK A FILE, PICK A FOLDER, SEARCH AGAIN, QUIT"));
+}
+
+// A game that takes no folder: no PICK A FOLDER and no word of one, with the kit's own list or without it.
+TEST(setup_screen_no_folder_for_a_game_that_takes_none) {
+  for (const bool list : {true, false}) {
+    int ink[2] = {0, 0};
+    for (const bool folders : {false, true}) {
+      Run run;
+      Env env;
+      const std::string shot = tmp("no-folder.bmp");
+      fs::create_directories(fs::path(shot).parent_path());
+      env.set("REKIT_SETUP_SHOT", shot), env.set("REKIT_SETUP_FRAMES", "2");
+      Game g = one_file(run);
+      g.pick_words = "your own dump", g.file_list.on = list, g.file_list.folders = folders;
+      go(run, g, Theme{}, options(run, tmp("u-no-folder")));
+      EXPECT(run.has(std::string("screen files: PICK A FILE, ") + (folders ? "PICK A FOLDER, " : "") + "SEARCH AGAIN, QUIT"));
+      const Shot s(shot, 960, 540);
+      EXPECT(s.s != nullptr);
+      if (s.s) ink[folders] = last_ink(s, 220, 930, 348, 384);  // USE MY OWN COPY's sentence
+    }
+    EXPECT(ink[0] > 220 && ink[1] > ink[0] + 100);  // ", or the folder it is installed in"
+  }
+}
+
+// The path in use on one line, the start and the file's whole name kept, clear of the boxes; one that fits is as it is.
+TEST(setup_screen_a_long_path_in_use_shows_its_files_name) {
+  const std::string name = "Kite-Chronicles-A-Wind-Between-Towers(Europe)(En,Fr,De,Es,It).kite";
+  const std::string deep = "/Volumes/Archive/Handheld/Cartridge-dumps/Europe-and-Australia/Checked-against-the-list/";
+  for (const bool kite : {true, false}) {  // three lines of words, two boxes; and the older games' screen
+    Run run;
+    Env env;
+    const std::string shot = tmp("long-path.bmp");
+    fs::create_directories(fs::path(shot).parent_path());
+    env.set("REKIT_SETUP_SHOT", shot), env.set("REKIT_SETUP_FRAMES", "2");
+    SetupOptions o = options(run, tmp("u-long-path"));
+    o.in_use = deep + (kite ? name : "MechWarrior-3-with-every-expansion-and-map/install"), o.play_button = true;
+    go(run, kite ? one_file(run) : demo(run), Theme{}, o);
+    const std::string head = "status, on one line: In use: /Volumes/", tail = std::string(kite ? "/" + name : "/install") + ". Choose other files below, or PLAY to go on.";
+    std::string line;
+    for (const std::string& l : run.log)
+      if (l.rfind(head, 0) == 0) line = l;
+    if (line.empty()) run.dump();
+    EXPECT(line.size() > head.size() + tail.size() && line.compare(line.size() - tail.size(), tail.size(), tail) == 0 && line.find("...") != std::string::npos);
+    const Shot s(shot, 960, 540);
+    EXPECT(s.s != nullptr);
+    if (!s.s) return;
+    EXPECT(last_ink(s, 937, 959, 80, 530) == -1);        // nothing past the boxes' right edge
+    int box = 100;
+    while (box < 300 && s.at(500, box) != 0x3C4552) ++box;  // the first box's top, the line just above it
+    EXPECT(box < 300 && last_ink(s, 204, 935, box - 18, box - 2) > 880 && last_ink(s, 204, 935, box - 1, box - 1) == -1);
+  }
+  Run run;
+  Env env;
+  env.set("REKIT_SETUP_FRAMES", "2");
+  SetupOptions o = options(run, tmp("u-short-path"));
+  o.in_use = "/Games/Demo/install";
+  go(run, demo(run), Theme{}, o);
+  EXPECT(run.has("status In use: /Games/Demo/install.") && !run.starts("status, on one line"));
+}
+
+TEST(name_kept_in_a_shortened_path) {
+  const auto wide = [](const std::string& s) { return static_cast<int>(s.size()); };
+  using rekit::name_kept;
+  EXPECT(name_kept("/a/b/c.kite", "/a/b/c.kite", 20, wide) == "/a/b/c.kite");                      // it fits
+  EXPECT(name_kept("/one/two/three/c.kite", "/one...e/c.kite", 15, wide) == "/one...e/c.kite");    // the name is there already
+  EXPECT(name_kept("/one/two/three/abcdefgh.kite", "/one/tw...efgh.kite", 22, wide) == "/one/.../abcdefgh.kite");
+  EXPECT(name_kept("C:\\one\\two\\abcdefgh.kite", "C:\\on...gh.kite", 20, wide) == "C:\\...\\abcdefgh.kite");
+  EXPECT(name_kept("/one/two/abcdefgh.kite", "/o...kite", 12, wide) == "/o...kite");                // no room for the name
+  EXPECT(name_kept("/\xC3\xA9\xC3\xA9\xC3\xA9/abcdefgh.kite", "x", 21, wide) == "/\xC3\xA9.../abcdefgh.kite");  // whole characters
+  EXPECT(name_kept("In use: /one/two/abcdefgh.kite", "x", 28, wide, 11) == "In use: /on.../abcdefgh.kite" && name_kept("In use: /one/two/abcdefgh.kite", "x", 27, wide, 11) == "x");
 }
 
 // REKIT_SETUP_TEST_SHOTS=<dir> (a review, by hand): the screens saved there as BMPs, the setup window at 960x540 and
@@ -753,7 +878,7 @@ TEST(setup_screen_review_shots) {
       env.set("REKIT_SETUP_PREVIEW", "files");
       SetupOptions o = options(run, tmp("u-review"));
       o.width = 960 * scale, o.height = 540 * scale;
-      go(run, demo(run), t, o);
+      go(run, downloads(run), t, o);
     }
     {
       Run run;

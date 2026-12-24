@@ -2,7 +2,8 @@
 // The setup without a screen, for the launcher: a game started from it is set up on the launcher's own screens, the
 // recipe still the game's (DESIGN.md, The launcher contract). After `--setup`:
 //
-//   --describe                     the find screen's words (title, pick_words, find_sub, find_words), into
+//   --describe                     the find screen's words (title, pick_words, find_sub, find_words), into; folders false: the
+//                                  game takes no folder
 //   --search                       a copy found on this computer (path, "" none)
 //   --look <pick>                  what a pick holds: ok, words, into; or the summary why not; in_place: the game's own
 //                                  copy, set up already

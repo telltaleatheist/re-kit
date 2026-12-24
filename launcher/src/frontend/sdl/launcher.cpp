@@ -34,6 +34,7 @@
 #include <thread>
 
 #include "frontend/sdl/launcher_own.h"
+#include "rekit/name_kept.h"
 #include "rekit/portable.h"
 #include "frontend/sdl/sdl_update.h"
 #include "frontend/sdl/sdl_quit.h"
@@ -4274,7 +4275,7 @@ void Launcher::layout() {
       }
       if (kit_files_ >= 0 && kit_set_up(kit_files_)) {
         add(kPickFile, "find", "PICK A FILE", kit_ask_.find_sub);
-        add(kPickFolder, "pick", "PICK A FOLDER");
+        if (kit_ask_.folders) add(kPickFolder, "pick", "PICK A FOLDER");
       } else {
         add(kFind, "find", "FIND THE GAME",
             kit_files_ >= 0 ? kit_ask_.find_sub : kFindSub);
@@ -4284,7 +4285,7 @@ void Launcher::layout() {
           add(kData, "pick", "MY DATA FOLDER");
         } else {
           add(kPickFile, "pick", "PICK A FILE");
-          add(kPickFolder, "pick", "PICK A FOLDER");
+          if (kit_files_ < 0 || kit_ask_.folders) add(kPickFolder, "pick", "PICK A FOLDER");
         }
       }
       if (kit_files_ >= 0) {
@@ -4677,8 +4678,10 @@ UiModel Launcher::model() {
       if (!status_.empty()) break;
       m.status_kind = "use";
       if (kit_files_ >= 0) {
-        if (kit_set_up(kit_files_))
-          m.status = text_.fit("In use: " + (kit_status_[kit_files_].data.empty() ? std::string() : kit_status_[kit_files_].data + ", ") + kit_status_[kit_files_].where, 13, 480);
+        if (kit_set_up(kit_files_)) {
+          const std::string head = "In use: " + (kit_status_[kit_files_].data.empty() ? std::string() : kit_status_[kit_files_].data + ", "), all = head + kit_status_[kit_files_].where;
+          m.status = rekit::name_kept(all, text_.fit(all, 13, 480), 480, [&](const std::string& s) { return text_.width(s, 13); }, head.size() + 3);
+        }
       } else if (files_pm_ ? !pm_dir_.empty() : install_.ok) {  // GAME FILES: the one in use, and what it lacks
         m.status = text_.fit(files_pm_ ? pm_in_use() : in_use(), 13, 480);
       }
@@ -4812,8 +4815,8 @@ UiModel Launcher::model() {
     case kMain:  // the top line: right of BATTLETECH, 3 lines
       m.status = cut(m.status, 12, 768 - 46 - 12 - text_.width(m.heading, 30) - 20, 3, "top");
       break;
-    case kSetupScreen:  // the box (3 lines), the slot above FIND THE GAME (2)
-      m.words = cut(m.words, 13, 480, 3, "find words"), m.status = cut(m.status, 13, 480, 2, "find");
+    case kSetupScreen:  // the box (3 lines, growing to 6 where no disc button is in the way: make_room, launcher_ui.cpp), the slot under it (2)
+      m.words = cut(m.words, 13, 480, m.buttons.count("disc") ? 3 : 6, "find words"), m.status = cut(m.status, 13, 480, 2, "find");
       break;
     case kDataScreen:  // under the plates: two plates leave a line
       if (m.buttons.count("plates") && m.buttons["plates"].size() > 1) m.variant = "two";
@@ -6606,6 +6609,11 @@ LauncherChoice Launcher::run() {
     if (sdlfe::family::sdl_env("LAUNCHER_SHOT_GAME"))  // checks: where the banner's lines and buttons are drawn (BT-107)
       for (const char* s : {"#banner fit.title", "#banner .ver", "#banner btn", "#banner btn.gear img", "#banner btn fit.label", "btn.cover",
                             "btn.cover .name", "btn.cover .foot", "btn.cover fit.series", "#banner .desc", ".gamepage .tabs", ".gamepage .tabs btn"})
+        for (const std::string& b : ui_.boxes(s)) std::printf("mw3: launcher: box %s: %s\n", s, b.c_str());
+    if (screen_ == kSetupScreen)  // checks (BT-237): the words and the status as drawn, the words' box and what is under it
+      std::printf("mw3: launcher: find words: %s\nmw3: launcher: find status: %s\n", ui_.text(".find .box").c_str(), ui_.text(".find .slot").c_str());
+    if (screen_ == kSetupScreen)
+      for (const char* s : {".find .box", ".find .slot", ".find btn"})
         for (const std::string& b : ui_.boxes(s)) std::printf("mw3: launcher: box %s: %s\n", s, b.c_str());
     if (settings_open_)  // checks: where the gear and its panel's rows are drawn (BT-152)
       for (const char* s : {"#row btn", "#row btn.gear img", "#drop .box", "#drop btn.switch", "#drop btn.switch fit.label", "#drop btn.switch fit.sub",

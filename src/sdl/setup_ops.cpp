@@ -83,6 +83,8 @@ bool mac_guards(const std::string& file) {
 
 std::string what_to_pick(const Game& g) {
   if (!g.pick_words.empty()) return g.pick_words;
+  if (!g.file_list.folders && g.program.empty() && !has_disc_clue(g.rules))
+    return archives_supported() ? "the game's file, or a download holding it" : "the game's file";
   const std::string program = g.program.empty() ? "its program" : g.program;
   std::string s = has_disc_clue(g.rules) ? "a disc image, " : "";
   if (archives_supported()) s += "a download, ";
@@ -94,6 +96,9 @@ std::string find_words(const Game& g) {
   std::string show = discs ? (downloads ? "your disc, a disc image or download (.iso, .cue, .zip), or the folder where it is installed"
                                         : "your disc, a disc image (.iso, .cue), or the folder where it is installed")
                            : (downloads ? "a download (.zip, .7z) or the folder where it is installed" : "the folder where it is installed");
+  if (!g.file_list.folders)
+    show = discs ? (downloads ? "your disc, or a disc image or download (.iso, .cue, .zip)" : "your disc, or a disc image (.iso, .cue)")
+                 : (downloads ? "the game's file, or a download holding it (.zip, .7z)" : "the game's file");
   if (!g.find_show.empty()) show = g.find_show;
   // Public words name no "we" or "us" (2026-11-27).
   if (g.file_in_place)
@@ -102,6 +107,12 @@ std::string find_words(const Game& g) {
   return g.title + " needs your own copy of the game. Pick " + show +
          ". What the game needs is copied into your user folder; your own copy is left untouched.";
 }
+
+std::string own_words(const Game& g) {
+  return "Pick " + what_to_pick(g) + (g.file_list.folders ? ", or the folder it is installed in." : ".");
+}
+
+bool offers_download(const Game& g) { return !g.original_catalogs.empty() && !g.original_key.empty() && !g.catalog_keys.empty(); }
 
 std::string found_words(const Game& g, const Found& f) {
   if (g.describe) return g.describe(f);
@@ -119,6 +130,8 @@ std::string megabytes(uint64_t bytes) {
 
 std::string find_sub(const Game& g) {
   const std::string program = g.program.empty() ? "the game's program" : g.program;
+  if (g.find_sub.empty() && !g.file_list.folders)
+    return has_disc_clue(g.rules) ? "A disc image or a download (.zip .iso)" : archives_supported() ? "The game's file, or a download (.zip)" : "The game's file";
   return !g.find_sub.empty()      ? g.find_sub
          : has_disc_clue(g.rules) ? "A disc image, a download (.zip .iso), or " + program + " in an installed copy"
          : archives_supported()   ? "A download (.zip), or " + program + " in an installed copy"

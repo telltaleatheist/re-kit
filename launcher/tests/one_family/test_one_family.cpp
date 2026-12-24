@@ -25,9 +25,11 @@ namespace fs = std::filesystem;
 
 namespace {
 
-std::string read(const fs::path& p) {
+std::string read(const fs::path& p) {  // Windows' line ends as the others'
   std::ifstream in(p, std::ios::binary);
-  return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  std::string s((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  s.erase(std::remove(s.begin(), s.end(), '\r'), s.end());
+  return s;
 }
 bool has(const std::string& t, const std::string& w) { return t.find(w) != std::string::npos; }
 int count(const std::string& t, const std::string& w) {
@@ -224,6 +226,52 @@ TEST(one_family_launcher_shows_the_counts_switch_only_with_an_address) {
     std::ofstream(with, std::ios::binary) << "{\"" << key << "\": \"https://example.invalid/hit\", " << catalog.substr(catalog.find('{') + 1);
     const World::Ran r = w.start({{"ZEPHYR_BUILTIN_CATALOG_FILE", with.string()}}, settings);
     EXPECT(r.code == 0 && has(r.state, words) && has(r.state, other));
+  }
+}
+
+// The find screen of a game that takes one file, read where it is (BT-237): all its words, in a box that grows for them,
+// no PICK A FOLDER, and the file's whole name in the path in use. The other game's screen as it was.
+TEST(one_family_launcher_find_screen_follows_what_the_game_takes) {
+  World w("find");
+  w.link();
+  struct Box {
+    int x = 0, y = 0, w = 0, h = 0;
+  };
+  struct Screen {
+    World::Ran r;
+    std::vector<Box> box, slot, plates;
+  };
+  const auto find = [&] {
+    Screen s;
+    s.r = w.start({{"ZEPHYR_LAUNCHER_SHOT_SIZE", "1708x960"}}, {"--launcher-shot", (w.root / "shot.bmp").string(), "--launcher-screen", "files"});
+    size_t at = 0;
+    while ((at = s.r.log.find("box .find ", at)) != std::string::npos) {
+      const std::string line = s.r.log.substr(at, s.r.log.find('\n', at) - at);
+      Box b;
+      const size_t space = line.find_last_of(' ');
+      if (std::sscanf(line.c_str() + space, "%d,%d,%d,%d", &b.x, &b.y, &b.w, &b.h) == 4)
+        (has(line, ".find .box") ? s.box : has(line, ".find .slot") ? s.slot : s.plates).push_back(b);
+      at += line.size();
+    }
+    const bool ok = s.r.code == 0 && s.box.size() == 1 && s.slot.size() == 1 && s.plates.size() >= 2;
+    if (!ok) std::printf("%s\n", s.r.log.c_str());
+    EXPECT(ok);
+    if (!ok) s.box.resize(1), s.slot.resize(1), s.plates.resize(2);
+    return s;
+  };
+  const Screen kite = find();
+  EXPECT(has(kite.r.log, "PICK A FOLDER") && kite.box[0].h == 128 && kite.plates.size() == 4);  // 64 at twice the layout's size
+  w.put("one-file");
+  for (const bool set_up : {false, true}) {
+    if (set_up) w.put("ready");
+    const Screen s = find();
+    EXPECT(has(s.r.log, "PICK A FILE") && !has(s.r.log, "PICK A FOLDER") && s.plates.size() == (set_up ? 2u : 3u));
+    EXPECT(!has(s.r.log, "cut to fit") && has(s.r.log, "find words: The Kite Chronicles") && has(s.r.log, "unpacked into your user folder.\n"));
+    EXPECT(s.box[0].h >= 4 * 42 && s.box[0].h < 5 * 42);  // four lines of 21
+    const int more = s.box[0].h - kite.box[0].h;
+    EXPECT(s.slot[0].y == kite.slot[0].y + more && s.plates[0].y == kite.plates[0].y + more && s.plates.back().y == kite.plates.back().y);
+    EXPECT(s.plates[s.plates.size() - 2].y + s.plates[s.plates.size() - 2].h < s.plates.back().y);  // clear of BACK
+    EXPECT(has(s.r.log, ".../Kite-Chronicles-A-Wind-Between-Towers(Europe)(En,Fr,De,Es).kite\n") == set_up);
   }
 }
 
