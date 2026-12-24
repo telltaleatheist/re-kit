@@ -1,6 +1,7 @@
 #include "frontend/sdl/sdl_update.h"
 #include "frontend/sdl/family.h"
 #include "frontend/sdl/launcher_settings.h"
+#include "frontend/sdl/run_log.h"    // hand_over
 #include "frontend/sdl/sdl_games.h"  // detach_soon
 
 #include "rekit/files.h"
@@ -48,6 +49,7 @@
 #include <mutex>
 #include <thread>
 #include <cstring>
+#include <ctime>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -595,7 +597,11 @@ int run_tool(const std::vector<std::string>& args, int seconds, std::string* sai
     said->append(buf, n);
     if (n == 0) SDL_Delay(20);
   }
-  if (!ended) SDL_KillProcess(p, true), wait_quiet(p, true, &code), code = -1;
+  if (!ended) {  // killed, and given 5 s to go: one the system can't end never holds the launcher (BT-199)
+    SDL_KillProcess(p, true);
+    for (int n = 0; n < 250 && !wait_quiet(p, false, &code); ++n) SDL_Delay(20);
+    code = -1;
+  }
   if (!ended && ran) *ran = Ran::kTimedOut;
   if (io)
     for (char buf[kPipeRead]; const size_t n = SDL_ReadIO(io, buf, sizeof buf);) said->append(buf, n);
@@ -732,7 +738,7 @@ bool ends_with_lower(std::string s, const std::string& end) {
   return s.size() >= end.size() && s.compare(s.size() - end.size(), end.size(), end) == 0;
 }
 
-// The asides an update could not remove (a running program's own file), one path per line relative to the copy.
+// The asides an update could not remove, or had not yet when it was cut short (a running program's own file), one path per line relative to the copy.
 std::vector<std::string> read_aside_list(const fs::path& base) {
   std::vector<std::string> out;
   std::ifstream in(base / kAsideList, std::ios::binary);
@@ -849,12 +855,18 @@ Installed put_portable(const fs::path& staged, const fs::path& base) {
     bool had = false;
   };
   std::vector<Step> done;
+  std::vector<std::string> held = read_aside_list(base);
+  const auto keep_held = [&] {  // the list: the asides still there
+    held.erase(std::remove_if(held.begin(), held.end(), [&](const std::string& l) { return !fs::exists(fs::symlink_status(base / fs::u8path(l), ec)); }), held.end());
+    write_aside_list(base, held);
+  };
   auto undo = [&](const std::string& why) {
     for (auto s = done.rbegin(); s != done.rend(); ++s) {
       std::error_code e;
       rename_waiting(s->target, staged / s->target.lexically_relative(base), e);
       if (s->had) rename_waiting(s->aside, s->target, e);
     }
+    keep_held();
     games::clear_staged(staged.string());
     std::printf("mw3: launcher: update: undone: %s\n", why.c_str());
     return in.words = "The update could not be put in place (" + why + "): this copy is as it was.", in;
@@ -871,6 +883,8 @@ Installed put_portable(const fs::path& staged, const fs::path& base) {
         if (!fs::exists(fs::symlink_status(s.aside, ec))) break;
         s.aside = s.target, s.aside += kAside + std::to_string(n);
       }
+      held.push_back(s.aside.lexically_relative(base).generic_u8string());  // listed first: cut short, it is still found
+      write_aside_list(base, held);
       rename_waiting(s.target, s.aside, ec);
       if (ec) return undo(rel.u8string() + " could not be moved aside: " + ec.message());
     } else {
@@ -886,12 +900,10 @@ Installed put_portable(const fs::path& staged, const fs::path& base) {
   }
   // Only what this update set aside is removed, now or at the next start (the list): the launcher may sit at the family
   // folder's root, beside the games' folders, and nothing else there is its to remove.
-  std::vector<std::string> held = read_aside_list(base);
   for (const Step& s : done)
-    if (s.had && (fs::remove(s.aside, ec), fs::exists(fs::symlink_status(s.aside, ec))))
-      held.push_back(s.aside.lexically_relative(base).generic_u8string());
+    if (s.had) fs::remove(s.aside, ec);
+  keep_held();
   const size_t left = held.size();
-  write_aside_list(base, held);
   games::clear_staged(staged.string());
   std::printf("mw3: launcher: update: %zu files put in place, %zu old ones left for the next start\n", done.size(), left);
   in.ok = true;
@@ -1258,8 +1270,43 @@ void clear_staged_copy(const std::string& staged) {
   const fs::path p = fs::u8path(staged);
   const fs::file_status st = fs::symlink_status(p, ec);
   if (!fs::exists(st)) return;
-  const bool app = fs::is_regular_file(p / "Contents" / "MacOS" / sdlfe::family::get().program, ec);  // "X.app.staged"
+  // "X.app.staged"; one whose copying was cut short has no program yet (BT-199).
+  const bool app = fs::is_regular_file(p / "Contents" / "MacOS" / sdlfe::family::get().program, ec) ||
+                   (ends_with_lower(staged, ".app.staged") && fs::is_directory(p / "Contents", ec));
   if (fs::is_regular_file(st) || app || p.filename() == kPortableStaging || p.parent_path().filename() == "staged-setup") fs::remove_all(p, ec);
+}
+
+struct StageFailed {
+  std::string tag, target;
+  int tries = 0;
+  long long at = 0;  // UTC seconds
+};
+StageFailed read_failed(const std::string& dir) {
+  StageFailed x;
+  std::ifstream f(fs::u8path(dir) / kStageFailed, std::ios::binary);
+  for (std::string line; std::getline(f, line);) {
+    const size_t eq = line.find('=');
+    if (eq == std::string::npos) continue;
+    const std::string k = line.substr(0, eq), v = line.substr(eq + 1);
+    if (k == "tag") x.tag = v;
+    else if (k == "target") x.target = v;
+    else if (k == "tries") x.tries = std::atoi(v.c_str());
+    else if (k == "at") x.at = std::atoll(v.c_str());
+  }
+  return x;
+}
+void note_failed(const std::string& dir, const std::string& tag, const std::string& target) {
+  const StageFailed was = read_failed(dir);
+  const int tries = was.tag == tag && was.target == target ? was.tries + 1 : 1;
+  std::ofstream f(fs::u8path(dir) / kStageFailed, std::ios::binary | std::ios::trunc);
+  f << "tag=" << tag << "\ntarget=" << target << "\ntries=" << tries << "\nat=" << static_cast<long long>(std::time(nullptr)) << "\n";
+}
+// The days until `tag` is tried again for this copy; 0: now (another release, long enough ago, or a clock set back).
+int days_to_wait(const std::string& dir, const std::string& tag, const std::string& target) {
+  const StageFailed x = read_failed(dir);
+  if (x.tag != tag || x.target != target || x.tries < 1) return 0;
+  const long long day = 24 * 3600, wait = (x.tries > 3 ? 7 : 1 << (x.tries - 1)) * day, gone = static_cast<long long>(std::time(nullptr)) - x.at;
+  return gone < 0 || gone >= wait ? 0 : static_cast<int>((wait - gone + day - 1) / day);
 }
 
 std::string stage_target(AutoWay w) {
@@ -1342,6 +1389,8 @@ bool stage_update(const std::string& dir, const upgrades::update::Release& r, co
   Stage s;
   if (read_stage(dir, &s) && s.tag == r.tag && s.way == auto_way_name(way)) return *words = r.tag + " is staged already", true;
   if (!s.tag.empty()) drop_stage(dir, "a newer release (" + r.tag + ") is staged in its place");
+  if (const int days = days_to_wait(dir, r.tag, stage_target(way)); days > 0)
+    return *words = "not staged: " + r.tag + " failed before: tried again in " + std::to_string(days) + (days == 1 ? " day" : " days") + " (UPDATE installs it now)", false;
   std::error_code ec;
   const std::string tmp = (fs::temp_directory_path(ec) / (sdlfe::family::get().temp_stem + "update")).string();
   const Downloaded d = download_update(r, tmp, [&](double, uint64_t, bool) { return go_on(); });
@@ -1352,6 +1401,8 @@ bool stage_update(const std::string& dir, const upgrades::update::Release& r, co
   const auto fail = [&](const std::string& w) {
     clear_staged_copy(s.staged);
     fs::remove(fs::u8path(d.path), ec);
+    if (g_stop_asking || !go_on()) return *words = "not staged: stopped", false;  // the launcher closing
+    note_failed(dir, r.tag, s.target);
     return *words = "not staged: " + w, false;
   };
   switch (way) {
@@ -1369,7 +1420,7 @@ bool stage_update(const std::string& dir, const upgrades::update::Release& r, co
       fs::path fresh;
       for (const auto& e : fs::directory_iterator(mnt, ec))
         if (is_our_app(e.path())) fresh = e.path();
-      const int copied = fresh.empty() ? -1 : run_tool({"/usr/bin/ditto", fresh.string(), s.staged}, 120, &said);
+      const int copied = fresh.empty() ? -1 : run_tool({"/usr/bin/ditto", fresh.string(), s.staged}, 120, &said, nullptr, true);
       std::string detached;
       run_tool({"/usr/bin/hdiutil", "detach", mnt.string(), "-quiet"}, 30, &detached);
       fs::remove(mnt, ec);
@@ -1408,13 +1459,16 @@ bool stage_update(const std::string& dir, const upgrades::update::Release& r, co
   const fs::path program = s.program.empty() ? fs::u8path(s.staged) : fs::u8path(s.staged) / fs::u8path(s.program);
   if (way != AutoWay::kSetup) {  // it answers --version with its tag's version, or it is never put in place
     std::string said;
-    const int code = run_tool({program.u8string(), "--version"}, 10, &said);
+    // 60 s (BT-199, 10 before): macOS reads a whole new app before its first start. This thread waits, not the screen,
+    // and a quit ends it.
+    const int code = run_tool({program.u8string(), "--version"}, 60, &said, nullptr, true);
     if (code != 0 || said.find(upgrades::update::plain_version(r.tag)) == std::string::npos)
       return fail("it did not answer --version with " + upgrades::update::plain_version(r.tag) + " (exit " + std::to_string(code) + ")");
   }
   s.sha256 = rekit::sha256_path_hex(program);
   if (s.sha256.empty()) return fail("it could not be read back");
   write_stage(dir, s);
+  fs::remove(fs::u8path(dir) / kStageFailed, ec);
   return *words = r.tag + " staged (" + s.way + "): put in place at the next " + (way == AutoWay::kSetup ? "exit" : "start"), true;
 }
 
@@ -1459,6 +1513,8 @@ bool apply_stage_at_start(const std::string& dir, int argc, char** argv) {
     fs::remove(reopen_note(dir), ec);
     fs::remove(stage_note(dir), ec);
     fs::remove_all(setup_stage_dir(dir), ec);
+    if (way == AutoWay::kSetup && same_file(s.target, stage_target(way)) && upgrades::update::compare_versions(s.tag, self_version()) > 0)
+      note_failed(dir, s.tag, s.target);
     return false;  // the new version, or the old one if the Setup failed
   }
 #endif
@@ -1467,10 +1523,11 @@ bool apply_stage_at_start(const std::string& dir, int argc, char** argv) {
   if (upgrades::update::compare_versions(s.tag, self_version()) <= 0) return drop_stage(dir, "not newer than this copy (" + self_version() + ")"), false;
   if (!settings::on(settings::kAutoUpdateLauncher)) return drop_stage(dir, "update_launcher_automatically is off"), false;
   if (way == AutoWay::kSetup) return false;  // put in place at exit
+  const auto failed = [&](const std::string& w) { return note_failed(dir, s.tag, s.target), drop_stage(dir, w), false; };
   const Uint64 t0 = SDL_GetTicks();
   const fs::path staged = fs::u8path(s.staged), target = fs::u8path(s.target);
   const fs::path program = s.program.empty() ? staged : staged / fs::u8path(s.program);
-  if (rekit::sha256_path_hex(program) != s.sha256) return drop_stage(dir, "its program does not match the sum taken when it was staged"), false;
+  if (rekit::sha256_path_hex(program) != s.sha256) return failed("its program does not match the sum taken when it was staged");
   std::printf("mw3: launcher: update: updating the launcher to %s\n", upgrades::update::plain_version(s.tag).c_str());
   std::error_code ec;
   std::string restart;
@@ -1478,7 +1535,7 @@ bool apply_stage_at_start(const std::string& dir, int argc, char** argv) {
 #if defined(__APPLE__)
     case AutoWay::kMacApp: {  // the two Contents exchanged in one step (the Dock keeps the folder); the old one set aside
       if (renamex_np((staged / "Contents").c_str(), (target / "Contents").c_str(), RENAME_SWAP) != 0)
-        return drop_stage(dir, std::string("its Contents could not be exchanged: ") + std::strerror(errno)), false;
+        return failed(std::string("its Contents could not be exchanged: ") + std::strerror(errno));
       const fs::path old = fs::u8path(s.target + ".old");
       if (is_our_app(old) || fs::is_regular_file(old, ec)) fs::remove_all(old, ec);
       fs::rename(staged, old, ec);
@@ -1493,12 +1550,12 @@ bool apply_stage_at_start(const std::string& dir, int argc, char** argv) {
       const fs::path old = fs::u8path(s.target + ".old");
       fs::remove(old, ec);
       fs::rename(target, old, ec);
-      if (ec) return drop_stage(dir, "the running AppImage could not be moved aside (" + ec.message() + ")"), false;
+      if (ec) return failed("the running AppImage could not be moved aside (" + ec.message() + ")");
       fs::rename(staged, target, ec);
       if (ec) {
         const std::string m = ec.message();
         fs::rename(old, target, ec);
-        return drop_stage(dir, "the new AppImage could not be put in place (" + m + ")"), false;
+        return failed("the new AppImage could not be put in place (" + m + ")");
       }
       restart = target.string();
       break;
@@ -1507,7 +1564,7 @@ bool apply_stage_at_start(const std::string& dir, int argc, char** argv) {
 #if defined(_WIN32)
     case AutoWay::kPortable: {
       const Installed in = put_portable(staged, target);
-      if (!in.ok) return drop_stage(dir, in.words), false;
+      if (!in.ok) return failed(in.words);
       restart = in.restart;
       break;
     }
@@ -1524,8 +1581,12 @@ bool apply_stage_at_start(const std::string& dir, int argc, char** argv) {
   std::vector<char*> av = {const_cast<char*>(restart.c_str())};
   for (std::string& a : args) av.push_back(a.data());
   av.push_back(nullptr);
+  RunLog::hand_over();          // BT-199: its own stdout and stderr, not our log's pipes, which end here
+  keep_files_from_children();  // nor any other file of ours
   execv(restart.c_str(), av.data());
-  std::printf("mw3: launcher: update: the new copy could not be started (%s): this one goes on\n", std::strerror(errno));
+  const int why_not = errno;
+  RunLog::take_back();
+  std::printf("mw3: launcher: update: the new copy could not be started (%s): this one goes on\n", std::strerror(why_not));
   return false;
 #else
   return start_detached(restart, args);
@@ -1539,7 +1600,7 @@ void apply_stage_at_exit(const std::string& dir) {
   std::string why;
   if (auto_way(&why) != AutoWay::kSetup || !settings::on(settings::kAutoUpdateLauncher)) return drop_stage(dir, why.empty() ? "update_launcher_automatically is off" : why);
   if (upgrades::update::compare_versions(s.tag, self_version()) <= 0) return drop_stage(dir, "not newer than this copy");
-  if (rekit::sha256_path_hex(fs::u8path(s.staged)) != s.sha256) return drop_stage(dir, "its Setup does not match the sum taken when it was staged");
+  if (rekit::sha256_path_hex(fs::u8path(s.staged)) != s.sha256) return note_failed(dir, s.tag, s.target), drop_stage(dir, "its Setup does not match the sum taken when it was staged");
   std::vector<std::string> args;
   if (const char* a = sdlfe::family::env("UPDATE_SETUP_ARGS"); a && *a) {  // checks: the twin's scratch folders
     const std::string all = a;
@@ -1557,7 +1618,7 @@ void apply_stage_at_exit(const std::string& dir) {
   fs::remove(reopen_note(dir), ec);
   args.push_back("/AFTEREXIT");
   args.push_back("/REOPENIF=" + reopen_note(dir).u8string());
-  if (!start_detached(s.staged, args)) return drop_stage(dir, "its Setup could not be started");
+  if (!start_detached(s.staged, args)) return note_failed(dir, s.tag, s.target), drop_stage(dir, "its Setup could not be started");
   s.started = true;
   write_stage(dir, s);
   write_update_note(dir, own_version(), upgrades::update::plain_version(s.tag), true);

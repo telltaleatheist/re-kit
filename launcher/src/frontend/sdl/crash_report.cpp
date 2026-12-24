@@ -19,6 +19,7 @@
 #include <windows.h>
 #include <process.h>
 #else
+#include <fcntl.h>
 #include <limits.h>
 #include <unistd.h>
 #if defined(__APPLE__)
@@ -134,6 +135,7 @@ void on_signal(int sig) {
   if (g_test) _exit(70);
   if (g_box && g_exe[0] && fork() == 0) {
     setsid();  // on its own: the box stays after the game's window has gone
+    if (const int null = open("/dev/null", O_WRONLY); null >= 0) dup2(null, 1), dup2(null, 2);  // not our log's pipe
     char flag[] = "--crash-box";
     char* argv[] = {g_exe, flag, text, nullptr};
     execv(g_exe, argv);

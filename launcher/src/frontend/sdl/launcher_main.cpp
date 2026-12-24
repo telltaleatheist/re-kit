@@ -96,6 +96,7 @@ void read_config(const std::string& write_dir, sdlfe::LauncherOptions& o) {
 }  // namespace
 
 int main(int argc, char** argv) {
+  sdlfe::live_output();  // before the first line
   if (sdlfe::crash_box_main(argc, argv)) return 0;
 #ifndef _WIN32
   // MW3 alone's AppImage starts this launcher: asked its status, or started by another launcher that linked it
@@ -180,7 +181,6 @@ int main(int argc, char** argv) {
   if (!hidden_log && !sdlfe::log_to_file(o.write_dir, sdlfe::family::get().program.c_str()) && !o.write_dir.empty())
     run_log.open(o.write_dir, sdlfe::family::get().program.c_str());
   sdlfe::own::repair_old_names(o.write_dir);
-  sdlfe::clear_update_leftovers();  // a portable copy's files its last update replaced (sdl_update.h)
 #if defined(_WIN32)
   // The player's taskbar pins to a launcher copy that is gone, pointed here: only by the Setup's registered install,
   // so a portable or development copy never takes them (launcher_pins.h).
@@ -206,6 +206,8 @@ int main(int argc, char** argv) {
     SDL_Quit();
     return 0;
   }
+  // After the stage (BT-199): a portable copy's is a folder this clears, so it never got its own update by itself.
+  sdlfe::clear_update_leftovers();
   sdlfe::hold_running_mutex();  // BT-136: a Setup a launcher started waits for this process to end
   // Windowed always (2026-11-20): on the Mac a fullscreen launcher is a fullscreen game to macOS (the bundle's
   // games category), so Game Mode slowed the file picker to 7-12 s (docs/launcher.md). The games keep fullscreen.

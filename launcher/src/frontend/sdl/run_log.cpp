@@ -11,10 +11,30 @@
 #include <io.h>
 #else
 #include <fcntl.h>
+#include <poll.h>
+#include <pthread.h>
+#include <signal.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
 namespace sdlfe {
+
+void live_output() {
+#if !defined(_WIN32)
+  for (const int fd : {1, 2}) {
+    struct stat st {};
+    bool dead = fstat(fd, &st) != 0;  // closed: the next file opened would take its number, and our lines
+    if (!dead && (S_ISFIFO(st.st_mode) || S_ISSOCK(st.st_mode))) {  // only these: the Mac's poll knows no devices
+      struct pollfd q {fd, POLLOUT, 0};
+      dead = poll(&q, 1, 0) > 0 && (q.revents & (POLLERR | POLLHUP | POLLNVAL));
+    }
+    if (!dead) continue;
+    const int null = ::open("/dev/null", O_WRONLY);
+    if (null >= 0 && null != fd) dup2(null, fd), ::close(null);
+  }
+#endif
+}
 
 namespace {
 #if defined(_WIN32)
@@ -53,6 +73,11 @@ struct RunLog::Impl {
   } tees[2];
 
   void pass(Tee& t) {
+#if !defined(_WIN32)
+    sigset_t pipe_gone;  // this thread's alone: a console that goes away ends its lines, not the program
+    sigemptyset(&pipe_gone), sigaddset(&pipe_gone, SIGPIPE);
+    pthread_sigmask(SIG_BLOCK, &pipe_gone, nullptr);
+#endif
     char buf[4096];
     for (;;) {
       const long n = fd_read(t.read, buf, sizeof buf);
@@ -63,7 +88,48 @@ struct RunLog::Impl {
       std::fflush(file);
     }
   }
+
+  void start() {
+    std::fflush(stdout);
+    std::fflush(stderr);
+    for (int i = 0; i < 2; ++i) {
+      Tee& t = tees[i];
+      int p[2];
+      if (fd_pipe(p) != 0) continue;
+      t.fd = i + 1;
+      t.console = fd_dup(t.fd);  // -1 without a console: the log only
+      t.read = p[0];
+      fd_private(t.read);
+      if (t.console >= 0) fd_private(t.console);
+      fd_dup2(p[1], t.fd);
+      fd_close(p[1]);
+      // Unbuffered (2026-11-27): a pipe makes stdio buffer 4 KB, and a crash lost every line still in it (a 1.8.0
+      // launcher's log held only the crash handler's own lines). _IONBF, as MSVC's _IOLBF buffers fully.
+      std::setvbuf(i == 0 ? stdout : stderr, nullptr, _IONBF, 0);
+      t.thread = std::thread([this, &t] { pass(t); });
+    }
+  }
+
+  void stop() {
+    std::fflush(stdout);
+    std::fflush(stderr);
+    for (Tee& t : tees) {
+      if (t.fd < 0) continue;
+      // The console's handle back closes the pipe's last writer: the thread
+      // reads what is left, then the end.
+      if (t.console >= 0) fd_dup2(t.console, t.fd);
+      else fd_close(t.fd);
+      if (t.thread.joinable()) t.thread.join();
+      fd_close(t.read);
+      if (t.console >= 0) fd_close(t.console);
+      t.fd = t.console = t.read = -1;
+    }
+    live_output();
+  }
+
+  static Impl* open_one;  // the program's log, for hand_over
 };
+RunLog::Impl* RunLog::Impl::open_one = nullptr;
 
 bool RunLog::open(const std::string& dir, const std::string& name) {
   namespace fs = std::filesystem;
@@ -76,25 +142,8 @@ bool RunLog::open(const std::string& dir, const std::string& name) {
   auto impl = std::make_unique<Impl>();
   impl->file = std::fopen(log.string().c_str(), "wb");
   if (!impl->file) return false;
-  std::fflush(stdout);
-  std::fflush(stderr);
-  for (int i = 0; i < 2; ++i) {
-    Impl::Tee& t = impl->tees[i];
-    int p[2];
-    if (fd_pipe(p) != 0) continue;
-    t.fd = i + 1;
-    t.console = fd_dup(t.fd);  // -1 without a console: the log only
-    t.read = p[0];
-    fd_private(t.read);
-    if (t.console >= 0) fd_private(t.console);
-    fd_dup2(p[1], t.fd);
-    fd_close(p[1]);
-    // Unbuffered (2026-11-27): a pipe makes stdio buffer 4 KB, and a crash lost every line still in it (a 1.8.0
-    // launcher's log held only the crash handler's own lines). _IONBF, as MSVC's _IOLBF buffers fully.
-    std::setvbuf(i == 0 ? stdout : stderr, nullptr, _IONBF, 0);
-    Impl* self = impl.get();
-    t.thread = std::thread([self, &t] { self->pass(t); });
-  }
+  impl->start();
+  Impl::open_one = impl.get();
   impl_ = std::move(impl);
   path_ = log.string();
   return true;
@@ -104,19 +153,16 @@ RunLog::RunLog() = default;
 
 RunLog::~RunLog() {
   if (!impl_) return;
-  std::fflush(stdout);
-  std::fflush(stderr);
-  for (Impl::Tee& t : impl_->tees) {
-    if (t.fd < 0) continue;
-    // The console's handle back closes the pipe's last writer: the thread
-    // reads what is left, then the end.
-    if (t.console >= 0) fd_dup2(t.console, t.fd);
-    else fd_close(t.fd);
-    if (t.thread.joinable()) t.thread.join();
-    fd_close(t.read);
-    if (t.console >= 0) fd_close(t.console);
-  }
+  impl_->stop();
+  if (Impl::open_one == impl_.get()) Impl::open_one = nullptr;
   std::fclose(impl_->file);
+}
+
+void RunLog::hand_over() {
+  if (Impl::open_one) Impl::open_one->stop();
+}
+void RunLog::take_back() {
+  if (Impl::open_one) Impl::open_one->start();
 }
 
 }  // namespace sdlfe

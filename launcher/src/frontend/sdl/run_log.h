@@ -8,6 +8,11 @@
 
 namespace sdlfe {
 
+// stdout and stderr that lead nowhere (a pipe whose reader has gone, one closed): /dev/null instead, so the next line
+// can't end the program (SIGPIPE; BT-199: launchers 2.5.4 and 2.6.0 start their update with their own log's pipe).
+// First in main. Nothing on Windows; the signal's own setting is left as it was, for the programs started here.
+void live_output();
+
 class RunLog {
  public:
   // The log in `dir`; false (and no log) when it cannot be made. The console
@@ -16,6 +21,9 @@ class RunLog {
   bool open(const std::string& dir, const std::string& name = "mw3");  // <name>.log, <name>.old.log
   ~RunLog();  // the last lines written, the console's own handles back
   const std::string& path() const { return path_; }
+  // Around an execv: the console's own handles back and every line in the log; taken again when the execv failed.
+  static void hand_over();
+  static void take_back();
 
  private:
   struct Impl;

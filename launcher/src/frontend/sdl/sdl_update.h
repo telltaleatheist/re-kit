@@ -209,6 +209,9 @@ struct Stage {
   std::string tag, way, staged, target, program, sha256;
   bool started = false;  // Windows: its Setup started at the last exit
 };
+// A release that arrived whole and could not be staged or put in place (BT-199): its tag, the copy it was for, how often
+// and when. The same one is downloaded again after 1, 2, 4, then every 7 days; a newer one at once. UPDATE is not held.
+constexpr const char* kStageFailed = "launcher-update-failed.txt";
 bool read_stage(const std::string& dir, Stage* s);
 void drop_stage(const std::string& dir, const std::string& why);
 // On a worker: `r` downloaded and checked, made ready for a rename (the Mac's app copied out of its image by ditto, an
