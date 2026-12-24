@@ -382,7 +382,8 @@ TEST(player_files_in_install_stay_where_the_list_was_made_later) {
   for (const bool marked : {true, false}) {
     const auto lay = [&] {
       old_install(out, List::kNone);
-      EXPECT(marked ? rekit::write_later_manifest(out.string(), {}, nullptr, &why) : rekit::write_manifest(out.string(), {}, nullptr, &why));
+      EXPECT(rekit::write_manifest(out.string(), {}, nullptr, &why));
+      if (marked) put(out / rekit::kListMadeLater, "made by CHECK MY FILES up to BT-216\n");
       if (!marked) fs::last_write_time(out / kSetupMark, fs::last_write_time(out / rekit::kFilesManifest) - std::chrono::hours(2));
     };
     lay();

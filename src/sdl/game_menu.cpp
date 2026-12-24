@@ -1345,8 +1345,9 @@ struct GameMenu::Impl {
     if (!h.files_in_use.empty()) sets.push_back({"The game files", h.files_in_use});
     const std::vector<LeaveOut> leave = h.leave_out, rewritten = h.rewritten;
     const auto own = h.check_game_files;
+    const std::string user = h.user_folder;
     log("menu: checking the files");
-    c->th = std::thread([c, sets, leave, rewritten, own] {
+    c->th = std::thread([c, sets, leave, rewritten, own, user] {
       for (const auto& [label, root] : sets) {
         {
           std::lock_guard<std::mutex> g(c->m);
@@ -1358,11 +1359,11 @@ struct GameMenu::Impl {
           return !c->cancel.load();
         };
         Checking::Set one;
-        one.label = label, one.r = check_files(root, leave, progress, rewritten);
+        one.label = label, one.r = check_files(root, leave, progress, rewritten, label == "The game files" ? user : std::string());
         if (!one.r.has_manifest && own && label == "The game files" && !c->cancel) {
           one.by_game = true, one.problems = own();
           std::string why;
-          if (one.problems.empty() && !c->cancel) one.recorded = write_later_manifest(root, leave, progress, &why);
+          if (one.problems.empty() && !c->cancel) one.recorded = write_checked_list(user, root, leave, progress, &why);
         }
         std::lock_guard<std::mutex> g(c->m);
         c->results.push_back(std::move(one));

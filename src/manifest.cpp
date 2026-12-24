@@ -32,10 +32,9 @@ std::string file_name(const std::string& rel) {
   return slash == std::string::npos ? rel : rel.substr(slash + 1);
 }
 
-}  // namespace
-
-bool write_manifest(const std::string& root, const std::vector<LeaveOut>& leave_out, const FilesProgress& progress,
-                    std::string* error, bool* cancelled) {
+// `root`'s files listed in `out`.
+bool write_list(const std::string& root, const fs::path& out, const std::vector<LeaveOut>& leave_out, const FilesProgress& progress,
+                std::string* error, bool* cancelled) {
   error->clear();
   if (cancelled) *cancelled = false;
   std::error_code ec;
@@ -72,7 +71,8 @@ bool write_manifest(const std::string& root, const std::vector<LeaveOut>& leave_
       return *error = "cancelled", false;
     }
   }
-  const fs::path out = fs::path(root) / kFilesManifest, part = fs::path(root) / (std::string(kFilesManifest) + ".part");
+  fs::path part = out;
+  part += ".part";
   {
     std::ofstream f(part, std::ios::binary);
     f << text;
@@ -89,16 +89,31 @@ bool write_manifest(const std::string& root, const std::vector<LeaveOut>& leave_
   return true;
 }
 
-bool write_later_manifest(const std::string& root, const std::vector<LeaveOut>& leave_out, const FilesProgress& progress, std::string* error) {
+}  // namespace
+
+bool write_manifest(const std::string& root, const std::vector<LeaveOut>& leave_out, const FilesProgress& progress,
+                    std::string* error, bool* cancelled) {
+  return write_list(root, fs::path(root) / kFilesManifest, leave_out, progress, error, cancelled);
+}
+
+std::string checked_list(const std::string& user_folder, const std::string& root) {
+  if (user_folder.empty() || root.empty()) return {};
   std::error_code ec;
-  const fs::path mark = fs::path(root) / kListMadeLater;
-  std::ofstream f(mark, std::ios::binary | std::ios::trunc);
-  f << "The list here (" << kFilesManifest << ") was made by CHECK MY FILES, not when the files were installed: it may name the player's own.\n";
-  f.close();
-  if (!f) return fs::remove(mark, ec), *error = "Could not write " + mark.string(), false;
-  if (write_manifest(root, leave_out, progress, error)) return true;
-  fs::remove(mark, ec);
-  return false;
+  fs::path at = fs::weakly_canonical(fs::path(root), ec);
+  if (ec) at = fs::path(root);
+  if (!at.has_filename()) at = at.parent_path();  // "game" and "game/" are one folder
+  const std::u8string name = at.generic_u8string();
+  const std::string sum = sha256_hex(reinterpret_cast<const uint8_t*>(name.data()), name.size());
+  return (fs::path(user_folder) / "checked files" / (sum.substr(0, 16) + ".sha256")).string();
+}
+
+bool write_checked_list(const std::string& user_folder, const std::string& root, const std::vector<LeaveOut>& leave_out,
+                        const FilesProgress& progress, std::string* error) {
+  const std::string out = checked_list(user_folder, root);
+  if (out.empty()) return *error = "No user folder to keep the list in", false;
+  std::error_code ec;
+  fs::create_directories(fs::path(out).parent_path(), ec);
+  return write_list(root, fs::path(out), leave_out, progress, error, nullptr);
 }
 
 bool list_made_later(const std::string& root, const std::string& marker) {
@@ -129,11 +144,12 @@ bool parse_manifest(const std::string& text, std::vector<ManifestEntry>* out) {
 }
 
 FilesCheck check_files(const std::string& root, const std::vector<LeaveOut>& leave_out, const FilesProgress& progress,
-                       const std::vector<LeaveOut>& rewritten) {
+                       const std::vector<LeaveOut>& rewritten, const std::string& user_folder) {
   FilesCheck r;
-  const fs::path m = fs::path(root) / kFilesManifest;
+  fs::path m = fs::path(root) / kFilesManifest;
   std::error_code ec;
-  if (!fs::is_regular_file(m, ec)) return r;
+  if (!fs::is_regular_file(m, ec)) m = fs::path(checked_list(user_folder, root));
+  if (m.empty() || !fs::is_regular_file(m, ec)) return r;
   r.has_manifest = true;
   std::ifstream f(m, std::ios::binary);
   std::stringstream text;

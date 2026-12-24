@@ -740,7 +740,10 @@ it in two places in its loop:
     no record (a development build, an install from before records).
     Game files with no record go to the game's own check instead
     (`hooks.check_game_files`, the problems in its words). When it finds
-    none, the kit writes their record, so later checks use it. A program
+    none, the kit keeps their record in the user folder, `checked files/`,
+    a file for each folder checked (`write_checked_list`, BT-216), so later
+    checks use it: the files may be the player's own copy, where nothing is
+    written. A record at the files' own top is read first. A program
     folder with no record only says so. Files the game rewrites in its own
     folder (an original's config file, a high-score table) are listed in
     `hooks.rewritten`: in the record, never compared.
@@ -1340,11 +1343,11 @@ stop or fail each one (`tests/test_player_files.cpp`).
   `.install.removing`, then its game files go and the rest goes to
   `kept files/install` beside it. A later start finishes one that stopped
   (`finish_install_removals`). With no list it is refused.
-- **A list made later** (`write_later_manifest`). CHECK MY FILES makes the
-  first list of an `install` that has none from whatever is there, a mod
-  included. It is good for checking, and counts as no list for all of the
-  above. `rekit-list-made-later.txt` beside it says so, written before the
-  list and deleted after it. Lists made before there was that file are told by
+- **A list made later.** Until BT-216, CHECK MY FILES wrote the first list
+  of files that had none into their own folder, a player's own copy
+  included, from whatever was there, a mod included. Those lists are still
+  read for checking and never deleted for that, and count as no list for all
+  of the above. `rekit-list-made-later.txt` beside one says so. Lists made before there was that file are told by
   their time: over an hour after the setup's own marker file's
   (`list_made_later`). Where that can't tell (an `install` copied since, whose
   files all have the copy's time, or one checked within the hour) the list is

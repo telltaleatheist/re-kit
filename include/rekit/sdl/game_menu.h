@@ -94,8 +94,9 @@ struct MenuHooks {
   // is: in the record, never compared.
   std::vector<LeaveOut> rewritten;
   // The game's own check of game files that have no record (an install from before records were kept): the problems
-  // in the game's words, none when they are right. When it finds none, the kit writes their record, so later checks
-  // use it. Runs on the check's thread (it only reads files). Null: "no record" is said, as for the program.
+  // in the game's words, none when they are right. When it finds none, the kit keeps their record in user_folder (never
+  // in files_in_use, which may be the player's own copy), so later checks use it. Runs on the check's thread (it only
+  // reads files). Null: "no record" is said, as for the program.
   std::function<std::vector<std::string>()> check_game_files;
   // RESET SETTINGS: the game puts its settings back to its defaults, in memory and on disk (it is running: only it
   // can), true when done. `settings` (its settings files or folders) are copied to Backups first. Null: no reset here.

@@ -9,6 +9,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -781,15 +782,22 @@ TEST(game_menu_reset_settings_asks_and_backs_up) {
   EXPECT(n.is_open() && bare.said == std::vector<std::string>{"pause"});
 }
 
-// Game files with no record (installed before records): the game's own check says what it finds; when it finds
-// nothing, the record is written and the next check uses it. Its files the game rewrites are never reported.
+// Game files with no record (a player's own copy, or installed before records): the game's own check says what it finds;
+// when it finds nothing, the record is kept in the user folder, nothing in the files' own folder (BT-216), and the next
+// check uses it. Its files the game rewrites are never reported.
 TEST(game_menu_check_without_a_record_asks_the_game) {
   Env env;
   env.set("RE_KIT_TEST", nullptr), env.set("RE_LAUNCHER", "2.2.0");
   std::error_code ec;
-  fs::remove_all(tmp("old"), ec);
-  const std::string files = tmp("old/install");
-  put(files + "/demo.dat", "DEMO"), put(files + "/SCORES.DAT", "1");
+  fs::remove_all(tmp("old"), ec), fs::remove_all(tmp("user") + "/checked files", ec);
+  const std::string files = tmp("old/The player's game"), other = tmp("old/other");
+  put(files + "/demo.dat", "DEMO"), put(files + "/SCORES.DAT", "1"), put(other + "/demo.dat", "OTHER");
+  const auto names = [&ec](const std::string& d) {
+    std::set<std::string> out;
+    for (const auto& e : fs::recursive_directory_iterator(d, ec)) out.insert(e.path().lexically_relative(d).generic_string());
+    return out;
+  };
+  const std::set<std::string> was = names(files);
   Host host;
   std::vector<std::string> found = {"demo.dat is not the 1.2 one"};
   int asked = 0;
@@ -801,19 +809,32 @@ TEST(game_menu_check_without_a_record_asks_the_game) {
   down(m, 3), right(m), enter(m);
   until_checked(host, m);
   EXPECT(asked == 1 && host.logged("menu: check: The game files: the game's own check, problems: 1") &&
-         host.logged("menu: check: demo.dat is not the 1.2 one") && !fs::exists(files + "/" + rekit::kFilesManifest));
+         host.logged("menu: check: demo.dat is not the 1.2 one") && !fs::exists(tmp("user") + "/checked files"));
   host.shot(m, "check-own");
-  found.clear(), host.log.clear();
-  enter(m);
-  until_checked(host, m);
-  EXPECT(asked == 2 && host.logged("menu: check: The game files: the game's own check, problems: 0, record written") &&
-         fs::exists(files + "/" + rekit::kFilesManifest) && rekit::list_made_later(files));  // never says whose a file is (BT-193)
+  const auto check = [&] {
+    host.log.clear();
+    enter(m);
+    until_checked(host, m);
+  };
+  found.clear(), check();
+  EXPECT(asked == 2 && host.logged("menu: check: The game files: the game's own check, problems: 0, record written"));
+  EXPECT(names(files) == was && names(tmp("user") + "/checked files").size() == 1);
   // From now on the record: the hook is not asked; the score table the game rewrites is not damage.
-  put(files + "/SCORES.DAT", "99");
-  host.log.clear();
-  enter(m);
-  until_checked(host, m);
+  put(files + "/SCORES.DAT", "99"), check();
   EXPECT(asked == 2 && host.logged("menu: check: The game files: 1 as installed, 0 changed, 0 missing"));
+  put(files + "/demo.dat", "XXXX"), check();
+  EXPECT(asked == 2 && host.logged("menu: check: changed: demo.dat") && names(files) == was);
+  // The record is that folder's, however it is spelled, and no other's.
+  EXPECT(rekit::check_files(files + "/", {}, nullptr, {}, tmp("user")).has_manifest && !rekit::check_files(files, {}, nullptr).has_manifest &&
+         !rekit::check_files(other, {}, nullptr, {}, tmp("user")).has_manifest);
+  // A list an earlier version wrote into the folder: read before the user folder's, and left there.
+  std::string why;
+  EXPECT(rekit::write_manifest(files, {}, nullptr, &why));
+  put(files + "/" + rekit::kListMadeLater, "made later\n");
+  const std::set<std::string> with_list = names(files);
+  check();
+  EXPECT(asked == 2 && host.logged("menu: check: The game files: 1 as installed, 0 changed, 0 missing") && names(files) == with_list &&
+         rekit::list_made_later(files));
 }
 
 // A game that runs on under the menu (a network game; hooks.runs_on): the header says THE GAME IS NOT PAUSED while
