@@ -74,10 +74,15 @@ std::vector<rekit_test::RealPlace> own_home() {
 }
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
   // A stand-in Windows Setup for the update helper's failure path (test_update_sdl.cpp): this program, copied, ends with
   // the code asked for and does nothing else.
   if (const char* code = std::getenv("REKIT_STAND_IN_SETUP_EXIT"); code && *code) return std::atoi(code);
+  // No arguments but the stand-in's: a test's name given as one used to run the whole suite.
+  if (argc > 1) {
+    std::fprintf(stderr, "%s: unknown argument %s; nothing run. REKIT_TEST=name picks the tests\n", argv[0], argv[1]);
+    return 2;
+  }
   std::setvbuf(stdout, nullptr, _IONBF, 0);
   const std::vector<rekit_test::RealPlace> real = own_home();
   // Silent: no test, and no program a test starts, plays through the speakers (a driver already asked for stays).
