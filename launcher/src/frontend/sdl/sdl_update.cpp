@@ -691,7 +691,7 @@ std::string no_room(const std::vector<std::pair<fs::path, uint64_t>>& wants) {
     const std::string where = "drive " + d.key;
 #else
     std::string where = "your disk";
-    if (const std::string p = d.at.string(); p.rfind("/Volumes/", 0) == 0) where = "the disk " + p.substr(9, p.find('/', 9) - 9);  // the Mac's others
+    if (auto p = d.at.begin(); std::distance(p, d.at.end()) > 2 && *++p == "Volumes") where = "the disk " + (++p)->string();  // the Mac's others
 #endif
     std::printf("mw3: launcher: update: no room: %s: %llu bytes wanted, %llu free\n", d.at.string().c_str(), static_cast<unsigned long long>(needs), static_cast<unsigned long long>(left));
     return "There isn't enough free space for this update. It needs " + size_words(needs) + " on " + where + ", which has " + size_words(left) + " free.";
