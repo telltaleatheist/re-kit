@@ -213,7 +213,7 @@ bool curl_get(const std::string& url, int seconds, std::string* out, std::string
   // MW3_DOWNLOAD_LOCAL_HTTP (checks): plain http to this computer only, a stand-in server (curl_download's rule).
   const bool local = sdlfe::family::sdl_env("DOWNLOAD_LOCAL_HTTP") && url.rfind("http://127.0.0.1:", 0) == 0;
   std::error_code ec;
-  const fs::path body = fs::temp_directory_path(ec) / ("mw3-update-" + unique_part() + ".json");
+  const fs::path body = fs::temp_directory_path(ec) / (sdlfe::family::get().temp_stem + "answer-" + unique_part() + ".json");
   const std::string limit = std::to_string(seconds);
   std::vector<std::string> args = {curl, "--silent", "--show-error", "--fail", "--location", "--max-time", limit,
                                    "--proto", file ? "=file" : local ? "=http" : "=https", "--proto-redir", "=https",

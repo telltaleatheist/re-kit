@@ -384,7 +384,7 @@ const Release* newest_game(Game g, const std::vector<Release>& releases, Platfor
 }
 
 std::string installed_text(const InstalledGame& in) {
-  return "# Installed by the " + sdlfe::family::get().product + " launcher. This folder is the launcher's: UPDATE replaces it.\n"
+  return "# Installed by the " + sdlfe::family::get().launcher + ". This folder is the launcher's: UPDATE replaces it.\n"
          "game=" + in.game + "\ntag=" + in.tag + "\nfile=" + in.file + "\nsha256=" + in.sha256 + "\nfrom=" + in.from + "\n";
 }
 

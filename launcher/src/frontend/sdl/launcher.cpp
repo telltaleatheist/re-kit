@@ -2850,12 +2850,14 @@ bool Launcher::get_original(int i) {
   const int search = settings::whole(settings::kSearchSeconds);  // the player's own copy looked for first, as FIND does
   const bool shared = s.setup >= sdlfe::games::kServedShared;  // only a game that says it answers --shared is asked it
   if (!shared) std::printf("mw3: launcher: original: %s: --shared not asked: its setup (%d) does not serve it\n", e.key.c_str(), s.setup);
+  sdlfe::games::expect_claim(folder);
   work_->start("GETTING THE ORIGINAL GAME FILES", [done, bin, sources, more, folder, w, search, shared](const own::ProgressFn& f) {
     const upgrades::update::Game g = done->game;
     const sdlfe::games::Meter m = w->meter();
     *done = sdlfe::games::get_original(bin, sources, more, folder, [&](double x, const std::string& words) { return f(own::Progress{words, x, ""}); }, &m,
                                        search, shared);
     done->game = g;
+    done->ok ? sdlfe::games::keep_claim(folder) : sdlfe::games::undo_claim(folder);
     own::Result res;
     res.ok = done->ok, res.cancelled = done->cancelled, res.summary = done->words;
     return res;
@@ -3485,11 +3487,13 @@ void Launcher::kit_install() {
   const std::string bin = game_bin(kit_files_);
   std::string name = upgrades::update::game_info(upgrades::update::game_at(kit_files_)).name;
   for (char& ch : name) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
-  work_->start("INSTALLING " + name, [bin, args, answer](const own::ProgressFn& f) {
+  sdlfe::games::expect_claim(files_into_);
+  work_->start("INSTALLING " + name, [bin, args, answer, into = files_into_](const own::ProgressFn& f) {
     own::Result r;
     const bool said = sdlfe::games::kit_setup(
         bin, args, 0, [&f](const rekit::SetupMessage& m) { return f(own::Progress{m.stage, m.fraction, m.message}); }, answer.get());
     r.ok = said && answer->ok, r.cancelled = answer->cancelled, r.summary = answer->summary;
+    r.ok ? sdlfe::games::keep_claim(into) : sdlfe::games::undo_claim(into);
     return r;
   });
   screen_ = kWorking, layout();
@@ -3714,8 +3718,8 @@ void Launcher::mount_wait(Run& r) {
   std::printf("%s: %s exited (%d) after %.1f s\n", sdlfe::family::get().program.c_str(), r.name.c_str(), code, static_cast<double>(SDL_GetTicksNS() - r.click) / 1e9);
   std::fflush(stdout);
   if (code < 0) {
-    const std::string text = r.name + " crashed (signal " + std::to_string(-code) + ").\n\nThe log is " + o_.write_dir +
-                             "/mw3.log\nPlease include it if you report this.";
+    const std::string text = r.name + " crashed (signal " + std::to_string(-code) + ").\n\nThe log is " +
+                             (r.log.empty() ? r.out : r.log) + "\nPlease include it if you report this.";
     // Said in the log always; the box only for a player (never a hidden run's: pointer_hands_off.h).
     std::printf("%s: %s\n", sdlfe::family::get().program.c_str(), text.c_str());
     if (!o_.hidden && !platform::pointer_hands_off()) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, r.name.c_str(), text.c_str(), nullptr);
@@ -3779,8 +3783,8 @@ void Launcher::game_exited(int i, int code) {
   else std::printf("%s: %s exited (%d) after %.1f s\n", sdlfe::family::get().program.c_str(), name.c_str(), code, secs);
   if (code < 0 && mount && !o_.hidden && !platform::pointer_hands_off()) {  // the game's own box is off while we watch
     std::printf("mw3: launcher: %s crashed (signal %d)\n", name.c_str(), -code);
-    const std::string text = name + " crashed.\n\nThe log is " + o_.write_dir +
-                             "/mw3.log\nPlease include it if you report this.";
+    const std::string text = name + " crashed.\n\nThe log is " + (log.empty() ? out : log) +
+                             "\nPlease include it if you report this.";
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, name.c_str(), text.c_str(), nullptr);
   }
   // A kit game's last lines into our log (its output was ours until 2026-11-28). Failed at its start (a kit game
@@ -4752,7 +4756,7 @@ UiModel Launcher::model() {
       break;
     case kUpdateScreen: {  // the newer release's notes (the wheel scrolls them) and the question
       const std::string version = update_ ? upgrades::update::plain_version(update_->release.tag) : std::string();
-      m.title = sdlfe::family::get().title + " LAUNCHER " + version;
+      m.title = upper(sdlfe::family::get().launcher) + " " + version;
       m.notes = update_lines_;
       m.words = !status_.empty() ? cut(status_, 13, 500, 2, "update") : "Update the launcher to " + version + "? Your games, mods, " + sdlfe::family::get().saves_words + " and settings are kept.";
       if (status_.empty()) m.status_kind = "good";
@@ -5334,9 +5338,10 @@ void Launcher::served_work(int kind, const std::string& title, std::vector<std::
   work_->kind = static_cast<Work::Kind>(kind);
   const std::string bin = game_bin(game);
   const bool look = kind == Work::kLook;
+  const std::string into = kind == Work::kInstallIt ? files_into_ : std::string();
   ask = served_args(std::move(ask), game);
   std::printf("mw3: launcher: games: %s: --setup %s\n", upgrades::update::game_info(upgrades::update::game_at(game)).key, ask.front().c_str());
-  work_->start(title, [bin, ask, said, look](const own::ProgressFn& f) {
+  work_->start(title, [bin, ask, said, look, into](const own::ProgressFn& f) {
     own::Result r;
     // Every step on the work screen, as the launcher's own work had them (a quick one's steps come in one read).
     const bool answered = sdlfe::games::kit_setup(
@@ -5345,6 +5350,7 @@ void Launcher::served_work(int kind, const std::string& title, std::vector<std::
           if (m.copy.empty()) f(own::Progress{m.stage, m.fraction, m.message});
         });
     r.ok = answered && said->ok, r.cancelled = said->cancelled;
+    r.ok ? sdlfe::games::keep_claim(into) : sdlfe::games::undo_claim(into);
     r.summary = r.ok && look ? said->words : said->summary, r.install_dir = said->where;
     return r;
   });

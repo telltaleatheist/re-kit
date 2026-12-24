@@ -27,7 +27,7 @@ namespace u = upgrades::update;
 inline rekit::DiskStep& disk_step = rekit::disk_step;
 
 // The file MechWarrior 3's and Pirate's Moon's setups put at the top of an `install` they made.
-inline constexpr const char* kInstallMark = "mw3-install.txt";
+inline constexpr const char* kInstallMark = "mw3-install.txt";  // MechWarrior 3's setup writes it; read here only
 
 // The games folder: MW3_GAMES_DIR (checks), else per user: %LOCALAPPDATA%\BattleTech\games,
 // ~/Library/Application Support/BattleTech/games, $XDG_DATA_HOME (~/.local/share)/BattleTech/games (
@@ -166,6 +166,12 @@ std::string place_in(const std::string& root, u::Game g);
 // The folder made the game's before anything goes in: created when missing, marked as the launcher's games folder
 // (its program can go in) and as this game's. One holding anything else without the marks is never written to.
 bool claim_game_folder(const std::string& dir, u::Game g, std::string* error);
+// An install that stops takes its folder's marks away with it (BT-227), whoever wrote them, the launcher or the game's
+// own setup: only in a folder that was empty or missing when claim_game_folder or expect_claim saw it, and only while it
+// holds nothing else. A missing one goes itself. keep_claim: installed, so they stay.
+void expect_claim(const std::string& dir);
+void undo_claim(const std::string& dir);
+void keep_claim(const std::string& dir);
 
 // A kit game's answer to `bin --status` (re-setup-kit's launcher contract: one JSON object, exit 0, nothing on
 // screen; MechWarrior 1 Rebuild first): false when it did not answer in time or its answer is not one.

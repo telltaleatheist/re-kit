@@ -966,7 +966,10 @@ constant `f`. One process serves one family. Each place and line the BattleTech
 value gives is the same, byte for byte, as before families existed
 (`family_battletech_names_every_place_as_before`), and a second family never
 reads or writes the first's folders, record or user data
-(`family_a_second_family_keeps_off_the_first`). `kFamilyOrg`, `kOldOrg` and
+(`family_a_second_family_keeps_off_the_first`). A moved data folder's two marks
+(`data_folder.h`) are `mw3-data-folder.txt` and `mw3-data-copying.txt` in
+BattleTech and `rebuild-data-folder.txt` and `rebuild-data-copying.txt` in any
+other; the old names are read in every family. `kFamilyOrg`, `kOldOrg` and
 `kFamilyRootRecord` stay as the BattleTech value's fields, for the games that
 name them until they read `family()` (BT-86). The words a game passes in itself
 (a menu's "change them in the BattleTech launcher") are the game's.

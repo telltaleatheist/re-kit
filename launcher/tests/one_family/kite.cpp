@@ -1,9 +1,10 @@
 // The made-up family's one game, as the launcher meets it: its --status and --setup lines (rekit/status.h). It lives in
-// the test's folder, with beside it: "ready" once its game files are in, "vulkan" when it says it needs Vulkan, and what
-// it was asked in "asked".
+// the test's folder, with beside it: "ready" once its game files are in, "vulkan" when it says it needs Vulkan, "slow"
+// when its install goes on until it is told to cancel, and what it was asked in "asked".
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <string>
 
 int main(int argc, char** argv) {
@@ -24,6 +25,16 @@ int main(int argc, char** argv) {
   else if (all.rfind("--setup --look", 0) == 0)
     std::puts("{\"done\": true, \"ok\": true, \"words\": \"A download of Kite.\", \"into\": \"/user/kite\"}");
   else if (all.rfind("--setup --install", 0) == 0) {
+    if (const size_t at = all.find("--folder "); at != std::string::npos && fs::exists(here / "slow")) {  // the kit's marks, then half in
+      const fs::path into = all.substr(at + 9);
+      std::ofstream(into / "rebuild-games.txt") << "# x\n", std::ofstream(into / "rebuild-game-folder.txt") << "game=kite\n";
+      std::ofstream(here / "copying") << "x";
+      std::puts("{\"stage\": \"Copying\", \"fraction\": 0.5, \"message\": \"half\"}"), std::fflush(stdout);
+      std::string word;
+      std::getline(std::cin, word);  // "cancel", or the launcher gone
+      std::puts("{\"done\": true, \"ok\": false, \"cancelled\": true, \"summary\": \"Stopped. Nothing was changed.\"}");
+      return 0;
+    }
     std::ofstream(here / "ready") << "x";
     std::puts("{\"done\": true, \"ok\": true, \"where\": \"/user/kite\", \"summary\": \"Kite is set up.\"}");
   }

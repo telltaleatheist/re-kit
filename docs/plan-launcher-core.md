@@ -98,7 +98,7 @@ BT-177 and BT-178 own these. BT-177's are done: gone, from family.json, or only 
 | The user folder's names | `own::usual_folder`, `pm_usual`, `record_folder`, "MechWarrior 3 Data" | BT-177 (4) |
 | Words: pilots, mw3.log, Vulkan's help, the error box, `kFindWords`, `kFindWordsPm`, `own::game_words`, Mech3.exe, "Downloading MechWarrior 3 Rebuild", what a disc adds, the legal line in launcher.rml | launcher.cpp, launcher_own.cpp, vulkan_check.cpp | BT-177 (5) |
 | The counts switch shown with nowhere to send | settings_list.cpp | BT-177 (6) |
-| Fixed names: MW3_PREF_ROOT, MW3_LAUNCHER_WATCHES, MW3_RESTARTED_FROM, mw3.cfg, mw3-update-, "mw3:" before log lines, the license's last paragraph | several | BT-178 |
+| Fixed names left: MW3_LAUNCHER_WATCHES (MechWarrior 3 reads it), MW3_RESTARTED_FROM (MechWarrior 3's own restart sets it), "mw3:" before log lines | several | BT-178; the others are done (BT-177, BT-227) |
 | Only games 0 and 1 have files the launcher copied itself, a data folder that moves, and no `--status` when old | `own_files`, `files_pm_`, `older_game` | not listed: add to BT-177's hook |
 | "on GitHub" in a game page's words | `layout` | not listed; a family may publish elsewhere. The words go to the page |
 | Ten games at most | `kMaxGames`, the button ids' ranges | not listed; step 4 here |

@@ -150,6 +150,11 @@ std::string foreign(std::string text) {
   return out;
 }
 
+std::string slashed(const fs::path& p) {  // in a file:// address
+  const std::string s = p.generic_string();
+  return s.empty() || s[0] == '/' ? s : "/" + s;
+}
+
 }  // namespace
 
 // Every screen, option and answer it has: what it says, its log, and what it makes on the disk.
@@ -255,6 +260,80 @@ TEST(one_family_launcher_names_a_forgotten_key) {
   const World::Ran r = w.start({}, {}, true, ZEPHYR_FORGOT);
   if (r.code != 1) std::printf("  exit %d\n%s\n", r.code, r.log.c_str());
   EXPECT(r.code == 1 && has(r.log, "the built-in family.json: window_title\n") && !has(r.log, "crashed"));
+}
+
+// Its name once in its update's title, and none of MechWarrior 3's words where the first launcher's were (BT-227): a file
+// that holds no game of its, its games folder's mark, and the temporary files its questions go through.
+TEST(one_family_launcher_says_its_own_name_once) {
+  World w("name");
+  std::string files;
+  for (const char* file : {"Setup-9.9.9.exe", "9.9.9-mac.dmg", "9.9.9-x86_64.AppImage"})
+    files += std::string("{\"name\": \"Zephyr-Launcher-") + file + "\", \"size\": 1000, \"browser_download_url\": \"file:///nowhere/x\"}, ";
+  std::ofstream(w.root / "release.json") << "[{\"tag_name\": \"v9.9.9\", \"draft\": false, \"prerelease\": false, \"body\": \"x\", \"assets\": [" << files
+                                         << "{\"name\": \"SHA256SUMS\", \"size\": 10, \"browser_download_url\": \"file:///nowhere/s\"}]}]";
+  const World::Ran r = w.start({{"ZEPHYR_UPDATE_API", "file://" + slashed(w.root / "release.json")}, {"ZEPHYR_CURL_ARGS_TO", (w.root / "curl").string()}},
+                               {"--launcher-shot", (w.root / "shot.bmp").string(), "--launcher-screen", "update"});
+  const std::string asked = read(w.root / "curl");
+  const bool once = has(r.state, "\"ZEPHYR LAUNCHER 9.9.9\""), temp = has(asked, "Zephyr-answer-") && !has(asked, "mw3-");
+  if (!once || !temp) std::printf("%s\n%s\n%s\n", r.log.c_str(), r.state.c_str(), asked.c_str());
+  EXPECT(r.code == 0 && once && temp);
+
+  // A zip of one empty file, a.txt.
+  const std::string mid("\x14\0\0\0\0\0\0\0\x21\0\0\0\0\0\0\0\0\0\0\0\0\0\x05\0\0\0", 26);
+  const std::string local = "PK\x03\x04" + mid + "a.txt", dir = std::string("PK\x01\x02\x14\0", 6) + mid + std::string(14, '\0') + "a.txt";
+  const std::string end = std::string("PK\x05\x06\0\0\0\0\x01\0\x01\0", 12) + static_cast<char>(dir.size()) + std::string(3, '\0') +
+                          static_cast<char>(local.size()) + std::string(5, '\0');
+  std::ofstream(w.root / "wrong.zip", std::ios::binary) << local << dir << end;
+  const World::Ran f = w.start({{"ZEPHYR_LAUNCHER_INSTALL_FILE", "1"}, {"ZEPHYR_LAUNCHER_PICKER", "path:" + (w.root / "wrong.zip").string()},
+                                {"ZEPHYR_LAUNCHER_INSTALL_ANYWAY", "1"}, {"ZEPHYR_LAUNCHER_FRAMES", "240"}});
+  const std::string mark = read(w.root / "games" / "rebuild-games.txt");
+  const bool said = has(f.log, "wrong.zip holds none of this launcher's games, so nothing was installed."), marked = has(mark, "# The Zephyr launcher's games.");
+  if (!said || !marked) std::printf("%s\n%s\n", f.log.c_str(), mark.c_str());
+  EXPECT(f.code == 0 && said && marked && foreign(f.log + "\n" + f.state + "\n" + mark).empty());
+}
+
+// An install that stops leaves the folder picked for it as it was (BT-227): quit while the game's own setup copies in,
+// and a download that isn't the release's file. The marks go, an empty folder stays, a new one goes; what was there stays.
+TEST(one_family_launcher_leaves_a_stopped_installs_folder_as_it_was) {
+  const auto holds = [](const fs::path& d) {
+    std::string n;
+    for (const auto& e : fs::directory_iterator(d)) n += e.path().filename().string() + "|";
+    return n;
+  };
+  {
+    World w("stop_copy");
+    const fs::path to = w.root / "picked";
+    fs::create_directories(to), w.link(), w.put("slow");
+    std::ofstream(w.own() / "zephyr.cfg", std::ios::app) << "games_kite=" << to.string() << "\n";
+    const World::Ran r = w.start({{"ZEPHYR_LAUNCHER_PRESS", "KITE"}, {"ZEPHYR_LAUNCHER_PRESS_THEN", "FIND THE GAME"}, {"ZEPHYR_LAUNCHER_GO", "1"},
+                                  {"ZEPHYR_LAUNCHER_FRAMES", "300"}});
+    const bool begun = fs::exists(w.root / "kite" / "copying"), ok = r.code == 0 && begun && fs::exists(to) && holds(to).empty();
+    if (!ok) std::printf("  quit: exit %d, begun %d, holds %s\n%s\n", r.code, begun, holds(to).c_str(), r.log.c_str());
+    EXPECT(ok);
+  }
+  for (const char* was : {"empty", "missing", "marked"}) {
+    World w((std::string("stop_") + was).c_str());
+    const fs::path to = w.root / "picked", api = w.root / "api";
+    fs::create_directories(api);
+    if (std::string(was) != "missing") fs::create_directories(to);
+    if (std::string(was) == "marked")
+      std::ofstream(to / "rebuild-games.txt") << "# x\n", std::ofstream(to / "rebuild-game-folder.txt") << "game=kite\n";
+    std::string assets;
+    for (const char* n : {"win64.zip", "mac.dmg", "x86_64.AppImage"}) {
+      const fs::path file = w.root / (std::string("Kite-kite-v0.3.0-") + n);
+      std::ofstream(file) << "damaged";
+      assets += "{\"name\": \"" + file.filename().string() + "\", \"size\": 7, \"browser_download_url\": \"file://" + slashed(file) + "\"}, ";
+      std::ofstream(w.root / "SHA256SUMS", std::ios::app) << std::string(64, 'a') << "  " << file.filename().string() << "\n";
+    }
+    std::ofstream(api / "kite.json") << "[{\"tag_name\": \"kite-v0.3.0\", \"draft\": false, \"prerelease\": false, \"body\": \"x\", \"assets\": [" << assets
+                                     << "{\"name\": \"SHA256SUMS\", \"size\": 10, \"browser_download_url\": \"file://" << slashed(w.root / "SHA256SUMS") << "\"}]}]";
+    const World::Ran r = w.start({{"ZEPHYR_GAMES_API", "file://" + slashed(api) + "/{repo}.json"}, {"ZEPHYR_LAUNCHER_GAME_INSTALL", "kite"},
+                                  {"ZEPHYR_LAUNCHER_INSTALL_TO", to.string()}, {"ZEPHYR_LAUNCHER_FRAMES", "240"}});
+    const bool said = has(r.log, "nothing was installed"), there = fs::exists(to);
+    const bool ok = r.code == 0 && said && (std::string(was) == "missing" ? !there : there && holds(to).empty() == (std::string(was) == "empty"));
+    if (!ok) std::printf("  %s: exit %d, said %d, there %d, holds %s\n%s\n", was, r.code, said, there, there ? holds(to).c_str() : "", r.log.c_str());
+    EXPECT(ok && foreign(r.log + "\n" + r.state).empty());
+  }
 }
 
 // An error line is in the log a player sends, beside the others (BT-222: on Windows only a start with an output to inherit

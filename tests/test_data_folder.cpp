@@ -12,6 +12,7 @@
 
 #include "check.h"
 #include "rekit/data_folder.h"
+#include "rekit/family.h"
 
 namespace fs = std::filesystem;
 using namespace rekit::data_folder;
@@ -358,4 +359,32 @@ TEST(data_folder_family_move_keeps_a_pointer_to_elsewhere) {
   put(old_a + "/game.log", "log");
   EXPECT(family_move(a, kDemo) == a && resolve(a, kDemo).dir == data && read(old_a + "/" + kPointer) == data + "\n");
   EXPECT(!fs::exists(a + "/" + kMarker) && read(data + "/game.cfg") == "install=" + a + "/install\n");
+}
+
+// Another family's names say nothing of MechWarrior 3 (BT-227); a folder an earlier version marked with the old ones is
+// still its data folder, and still finished or removed. BattleTech's games write the old names.
+TEST(data_folder_another_family_writes_its_own_names) {
+  EXPECT(std::string(marker()) == "mw3-data-folder.txt" && std::string(copying()) == "mw3-data-copying.txt");
+  static constexpr rekit::Family kZephyr{"Zephyr Works", nullptr, "zephyr-root.txt", "Zephyr launcher", "C:/Games/Zephyr"};
+  struct Back {
+    ~Back() { rekit::use_family(rekit::kBattleTechFamily); }
+  } back;
+  rekit::use_family(kZephyr);
+  Scene s("zephyr");
+  const std::string to = s.root + "/drive/mine";
+  bool flagged = false;
+  const Moved m = move_data(s.usual, to, s.usual, kDemo, [&](double, const std::string&) { return flagged = fs::exists(to + "/rebuild-data-copying.txt"), true; });
+  EXPECT(m.ok && flagged && fs::exists(to + "/rebuild-data-folder.txt") && !fs::exists(to + "/rebuild-data-copying.txt"));
+  EXPECT(!fs::exists(to + "/" + kMarker) && !fs::exists(to + "/" + kCopying) && not_data("rebuild-data-folder.txt") && not_data(kMarker));
+  fs::rename(to + "/rebuild-data-folder.txt", to + "/" + kMarker);  // as an earlier version left it
+  EXPECT(resolve(s.usual, kDemo).error.empty() && destination(to, s.usual, "x") == to);
+  fs::remove(to + "/" + kMarker);
+  EXPECT(resolve(s.usual, kDemo).error.find("it has no rebuild-data-folder.txt") != std::string::npos);
+  Scene c("zephyr_cut");  // a copy an earlier version did not finish
+  const std::string half = c.root + "/drive/mine";
+  put(half + "/" + kMarker, "ours"), put(half + "/" + kCopying, "flag"), put(half + "/pilots/a.pil", "half");
+  const Moved f = move_data(c.usual, half, c.usual, kDemo, nullptr);
+  EXPECT(f.ok && read(half + "/pilots/a.pil") == "pilot" && !fs::exists(half + "/" + kCopying));
+  const Moved b = move_data(half, c.usual + "2", c.usual, kDemo, nullptr);
+  EXPECT(b.ok && remove_old(half, c.usual + "2", b.copied, c.usual, kDemo).error.empty() && !fs::exists(half));
 }

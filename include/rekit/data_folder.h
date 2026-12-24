@@ -13,8 +13,12 @@
 namespace rekit::data_folder {
 
 constexpr const char* kPointer = "data-folder.txt";       // in the usual place
-constexpr const char* kMarker = "mw3-data-folder.txt";     // in a folder the pointer may name (the family's first name)
-constexpr const char* kCopying = "mw3-data-copying.txt";   // in a copy not finished yet
+// In a folder the pointer may name, and in a copy not finished yet. These names are read in every family; only
+// BattleTech's games write them, the others marker() and copying() (BT-227).
+constexpr const char* kMarker = "mw3-data-folder.txt";
+constexpr const char* kCopying = "mw3-data-copying.txt";
+const char* marker();   // the name written: "rebuild-data-folder.txt" outside BattleTech
+const char* copying();  // "rebuild-data-copying.txt"
 
 // What a game tells these about itself.
 struct Game {

@@ -40,6 +40,7 @@ extern char** environ;
 #include <cstdlib>
 #include <filesystem>
 #include <map>
+#include <mutex>
 #include <set>
 #include <fstream>
 #include <iterator>
@@ -112,7 +113,7 @@ bool own_root(const std::string& root, std::string* error) {
   if (fs::exists(fs::path(root) / kRootMark, ec)) return true;
   if (!fs::is_directory(root, ec)) return *error = "the games folder " + root + " could not be made", false;
   if (!bare_folder(root)) return *error = root + " holds files that are not the launcher's: move them and try again", false;
-  if (!write_text(fs::path(root) / kRootMark, "# The " + sdlfe::family::get().product + " launcher's games. Each folder is one game it installed.\n"))
+  if (!write_text(fs::path(root) / kRootMark, "# The " + sdlfe::family::get().launcher + "'s games. Each folder is one game it installed.\n"))
     return *error = "the games folder " + root + " could not be written to", false;
   return true;
 }
@@ -1102,12 +1103,57 @@ std::vector<u::Notes> ask_notes(u::Game g) {
   return u::judge_game(g, "", game_answers(g, "notes: "), u::this_platform()).notes;
 }
 
+namespace {
+std::mutex g_claims_m;
+std::map<fs::path, bool> g_claims;  // the folders running installs may mark; true: the folder was there
+
+struct Claim {  // an install's: undone at its end unless kept
+  std::string dir;
+  ~Claim() { undo_claim(dir); }
+  void keep() { keep_claim(dir), dir.clear(); }
+};
+}  // namespace
+
+void expect_claim(const std::string& dir) {
+  if (dir.empty()) return;
+  std::error_code ec;
+  const bool there_now = fs::exists(fs::symlink_status(dir, ec));
+  if (there_now && !bare_folder(dir)) return;
+  std::lock_guard<std::mutex> l(g_claims_m);
+  g_claims.emplace(fs::path(dir).lexically_normal(), there_now);
+}
+
+void keep_claim(const std::string& dir) {
+  std::lock_guard<std::mutex> l(g_claims_m);
+  g_claims.erase(fs::path(dir).lexically_normal());
+}
+
+void undo_claim(const std::string& dir) {
+  if (dir.empty()) return;
+  const fs::path at = fs::path(dir).lexically_normal();
+  bool was_there = true;
+  {
+    std::lock_guard<std::mutex> l(g_claims_m);
+    const auto it = g_claims.find(at);
+    if (it == g_claims.end()) return;
+    was_there = it->second, g_claims.erase(it);
+  }
+  std::error_code ec;
+  for (fs::directory_iterator it(at, ec), end; !ec && it != end; it.increment(ec))
+    if (const fs::path n = it->path().filename(); n != fs::path(rekit::kGameFolderMark) && n != fs::path(kRootMark) && n != fs::path(".DS_Store")) return;
+  if (ec) return;
+  for (const char* m : {rekit::kGameFolderMark, kRootMark}) fs::remove(at / m, ec);
+  if (!was_there) fs::remove(at / ".DS_Store", ec), fs::remove(at, ec);
+  std::printf("mw3: launcher: games: %s left as it was: nothing was installed in it\n", at.string().c_str());
+}
+
 Done install_release(const std::string& root, u::Game g, const u::Release& r, const Progress& progress, const Meter* meter, bool folder,
                      const std::function<bool()>& may_put) {
   Done d;
   d.game = g;
   const std::string name = u::game_info(g).name, version = u::game_version(r.tag);
   std::string error;
+  Claim claim{folder ? root : std::string()};
   if (folder) {  // the game's folder L (2026-11-28): its program directly in it
     if (!mend_folder(root, g)) return d.words = "Nothing was installed: " + stuck(root) + ".", d;
     if (!can_place(root, g, &error) || (!marked_for(root, g) && !claim_game_folder(root, g, &error)))
@@ -1173,6 +1219,7 @@ Done install_release(const std::string& root, u::Game g, const u::Release& r, co
     if (!folder || !there(fs::path(root) / kAside)) clear_ours(staged, kStagingMark, &e2);  // else the mend needs it
     return d.words = "Nothing was installed: " + error + ".", d;
   }
+  claim.keep();
   d.ok = true, d.github = f.github;
   d.program = program_in(copy_dir(root, g), g);
   d.words = name + " " + version + " is installed.";
@@ -1206,6 +1253,7 @@ Done install_file(const std::string& root, const std::function<std::string(u::Ga
   Done d;
   std::string error;
   std::error_code ec;
+  Claim given{stage_in}, claim;
   const std::string name = fs::path(file).filename().string();
   if (!fs::is_regular_file(file, ec)) return d.words = name + " is not there.", d;
   if (!own_root(root, &error)) return d.words = "Nothing was installed: " + error + ".", d;
@@ -1224,7 +1272,7 @@ Done install_file(const std::string& root, const std::function<std::string(u::Ga
   std::vector<u::Game> found;
   for (int i = 0; i < u::game_count(); ++i)  // a fetched catalog's new games too (b7)
     if (!program_in(staged.string(), u::game_at(i)).empty()) found.push_back(u::game_at(i));
-  if (found.empty()) return fail(name + " holds none of the games (mw3, mw3pm or mw1), so nothing was installed.");
+  if (found.empty()) return fail(name + " holds none of this launcher's games, so nothing was installed.");
   if (found.size() > 1) return fail(name + " holds more than one game (the full package): pick one game's own download.");
   const u::Game g = found.front();
   d.game = g;
@@ -1233,6 +1281,7 @@ Done install_file(const std::string& root, const std::function<std::string(u::Ga
   // Into the game's folder L (2026-11-28), its program directly in it; the games folder's <key> only for a copy of an
   // older launcher's there while L can't take it.
   const std::string folder = folder_of ? folder_of(g) : std::string();
+  claim.dir = folder;
   portable_as_launcher(prog, !folder.empty() ? fs::path(folder) : fs::path(root) / u::game_info(g).key);  // L, as almost always
   std::string tag = program_version(prog);
   if (tag.empty()) tag = "unknown";
@@ -1265,6 +1314,7 @@ Done install_file(const std::string& root, const std::function<std::string(u::Ga
   }
   std::string e3;
   clear_ours(staged, kStagingMark, &e3);  // copied across: the unpacked one goes
+  if (in_folder) claim.keep();
   d.ok = true;
   d.program = program_in(in_folder ? folder : copy_dir(root, g), g);
   d.words = std::string(u::game_info(g).name) + (tag == "unknown" ? std::string() : " " + u::game_version(tag)) + " is installed from " + name + ".";
@@ -1307,9 +1357,10 @@ bool claim_game_folder(const std::string& dir, u::Game g, std::string* error) {
            (*error = dir + " is another game's folder: pick another", false);
   if (fs::exists(dir, ec) && !(fs::is_directory(dir, ec) && bare_folder(dir)))  // the games folder itself included
     return *error = dir + " holds files that are not this game's: pick an empty folder", false;
-  if (!own_root(dir, error)) return false;  // new or empty: the games folder's mark first
-  if (!write_text(mark, "# A game's folder, made by the " + sdlfe::family::get().product + " launcher or the game's setup: its program and its game files.\ngame=" + key + "\n"))
-    return *error = dir + " could not be written to", false;
+  expect_claim(dir);
+  if (!own_root(dir, error)) return undo_claim(dir), false;  // new or empty: the games folder's mark first
+  if (!write_text(mark, "# A game's folder, made by the " + sdlfe::family::get().launcher + " or the game's setup: its program and its game files.\ngame=" + key + "\n"))
+    return undo_claim(dir), *error = dir + " could not be written to", false;
   return true;
 }
 

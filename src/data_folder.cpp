@@ -9,6 +9,7 @@
 #include <sstream>
 #include <system_error>
 
+#include "rekit/family.h"
 #include "rekit/family_folder.h"
 #include "rekit/files.h"
 #include "rekit/portable.h"
@@ -140,12 +141,23 @@ bool rewrite_config(const std::string& from, const std::string& to, const std::s
 
 std::string marker_text(const Game& g) { return "The " + g.title + " data folder. Leave this file here.\n"; }
 
+bool first_family() { return std::strcmp(family().folder, kBattleTechFamily.folder) == 0; }
+// Under the family's name for it or the first one.
+bool has(const fs::path& dir, const char* name, const char* first) {
+  std::error_code ec;
+  return fs::exists(dir / name, ec) || fs::exists(dir / first, ec);
+}
+bool marked(const fs::path& dir) { return has(dir, marker(), kMarker); }
+
 }  // namespace
+
+const char* marker() { return first_family() ? kMarker : "rebuild-data-folder.txt"; }
+const char* copying() { return first_family() ? kCopying : "rebuild-data-copying.txt"; }
 
 bool not_data(const std::string& name) {
   std::string low = name;
   for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-  return name == kPointer || name == kMarker || name == kCopying || log_name(name) || low == ".ds_store" ||
+  return name == kPointer || name == kMarker || name == marker() || name == kCopying || name == copying() || log_name(name) || low == ".ds_store" ||
          low == "thumbs.db" || low == "desktop.ini";
 }
 
@@ -213,7 +225,7 @@ std::string family_move(const std::string& usual, const Game& game, bool move) {
   // Earlier versions look in the old place: a pointer there to the folder in use (the moved folder's own
   // pointer's, when its data lives elsewhere), the moved folder marked as a data folder a pointer may name.
   const Resolved r = resolve(usual, game);
-  if (!r.pointer && !fs::exists(fs::path(usual) / kMarker, ec)) write_text(fs::path(usual) / kMarker, marker_text(game));
+  if (!r.pointer && !marked(usual)) write_text(fs::path(usual) / marker(), marker_text(game));
   fs::create_directories(old, ec);
   write_text(fs::path(old) / kPointer, (r.pointer ? r.dir : usual) + "\n");
   // Saved paths: every moved family folder's old place, in every family folder's settings.
@@ -238,8 +250,8 @@ std::string unusable(const std::string& dir, const Game& game) {
   std::error_code ec;
   if (!fs::is_directory(dir, ec))
     return "Your " + game.title + " data folder is not there: " + dir + "\n\nIf it is on another drive, connect that drive.";
-  if (!fs::exists(fs::path(dir) / kMarker, ec))
-    return "This folder is not your " + game.title + " data folder (it has no " + std::string(kMarker) + "): " + dir +
+  if (!marked(dir))
+    return "This folder is not your " + game.title + " data folder (it has no " + std::string(marker()) + "): " + dir +
            "\n\nIf it is on another drive, that drive may not be connected.";
   const fs::path probe = fs::path(dir) / ".write-test";
   bool wrote = write_text(probe, std::string(4096, 'x'));
@@ -263,7 +275,7 @@ Resolved resolve(const std::string& usual, const Game& game) {
 
 std::string destination(const std::string& picked, const std::string& usual, const std::string& name) {
   std::error_code ec;
-  if (!fs::exists(picked, ec) || same(picked, usual) || fs::is_empty(picked, ec) || fs::exists(fs::path(picked) / kMarker, ec))
+  if (!fs::exists(picked, ec) || same(picked, usual) || fs::is_empty(picked, ec) || marked(picked))
     return picked;
   return (fs::path(picked) / name).string();  // someone's folder, a drive's root
 }
@@ -279,7 +291,7 @@ Plan plan(const std::string& from, const std::string& to, const std::string& usu
   if (within(from, to)) return p.error = "Your data folder is inside that folder. Pick another.", p;
   if (fs::exists(to, ec) && !fs::is_directory(to, ec)) return p.error = "That is a file, not a folder: " + to, p;
   // A copy cut off (power, a crash) left its flag: that folder is ours to finish.
-  if (fs::exists(to, ec) && holds_data(to) && !fs::exists(fs::path(to) / kCopying, ec))
+  if (fs::exists(to, ec) && holds_data(to) && !has(to, copying(), kCopying))
     return p.error = same(to, usual) ? "The usual folder still holds an older copy of your data. Remove what is in it first: " + to
                                      : "That folder already holds files: " + to + ". Pick an empty one.",
            p;
@@ -325,8 +337,8 @@ Moved move_data(const std::string& from, const std::string& to, const std::strin
     std::error_code e;
     for (const fs::path& f : made_files) fs::remove(f, e);
     for (const std::string& d : folders_of(m.copied)) fs::remove(fs::path(to) / d, e);
-    fs::remove(fs::path(to) / kCopying, e);
-    if (made_marker) fs::remove(fs::path(to) / kMarker, e);
+    for (const char* n : {kCopying, copying()}) fs::remove(fs::path(to) / n, e);
+    if (made_marker) fs::remove(fs::path(to) / marker(), e);
     for (auto it = made_folders.rbegin(); it != made_folders.rend(); ++it) fs::remove(*it, e);
     m.copied.clear();
     m.bytes = 0;
@@ -334,13 +346,13 @@ Moved move_data(const std::string& from, const std::string& to, const std::strin
   fs::create_directories(to, ec);
   if (ec) return m.error = "Cannot make " + to + ": " + ec.message(), m;
   if (!to_usual) {
-    made_marker = !fs::exists(fs::path(to) / kMarker, ec);
-    if (!write_text(fs::path(to) / kMarker, marker_text(game))) {
+    made_marker = !fs::exists(fs::path(to) / marker(), ec);
+    if (!write_text(fs::path(to) / marker(), marker_text(game))) {
       undo();
       return m.error = "Cannot write in " + to, m;
     }
   }
-  if (!write_text(fs::path(to) / kCopying, "A copy of the player's data is not finished here.\n")) {
+  if (!write_text(fs::path(to) / copying(), "A copy of the player's data is not finished here.\n")) {
     undo();
     return m.error = "Cannot write in " + to, m;
   }
@@ -423,7 +435,7 @@ Moved move_data(const std::string& from, const std::string& to, const std::strin
     undo();
     return m.error = "Cannot switch over to " + to + " (the note in " + usual + " cannot be written). Nothing was changed.", m;
   }
-  fs::remove(fs::path(to) / kCopying, ec);
+  for (const char* n : {kCopying, copying()}) fs::remove(fs::path(to) / n, ec);
   m.ok = true;
   return m;
 }
@@ -436,7 +448,7 @@ Removed remove_old(const std::string& from, const std::string& to, const std::ve
   if (!now.error.empty() || !same(now.dir, to) || same(from, to))
     return r.error = "Your data folder is not the new one, so the old copy was kept.", r;
   // Only a folder that is ours: the usual one or one with our marker.
-  if (!same(from, usual) && !fs::exists(fs::path(from) / kMarker, ec))
+  if (!same(from, usual) && !marked(from))
     return r.error = "That folder is not marked as ours, so the old copy was kept.", r;
   for (const std::string& rel : copied)
     if (!fs::is_regular_file(fs::path(to) / rel, ec))
@@ -446,8 +458,8 @@ Removed remove_old(const std::string& from, const std::string& to, const std::ve
     else if (ec) r.failed.push_back(rel);
   }
   for (const std::string& d : folders_of(copied)) fs::remove(fs::path(from) / d, ec);  // only when empty
-  if (!same(from, usual) && fs::exists(fs::path(from) / kMarker, ec) && r.failed.empty()) {
-    fs::remove(fs::path(from) / kMarker, ec);
+  if (!same(from, usual) && marked(from) && r.failed.empty()) {
+    for (const char* n : {kMarker, marker()}) fs::remove(fs::path(from) / n, ec);
     fs::remove(from, ec);  // only when empty: logs keep it
   }
   return r;
