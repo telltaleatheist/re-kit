@@ -254,6 +254,12 @@ TEST(launcher_core_finder_gives_a_search_up) {
   for (int k = 0; k < 3000 && !w.jobs.now()->done; ++k) nap(1);
   w.finder.close(), w.finder.set_game(0), w.run();
   EXPECT((w.take() == Said{"work"}) && !w.finder.offered());
+  // A look that ends for nothing but being told to.
+  w.hang("--look");
+  EXPECT(!w.finder.pick("told") && w.until([&] { return w.running == 1; }));
+  w.finder.close();
+  EXPECT(w.until([&] { return w.running == 0; }) && (w.take() == Said{"work"}));
+  w.finder.set_game(0);
   // In an older game's search, by leaving.
   w.hang("--search");
   EXPECT(!w.finder.search() && w.until([&] { return w.running == 1; }));
