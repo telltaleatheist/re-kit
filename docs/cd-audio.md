@@ -36,6 +36,16 @@ A cue sheet can also name files that aren't raw sound. Copied as samples they ar
 | any other, alone in its file, of a kind in `plays` | the file itself, `trackNN.<kind>`, a pregap in it kept |
 | the rest | nothing; `left` says which tracks and why (`cue_left_words`), or `err` when the caller doesn't take `left` |
 
-`plays` is what the game's own player decodes; the kit decodes nothing. Inside an archive the walk (`src/sources.cpp`) goes
-by the names, and reads only a .wav's first bytes. `Found::audio` lists the tracks that can be copied as samples,
-`Found::audio_other` the rest, for the game to copy (`cue_copied`) or name.
+`plays` is what the game's own player decodes; the kit decodes nothing.
+
+## Inside an archive
+
+The walk (`src/sources.cpp`) goes by the names, and reads only a .wav's first bytes. `Found::audio` lists the tracks that can
+be copied as samples, each once, with where it starts and ends in its file; `Found::audio_other` the rest.
+
+An archive is read once, in order, and one .bin can hold the game's data and all its music. So `CueStream`
+(`rekit/cue_stream.h`) sits on the entry as it is read: the image's reader takes the data, and the tracks of that entry are
+written from the same bytes, as many as it holds. `finish` reads on to the last track's end, which the image's reader has no
+need of. The files are `write_cue_audio`'s, byte for byte: the same header, the same kinds copied under `plays`, the same
+words for the player (`left`). Which byte comes first can be told only from samples spread through the track, so a track with
+the high byte first is put in order after it is written.

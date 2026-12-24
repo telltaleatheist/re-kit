@@ -6,6 +6,8 @@
 #include <fstream>
 #include <sstream>
 
+#include "source_modules.h"
+
 // The cue sheet reader (rekit_disc: a .cue opens its data track); writing the audio tracks is rekit_cdaudio's (cue_audio.cpp).
 namespace rekit {
 namespace {
@@ -25,6 +27,11 @@ bool read_cue(const std::string& cue_path, std::vector<CueTrack>* tracks, std::s
   tracks->clear();
   std::ifstream in(cue_path);
   if (!in) return *err = "cannot open " + cue_path, false;
+  return detail::parse_cue(in, cue_path, tracks, err);
+}
+
+bool detail::parse_cue(std::istream& in, const std::string& name, std::vector<CueTrack>* tracks, std::string* err) {
+  tracks->clear();
   std::string line, file;
   std::string type;
   while (std::getline(in, line)) {
@@ -65,7 +72,7 @@ bool read_cue(const std::string& cue_path, std::vector<CueTrack>* tracks, std::s
       if (n == 1) tracks->back().index1 = f;
     }
   }
-  if (tracks->empty()) return *err = "no tracks in " + cue_path, false;
+  if (tracks->empty()) return *err = "no tracks in " + name, false;
   for (const CueTrack& t : *tracks)
     if (t.index1 < 0 || t.file.empty()) return *err = "track " + std::to_string(t.number) + " has no INDEX 01 or FILE", false;
   return true;

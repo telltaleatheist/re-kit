@@ -69,7 +69,8 @@ same Theme draws the menu over a running game (docs/plan-in-game-menu.md).
      (`register_disc_images`);
    - `rekit_cdaudio`: a cue's audio tracks written as `trackNN.wav`, or
      copied when they are files the game's player decodes
-     (`write_cue_audio`; docs/cd-audio.md);
+     (`write_cue_audio`; `CueStream` while an archive is read;
+     docs/cd-audio.md);
    - `rekit_cabinets`: InstallShield 5 cabinets (DATA1.HDR/.CAB), read in
      place, MD5-checked;
    - `rekit_3ds`: a decrypted 3DS dump as a source (`register_ds_dump`).

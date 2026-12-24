@@ -265,11 +265,10 @@ void read_entry_with_readers(ArchiveReader& r, const ArchiveReader::Entry& e, co
 }
 
 void walk_archive(ArchiveReader& r, const std::string& path, const std::vector<Step>& steps, int depth, Walk& w) {
-  using detail::CueTrackAt;
   const detail::DiscModule* disc = detail::disc_module();
-  std::vector<std::pair<std::string, std::vector<CueTrackAt>>> cues;  // their folder, their tracks
+  std::vector<std::pair<std::string, detail::CueText>> cues;  // their folder, what they say
   std::vector<std::pair<std::string, Found>> images;                  // the data tracks found, by entry
-  std::map<std::string, int64_t> wavs;                                // where a .wav entry's CD sound begins, -1 none
+  std::map<std::string, detail::CueSound> wavs;                       // the .wav entries'
   const std::vector<const Clue*> image_clues = w.disc_clues();
   ArchiveReader::Entry e;
   while (r.next(&e) && w.go(e.path)) {
@@ -300,6 +299,7 @@ void walk_archive(ArchiveReader& r, const std::string& path, const std::vector<S
     } else if (ends(base, ".cue")) {
       const std::vector<uint8_t> b = read_whole(r, 1u << 20);
       cues.emplace_back(dir_of(e.path), disc->cue_text(std::string(b.begin(), b.end())));
+      if (const std::string& why = cues.back().second.error; !why.empty()) w.detail += "  " + e.path + ": " + why + "\n";
     } else if (detail::disc_name(base)) {
       Found f;
       if (!disc->entry(w.watched(r.entry_stream(), e.path), e.path, base, image_clues, &f, &w.detail)) continue;
@@ -313,7 +313,7 @@ void walk_archive(ArchiveReader& r, const std::string& path, const std::vector<S
       size_t got = 0;
       for (int64_t n; got < head.size() && (n = r.read(head.data() + got, head.size() - got)) > 0;) got += static_cast<size_t>(n);
       head.resize(got);
-      wavs[l] = disc->wav_start(head);
+      wavs[l] = disc->wav_sound(head);
     } else if (has_reader_extension(*w.rules, base)) {
       read_entry_with_readers(r, e, path, steps, base, w);
     } else if (archive_name(base) && depth < 4) {
@@ -329,16 +329,16 @@ void walk_archive(ArchiveReader& r, const std::string& path, const std::vector<S
   }
   // The images with their cue's audio tracks (a cue may come after its .bins).
   for (auto& [entry, f] : images) {
-    for (const auto& [dir, tracks] : cues)
-      for (const CueTrackAt& t : tracks)
-        if (lower(dir + t.file) == lower(entry))
-          for (const CueTrackAt& a : tracks) {
-            if (!a.audio) continue;
-            const auto wav = wavs.find(lower(dir + a.file));
-            const int64_t at = a.kind.empty() ? 0 : a.kind == "wav" && wav != wavs.end() ? wav->second : -1;
-            if (at < 0) f.audio_other.push_back({dir + a.file, a.number, a.kind, a.alone});
-            else f.audio.push_back(dir + a.file), f.audio_track.push_back(a.number), f.audio_start.push_back(at + a.start);
-          }
+    for (const auto& [dir, cue] : cues) {
+      if (std::none_of(cue.files.begin(), cue.files.end(), [&, &dir = dir, &entry = entry](const std::string& n) { return lower(dir + n) == lower(entry); })) continue;
+      for (const detail::CueTrackAt& t : cue.audio) {
+        const auto wav = wavs.find(lower(dir + t.file));
+        const detail::CueSound s = t.kind == "wav" && wav != wavs.end() ? wav->second : detail::CueSound{t.kind, 0, -1};
+        if (s.kind.empty()) detail::list_audio(&f, t, dir + t.file, s);
+        else f.audio_other.push_back({dir + t.file, t.number, s.kind, t.alone});
+      }
+      if (!cue.audio.empty()) break;  // a second cue sheet of the same image
+    }
     if (const std::string left = f.audio_other.empty() ? "" : disc->left_words(f.audio_other, {}); !left.empty()) w.detail += "  " + left + "\n";
     w.consider(f);
   }

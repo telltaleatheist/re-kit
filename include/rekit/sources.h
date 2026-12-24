@@ -80,6 +80,8 @@ struct Found {
   std::vector<std::string> audio;    // a cue's AUDIO tracks' entries (or files), in track order
   std::vector<int> audio_track;      // their track numbers
   std::vector<int64_t> audio_start;  // their INDEX 01, in bytes into their file (the pregap left out)
+  std::vector<int64_t> audio_end;    // where each ends: the next track's start in the same file, or the sound's end; -1 the file's end
+  std::vector<int> audio_order;      // the cue's word on their samples: 1 high byte first, 0 low; -1 a WAV's, never in doubt
   std::vector<CueOther> audio_other;  // its AUDIO tracks that aren't raw sound: never to be copied as samples (cue_copied, cue_left_words)
   std::string data_track;      // a cue's data track's entry (or file)
   int raw_offset = 16;         // the data track's sectors (2352: 16 or 24; 2048: 0)

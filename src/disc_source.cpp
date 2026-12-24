@@ -144,41 +144,31 @@ ImageInfo read_image(ArchiveReader::ReadFn read, const std::vector<const Clue*>&
   return info;
 }
 
-std::vector<detail::CueTrackAt> parse_cue(const std::string& text) {
+// What the walk lists of a cue's AUDIO tracks: each once, where it is in its file.
+std::vector<detail::CueTrackAt> audio_tracks(const std::vector<CueTrack>& tracks) {
   std::vector<detail::CueTrackAt> out;
-  std::istringstream in(text);
-  std::string line, file, type;
-  while (std::getline(in, line)) {
-    std::istringstream w(line);
-    std::string kw;
-    w >> kw;
-    kw = lower(kw);
-    if (kw == "file") {
-      const size_t a = line.find('"'), b = line.rfind('"');
-      file = a != std::string::npos && b > a ? line.substr(a + 1, b - a - 1) : "";
-      type.clear();
-      if (b != std::string::npos) std::istringstream(line.substr(b + 1)) >> type;
-      for (char& c : type) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-    } else if (kw == "track") {
-      std::string num, mode;
-      w >> num >> mode;
-      detail::CueTrackAt t;
-      t.file = file;
-      t.number = std::atoi(num.c_str());
-      t.audio = lower(mode) == "audio";
-      t.kind = detail::cue_kind_by_name(file, type);
-      for (detail::CueTrackAt& o : out)
-        if (o.file == file) o.alone = t.alone = false;
-      out.push_back(t);
-    } else if (kw == "index" && !out.empty()) {
-      std::string num, msf;
-      w >> num >> msf;
-      int m = 0, sec = 0, fr = 0;
-      if (std::atoi(num.c_str()) == 1 && std::sscanf(msf.c_str(), "%d:%d:%d", &m, &sec, &fr) == 3)
-        out.back().start = (static_cast<int64_t>(m) * 60 * 75 + sec * 75 + fr) * 2352;
-    }
+  for (size_t i = 0; i < tracks.size(); ++i) {
+    const CueTrack& t = tracks[i];
+    if (!t.audio) continue;
+    detail::CueTrackAt a;
+    a.file = t.file, a.number = t.number, a.start = t.index1 * 2352, a.high_first = t.motorola, a.type = t.type;
+    if (i + 1 < tracks.size() && tracks[i + 1].file == t.file)
+      a.end = (tracks[i + 1].index0 >= 0 ? tracks[i + 1].index0 : tracks[i + 1].index1) * 2352;
+    a.kind = detail::cue_kind_by_name(t.file, t.type);
+    a.alone = std::count_if(tracks.begin(), tracks.end(), [&](const CueTrack& o) { return o.file == t.file; }) == 1;
+    out.push_back(a);
   }
   return out;
+}
+
+detail::CueText cue_text(const std::string& text) {
+  detail::CueText c;
+  std::istringstream in(text);
+  std::vector<CueTrack> tracks;
+  if (!detail::parse_cue(in, "the cue sheet", &tracks, &c.error)) return c;
+  for (const CueTrack& t : tracks) c.files.push_back(t.file);
+  c.audio = audio_tracks(tracks);
+  return c;
 }
 
 bool image_entry(ArchiveReader::ReadFn stream, const std::string& entry, const std::string& base,
@@ -241,22 +231,17 @@ bool on_disk(const std::string& path, const SourceRules& rules, std::vector<Foun
     std::vector<CueTrack> tracks;
     std::string cue_err;
     if (!disc.cue.empty() && read_cue(disc.cue, &tracks, &cue_err))
-      for (const CueTrack& t : tracks) {
-        if (!t.audio) continue;
+      for (const detail::CueTrackAt& t : audio_tracks(tracks)) {
         const detail::CueSound s = detail::cue_sound((std::filesystem::path(disc.cue).parent_path() / t.file).string(), t.type);
-        if (s.kind.empty()) {
-          f.audio.push_back(t.file), f.audio_track.push_back(t.number), f.audio_start.push_back(s.start + std::max<int64_t>(0, t.index1) * 2352);
-          continue;
-        }
-        const auto in_file = std::count_if(tracks.begin(), tracks.end(), [&](const CueTrack& o) { return o.file == t.file; });
-        f.audio_other.push_back({t.file, t.number, s.kind, in_file == 1});
+        if (s.kind.empty()) detail::list_audio(&f, t, t.file, s);
+        else f.audio_other.push_back({t.file, t.number, s.kind, t.alone});
       }
     finds->push_back(f);
   }
   return true;
 }
 
-const detail::DiscModule kDiscModule = {image_entry, parse_cue, on_disk, detail::cue_wav_start, cue_left_words};
+const detail::DiscModule kDiscModule = {image_entry, cue_text, on_disk, detail::cue_wav_sound, cue_left_words};
 
 }  // namespace
 

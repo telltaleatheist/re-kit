@@ -16,19 +16,11 @@ namespace rekit {
 namespace {
 
 constexpr int64_t kSector = 2352;  // a raw CD frame: 588 stereo 16-bit samples
-
-void put32(std::ofstream& o, uint32_t v) {
-  const char b[4] = {static_cast<char>(v), static_cast<char>(v >> 8), static_cast<char>(v >> 16), static_cast<char>(v >> 24)};
-  o.write(b, 4);
-}
-void put16(std::ofstream& o, uint16_t v) {
-  const char b[2] = {static_cast<char>(v), static_cast<char>(v >> 8)};
-  o.write(b, 2);
-}
+}  // namespace
 
 // Whether the samples from `start` to `end` have the high byte first (docs/cd-audio.md): in the right order a sample is near
 // the one before it, in the wrong one it isn't. 32 frames, spread out. `otherwise` when they don't say (silence).
-bool high_byte_first(std::ifstream& in, int64_t start, int64_t end, bool otherwise) {
+bool detail::high_byte_first(std::istream& in, int64_t start, int64_t end, bool otherwise) {
   constexpr int64_t kLooks = 32;
   double step[2] = {}, energy[2] = {};  // [0] low byte first, [1] high byte first
   unsigned char f[kSector];
@@ -51,7 +43,14 @@ bool high_byte_first(std::ifstream& in, int64_t start, int64_t end, bool otherwi
   return otherwise;
 }
 
-}  // namespace
+void detail::cue_wav_header(char* h, uint32_t bytes) {  // 44100 Hz, 16-bit, stereo
+  const auto put = [](char* p, uint32_t v) {
+    for (int i = 0; i < 4; ++i) p[i] = static_cast<char>(v >> 8 * i);
+  };
+  std::memcpy(h, "RIFF", 4), put(h + 4, 36 + bytes), std::memcpy(h + 8, "WAVEfmt ", 8);
+  put(h + 16, 16), put(h + 20, 1 | 2u << 16), put(h + 24, 44100), put(h + 28, 44100 * 4), put(h + 32, 4 | 16u << 16);
+  std::memcpy(h + 36, "data", 4), put(h + 40, bytes);
+}
 
 bool cue_audio_file_swapped(const std::string& wav_path) {
   std::ifstream in(wav_path, std::ios::binary);
@@ -62,7 +61,7 @@ bool cue_audio_file_swapped(const std::string& wav_path) {
   static_assert(sizeof kFormat - 1 == 32);
   if (std::memcmp(h, "RIFF", 4) != 0 || std::memcmp(h + 8, kFormat, 32) != 0) return false;
   in.seekg(0, std::ios::end);
-  return high_byte_first(in, 44, static_cast<int64_t>(in.tellg()), false);
+  return detail::high_byte_first(in, 44, static_cast<int64_t>(in.tellg()), false);
 }
 
 int32_t write_cue_audio(const std::string& cue_path, const std::string& out_dir,
@@ -124,17 +123,16 @@ int32_t write_cue_audio(const std::string& cue_path, const std::string& out_dir,
     if (start >= end) continue;
     std::ifstream src(bin, std::ios::binary);
     const CueOther* whole = other(t);
-    const bool swap = !whole && sounds[t.file].start == 0 && high_byte_first(src, start, end, t.motorola);  // a WAV's: low first
+    const bool swap = !whole && sounds[t.file].start == 0 && detail::high_byte_first(src, start, end, t.motorola);  // a WAV's: low first
     src.seekg(start);
     char name[24];
     std::snprintf(name, sizeof name, "track%02d.%s", t.number, whole ? whole->kind.c_str() : "wav");
     std::ofstream o(fs::path(out_dir) / name, std::ios::binary);
     const auto bytes = static_cast<uint32_t>(end - start);
     if (!whole) {
-      o.write("RIFF", 4), put32(o, 36 + bytes), o.write("WAVE", 4);
-      o.write("fmt ", 4), put32(o, 16), put16(o, 1), put16(o, 2), put32(o, 44100), put32(o, 44100 * 4), put16(o, 4),
-          put16(o, 16);
-      o.write("data", 4), put32(o, bytes);
+      char head[44];
+      detail::cue_wav_header(head, bytes);
+      o.write(head, sizeof head);
     }
     std::vector<char> buf(1 << 20);
     for (int64_t left = end - start; left > 0;) {

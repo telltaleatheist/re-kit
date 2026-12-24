@@ -2,12 +2,17 @@
 // made-up recipe: "demo" (rank 5, an install's game/data.pak, a disc's
 // setup.hdr) and "other" (rank 1, other.dat), over folders, images, cue
 // sheets and archives this test writes.
+#include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <string>
 #include <vector>
 
 #include "check.h"
+#include "rekit/cue_audio.h"
+#include "rekit/cue_stream.h"
 #include "rekit/disc.h"
 #include "rekit/sources.h"
 
@@ -152,6 +157,129 @@ TEST(sources_tell_a_cue_s_raw_tracks_from_other_files) {
     EXPECT(f.audio_other[1].kind == "mp3" && !f.audio_other[1].alone && f.audio_other[2].track == 5 && !f.audio_other[2].alone);
     EXPECT(rekit::cue_copied(f.audio_other[0], {"flac", "mp3"}) && !rekit::cue_copied(f.audio_other[1], {"flac", "mp3"}));
   }
+}
+
+// A sine of `frames` CD frames, both channels, the high byte first when `high`.
+std::string cd_tone(int frames, int step, bool high) {
+  std::string s;
+  for (int i = 0; i < frames * 588; ++i) {
+    const int v = static_cast<int>(9000 * std::sin(i * step * 0.001));
+    for (int c = 0; c < 2; ++c) s += static_cast<char>(high ? v >> 8 : v), s += static_cast<char>(high ? v : v >> 8);
+  }
+  return s;
+}
+
+std::map<std::string, std::string> files_in(const std::string& d) {
+  std::map<std::string, std::string> all;
+  for (const auto& e : fs::directory_iterator(d)) {
+    std::ifstream in(e.path(), std::ios::binary);
+    all[e.path().filename().string()] = {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+  }
+  return all;
+}
+
+struct Streamed {
+  std::string game, left, error;  // SETUP.HDR, as read from the image on the way
+  int tracks = 0;
+  bool ok = true, cannot_write = false;
+};
+// The archive read once: the game's data and the music.
+Streamed stream_music(const std::string& zip, const rekit::Found& f, const std::string& to, const std::vector<std::string>& plays, int stop_after = -1) {
+  Streamed out;
+  rekit::CueStream music(f, to, plays);
+  rekit::ArchiveReader r;
+  EXPECT(r.open_file(zip));
+  rekit::ArchiveReader::Entry e;
+  int ticks = 0;
+  while (out.ok && r.next(&e)) {
+    const bool image = !f.steps.empty() && e.path == f.steps[0].entry, sound = music.bytes(e.path, e.size) > 0;
+    if (!image && !sound) continue;
+    rekit::ArchiveReader::ReadFn read = r.entry_stream();
+    if (sound) read = music.watch(e.path, read);
+    if (image) {
+      rekit::ArchiveReader iso;
+      EXPECT(iso.open_iso_stream(rekit::cooked_sectors(read, f.raw_offset)));
+      rekit::ArchiveReader::Entry in;
+      while (iso.next(&in)) {
+        char b[64];
+        const int64_t n = in.path == "SETUP.HDR" ? iso.read(reinterpret_cast<uint8_t*>(b), sizeof b) : 0;
+        if (n > 0) out.game.assign(b, static_cast<size_t>(n));
+      }
+    }
+    if (sound) out.ok = music.finish([&] { return ++ticks != stop_after; });
+  }
+  out.tracks = music.written(), out.left = music.left(), out.error = music.error(), out.cannot_write = music.cannot_write();
+  return out;
+}
+
+// docs/cd-audio.md, Inside an archive: the same image zipped and unpacked gives the same files, byte for byte.
+TEST(sources_write_a_zipped_image_s_music_as_an_unpacked_one_s) {
+  const std::string data = raw_track(write_archive("iso9660", {{"SETUP.HDR", "DHDR4"}, {"DATA/BIG.CAB", std::string(90000, 'c')}}));
+  const int d0 = static_cast<int>(data.size() / 2352);
+  const auto at = [](int f) { char b[24]; std::snprintf(b, sizeof b, "%02d:%02d:%02d\n", f / 4500, f / 75 % 60, f % 75); return std::string(b); };
+  const std::string gap(2352 * 150, '\0'), t2 = cd_tone(300, 20, false), t3 = cd_tone(500, 35, true), t4 = cd_tone(200, 50, false) + "tail";
+  const std::string all = gap + t2 + gap + t3 + t4;  // track 4 has no pregap of its own
+  const auto tracks = [&](int f) {
+    return " TRACK 02 AUDIO\n  INDEX 00 " + at(f) + "  INDEX 01 " + at(f + 150) + " TRACK 03 AUDIO\n  INDEX 00 " + at(f + 450) + "  INDEX 01 " + at(f + 600) +
+           " TRACK 04 AUDIO\n  INDEX 01 " + at(f + 1100);
+  };
+  const std::string first = "FILE \"d.bin\" BINARY\n TRACK 01 MODE1/2352\n  INDEX 01 00:00:00\n";
+  const auto alone = [](int n, const char* file, const char* type) {
+    return "FILE \"" + std::string(file) + "\" " + type + "\n TRACK " + (n < 10 ? "0" : "") + std::to_string(n) + " AUDIO\n  INDEX 01 00:00:00\n";
+  };
+  const auto le = [](size_t v) { std::string s; for (int i = 0; i < 4; ++i) s += static_cast<char>(v >> 8 * i); return s; };
+  const auto wav = [&](int rate, const std::string& sound) {
+    return "RIFF" + le(48 + sound.size()) + "WAVEfmt " + le(16) + le(1 | 2 << 16) + le(static_cast<size_t>(rate)) + le(static_cast<size_t>(rate) * 4) + le(4 | 16 << 16) +
+           "data" + le(sound.size()) + sound + "LIST" + le(4) + "note";
+  };
+  struct Form { const char* name; Files files; int raw, left; };
+  const std::vector<Form> forms = {
+      {"one_file", {{"z.cue", first + tracks(d0)}, {"d.bin", data + all}}, 3, 0},
+      {"two_files", {{"d.bin", data}, {"m.bin", all}, {"z.cue", first + "FILE \"m.bin\" BINARY\n" + tracks(0)}}, 3, 0},
+      {"each_its_own", {{"t3.bin", t3}, {"t2.bin", gap + t2}, {"x.bin", data},  // the music before the data
+                        {"z.cue", "FILE \"x.bin\"" + first.substr(12) + "FILE \"t2.bin\" BINARY\n TRACK 02 AUDIO\n  INDEX 00 00:00:00\n  INDEX 01 00:02:00\n" + alone(3, "t3.bin", "BINARY")}}, 2, 0},
+      {"kinds", {{"z.cue", first + alone(2, "t2.wav", "WAVE") + alone(3, "t3.wav", "WAVE") + alone(4, "t4.flac", "WAVE") + alone(5, "t5.mp3", "MP3") +
+                               " TRACK 06 AUDIO\n  INDEX 01 00:00:10\n" + alone(7, "t7.ape", "WAVE") + alone(8, "t8.bin", "MOTOROLA") + alone(9, "t9.bin", "BINARY")},
+                 {"t2.wav", wav(44100, t2)}, {"t3.wav", wav(48000, t2)}, {"t4.flac", "fLaC" + t2}, {"t5.mp3", std::string("ID3\x04\0\0\0\0\0\0abc", 13)},
+                 {"t7.ape", "MAC " + t2}, {"t8.bin", std::string(2352 * 9, '\x01')}, {"t9.bin", t3}, {"d.bin", data}}, 5, 3},
+  };
+  const std::vector<std::string> plays = {"ogg", "flac", "wav"};
+  std::error_code ec;
+  for (const Form& form : forms) {
+    const std::string d = dir(std::string("zipped_") + form.name), a = d + "/unpacked", b = d + "/streamed";
+    fs::remove_all(a, ec), fs::remove_all(b, ec);
+    for (const auto& [name, bytes] : form.files) put(d + "/" + name, bytes);
+    std::string err, left;
+    const int n = rekit::write_cue_audio(d + "/z.cue", a, nullptr, &err, nullptr, plays, &left);
+    EXPECT(n == form.raw && err.empty() && left.empty() == (form.left == 0));
+    const std::string zip = temp_file((std::string(form.name) + ".zip").c_str(), write_archive("zip", form.files));
+    const rekit::Found f = rekit::find_source(zip, rules());
+    const Streamed s = stream_music(zip, f, b, plays);
+    const auto want = files_in(a), got = files_in(b);
+    std::printf("  %s: %zu raw and %zu others listed, %d written, \"%s\"\n", form.name, f.audio.size(), f.audio_other.size(), s.tracks, s.left.c_str());
+    EXPECT(s.ok && s.tracks == n && s.game == "DHDR4" && s.left == left);
+    EXPECT(static_cast<int>(want.size()) == n && got == want);
+    const rekit::Found disk = rekit::find_source(d + "/z.cue", rules());
+    EXPECT(disk.audio == f.audio && disk.audio_track == f.audio_track && disk.audio_start == f.audio_start && disk.audio_order == f.audio_order);
+  }
+  EXPECT(files_in(dir("zipped_one_file") + "/streamed")["track03.wav"].substr(44) == cd_tone(500, 35, false));
+
+  // Stopped, cut short, nowhere to write, and a track's file missing.
+  const std::string zip = temp_file("one_file.zip", write_archive("zip", forms[0].files)), to = dir("zipped_not");
+  const rekit::Found f = rekit::find_source(zip, rules());
+  const Streamed stopped = stream_music(zip, f, to + "/stopped", plays, 1);
+  EXPECT(!stopped.ok && stopped.error.empty() && stopped.tracks < 3);
+  const std::string whole = write_archive("gnutar", forms[0].files);
+  const std::string tar = temp_file("whole.tar", whole), cut = temp_file("cut.tar", whole.substr(0, whole.size() - 2352 * 400));
+  const Streamed half = stream_music(cut, rekit::find_source(tar, rules()), to + "/half", plays);
+  std::printf("  cut short: \"%s\", %d tracks\n", half.error.c_str(), half.tracks);
+  EXPECT(!half.ok && !half.error.empty() && !half.cannot_write);
+  put(to + "/file", "x");
+  const Streamed nowhere = stream_music(zip, f, to + "/file", plays);
+  EXPECT(!nowhere.ok && nowhere.cannot_write && nowhere.error.find("cannot write") == 0 && nowhere.tracks == 0);
+  const std::string less = temp_file("less.zip", write_archive("zip", {{"t3.bin", t3}, {"x.bin", data}, {"z.cue", forms[2].files.at("z.cue")}}));
+  const Streamed gone = stream_music(less, rekit::find_source(less, rules()), to + "/less", plays);
+  EXPECT(gone.ok && gone.tracks == 1 && gone.left == "Music track 2 was not found in the file, so it was left out.");
 }
 
 TEST(sources_rank_the_recipe_s_best_and_an_install_over_a_disc) {

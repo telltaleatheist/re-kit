@@ -10,7 +10,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 #   rekit           the whole kit: the core and every module (disc images, CD audio, cabinets), registered by itself.
 #   rekit_core      the core alone; a game links the modules it uses beside it and registers them at start:
 #   rekit_disc      disc images and cue sheets as sources (rekit/disc_images.h: register_disc_images)
-#   rekit_cdaudio   a cue's audio tracks written as music files (rekit/cue_audio.h: write_cue_audio)
+#   rekit_cdaudio   a cue's audio tracks written as music files (rekit/cue_audio.h: write_cue_audio; rekit/cue_stream.h: from an archive)
 #   rekit_cabinets  InstallShield cabinets (rekit/installshield.h)
 #   rekit_3ds       a 3DS dump as a source (rekit/ds_dump.h: register_ds_dump)
 # A game links rekit or rekit_core, never both; a module it doesn't link isn't in its program.
@@ -51,7 +51,7 @@ add_library(rekit_objs OBJECT
   third_party/monocypher/monocypher-ed25519.c
 )
 add_library(rekit_disc_objs OBJECT src/cue.cpp src/cue_sound.cpp src/disc.cpp src/disc_source.cpp src/nrg.cpp)
-add_library(rekit_cdaudio_objs OBJECT src/cue_audio.cpp)
+add_library(rekit_cdaudio_objs OBJECT src/cue_audio.cpp src/cue_stream.cpp)
 add_library(rekit_cabinets_objs OBJECT src/installshield.cpp)
 # BT-143: the kit's user agent names its commit (re-setup-kit/<commit>); "unknown" outside a git checkout.
 execute_process(COMMAND git -C "${CMAKE_CURRENT_SOURCE_DIR}" rev-parse --short=7 HEAD OUTPUT_VARIABLE REKIT_COMMIT

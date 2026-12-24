@@ -89,15 +89,17 @@ namespace detail {
 
 std::string cue_kind_by_name(const std::string& file, const std::string& type) { return kind_by_name(file, type); }
 
-int64_t cue_wav_start(const std::vector<uint8_t>& head) {
-  int64_t start = 0, end = 0;
+CueSound cue_wav_sound(const std::vector<uint8_t>& head) {
+  CueSound s;
   const auto read = [&](int64_t at, uint8_t* to, size_t n) -> size_t {
     if (at < 0 || at >= static_cast<int64_t>(head.size())) return 0;
     n = std::min(n, head.size() - static_cast<size_t>(at));
     std::memcpy(to, head.data() + at, n);
     return n;
   };
-  return cd_wav(read, INT64_MAX, &start, &end) ? start : -1;
+  if (!cd_wav(read, INT64_MAX, &s.start, &s.end)) return {"wav", 0, -1};
+  if (s.end == INT64_MAX) s.end = -1;
+  return s;
 }
 
 CueSound cue_sound(const std::string& path, const std::string& type) {
@@ -139,6 +141,27 @@ CueSound cue_sound(const std::string& path, const std::string& type) {
   return s;
 }
 
+std::string cue_track_words(std::vector<int32_t> n) {
+  std::sort(n.begin(), n.end());
+  std::vector<std::string> runs;  // "2 to 9"
+  for (size_t i = 0, j; i < n.size(); i = j) {
+    for (j = i + 1; j < n.size() && n[j] == n[j - 1] + 1;) ++j;
+    if (j - i < 3) j = i + 1;
+    runs.push_back(std::to_string(n[i]) + (j - i > 1 ? " to " + std::to_string(n[j - 1]) : ""));
+  }
+  std::string which;
+  for (size_t i = 0; i < runs.size(); ++i) which += (i == 0 ? "" : i + 1 == runs.size() ? " and " : ", ") + runs[i];
+  return (n.size() == 1 ? "Music track " : "Music tracks ") + which;
+}
+
+void list_audio(Found* f, const CueTrackAt& t, const std::string& entry, const CueSound& s) {
+  int64_t end = t.end < 0 ? s.end : s.start + t.end;
+  if (s.end >= 0) end = std::min(end, s.end);
+  f->audio.push_back(entry), f->audio_track.push_back(t.number);
+  f->audio_start.push_back(s.start + t.start), f->audio_end.push_back(end);
+  f->audio_order.push_back(s.start > 0 ? -1 : t.high_first);
+}
+
 }  // namespace detail
 
 bool cue_copied(const CueOther& t, const std::vector<std::string>& plays) { return t.alone && in(plays, t.kind); }
@@ -155,19 +178,10 @@ std::string cue_left_words(const std::vector<CueOther>& tracks, const std::vecto
   }
   std::string out;
   for (auto& [key, n] : groups) {
-    std::sort(n.begin(), n.end());
-    std::vector<std::string> runs;  // "2 to 9"
-    for (size_t i = 0, j; i < n.size(); i = j) {
-      for (j = i + 1; j < n.size() && n[j] == n[j - 1] + 1;) ++j;
-      if (j - i < 3) j = i + 1;
-      runs.push_back(std::to_string(n[i]) + (j - i > 1 ? " to " + std::to_string(n[j - 1]) : ""));
-    }
-    std::string which;
-    for (size_t i = 0; i < runs.size(); ++i) which += (i == 0 ? "" : i + 1 == runs.size() ? " and " : ", ") + runs[i];
     const bool one = n.size() == 1;
     const std::string name = key.first == "ogg" ? "Ogg" : key.first == "opus" ? "Opus" : upper(key.first);
     const std::string a = std::strchr("AEIOM", name[0]) ? "an " : "a ";
-    std::string s = (one ? "Music track " : "Music tracks ") + which + (one ? " is " : " are ");
+    std::string s = detail::cue_track_words(n) + (one ? " is " : " are ");
     if (!key.second.empty()) s += "in one file with other tracks (" + key.second + "), which the setup can't take apart.";
     else if (key.first == "other") s += one ? "a file the setup can't read." : "files the setup can't read.";
     else s += (one ? a + name + " file" : name + " files") + (plays.empty() ? ", which the setup can't use." : ", which this game can't play.");
