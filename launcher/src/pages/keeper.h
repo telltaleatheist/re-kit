@@ -21,11 +21,13 @@ class Keeper {
   struct Setup {
     std::string dir;       // <data folder>/pages; made when something is kept
     std::string name;      // whose pages this launcher takes (family.json)
-    std::string launcher;  // this launcher's version
+    std::string launcher;  // this launcher's version; not X.Y.Z ("", "3.0.0-dev-g1a2b3c4"): a development build
     int interface_no = 1;     // the newest it has
     std::string own;       // the app's own pages: a folder with page.json
     std::vector<std::string> keys;  // the ones good now
   };
+  // A development build is new enough for every package, as for the games' (core/catalog.cpp), and keeps its own in
+  // <dir>-development: it changes nothing of the player's launcher that has the same data folder.
   explicit Keeper(Setup setup);
   ~Keeper();  // a launcher that ends in order: what it was opening isn't held against that package
 
@@ -75,9 +77,11 @@ class Keeper {
   void read_state();
   bool save();
   std::string file(int number) const;
+  std::string folder(const std::string& dir) const { return development_ ? dir + "-development" : dir; }
 
   std::mutex m_;
   Setup s_;
+  bool development_ = false;
   About own_;
   std::vector<Set> order_;
   size_t shown_ = SIZE_MAX;

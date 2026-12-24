@@ -35,7 +35,10 @@ class Tool : public TestTool, public CefDevToolsMessageObserver {
     if (what == "hang") return browser(h_)->GetMainFrame()->ExecuteJavaScript("for (;;) {}", "", 0);  // not by DevTools: a page they are on may hang
     if (what == "at") return static_cast<void>(at_over_ = l == "over");
     const std::string id(word(&l));
-    if (what == "patience") patience(h_, std::atoi(std::string(word(&l)).c_str()), std::atoi(std::string(l).c_str())), later(id, 0);
+    if (what == "patience") {
+      const int up = std::atoi(std::string(word(&l)).c_str());  // first: a call's arguments are read in any order
+      patience(h_, up, std::atoi(std::string(l).c_str())), later(id, 0);
+    }
     if (what == "slow") slow(h_, std::atoi(std::string(l).c_str())), later(id, 0);
     if (what == "ready-over") return std::exchange(over_ready_, false) ? Host::say("test " + id + " true") : static_cast<void>(waits_over_ = id);  // each once
     if (what == "ready") return std::exchange(ready_, false) ? Host::say("test " + id + " true") : static_cast<void>(waits_ = id);
@@ -69,7 +72,8 @@ class Tool : public TestTool, public CefDevToolsMessageObserver {
       CefPostDelayedTask(TID_UI, base::BindOnce([](CefRefPtr<CefBrowserHost> b) { b->DragTargetDragLeave(); }, b), 150), later(id, 300);
     }
     if (what == "size") {
-      size(h_, std::atoi(std::string(word(&l)).c_str()), std::atoi(std::string(l).c_str()));
+      const int width = std::atoi(std::string(word(&l)).c_str());
+      size(h_, width, std::atoi(std::string(l).c_str()));
       for (const CefRefPtr<View>& v : {h_->view(), h_->over() ? h_->over()->view() : nullptr})
         if (v && v->browser()) v->browser()->GetHost()->WasResized();
       later(id, 300);

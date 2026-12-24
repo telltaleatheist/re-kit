@@ -850,15 +850,19 @@ A line in the signed games list, beside `latest` and `next`:
   that names 3.0.0 is never shown on 3.1.0. It would lack what 3.1.0's pages use. So such a change needs a package for each,
   or one that names 3.1.0, and `publish` works out who would see what (3.7).
 - An entry taken out of the list changes nothing for those who have the package.
+- **A development build** (a version that isn't only numbers, `3.0.0-dev-g1a2b3c4`, or none) is new enough for every package, as
+  it is for the games' entries. It keeps its packages and its `pages.json` in a folder of its own, `pages-development`, so in a
+  player's data folder it changes nothing of his. A version of numbers alone (`0.1.0`) is taken at its word: it gets only
+  packages that name it or an older one.
 
 ### 3.4 When new pages come in, and when one doesn't come up
 
 **At the next start, never while the launcher is open.** Fetched and checked in the background, the package waits. A page
 closed while a game runs and opened again gets the same pages, as they are in memory. The state has
-`launcher.pages: {number: 13, waiting: 15, passed: [{number: 14, why: "a script's error: ..."}]}`.
+`launcher.pages: {number: 13, waiting: 15, passed: [{number: 14, why: "a script's error at main.js:12: ..."}]}`.
 
-**The log, the crash report and the version line say the same:** `3.0.0, pages 13; passed over 14: a script's error: ...`.
-So a report from a player says which pages he saw, and which were passed over and why.
+**The log, the crash report and the version line say the same:** `3.0.0, pages 13; passed over 14: a script's error at main.js:12: ...`.
+The file and line come first, so a long message can't cut them off. So a report from a player says which pages he saw, and which were passed over and why.
 
 **A page has come up when all of this is true.** Today's `drawn` means only that two frames have passed, which an empty page
 reaches too.
@@ -879,6 +883,10 @@ once a page has drawn. Chromium isn't started again.
 | Not up after 20 seconds, or the launcher ended meanwhile | tried once more at the next start, then given up on |
 | It came up, and its process ended more than three times in a minute (today `failed ended`) | given up on; the next pages come in at once, the one time that happens in front of the player |
 
+- **What the launcher refuses isn't an error.** `launcher.ask` always answers and never throws: `{ok: false, error: ...}`. So a page
+  that asks at its start without a connection comes up. **The rule for a page's author: look at `ok` before anything else of an
+  answer.** A script that takes a refusal for a good answer fails, and the package is given up on, on that computer alone.
+  `--check-pages` therefore runs each package twice: every action answered "ok", and every one refused with `offline`.
 - **Given up on** lasts until the launcher itself is updated, or a package with a newer number comes.
 - **A note, `trying`, is written before a package is opened** and taken away once it is up. It catches the case where the
   launcher ends with its window (Mac). If the note can't be written, the app's own pages are used.
@@ -977,7 +985,7 @@ refused: 3.1.0, the newest launcher, would not show this package. Name launcher 
 
 **The check with the oldest launcher** needs that launcher's help, so this has to be in 3.0.0 itself:
 `<launcher> --check-pages <zip>`. It opens the window hidden, with a made-up state and no core behind it: every action is
-answered "ok" and nothing is done. It prints whether the page came up, its errors, and each action it asked for that this
+answered "ok", and in a second run refused with `offline`, and nothing is done. It prints whether the page came up, its errors, and each action it asked for that this
 launcher lacks. It needs no signature, as nothing can happen and nothing is shown.
 - It finds an action only when the page asks for it. So the tool also compares every `launcher.ask("name"` in the scripts
   with the names that launcher has (`--check-pages --names`). A name put together while running escapes both.
@@ -1011,7 +1019,7 @@ Everything new is in the kit: `launcher/src/pages/` (a part of its own, no SDL, 
 | 3 | The package and the keeper: check, keep, choose, `trying`, giving up, locks | Every row of 3.3 to 3.5, with made-up versions, a test key, a revoked key, a full disk, a folder that can't be written, two at once | the three |
 | 4 | The window: a list of pages, zips from memory, up or passed over, the questions' new guards | Each way of not coming up; the limits on a package; the file removed or changed while open, then back from a game; a style for each row of the table in 3.4; all pages failing: the system box, and UPDATE from it | the three, hidden |
 | 5 | Fetching: a thread of its own, stopped at a quit or a move | Stand-in server: wrong sum, too large, stops halfway, first address down; every address refused, and every one silent: the keeper's pages are there at once, and a quit doesn't wait | the three |
-| 6 | `--check-pages`, `--own-pages` | The example page, one with a missing action, one with a script's error, one whose style hides a question | the three |
+| 6 | `--check-pages`, `--own-pages` | The example page, one that fails only when an action is refused, one with a missing action, one with a script's error, one whose style hides a question | the three |
 | 7 | `pages.py` | Each refusal; the same bytes twice; the standing release's tag on another commit, or no prerelease: refused; `take-back` wins over what it takes back; 3.1.0 with its own pages for 3.1.0, and a later package that names 3.0.0: refused, and taken when told so | Mac; `check` on the three |
 | 8 | The calls from the launcher (below) | A whole run: list, fetch, next start, bad package, taken back; `launcher_with_every_address_refused` and `launcher_with_every_address_silent` (3.5) | the three, hidden |
 

@@ -269,3 +269,29 @@ TEST(launcher_pages_keeper_in_a_folder_that_is_full_or_not_its_own) {
   p.setup.dir = there.string();
   EXPECT(!fs::exists(p.root / "data" / "pages") && p.files() == "14 15");
 }
+
+// A development build in the player's data folder: new enough for every package, and nothing of the player's is changed.
+TEST(launcher_pages_keeper_of_a_development_build) {
+  Place p("development");
+  EXPECT(p.put(14).empty() && start(p) == "14 own13" && p.put(15).empty());
+  {
+    Keeper k(p.setup);
+    k.order(), k.passed(0, "error", "x");
+  }
+  const std::string players = p.setup.dir, state = read(players + "/pages.json"), files = p.files();
+  EXPECT(state.find("\"number\": 15") != std::string::npos);  // 15 is passed over
+  for (const char* version : {"", "2.7.0-dev", "3.0.0-dev-g1a2b3c4-dirty"}) {
+    p.app(version, 13, "3.0.0");
+    EXPECT(start(p) == "own13" && p.put(16, "9.0.0").empty() && p.put(17, "9.0.0").empty());
+    {
+      Keeper k(p.setup);
+      EXPECT(said(k.order()) == "17 own13");
+      k.passed(0, "error", "a script's error at a.js:1: x"), k.up(1);
+      EXPECT(k.said() == "pages 13; passed over 17: a script's error at a.js:1: x");
+    }
+    EXPECT(fs::exists(players + "-development/pages.json") && read(players + "/pages.json") == state && p.files() == files);
+    fs::remove_all(players + "-development");
+  }
+  p.app("3.0.0", 13, "3.0.0");
+  EXPECT(start(p) == "14 own13");
+}

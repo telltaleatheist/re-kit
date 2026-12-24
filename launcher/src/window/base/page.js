@@ -107,10 +107,13 @@
   const bad = (code, words) => up || send(`bad ${code} ${words}`);
   addEventListener("error", e => {
     if (e.target instanceof HTMLScriptElement || (e.target instanceof HTMLLinkElement && e.target.relList.contains("stylesheet"))) bad("missing", `a file is missing: ${file(e.target.src || e.target.href)}`);
-    else if (e instanceof ErrorEvent) bad("error", `a script's error: ${e.message} (${file(e.filename)}:${e.lineno})`);
+    else if (e instanceof ErrorEvent) bad("error", `a script's error at ${file(e.filename)}:${e.lineno}: ${e.message}`);
   }, true);
-  addEventListener("unhandledrejection", e => bad("error", `a script's error: ${e.reason?.message ?? e.reason}`));
-  addEventListener("securitypolicyviolation", e => e.blockedURI === "inline" && /^script-src/.test(e.effectiveDirective) && bad("error", `a script is written in the page itself, not in a file (line ${e.lineNumber})`));
+  addEventListener("unhandledrejection", e => {  // where: the first line of its own scripts in the error's stack
+    const at = [...String(e.reason?.stack ?? "").matchAll(/launcher:\/\/ui\/([^\s)]+:\d+):\d+/g)].map(m => m[1]).find(s => !s.startsWith(".launcher/"));
+    bad("error", `a script's error${at ? ` at ${at}` : ""}: ${e.reason?.message ?? e.reason}`);
+  });
+  addEventListener("securitypolicyviolation", e => e.blockedURI === "inline" && /^script-src/.test(e.effectiveDirective) && bad("error", `a script is written in the page itself, not in a file, at ${file(location.href)}:${e.lineNumber}`));
   // Whether there is something to press, on the screen and with nothing over it.
   const pressable = () => things().some(e => {
     const r = e.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;

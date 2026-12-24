@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -485,10 +486,10 @@ TEST(window_pages_that_do_not_come_up_are_passed_over) {
       {{std::string(REKIT_TEST_TMP) + "/none.zip", std::string(64, '0')}, "damaged its file can't be read"},
       {package("interface", {{"index.html", head + button}}, 2), "pages the pages are written for interface 2"},
       {package("start", {{"other.html", head + button}}), "pages page.json names index.html"},
-      {package("throws", {{"index.html", head + "<script src=a.js defer></script>" + button}, {"a.js", "launcher.nothing.there();"}}), "error a script's error: Uncaught TypeError"},
-      {package("syntax", {{"index.html", head + "<script src=a.js></script>" + button}, {"a.js", "const = ;"}}), "error a script's error: Uncaught SyntaxError"},
-      {package("promise", {{"index.html", head + "<script src=a.js></script>" + button}, {"a.js", "(async () => { await 0; throw new Error('mine'); })();"}}), "error a script's error: mine"},
-      {package("written", {{"index.html", head + "<script>1</script>" + button}}), "error a script is written in the page itself"},
+      {package("throws", {{"index.html", head + "<script src=a.js defer></script>" + button}, {"a.js", "launcher.nothing.there();"}}), "error a script's error at a.js:1: Uncaught TypeError"},
+      {package("syntax", {{"index.html", head + "<script src=a.js></script>" + button}, {"a.js", "const = ;"}}), "error a script's error at a.js:1: Uncaught SyntaxError"},
+      {package("promise", {{"index.html", head + "<script src=a.js></script>" + button}, {"a.js", "(async () => { await 0; throw new Error('mine'); })();"}}), "error a script's error at a.js:1: mine"},
+      {package("written", {{"index.html", head + "<script>1</script>" + button}}), "error a script is written in the page itself, not in a file, at index.html:1"},
       {package("script", {{"index.html", head + "<script src=gone/a.js></script>" + button}}), "missing a file is missing: gone/a.js"},
       {package("style", {{"index.html", head + "<link rel=stylesheet href=gone.css>" + button}}), "missing a file is missing: gone.css"},
       {package("empty", {{"index.html", head + "<p>PLAY</p>"}}), "nothing there is nothing on it to press"},
@@ -518,6 +519,28 @@ TEST(window_pages_that_do_not_come_up_are_passed_over) {
   EXPECT(l.eval("(async () => (await launcher.ask('play', {game: 'one'})).job)()") == "\"j1\"" && l.actions.size() == 1);
   EXPECT(l.ask("ready") == "true");  // the window was shown with these alone: once
   l.nothing_failed();
+}
+
+// What the launcher refuses isn't an error: launcher.ask() has always an answer, so a page that asks at its start, without a
+// connection and without looking at the answer, comes up. A script that then takes the answer for a good one fails.
+TEST(window_pages_that_ask_and_are_refused_come_up) {
+  for (const char* script : {"launcher.ask('check_updates');", "(async () => { await launcher.ask('check_updates'); await launcher.ask('nonsense', {a: 1}); })();",
+                             "(async () => { (await launcher.ask('notes_get', {game: 'one'})).notes[0]; })();"}) {
+    Launcher l;
+    Options o = l.options(kExample);
+    o.pages.insert(o.pages.begin(), package("asks", {{"index.html", "<!doctype html><title>x</title><script src=a.js></script><button>PLAY</button>"}, {"a.js", script}}));
+    l.on_action = [](const Action&, const Answer& answer) { return answer.give(refused("offline", "There is no connection.")), true; };
+    EXPECT(l.window.open(o));
+    l.give(), l.window.begin();
+    EXPECT(l.until([&] { return !l.pages.empty(); }));
+    const std::string want = std::strstr(script, ".notes[0]") ? "0 error a script's error at a.js:1: Cannot read" : "0 up";
+    EXPECT(!l.pages.empty() && l.pages[0].rfind(want, 0) == 0);
+    if (l.pages.empty() || l.pages[0].rfind(want, 0)) std::printf("  %s: %s\n", script, l.pages.empty() ? "nothing" : l.pages[0].c_str());
+    l.nothing_failed();
+#if defined(__APPLE__)
+    break;  // one window a process
+#endif
+  }
 }
 
 // Up, and later its process ends again and again: the next, though the player has seen it. The last keep what they had: they
@@ -948,7 +971,7 @@ TEST(window_question_style) {
   std::ofstream(pages / "questions.css") << "";
   EXPECT(shows(l, uninstall(60)));
   EXPECT(l.errors.empty());
-  EXPECT(l.eval("(() => { const t = document.querySelector('.ask-text'), r = document.querySelector('[data-choice=no]').getBoundingClientRect(); return innerWidth === 480 && t.scrollHeight > t.clientHeight * 3 && r.bottom < innerHeight; })()") == "true");
+  EXPECT(l.eval("(() => { const t = document.querySelector('.ask-text'), r = document.querySelector('[data-choice=no]').getBoundingClientRect(); return innerWidth === 480 && innerHeight < 330 && t.scrollHeight > t.clientHeight * 3 && r.bottom < innerHeight; })()") == "true");
   l.ask("key PageDown");
   EXPECT(l.eval("document.querySelector('.ask-text').scrollTop > 0") == "true");
   if (const char* to = std::getenv("REKIT_WINDOW_PICTURES")) l.ask("picture " + std::string(to) + "/small.png");

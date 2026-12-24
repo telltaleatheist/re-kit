@@ -57,6 +57,11 @@ std::string one_line(std::string s) {
     if (static_cast<unsigned char>(c) < 0x20) c = ' ';
   return s;
 }
+// "3.0.0", "v3.0.0"; not "3.0.0-dev-g1a2b3c4", nor nothing.
+bool released(const std::string& v) {
+  const std::string plain = upgrades::update::plain_version(v);
+  return !plain.empty() && plain.find_first_not_of("0123456789.") == std::string::npos;
+}
 // Of two packages, whether `a` is the worse: by the oldest launcher they name, then by their number.
 bool worse(const std::string& launcher_a, int a, const std::string& launcher_b, int b) {
   const int by = compare_versions(launcher_a, launcher_b);
@@ -66,11 +71,12 @@ bool worse(const std::string& launcher_a, int a, const std::string& launcher_b, 
 
 bool Keeper::Kept::operator<(const Kept& o) const { return worse(launcher, number, o.launcher, o.number); }
 
-Keeper::Keeper(Setup setup) : s_(std::move(setup)) {
+Keeper::Keeper(Setup setup) : s_(std::move(setup)), development_(!released(s_.launcher)) {
+  s_.dir = folder(s_.dir);
   std::string why;
   const auto text = read_file(fs::path(s_.own) / "page.json", 64u << 10);
   if (text) read_about(*text, &own_, &why);
-  if (own_.launcher.empty()) own_.launcher = s_.launcher;  // they came with it
+  if (own_.launcher.empty() && !development_) own_.launcher = s_.launcher;  // they came with it
 }
 
 Keeper::~Keeper() { note_done(); }
@@ -78,7 +84,7 @@ Keeper::~Keeper() { note_done(); }
 std::string Keeper::file(int number) const { return (fs::path(s_.dir) / (s_.name + "-pages-" + std::to_string(number) + ".zip")).string(); }
 
 bool Keeper::usable(int number, const std::string& launcher) const {
-  if (number < 1 || launcher.empty() || compare_versions(launcher, s_.launcher) > 0 || !worse(own_.launcher, own_.number, launcher, number)) return false;
+  if (number < 1 || launcher.empty() || (!development_ && compare_versions(launcher, s_.launcher) > 0) || !worse(own_.launcher, own_.number, launcher, number)) return false;
   return std::none_of(passed_.begin(), passed_.end(), [&](const Passed& p) { return p.number == number; });
 }
 
@@ -325,7 +331,7 @@ void Keeper::keys(std::vector<std::string> now) {
 void Keeper::move_to(const std::string& dir) {
   const std::lock_guard l(m_);
   note_done();
-  s_.dir = dir;
+  s_.dir = folder(dir);
   for (Kept& k : kept_) k.at = file(k.number);
   for (Set& s : order_)
     if (!s.sha256.empty()) s.at = file(s.number);
