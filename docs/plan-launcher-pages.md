@@ -461,7 +461,7 @@ so a page that only draws the state still shows it.
 | `files_download` | game | `where` | `offline` |
 | `notes_get` | game | | `offline`. Answers `{notes: [{version, installed, lines: [{kind, text}]}], credit, words}` and marks them read. `words`: said when there are none |
 | `setting_set`, `setting_reset` | key, value, game? | the file window for a `folder`: no value is taken | `bad_input` |
-| `controls_open`, `controls_start`, `controls_cancel`, `controls_close` | game; device | | `controls_open`: `too_old` (its program has no setup to give), `busy` (its update is being put in place), `no_answer`, `failed`. `controls_start`: `running`, `busy` (one is being set up), `bad_input` (no such device) |
+| `controls_open`, `controls_start`, `controls_cancel`, `controls_close` | game; device | | `controls_open` (also while the game runs, so its controllers can be looked at): `too_old` (its program has no setup to give), `busy` (its update is being put in place), `no_answer`, `failed`. `controls_start`: `running` (the game reads the file as it starts), `busy` (one is being set up), `bad_input` (no such device) |
 | `data_move` | to ("pick" or "usual") | the file window, `move_data`, then `remove_old_data` | `running` (a game that writes there), `disk_full`, `busy`, `bad_input` (the folder can't be used: the words say why) |
 | `check_updates` | | | `offline` |
 | `update_launcher` | | | `no_release` (nothing newer known), `busy` |

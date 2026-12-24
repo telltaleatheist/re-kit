@@ -102,7 +102,7 @@ state::Game Launcher::fill_game(int i, const std::string& featured) {
   can("unlink", games_[i].source == kLinked, held);
   can("locate", games_[i].source != kBeside, held), can("install_file", games_[i].source != kBeside, held);
   can("files_open", can_open_files(i), held), can("files_download", own.can_download, held);
-  can("configure", cfg_offered(i), held), can("controls_open", ctl_offered(i), running(i) ? runs : std::string());
+  can("configure", cfg_offered(i), held), can("controls_open", ctl_offered(i));  // while it runs too: only controls_start waits
   can("open_folder", here), can("repair", false), can("notes_get", true);
 
   state::Game::Next& next = g.next;

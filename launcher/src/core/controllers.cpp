@@ -167,10 +167,12 @@ void Controllers::step() {
   Controller* c = device_ ? &pads_[static_cast<size_t>(device_ - 1)] : nullptr;
   if (layout_) {
     const std::string mapping = rekit::generic_mapping(*cap_, c->guid, c->name);
+    const std::string before = toml_.text;
     toml_.set(rekit::kMappingTable, c->guid, rekit::toml_quote(mapping));
     const ControllersEvents::Learnt got = on_.learn(static_cast<size_t>(device_ - 1), mapping);
     std::printf("mw3: launcher: controls: %s's layout %s\n", c->name.c_str(), got == ControllersEvents::kRefused ? "refused by SDL" : "added");
-    if (got != ControllersEvents::kRefused && !work_.write(file_, toml_.text)) std::printf("mw3: launcher: controls: the layout not saved\n");
+    if (got == ControllersEvents::kRefused) toml_.text = before;  // else the next save would keep it
+    else if (!work_.write(file_, toml_.text)) std::printf("mw3: launcher: controls: the layout not saved\n");
     c->known = got == ControllersEvents::kKnown;
     if (!c->known) return finish(ControllersEvents::kNoLayout, "This controller could not be set up.");
     begin(device_);

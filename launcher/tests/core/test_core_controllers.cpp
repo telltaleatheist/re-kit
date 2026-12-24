@@ -150,6 +150,18 @@ TEST(launcher_core_controllers_learn_an_unknown_one) {
     EXPECT(no.last() == "ended 2 no layout This controller could not be set up." && !no.c.controllers()[1].known);
     EXPECT(no.files["settings-bin0"].empty() == (l == E::kRefused));
   }
+
+  // Refused, it isn't kept for the next save either: the keyboard's holds only an earlier layout.
+  for (const std::string& kept : {std::string(), std::string("[gamepad_mapping]\nbb = \"earlier\"\n")}) {
+    World no;
+    no.files["settings-bin0"] = kept, no.learnt = E::kRefused, no.open(), no.c.start(2);
+    no.lay_out();
+    EXPECT(no.files["settings-bin0"] == kept && no.c.settings().text == kept && !no.c.start(0));
+    no.press(Input::kKeyboard, "X", 0, 100), no.press(Input::kKeyboard, "Y", 200, 300);
+    const std::string& saved = no.files["settings-bin0"];
+    EXPECT(no.last() == "ended 0 saved The keyboard is set up." && saved.rfind(kept, 0) == 0 && saved.find("Stick") == std::string::npos);
+    EXPECT((saved.find("[gamepad_mapping]") != std::string::npos) == !kept.empty());
+  }
 }
 
 // Refused with a name; stopped, nothing is written, and one plugged in meanwhile changes nothing until then.
