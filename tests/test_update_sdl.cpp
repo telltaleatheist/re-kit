@@ -34,6 +34,7 @@
 
 #include "check.h"
 #include "rekit/own_file.h"
+#include "rekit/folder_update.h"
 #include "rekit/hash.h"
 #include "rekit/manifest.h"
 #include "rekit/program_record.h"
@@ -195,11 +196,25 @@ TEST(update_sdl_keep_now_backs_up_saves_made_after_the_start) {
 }
 
 #if REKIT_HAVE_LIBARCHIVE
+namespace {
+// A release's files under its top folder, with the record every package carries (all but portable.txt, as packaged).
+Files packaged(const Files& in, const std::string& top = "Demo-v1.4.0/") {
+  Files out;
+  std::string record;
+  for (const auto& [n, text] : in) {
+    out[top + n] = text;
+    if (n != "portable.txt") record += update_world::sha(text) + "  " + n + "\n";
+  }
+  out[top + rekit::kFilesManifest] = record;
+  return out;
+}
+}  // namespace
+
 TEST(update_sdl_install_folder) {
   Env env;
   env.set("RE_KIT_TEST", nullptr);
   World w("folder", "Demo-{tag}-linux.zip",
-          write_archive("zip", {{"Demo-v1.4.0/demo", "new"}, {"Demo-v1.4.0/data/b.txt", "b"}}));
+          write_archive("zip", packaged({{"demo", "new"}, {"data/b.txt", "b"}})));
   const fs::path user = w.root / "user", game = w.root / "games" / "Demo";
   put(game / "demo", "old"), put(game / "data" / "a.txt", "a");
   std::string werr;
@@ -210,22 +225,52 @@ TEST(update_sdl_install_folder) {
   const UpdateCheck c = rekit::sdl::check_update(w.src, &counts, nullptr);
   const std::string dir = rekit::sdl::update_dir(w.src.temp, "demo", &error);
   EXPECT(rekit::sdl::download_update(w.src, c, dir, nullptr, &file, &github, &error, &cancelled));
-  // A stranger's folder where the old copy goes aside: nothing is changed, and no note is left.
+  // The player's files among the game's (a package unpacked flat into Downloads), one with a new file's name, and a
+  // folder of theirs where a kit before BT-250 put the old copy aside: the update goes through, all of them stay.
   put(w.root / "games" / "Demo.old" / "photo.jpg", "the player's");
+  put(game / "taxes.pdf", "the player's"), put(game / "holiday" / "photo.jpg", "the player's"), put(game / "data" / "b.txt", "mine");
+  EXPECT(rekit::sdl::update_blocked(w.src, rekit::InstallKind::kFolder).empty());
+  // Another start of the game at it: said, nothing changed, no note.
+  bool busy = false;
+  auto lock = rekit::FolderLock::take(game.string(), &busy);
   rekit::sdl::UpdateInstall r = rekit::sdl::install_update(w.src, rekit::InstallKind::kFolder, user.string(), file, github, c.tag, counts);
-  EXPECT(!r.quit && r.words.find("is not this game's") != std::string::npos && read(game / "demo") == "old");
-  EXPECT(!fs::exists(user / rekit::kUpdateNoteName));
-  fs::remove_all(w.root / "games" / "Demo.old");
-  // A stranger's file in the folder (a package unpacked flat into Downloads): refused, every file left where it was.
-  put(game / "taxes.pdf", "the player's");
+  EXPECT(lock && !r.quit && r.words.find("another start of the game") != std::string::npos && read(game / "demo") == "old" && !fs::exists(user / rekit::kUpdateNoteName));
+  lock.reset();
   r = rekit::sdl::install_update(w.src, rekit::InstallKind::kFolder, user.string(), file, github, c.tag, counts);
-  EXPECT(!r.quit && r.words.find("taxes.pdf") != std::string::npos && read(game / "taxes.pdf") == "the player's");
-  EXPECT(read(game / "demo") == "old" && read(game / "data" / "a.txt") == "a" && !fs::exists(w.root / "games" / "Demo.old"));
-  EXPECT(!fs::exists(user / rekit::kUpdateNoteName));
-  fs::remove(game / "taxes.pdf");
-  r = rekit::sdl::install_update(w.src, rekit::InstallKind::kFolder, user.string(), file, github, c.tag, counts);
+  std::printf("  %s\n%s", r.words.c_str(), read(user / rekit::kUpdateLogName).c_str());
   EXPECT(r.quit && read(game / "demo") == "new" && read(game / "data" / "b.txt") == "b" && !fs::exists(game / "data" / "a.txt"));
-  EXPECT(r.backup.empty() && !fs::exists(fs::path(dir) / "unpacked"));
+  EXPECT(read(game / "taxes.pdf") == "the player's" && read(game / "holiday" / "photo.jpg") == "the player's" && read(w.root / "games" / "Demo.old" / "photo.jpg") == "the player's");
+  EXPECT(read(game / "kept files" / "data" / "b.txt") == "mine" && r.words.find("\"kept files\"") != std::string::npos &&
+         read(user / rekit::kUpdateLogName).find("kept files/data/b.txt") != std::string::npos);
+  EXPECT(r.backup.empty() && !fs::exists(game / rekit::kUpdateStage) && !fs::exists(game / rekit::kUpdateLock));
+}
+
+// A start mends what a stopped update left (mend_update_at_start), before the start's check too.
+TEST(update_sdl_a_start_finishes_a_stopped_update) {
+  Env env;
+  env.set("RE_KIT_TEST", nullptr);
+  World w("folder-mend", "Demo-{tag}-linux.zip", "unused");
+  const fs::path user = w.root / "user", game = w.root / "games" / "Demo";
+  for (const bool swapped : {false, true})
+    for (const bool by_check : {false, true}) {
+      fs::remove_all(game), fs::remove_all(user);
+      put(game / "demo", "old"), put(game / "data" / "a.txt", "a"), put(game / "mine.txt", "mine");
+      std::string error;
+      EXPECT(rekit::write_manifest(game.string(), {{"mine.txt", ""}}, nullptr, &error));
+      const fs::path fresh = rekit::stage_folder_update(game.string(), &error);
+      put(fresh / "demo", "new"), put(fresh / "data" / "a.txt", "new a");
+      EXPECT(rekit::write_manifest(fresh.string(), {}, nullptr, &error));
+      EXPECT(rekit::prepare_folder_update(game.string(), "demo", {}, "", "", &error));
+      if (swapped) EXPECT(rekit::swap_folder_update(game.string(), &error));
+      if (by_check) {
+        w.src.target = game.string(), w.src.marker = "demo";
+        rekit::sdl::StartUpdateCheck start(w.src, user.string());
+      } else {
+        rekit::sdl::mend_update_at_start(user.string(), game.string());
+      }
+      EXPECT(read(game / "demo") == (swapped ? "new" : "old") && read(game / "data" / "a.txt") == (swapped ? "new a" : "a") && read(game / "mine.txt") == "mine");
+      EXPECT(!fs::exists(game / rekit::kUpdateStage) && read(user / rekit::kUpdateLogName).find(swapped ? "last steps done" : "put back") != std::string::npos);
+    }
 }
 
 // A whole in-game update of a folder copy and portable.txt (2026-11-30): the copy keeps what it had. A -portable zip
@@ -238,9 +283,9 @@ TEST(update_sdl_folder_keeps_the_portable_mark) {
   struct Case { const char* name; bool copy_marked, zip_marked; };
   for (const Case& c : {Case{"marked-into-unmarked", false, true}, Case{"marked-into-marked", true, true},
                         Case{"usual-into-marked", true, false}}) {
-    Files zip = {{"Demo-v1.4.0/demo", "new"}};
-    if (c.zip_marked) zip["Demo-v1.4.0/portable.txt"] = "the zip's";
-    World w(std::string("portable-") + c.name, "Demo-{tag}-linux.zip", write_archive("zip", zip));
+    Files zip = {{"demo", "new"}};
+    if (c.zip_marked) zip["portable.txt"] = "the zip's";
+    World w(std::string("portable-") + c.name, "Demo-{tag}-linux.zip", write_archive("zip", packaged(zip)));
     const fs::path user = w.root / "user", game = w.root / "games" / "Demo";
     put(game / "demo", "old");
     std::string werr;
@@ -397,8 +442,8 @@ TEST(update_sdl_blocked_when_the_folder_is_read_only) {
 }
 #endif
 
-// Only a folder that is the game's is replaced whole (2026-11-28): one holding a file its record doesn't name, or with
-// no record, is refused before anything is downloaded. Ahead of both swaps (the Windows script and the rename here).
+// A folder with no record of the game's files is refused before anything is downloaded; the player's files in it, and a
+// folder of theirs that can't be read, are no reason to (BT-250).
 TEST(update_sdl_blocked_on_a_folder_not_the_games) {
   World w("notours", "Demo-{tag}.zip", "the new program");
   const fs::path game = w.root / "Downloads";
@@ -413,8 +458,7 @@ TEST(update_sdl_blocked_on_a_folder_not_the_games) {
   put(game / "rebuild-game-folder.txt", "game=demo\n");
   EXPECT(rekit::sdl::update_blocked(w.src, rekit::InstallKind::kFolder).empty());
   put(game / "holiday" / "photo.jpg", "the player's");
-  why = rekit::sdl::update_blocked(w.src, rekit::InstallKind::kFolder);
-  EXPECT(why.find("holiday/photo.jpg") != std::string::npos && why.find("release page") != std::string::npos);
+  EXPECT(rekit::sdl::update_blocked(w.src, rekit::InstallKind::kFolder).empty());
   EXPECT(read(game / "holiday" / "photo.jpg") == "the player's" && read(game / "demo") == "the program");
 #if !defined(_WIN32)
   fs::remove_all(game / "holiday");
@@ -423,7 +467,7 @@ TEST(update_sdl_blocked_on_a_folder_not_the_games) {
   fs::permissions(game / "locked", fs::perms::none, ec);
   why = rekit::sdl::update_blocked(w.src, rekit::InstallKind::kFolder);
   fs::permissions(game / "locked", fs::perms::owner_all, ec);
-  EXPECT(why.find("could be checked") != std::string::npos);
+  EXPECT(why.empty());
 #endif
 }
 
@@ -652,58 +696,6 @@ TEST(update_helper_waits_logged_once) {
 }
 
 #if defined(_WIN32)
-// The folder helper run for real (2026-12-01, release gate W6): a file of the copy held for a moment, as a scanner holds
-// what an update just wrote, is waited out with each failed try noted; held past the limit, the update is undone whole
-// (what stays back in the old copy, the new one left beside it) and the failure said. A handle without
-// FILE_SHARE_DELETE keeps the folder it is in from moving.
-TEST(update_folder_script_waits_out_a_held_file) {
-  const fs::path dir = fs::path(REKIT_TEST_TMP) / "update-sdl" / "folder-script";
-  const auto u8s = [](const fs::path& p) {
-    const std::u8string t = p.u8string();
-    return std::string(t.begin(), t.end());
-  };
-  for (const auto& [hold_ms, swaps] : {std::pair<int, bool>{3000, true}, {20000, false}}) {
-    fs::remove_all(dir);
-    const fs::path game = dir / "Demo", fresh = dir / "Demo.new", helper = dir / "temp";
-    put(game / "demo.exe", "old"), put(game / "user-data" / "save.sav", "progress"), put(fresh / "demo.exe", "new");
-    fs::create_directories(helper);
-    const fs::path script = helper / rekit::kUpdateScriptName, note = helper / rekit::kUpdateFailedName,
-                   waits = helper / rekit::kUpdateRetriesName;
-    // pid 3: never a process's (Windows' ids are multiples of 4), so the script does not wait.
-    std::ofstream(script, std::ios::binary) << rekit::windows_folder_script(u8s(fresh), u8s(game), 3, "", {"user-data"});
-    HANDLE held = CreateFileW((game / "demo.exe").c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
-                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    EXPECT(held != INVALID_HANDLE_VALUE);
-    std::thread let_go([held, ms = hold_ms] {
-      std::this_thread::sleep_for(std::chrono::milliseconds(ms));
-      CloseHandle(held);
-    });
-    const auto t0 = std::chrono::steady_clock::now();
-    const std::string cmd_script = u8s(script);
-    const char* argv[] = {"C:\\Windows\\System32\\cmd.exe", "/d", "/c", cmd_script.c_str(), nullptr};
-    SDL_Process* p = SDL_CreateProcess(argv, false);
-    int exit = -1;
-    EXPECT(p && SDL_WaitProcess(p, true, &exit));
-    if (p) SDL_DestroyProcess(p);
-    const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    let_go.join();
-    const std::string tries = read(waits);
-    size_t n = 0;
-    for (size_t at = tries.find("move Demo: try "); at != std::string::npos; at = tries.find("move Demo: try ", at + 1)) ++n;
-    std::printf("  held %d ms: the script took %.1f s, %zu failed tries noted, %s\n", hold_ms, secs, n,
-                fs::exists(note) ? "the failure noted" : "no failure note");
-    if (swaps)
-      EXPECT(read(game / "demo.exe") == "new" && read(game / "user-data" / "save.sav") == "progress" && !fs::exists(fresh) &&
-             !fs::exists(dir / "Demo.old") && !fs::exists(note) && n >= 1 && n < rekit::kHelperMoveTries);
-    else
-      EXPECT(read(game / "demo.exe") == "old" && read(game / "user-data" / "save.sav") == "progress" &&
-             read(fresh / "demo.exe") == "new" && !fs::exists(fresh / "user-data") && !fs::exists(dir / "Demo.old") &&
-             fs::exists(note) && n == static_cast<size_t>(rekit::kHelperMoveTries) && secs > 9 && secs < 16);
-    EXPECT(!fs::exists(script));  // removed last, whatever happened
-  }
-  fs::remove_all(dir);
-}
-
 // The swap started as the game starts it (start_helper) while the game has a file open inside the copy (a portable copy's
 // log in its user-data, opened as the C runtime opens it: inheritable), the game gone before the first move (12-01,
 // release gate W6): the helper holds nothing of the game's, so the copy is swapped at the first try.
@@ -714,9 +706,12 @@ TEST(update_helper_holds_nothing_of_the_game) {
     const std::u8string t = p.u8string();
     return std::string(t.begin(), t.end());
   };
-  const fs::path game = dir / "Demo", fresh = dir / "Demo.new", helper = dir / "temp";
-  put(game / "demo.exe", "old"), put(game / "user-data" / "save.sav", "progress"), put(game / "user-data" / "demo.log", "log"),
-      put(fresh / "demo.exe", "new");
+  const fs::path game = dir / "Demo", helper = dir / "temp";
+  put(game / "demo.exe", "old"), put(game / "user-data" / "save.sav", "progress"), put(game / "user-data" / "demo.log", "log");
+  std::string error;
+  const fs::path fresh = rekit::stage_folder_update(game.string(), &error);
+  put(fresh / "demo.exe", "new");
+  EXPECT(rekit::write_manifest(fresh.string(), {}, nullptr, &error) && rekit::prepare_folder_update(game.string(), "demo.exe", {"user-data"}, "", "", &error));
   fs::create_directories(helper);
   const fs::path script = helper / rekit::kUpdateScriptName, note = helper / rekit::kUpdateFailedName, waits = helper / rekit::kUpdateRetriesName;
   // The game: a process the script waits for (ping, about 2 s), so the log is closed here before the first move.
@@ -725,7 +720,7 @@ TEST(update_helper_holds_nothing_of_the_game) {
   PROCESS_INFORMATION game_proc{};
   std::wstring ping = L"C:\\Windows\\System32\\PING.EXE -n 3 127.0.0.1";
   EXPECT(CreateProcessW(nullptr, ping.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &game_proc));
-  std::ofstream(script, std::ios::binary) << rekit::windows_folder_script(u8s(fresh), u8s(game), game_proc.dwProcessId, "", {"user-data"});
+  std::ofstream(script, std::ios::binary) << rekit::windows_folder_script(u8s(game), game_proc.dwProcessId, "");
   SECURITY_ATTRIBUTES inherit{sizeof inherit, nullptr, TRUE};
   HANDLE log = CreateFileW((game / "user-data" / "demo.log").c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherit,
                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -742,7 +737,8 @@ TEST(update_helper_holds_nothing_of_the_game) {
   std::printf("  helper: %.1f s, %s, tries noted: %s\n", secs, fs::exists(note) ? "the failure noted" : "no failure note",
               fs::exists(waits) ? read(waits).c_str() : "none\n");
   EXPECT(read(game / "demo.exe") == "new" && read(game / "user-data" / "save.sav") == "progress" && read(game / "user-data" / "demo.log") == "log");
-  EXPECT(!fs::exists(fresh) && !fs::exists(dir / "Demo.old") && !fs::exists(note) && !fs::exists(waits) && !fs::exists(script));
+  EXPECT(rekit::mend_folder_update(game.string()).state == rekit::FolderMend::kFinished && !fs::exists(game / rekit::kUpdateStage));
+  EXPECT(!fs::exists(note) && !fs::exists(waits) && !fs::exists(script));
   fs::remove_all(dir);
 }
 
@@ -834,19 +830,21 @@ TEST(update_serve_updates_the_launchers_copy_and_its_record) {
 }
 
 #if REKIT_HAVE_LIBARCHIVE && !defined(_WIN32)
-// The same for a folder copy whose record sits in the folder swapped whole: the new copy carries the new record.
+// The same for a folder copy, its record in the folder; the player's files in it are no reason to refuse (BT-250).
 TEST(update_serve_folder_copy_carries_the_new_record) {
   Env env;
   env.set("RE_KIT_TEST", nullptr);
-  World w("serve-launcher-folder", "Demo-{tag}-linux.zip", write_archive("zip", {{"Demo-v1.4.0/demo", "new"}}));
+  World w("serve-launcher-folder", "Demo-{tag}-linux.zip", write_archive("zip", packaged({{"demo", "new"}})));
   const fs::path user = w.root / "user", game = w.root / "games" / "demo";
   put(game / "demo", "old"), put(game / "install" / "data.bin", "game files");
   std::string werr;
   EXPECT(rekit::write_manifest(game.string(), {}, nullptr, &werr));
+  put(game / "notes.txt", "mine");
   put(game / rekit::kInstalledMark, "game=demo\ntag=v1.2.0\nfile=Demo-v1.2.0-linux.zip\nsha256=00\nfrom=github\n");
   w.src.target = game.string(), w.src.marker = "demo", w.src.updates_launchers_copy = true;
   const Asked a = ask_update(w.src, rekit::InstallKind::kFolder, user, {"--to", "v1.4.0"});
   EXPECT(a.exit == 0 && a.last.ok && read(game / "demo") == "new" && read(game / "install" / "data.bin") == "game files");
+  EXPECT(read(game / "notes.txt") == "mine" && !fs::exists(game / rekit::kUpdateStage));
   EXPECT(read(game / rekit::kInstalledMark).find("tag=v1.4.0\nfile=Demo-v1.4.0-linux.zip\n") != std::string::npos);
 }
 #endif

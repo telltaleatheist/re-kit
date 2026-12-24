@@ -6,6 +6,7 @@
 #include <fstream>
 #include <iterator>
 
+#include "rekit/folder_update.h"
 #include "rekit/program_record.h"
 #include "rekit/update.h"
 #include "narrow.h"
@@ -98,7 +99,7 @@ bool never_marked(const fs::path& dir) {
 }
 
 bool kit_file(const std::string& n) {
-  return n == kGameFolderMark || n == kGamesFolderMark || n == "rebuild-game.txt" || n == ".DS_Store" ||
+  return n == kGameFolderMark || n == kGamesFolderMark || n == "rebuild-game.txt" || n == kUpdateStage || n == kUpdateLock || n == ".DS_Store" ||
          (n.rfind("rekit-", 0) == 0 && n.size() > 4 && n.compare(n.size() - 4, 4, ".txt") == 0);
 }
 

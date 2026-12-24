@@ -91,11 +91,10 @@ int main(int argc, char** argv) {
 #else
   setenv("SDL_AUDIO_DRIVER", "dummy", 0);
 #endif
-  const char* only = std::getenv("REKIT_TEST");
-  if (!only || !*only) only = std::getenv("MW3_TEST");
-  const char* skip = std::getenv("MW3_SKIP");
-  auto listed = [](const char* list_c, const char* name) {
-    const std::string list = list_c;
+  // Copied: a test that starts this program again sets them, and Windows then frees what getenv gave.
+  const auto env = [](const char* n) { const char* v = std::getenv(n); return std::string(v ? v : ""); };
+  const std::string only = env("REKIT_TEST").empty() ? env("MW3_TEST") : env("REKIT_TEST"), skip = env("MW3_SKIP");
+  auto listed = [](const std::string& list, const char* name) {
     for (size_t at = 0; at <= list.size();) {
       const size_t end = std::min(list.find(',', at), list.size());
       const std::string part = list.substr(at, end - at);
@@ -105,8 +104,8 @@ int main(int argc, char** argv) {
     return false;
   };
   auto wanted = [&](const char* name) {
-    if (skip && *skip && listed(skip, name)) return false;
-    return !only || !*only || listed(only, name);
+    if (!skip.empty() && listed(skip, name)) return false;
+    return only.empty() || listed(only, name);
   };
   int ran = 0;
   for (const check::Test& t : check::registry()) {

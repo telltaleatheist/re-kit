@@ -26,7 +26,9 @@
 #include "catalog_fields.h"
 #include "rekit/archive.h"
 #include "rekit/files.h"
+#include "rekit/folder_update.h"
 #include "narrow.h"
+#include "update_script.h"
 #include "rekit/manifest.h"
 #include "rekit/program_record.h"
 #include "rekit/game_folder.h"
@@ -368,7 +370,7 @@ std::vector<std::string> clear_stale_old(const std::string& target, const std::s
   if (!fs::exists(st)) return said;
   if (!fs::is_directory(st) || marker.empty() || !there(old / marker)) {
     if (in_way) *in_way = true;
-    said.push_back(old.string() + " is in the way and is not this game's: it stays, and the game can't update while it is there");
+    said.push_back(old.string() + " is not this game's: it stays");
     return said;
   }
   fs::remove_all(old, ec);
@@ -417,7 +419,7 @@ std::vector<std::string> foreign_files(const std::string& folder, const std::vec
     }
     if (it->is_directory(ec)) continue;
     const std::string name = rel.filename().string();
-    if (name == ".DS_Store" || path == kFilesManifest) continue;
+    if (name == ".DS_Store" || path == kFilesManifest || top == kKeptFolder || top == kUpdateStage || top == kUpdateLock) continue;
     if (!rel.has_parent_path() &&
         ((name.rfind("rekit-", 0) == 0 && rel.extension() == ".txt") || name == kGameFolderMark || name == kGamesFolderMark ||
          name == kInstalledMark || lower(name) == kPortableMark))
@@ -696,8 +698,8 @@ bool unpack_release(const std::string& archive, const std::string& to, std::stri
   return true;
 }
 
-namespace {
-bool script_safe(const std::string& s) { return s.find('%') == std::string::npos && s.find('"') == std::string::npos; }
+namespace script {
+bool safe(const std::string& s) { return s.find('%') == std::string::npos && s.find('"') == std::string::npos; }
 // The script's start: the code page set to UTF-8 (the script is written in UTF-8, so a path such as C:\Users\José
 // reads as written whatever the system's OEM code page is), then wait (at most about two minutes) until the game's process is gone. tasklist lists it as
 // "<name> <pid> ..."; ping stands in for a sleep, as timeout refuses to run without a console.
@@ -708,15 +710,6 @@ std::string wait_for(unsigned long pid) {
   return "@echo off\r\nchcp 65001 >nul\r\nsetlocal\r\ncd /d \"%~dp0\"\r\nset /a tries=0\r\n:wait\r\ntasklist /FI \"PID eq " + p + "\" /NH 2>nul | find \" " + p +
          " \" >nul || goto gone\r\nset /a tries+=1\r\nif %tries% GEQ 120 goto gone\r\nping -n 2 127.0.0.1 >nul\r\ngoto wait\r\n:gone\r\n";
 }
-// `call :mv "from" "to"`: a move tried again while a file in it is held (a scanner reading what the update just wrote
-// keeps it from moving for a moment, 2026-12-01), each failed try noted beside the script (kUpdateRetriesName: by its
-// name alone, as the script works in its own folder and %0 is the label here). After the script's last line, which ends
-// it: reached only by call.
-std::string move_routine() {
-  return std::string(":mv\r\nset /a n=0\r\n:mvtry\r\nmove %1 %2 >nul 2>nul && exit /b 0\r\nset /a n+=1\r\necho move %~nx1: try %n% failed>> \"") +
-         kUpdateRetriesName + "\"\r\nif %n% GEQ " + std::to_string(kHelperMoveTries) +
-         " exit /b 1\r\nset /a w=n/3+2\r\nping -n %w% 127.0.0.1 >nul\r\ngoto mvtry\r\n";
-}
 // The game started again in its own folder, as Explorer and its shortcuts start it.
 std::string finish(const std::string& restart) {
   const size_t slash = restart.find_last_of("\\/");
@@ -724,55 +717,28 @@ std::string finish(const std::string& restart) {
   const std::string in = slash == std::string::npos ? std::string() : "/d \"" + restart.substr(0, keep) + "\" ";
   return (restart.empty() ? std::string() : "start \"\" " + in + "\"" + restart + "\"\r\n") + "(goto) 2>nul & del \"%~f0\"\r\n";
 }
-}  // namespace
+}  // namespace script
 
 std::string windows_setup_script(const std::string& setup, bool all_users, unsigned long pid, const std::string& restart,
                                  const std::string& dir) {
-  if (!script_safe(setup) || !script_safe(restart) || !script_safe(dir)) return {};
-  return wait_for(pid) + "start \"\" /wait \"" + setup + "\" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART " +
+  if (!script::safe(setup) || !script::safe(restart) || !script::safe(dir)) return {};
+  return script::wait_for(pid) + "start \"\" /wait \"" + setup + "\" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART " +
          (all_users ? "/ALLUSERS" : "/CURRENTUSER") + (dir.empty() ? std::string() : " \"/DIR=" + dir + "\"") +
          // Its exit code, negative ones too (if errorlevel 1 misses those), for the next start and the launcher.
          "\r\nif not \"%errorlevel%\"==\"0\" echo setup %errorlevel% " + (all_users ? "all" : "user") + "> \"%~dp0" + kUpdateFailedName +
-         "\"\r\ndel \"" + setup + "\" >nul 2>nul\r\n" + finish(restart);
-}
-
-std::string windows_folder_script(const std::string& fresh, const std::string& target, unsigned long pid, const std::string& restart,
-                                  const std::vector<std::string>& stay) {
-  if (!script_safe(fresh) || !script_safe(target) || !script_safe(restart)) return {};
-  std::vector<std::string> names;
-  for (const std::string& n : stay)
-    if (stay_name(n)) {
-      if (!script_safe(n)) return {};
-      names.push_back(n);
-    }
-  const std::string old = target + ".old";
-  std::string carry, back;  // what stays: into the new copy first, back into the old on a failure
-  for (const std::string& n : names) {
-    const std::string in = "\"" + target + "\\" + n + "\"", out = "\"" + fresh + "\\" + n + "\"";
-    carry += "if exist " + in + " call :mv " + in + " " + out + " || goto back\r\n";
-    back += "if exist " + out + " if not exist " + in + " call :mv " + out + " " + in + "\r\n";
-  }
-  // Never a silent skip (2026-11-28: a .old left behind made every later update do nothing while the game restarted as
-  // if updated): a .old still there, or a move that fails, takes the failure path, which leaves the reason beside the
-  // script for the next start (kUpdateFailedName). The game clears its own .old before writing this (clear_stale_old).
-  // Each move waits out a held file (move_routine) before it counts as failed.
-  return wait_for(pid) + "if exist \"" + old + "\" goto back\r\n" + carry + "call :mv \"" + target + "\" \"" + old +
-         "\" || goto back\r\ncall :mv \"" + fresh + "\" \"" + target + "\" || (call :mv \"" + old + "\" \"" + target +
-         "\" & goto back)\r\nrd /s /q \"" + old + "\"\r\ngoto keep\r\n:back\r\n" + back +
-         "echo The update was not put in place: the old copy could not be moved aside or replaced.> \"%~dp0" + kUpdateFailedName +
-         "\"\r\n:keep\r\n" + finish(restart) + move_routine();
+         "\"\r\ndel \"" + setup + "\" >nul 2>nul\r\n" + script::finish(restart);
 }
 
 std::string windows_uninstall_script(const std::vector<std::string>& remove, const std::string& folder, const std::string& setup,
                                      unsigned long pid) {
-  if (!script_safe(folder) || !script_safe(setup)) return {};
-  std::string s = wait_for(pid);
+  if (!script::safe(folder) || !script::safe(setup)) return {};
+  std::string s = script::wait_for(pid);
   if (!setup.empty()) {
     s += "start \"\" /wait \"" + setup + "\" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART\r\nif not \"%errorlevel%\"==\"0\" echo uninstall %errorlevel%> \"%~dp0" +
          kUpdateFailedName + "\"\r\n";
   } else {
     for (const std::string& p : remove) {
-      if (!script_safe(p)) return {};
+      if (!script::safe(p)) return {};
       s += "rd /s /q \"" + p + "\" 2>nul\r\ndel /f /q \"" + p + "\" 2>nul\r\n";  // a folder, else a file
     }
     if (!folder.empty()) s += "rd \"" + folder + "\" 2>nul\r\n";  // only when empty

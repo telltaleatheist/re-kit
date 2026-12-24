@@ -900,8 +900,9 @@ for a folder install the path that marks the folder as the game's.
   - Windows Setup, per-user or per-machine: a hidden helper script waits
     for the game to quit, runs the new Setup silently in the same scope
     (`/CURRENTUSER` or `/ALLUSERS`), and starts the game again.
-  - A Windows folder: the same helper moves the unpacked folder in.
-  - A folder elsewhere, an AppImage, a Mac app (from the release's disk
+  - A folder: in place, file by file (A folder's update, below); on
+    Windows by the same helper.
+  - An AppImage, a Mac app (from the release's disk
     image, swapping its Contents): `swap_in` now. A helper starts the
     game again once this process has gone. What the player put in the Mac
     app is kept (The player's files, below).
@@ -909,26 +910,16 @@ for a folder install the path that marks the folder as the game's.
     that AppImage unpacked): the AppImage unpacks itself
     (`extract_appimage`: run with only `--appimage-extract` in a staging
     folder, none of the game's environment, stopped after two minutes),
-    kept only when it holds the program the player started, then
-    swapped in as a folder.
+    kept only when it holds the program the player started, then put in
+    as a folder's release.
   - Nothing changes for an unknown or development install, a copy the
     launcher installed (the launcher updates it), or a Mac app run
     translocated (the page says to move it to Applications).
-  - A folder (Windows or elsewhere) keeps what stays with it
-    (`UpdateSource::stay`, default `install`: the original game's files
-    beside the program, one location per game): each entry is moved
-    into the new copy before the old one goes aside, and back on any
-    failure. A release holding one of those names is refused. An update
-    that stopped between its steps is mended at the next start
-    (`mend_stay`: an entry left in `<folder>.new` or `.old` moved back,
-    and logged).
-  - A `<folder>.old` an earlier update left is removed at start and
-    before an update when it holds the game's marker
-    (`clear_stale_old`); anyone else's stays, and the update says it
-    can't go on while it is there. The Windows helper never skips: a
-    `.old` still there, or a move that fails, takes its failure path,
-    which leaves the reason (`rekit-update-failed.txt` beside it) for
-    the next start to log with its "did not finish" notice.
+  - What a kit before BT-250 left beside a folder (it renamed the whole
+    folder) is still mended at a start and before an update: an entry that
+    stays, left in `<folder>.new` or `.old`, goes back (`mend_stay`), and a
+    `.old` holding the game's program is removed (`clear_stale_old`);
+    anyone else's stays.
 
   The game then quits through `hooks.quit` (null pushes
   `SDL_EVENT_QUIT`).
@@ -943,20 +934,11 @@ for a folder install the path that marks the folder as the game's.
   start-up check runs whatever the day and the checkbox say, and the
   prompt says so once: UPDATE NOW, RELEASE PAGE, NOT NOW (only OK when
   offline). The note is taken either way, so the next start says nothing.
-- **Only a folder that is the game's is replaced** (2026-11-28). A folder
-  update replaces the program's whole folder, so before anything is
-  downloaded (`update_blocked`, ahead of both the Windows script and the
-  rename) the kit lists the folder's files (`foreign_files`). It refuses,
-  with the release page offered, a folder with no `rebuild-files.sha256`,
-  or one holding a file the manifest doesn't name. A file is allowed
-  without being named when it is: under a `stay` entry; the manifest
-  itself; a top-level `rekit-*.txt`; the game-folder mark or the
-  launcher's `rebuild-game.txt`; or `.DS_Store`. Links are skipped (the
-  manifest leaves them out, and moving one loses nothing). The first few
-  strangers are named in the words and the log. Before this, a package
-  unpacked flat into Downloads would have had the whole of Downloads
-  moved aside and removed. `stay` defaults to `install`, `music`, `video`
-  and the mark; a game adds whatever else it keeps there.
+- **What a folder must have** (`folder_update_refused`, before anything is
+  downloaded): a `rebuild-files.sha256` that names the game's files, not
+  the top of a drive, and every folder that record names readable and
+  writable. The player's files in it are no reason to refuse (BT-250), nor
+  is a folder of theirs that can't be read.
 - **The kit's own update log** (2026-11-28). Each step of an update is
   also appended to `update.log` in the user folder (never beside the
   program), one line after the local time: UPDATE NOW (marked `== `),
@@ -1155,13 +1137,10 @@ game that keeps more in L adds its own names (Revenge's `REVENGE.CFG`). A folder
 update moves them into the new copy before the old one goes aside (the Updates
 section).
 
-**A folder update only replaces a folder that is the game's** (merged
-2026-11-28, the Updates section): one with no `rebuild-files.sha256`, one
-holding a file it doesn't name outside `stay` and the kit's own files, or one
-the walk couldn't fully read, is refused before anything is downloaded. So
-`game_location` never treats a flat-unpacked folder as L, and the update never
-moves one aside. A launcher-installed copy is updated by the launcher through
-`swap_in` with the same list, plus what the launcher keeps there.
+**A folder update touches only the game's files** (A folder's update, below).
+`game_location` still never treats a flat-unpacked folder as L. A
+launcher-installed copy is updated by the launcher as it swaps its own, or by
+the game when the launcher asks (`"update": 2`).
 
 **One copy, one updater**, decided by the copy's kind:
 - **A Setup copy** (an Inno uninstaller beside the program) is only ever
@@ -1349,6 +1328,72 @@ own files; never a drive's top, a home folder or its Desktop, Documents or
 Downloads, nor a folder carrying another game's mark), by a Setup's `[Code]`
 and by the launcher.
 
+### A folder's update (BT-250, 2026-12-24)
+
+`rekit/folder_update.h`. The game's folder is never renamed, and only what
+its record (`rebuild-files.sha256`) or the new release names is touched. It
+may be Downloads, with hundreds of files of the player's: none of those is
+moved or opened.
+
+1. **Prepared**, the game still running. `.rebuild-update` in the folder
+   (so on its disk): `new/` is the release unpacked, checked against its own
+   record; each file that is the same already is left out. Every folder to
+   be written to is tried first. Then `journal.txt`: each step in order,
+   with the new file's sum, written and flushed. Nothing of the copy has
+   changed.
+2. **Swapped.** Each old file gets a second name in `old/` (a hard link, or
+   a copy where the disk has none), then the new file is renamed over it in
+   one step. A folder of the player's where a file must go, or a file where
+   a folder must, goes to `aside/`. The order: data and the record, the
+   libraries, the program last. On Windows the helper script does this once
+   the game has quit. It first opens each library and the program to write,
+   so one in use stops it before anything is changed, and it waits out a
+   file a scanner holds.
+3. **Finished** (`mend_folder_update`), at once where the game swaps by
+   itself, else at the next start: the launcher's `rebuild-game.txt` (the
+   script has done it already when nothing stopped it), the files only the
+   old version had, then `old/` and `aside/`. A file there that the old
+   record names with the same sum is the game's and is deleted. Anything
+   else is the player's, one of the game's they changed included, judged
+   only now as the game may write until it quits: it goes to `kept files`,
+   and the update log says so.
+
+**A stop.** The next start looks at the journal. The new program still in
+`new/`: each swapped file is put back from `old/`, an added one deleted (by
+its sum), what went aside returned: the old version, whole. The program
+swapped: step 3 goes on. Both can stop and be repeated anywhere. No journal:
+only the preparation goes.
+
+A game calls `sdl::mend_update_at_start` first thing in its main, before it
+opens its data or answers a verb. `StartUpdateCheck`, `--update` and
+`--uninstall` do it too, later.
+
+**What is left.** A stop in the moment between the first library and the
+program leaves the old program with new libraries. Newer libraries usually
+serve an older program, and its start then puts all back. If it won't start:
+unpack the release again over the folder. The next start sees the new
+program and finishes from there.
+
+**One at a time.** `.rebuild-update.lock`, an open handle or `flock` the
+system frees with its process (`FolderLock`). The game holds it from the
+preparation on, on Windows until it quits; then the script takes it. A
+second start waits up to 10 seconds, an UPDATE 5 and then says another is at
+it, the script waits 30 seconds and then leaves the old version. A start that gets
+in between the two puts the prepared update away, and the script says so.
+
+**The launcher** passes over both names, as every name beginning with
+`.rebuild-`, at an update and an uninstall. This one mends the update first
+(`mend_folder`). One released before (2.6) leaves `.rebuild-update` as it is:
+an update puts its new copy in and the next start sees another version's
+program there and keeps it; an uninstall leaves the folder with
+`.rebuild-update` in it, which may be deleted by hand.
+
+**A copy from a kit before this** is a plain folder with a record, all this
+needs. The other way round, a release whose kit is before this one: on Windows
+nothing finishes the update, so `.rebuild-update` stays until a newer copy
+starts there. `tests/test_folder_update.cpp` kills the program at every change on
+the disk, and the script after every step.
+
 ### The player's files (2026-12-23)
 
 A player may keep files of their own in any folder of a game's: a note, a
@@ -1402,7 +1447,7 @@ stop or fail each one (`tests/test_player_files.cpp`).
 which folder `game_location` names, nothing more. Removal code deletes only
 what it installed: an install's own marker file inside a folder it made
 (`swap_in_folder`, `clear_stale_old`'s `.old`), the program's own file and the
-manifest's check (`foreign_files`) for a folder update, or a Setup's own file
+manifest's names for a folder update (`folder_update.h`), or a Setup's own file
 record. Checked 2026-11-28: no `remove_all` or delete in the kit is gated on the
 game-folder mark.
 

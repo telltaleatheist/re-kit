@@ -138,13 +138,11 @@ std::vector<std::string> mend_stay(const std::string& target, const std::vector<
 // and `in_way` set: the update can't go on while it is there. A line for each (for the game's log).
 std::vector<std::string> clear_stale_old(const std::string& target, const std::string& marker, bool* in_way);
 
-// A folder update replaces the program's whole folder, so it may only replace a folder that is the game's (2026-11-28:
-// it checked nothing, and a package unpacked flat into Downloads or the Desktop would have had that folder moved aside
-// and removed). Up to `most` files under `folder` (relative, '/') that are not the game's: not named by its
+// Whether a folder is the game's alone (game_location, mark_game_folder). Up to `most` files under `folder` (relative, '/') that are not the game's: not named by its
 // rebuild-files.sha256, not under a `stay` entry, and not the kit's own (the manifest, a top-level rekit-*.txt, the
-// game-folder and games-folder marks, the launcher's rebuild-game.txt and portable.txt, .DS_Store anywhere). Links are skipped (the manifest leaves
-// them out). `no_manifest` set when the folder has no readable manifest (then nothing can be judged ours); `unseen` set
-// when part of it couldn't be read (a subfolder this user can't open): either one means the update is refused.
+// game-folder and games-folder marks, the launcher's rebuild-game.txt and portable.txt, "kept files", a folder update's
+// own (rekit/folder_update.h), .DS_Store anywhere). Links are skipped (the manifest leaves them out). `no_manifest` set when the folder has no readable manifest (then nothing can be judged ours); `unseen` set
+// when part of it couldn't be read (a subfolder this user can't open).
 std::vector<std::string> foreign_files(const std::string& folder, const std::vector<std::string>& stay, size_t most, bool* no_manifest,
                                        bool* unseen);
 
@@ -247,10 +245,6 @@ inline constexpr int kHelperMoveTries = 7;
 // `dir`: the Setup's /DIR (an old-default copy moving into the family folder; "" the registered folder).
 std::string windows_setup_script(const std::string& setup, bool all_users, unsigned long pid, const std::string& restart,
                                  const std::string& dir = "");
-// `stay`: as swap_in's, moved from `target` into `fresh` before the old copy moves aside (so before it is removed), and
-// back on a failure.
-std::string windows_folder_script(const std::string& fresh, const std::string& target, unsigned long pid, const std::string& restart,
-                                  const std::vector<std::string>& stay = {});
 
 // Elsewhere: /bin/sh's arguments that wait for process `pid` to end (at most two minutes), then start `restart` (a
 // program and its arguments, each passed as one word, never read by the shell).

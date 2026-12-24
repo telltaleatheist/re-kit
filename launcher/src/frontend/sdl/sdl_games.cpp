@@ -9,6 +9,7 @@
 #include "rekit/test_build.h"
 #include "rekit/files.h"
 #include "rekit/manifest.h"
+#include "rekit/folder_update.h"
 #include "rekit/game_folder.h"  // kGameFolderMark, first_stranger
 #include "rekit/game_location.h"
 #include "rekit/shared_original.h"
@@ -590,6 +591,14 @@ bool mend_folder(const fs::path& dir, u::Game g) {
   std::error_code ec;
   if (fs::is_regular_file(dir / rekit::kGameFolderMark, ec) && !marked_for(dir, g)) return true;  // another game's
   if (there(dir / u::kInstalledName) && !is_ours(dir, g)) return true;
+  if (there(dir / rekit::kUpdateStage)) {  // the game's own update, stopped or to be finished (BT-250)
+    bool busy = false;
+    const auto lock = rekit::FolderLock::take(dir.string(), &busy);
+    if (!lock) return false;
+    const rekit::FolderMend m = rekit::mend_folder_update(dir.string());
+    for (const std::string& line : m.said) std::printf("mw3: launcher: games: %s: %s\n", u::game_info(g).key, line.c_str());
+    if (m.state == rekit::FolderMend::kNotYet) return false;
+  }
   const fs::path aside = dir / kAside, part = dir / kPart;
   for (const fs::path& p : {aside, part})  // a stop just before its mark was written, or after it was taken
     if (fs::is_directory(fs::symlink_status(p, ec)) && fs::is_empty(p, ec)) remove_one(p, ec);
@@ -954,7 +963,8 @@ bool can_place(const std::string& folder, u::Game g, std::string* why) {
   bool unreadable = false;
   if (fs::exists(dir / u::game_info(g).key, ec) && !is_ours(dir / u::game_info(g).key, g))
     return *why = folder + " holds " + u::game_info(g).key + ", which is not the launcher's (a copy installed another way)", false;
-  std::vector<std::string> stay{"install", "music", "video", rekit::kPortableData, kPart, kAside, kOlder, kKept, u::game_info(g).key};
+  std::vector<std::string> stay{"install", "music", "video", rekit::kPortableData, kPart, kAside, kOlder, kKept, u::game_info(g).key,
+                                rekit::kUpdateStage, rekit::kUpdateLock};
   stay.push_back(kIncoming);  // an install from a file unpacked in it (BT-117)
   for (const fs::path& p : gone_in(dir)) stay.push_back(p.filename().string());  // a removed copy not all gone yet
   const std::string other = rekit::first_stranger(folder, "", stay, &unreadable);

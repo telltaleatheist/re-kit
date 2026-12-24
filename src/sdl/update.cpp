@@ -18,6 +18,7 @@
 #include "rekit/game_folder.h"
 #include "rekit/game_location.h"
 #include "rekit/hash.h"
+#include "rekit/folder_update.h"
 #include "rekit/manifest.h"
 #include "rekit/original.h"
 #include "rekit/own_file.h"
@@ -357,31 +358,50 @@ std::string update_blocked(const UpdateSource& src, InstallKind kind) {
   std::string marker;
   const fs::path target = update_target(src, kind, self, &marker);
   if (target.empty()) return "This copy is not inside a Mac app, so it can't update itself.";
-  if (!target.has_relative_path())  // a folder copy at a drive's top: a drive can't be moved aside (2026-11-28)
+  if (kind == InstallKind::kFolder) return folder_update_refused(target.string());
+  if (!target.has_relative_path())  // a drive can't be moved aside (2026-11-28)
     return "This copy sits at the top of its drive (" + target.string() +
            "), so it can't update itself: move its files into a folder, or get the new version from its release page.";
-  if (kind == InstallKind::kFolder) {  // only a folder that is the game's is replaced whole
-    bool no_manifest = false, unseen = false;
-    const std::vector<std::string> other = foreign_files(target.string(), src.stay, 3, &no_manifest, &unseen);
-    if (unseen && other.empty())
-      return "Not everything in this copy's folder (" + target.string() + ") could be checked, and an update replaces the whole "
-             "folder, so it can't update itself: get the new version from its release page.";
-    if (no_manifest)
-      return "This copy's folder (" + target.string() + ") has no record of the game's files, so it can't update itself: get the new "
-             "version from its release page.";
-    if (!other.empty()) {
-      std::string list;
-      for (const std::string& o : other) list += (list.empty() ? "" : ", ") + o;
-      std::printf("rekit: update: refused: %s holds files the game's record doesn't name: %s\n", target.string().c_str(), list.c_str());
-      return "This copy's folder (" + target.string() + ") also holds other files (" + list +
-             "), and an update replaces the whole folder, so it can't update itself: get the new version from its release "
-             "page, or move the game into a folder of its own.";
-    }
-  }
   if (!writable(target.parent_path()))
     return "This copy's folder (" + target.parent_path().string() +
            ") can't be changed by this user, so it can't update itself: get the new version from its release page.";
   return {};
+}
+
+namespace {
+constexpr const char* kBusyWords = "This copy is being updated by another start of the game or by the launcher: wait for it to finish, then try again.";
+
+// mend_folder_update, said in the logs; the caller holds the lock.
+FolderMend mend_and_say(const fs::path& folder, const std::string& user_folder) {
+  FolderMend m = mend_folder_update(folder.string());
+  for (const std::string& line : m.said) {
+    std::printf("rekit: update: %s\n", line.c_str());
+    append_update_log(user_folder, line);
+  }
+  return m;
+}
+}  // namespace
+
+namespace {
+// The folder's lock, waited for: the start that has it ends, or its helper does. Null and `busy`: still taken after `seconds`.
+std::unique_ptr<FolderLock> lock_folder(const fs::path& folder, int seconds, bool* busy) {
+  for (int tries = 0;; ++tries) {
+    std::unique_ptr<FolderLock> lock = FolderLock::take(folder.string(), busy);
+    if (lock || !*busy || tries >= seconds * 5) return lock;
+    SDL_Delay(200);
+  }
+}
+}  // namespace
+
+void mend_update_at_start(const std::string& user_folder, const std::string& folder) {
+  const std::string self = folder.empty() ? self_path() : std::string();
+  if (folder.empty() && self.empty()) return;
+  const fs::path in = folder.empty() ? fs::path(self).parent_path() : fs::path(folder);
+  std::error_code ec;
+  if (!fs::is_directory(fs::symlink_status(in / kUpdateStage, ec))) return;
+  bool busy = false;
+  if (const auto lock = lock_folder(in, 10, &busy)) return (void)mend_and_say(in, user_folder);
+  std::printf("rekit: update: an update in %s is not finished: another start of the game is at it, or the folder can't be changed\n", in.string().c_str());
 }
 
 std::string setup_move_dir(const UpdateSource& src, const std::string& program_dir, bool all_users) {
@@ -512,6 +532,16 @@ UninstallPlan uninstall_plan(const UpdateSource& src, InstallKind kind) {
 bool uninstall_copy(const UpdateSource& src, InstallKind kind, const std::string& user_folder, bool remove_saves, std::string* helper,
                     std::string* why) {
   std::error_code ec;
+  std::unique_ptr<FolderLock> lock;
+  std::string marker;
+  if (const fs::path folder = kind == InstallKind::kFolder ? update_target(src, kind, self_path(), &marker) : fs::path();
+      !folder.empty() && fs::is_directory(fs::symlink_status(folder / kUpdateStage, ec))) {  // an update first finished or put back
+    bool busy = false;
+    lock = lock_folder(folder, 5, &busy);
+    if (!lock) return *why = busy ? kBusyWords : folder.string() + " can't be changed by this user.", false;
+    if (mend_and_say(folder, user_folder).state == FolderMend::kNotYet)
+      return *why = "An update of this copy is not finished yet: close the game, start it once, then uninstall it.", false;
+  }
   const UninstallPlan p = uninstall_plan(src, kind);
   if (!p.why.empty()) return *why = p.why, false;
   if (const std::string own = own_file_path(user_folder); !own.empty() && fs::exists(own, ec)) {  // the player's, read where it is
@@ -565,6 +595,7 @@ bool uninstall_copy(const UpdateSource& src, InstallKind kind, const std::string
     for (fs::path up = f.parent_path(); !p.folder.empty() && up.string().size() > p.folder.size() && fs::is_empty(up, ec); up = up.parent_path())
       fs::remove(up, ec);  // a folder its files left empty
   }
+  lock.reset();
   if (!p.folder.empty() && fs::is_empty(p.folder, ec)) fs::remove(p.folder, ec);
   helper->clear();
   return true;
@@ -579,27 +610,28 @@ UpdateInstall install_update(const UpdateSource& src, InstallKind kind, const st
   if (const std::string why = update_blocked(src, kind); !why.empty()) return r.words = why, r;
   std::string marker;
   const fs::path target = update_target(src, kind, self, &marker);
-  // A copy the launcher installed (BT-99, only when it asked): its record names the new release once the swap is in.
-  // Inside the swapped folder it goes into the new copy before the swap, else beside it after.
+  // A copy the launcher installed (BT-99, only when it asked): its record names the new release once the program is in.
   const fs::path mark = src.launchers_copy ? fs::path(launchers_mark(copy_program(src, self))) : fs::path();
   const std::string new_mark =
       mark.empty() ? std::string() : launchers_mark_for(read_text(mark), to, fs::path(file).filename().string(), sha256_path_hex(file));
-  const bool mark_inside = !mark.empty() && fs::weakly_canonical(mark.parent_path(), ec) == fs::weakly_canonical(target, ec);
   const auto mark_into = [&](const fs::path& folder) {
     std::ofstream f(folder / mark.filename(), std::ios::binary | std::ios::trunc);
     f << new_mark;
     return static_cast<bool>(f);
   };
   const auto mark_after = [&]() {
-    if (!mark.empty() && !mark_inside && !mark_into(mark.parent_path())) std::printf("rekit: update: %s could not be rewritten\n", mark.string().c_str());
+    if (!mark.empty() && !mark_into(mark.parent_path())) std::printf("rekit: update: %s could not be rewritten\n", mark.string().c_str());
   };
-  if (kind == InstallKind::kFolder)  // an earlier try stopped part way: its stayed entries back before its leftovers go
+  std::unique_ptr<FolderLock> lock;
+  if (kind == InstallKind::kFolder) {
+    bool busy = false;
+    lock = lock_folder(target, 5, &busy);
+    if (!lock) return r.words = busy ? kBusyWords : "This copy's folder (" + target.string() + ") can't be changed by this user, so it can't update itself: get the new version from its release page.", r;
+    if (mend_and_say(target, user_folder).state == FolderMend::kNotYet)
+      return r.words = "An earlier update of this copy is not finished yet: close the game, start it again, then update.", r;
+    // What an update of a kit before BT-250 left: its stayed entries back before its leftovers go.
     for (const std::string& line : mend_stay(target.string(), src.stay, marker)) std::printf("rekit: update: %s\n", line.c_str());
-  if (kind == InstallKind::kFolder) {  // a stale .old: the game's removed; anyone else's stops the update, said plainly
-    bool in_way = false;
-    for (const std::string& line : clear_stale_old(target.string(), marker, &in_way)) std::printf("rekit: update: %s\n", line.c_str());
-    if (in_way)
-      return r.words = target.string() + ".old is in the way and is not this game's: move it elsewhere, then the update can go on.", r;
+    for (const std::string& line : clear_stale_old(target.string(), marker, nullptr)) std::printf("rekit: update: %s\n", line.c_str());
   }
   // The player's files first: nothing changes when they could not be copied.
   const std::vector<std::string> keep = src.keep_now ? src.keep_now() : src.keep;
@@ -612,6 +644,19 @@ UpdateInstall install_update(const UpdateSource& src, InstallKind kind, const st
   const auto noted = [&]() { write_update_note(user_folder, note); };
   const std::string dir = fs::path(file).parent_path().string();
   std::vector<std::string> restart;
+  [[maybe_unused]] size_t kept = 0;  // the player's files that were in the update's way
+  // A folder copy: the release unpacked in the folder, checked, and the swap's journal written. Nothing of the copy changed.
+  const auto prepared = [&](std::string* why) {
+    const std::string fresh = stage_folder_update(target.string(), why);
+    if (fresh.empty()) return false;
+    // A release with only an AppImage (a folder copy is that AppImage unpacked): unpacked by the AppImage itself.
+    if (is_appimage(file) ? !extract_appimage(file, fresh, marker, kAppImageSeconds, why) : !unpack_release(file, fresh, why))
+      return *why = "unpacking it: " + *why, mend_folder_update(target.string()), false;
+    fs::remove(file, ec);
+    if (!carry_portable_mark(target.string(), fresh, why)) return mend_folder_update(target.string()), false;
+    const fs::path at = mark.empty() ? fs::path() : fs::weakly_canonical(mark, ec).lexically_relative(fs::weakly_canonical(target, ec));
+    return prepare_folder_update(target.string(), marker, src.stay, new_mark, at.generic_string(), why);
+  };
   switch (kind) {
 #if defined(_WIN32)
     case InstallKind::kWindowsSetupUser:
@@ -619,24 +664,10 @@ UpdateInstall install_update(const UpdateSource& src, InstallKind kind, const st
     case InstallKind::kFolder: {
       std::string script;
       if (kind == InstallKind::kFolder) {
-        const fs::path fresh = target.string() + ".new";  // beside it: a folder moves only on its own drive
-        if (fs::exists(fresh, ec)) {
-          if (marker.empty() || !fs::exists(fresh / marker, ec)) return r.words = fresh.string() + " is in the way and is not this game's.", r;
-          fs::remove_all(fresh, ec);
-        }
         std::string why;
-        if (!unpack_release(file, fresh.string(), &why)) return r.words = "The update could not be unpacked: " + why, r;
-        fs::remove(file, ec);
-        for (const std::string& n : src.stay)
-          if (!n.empty() && fs::exists(fs::symlink_status(fresh / n, ec))) {
-            fs::remove_all(fresh, ec);
-            return r.words = "The update holds " + n + ", which stays with this copy (no release ships it): nothing was changed.", r;
-          }
-        if (!carry_portable_mark(target.string(), fresh.string(), &why) || (mark_inside && !mark_into(fresh) && (why = "its record could not be written", true))) {
-          fs::remove_all(fresh, ec);
-          return r.words = "The update could not be put in place: " + why, r;
-        }
-        script = windows_folder_script(u8(fresh), u8(target), own_pid(), src.no_restart ? "" : u8(fs::path(self)), src.stay);
+        if (!prepared(&why)) return r.words = "The update could not be put in place: " + why, r;
+        script = windows_folder_script(u8(target), own_pid(), src.no_restart ? "" : u8(fs::path(self)));
+        if (script.empty()) mend_folder_update(target.string());
       } else {
         // An old-default copy moves into the family folder (the Setup's /DIR) and restarts from there.
         const bool all = kind == InstallKind::kWindowsSetupMachine;
@@ -652,10 +683,13 @@ UpdateInstall install_update(const UpdateSource& src, InstallKind kind, const st
       const char* root = SDL_getenv("SystemRoot");
       const std::string cmd = std::string(root && *root ? root : "C:\\Windows") + "\\System32\\cmd.exe";  // SDL's UTF-8
       noted();
-      if (!start_detached({cmd, "/d", "/c", u8(cmd_file)}, dir)) {  // never in the folder it swaps (the script cds out too)
+      if (!start_detached({cmd, "/d", "/c", u8(cmd_file)}, dir)) {  // never in the game's folder (the script cds out too)
         fs::remove(fs::path(user_folder) / kUpdateNoteName, ec);
+        if (kind == InstallKind::kFolder) mend_folder_update(target.string());
         return r.words = "The updater could not be started.", r;
       }
+      static std::unique_ptr<FolderLock> until_the_end;  // the helper takes it once this process has gone
+      until_the_end = std::move(lock);
       r.quit = true;
       r.words = kind == InstallKind::kWindowsSetupMachine ? "The game closes now; Windows asks to allow the update, then the game starts again."
                                                           : "The game closes now, updates and starts again.";
@@ -672,20 +706,9 @@ UpdateInstall install_update(const UpdateSource& src, InstallKind kind, const st
       break;
     }
     case InstallKind::kFolder: {
-      const fs::path fresh = fs::path(dir) / "unpacked";
-      fs::remove_all(fresh, ec);  // in the kit's own marked folder
       std::string why;
-      // A release with only an AppImage (a folder copy is that AppImage unpacked): unpacked by the AppImage itself.
-      const bool appimage = is_appimage(file);
-      if (appimage ? !extract_appimage(file, fresh.string(), marker, kAppImageSeconds, &why) : !unpack_release(file, fresh.string(), &why))
-        return r.words = "The update could not be unpacked: " + why, r;
-      fs::remove(file, ec);
-      const bool ok = carry_portable_mark(target.string(), fresh.string(), &why) &&
-                      (!mark_inside || mark_into(fresh) || (why = "its record could not be written", false)) &&
-                      swap_in(fresh.string(), target.string(), marker, &why, src.stay);
-      fs::remove_all(fresh, ec);
-      if (!ok) return r.words = "The update could not be put in place: " + why, r;
-      mark_after();
+      if (!prepared(&why) || !swap_folder_update(target.string(), &why)) return r.words = "The update could not be put in place: " + why, r;
+      kept = mend_and_say(target, user_folder).kept.size();
       // The new program must run before the restart asks it to (2026-11-28: one without its execute bit did nothing).
       fs::permissions(self, fs::perms::owner_exec | fs::perms::group_exec | fs::perms::others_exec, fs::perm_options::add, ec);
       if (access(self.c_str(), X_OK) != 0) return r.words = "The update is in place, but " + self + " cannot be run: start it yourself after chmod +x.", r;
@@ -734,6 +757,7 @@ UpdateInstall install_update(const UpdateSource& src, InstallKind kind, const st
   if (!src.no_restart && !start_detached(posix_restart_command(own_pid(), restart)))
     return r.quit = true, r.words = "The game is updated; start it again.", r;
   r.quit = true, r.words = "The game closes now and starts again updated.";
+  if (kept) r.words += kept == 1 ? " A file of yours that was in its way is in \"kept files\"." : " " + std::to_string(kept) + " files of yours that were in its way are in \"kept files\".";
 #endif
   return r;
 }
@@ -882,9 +906,10 @@ struct StartUpdateCheck::State {
 StartUpdateCheck::StartUpdateCheck(UpdateSource src, std::string user_folder) : state_(std::make_shared<State>()) {
   if (const char* base = SDL_GetBasePath()) load_kit_settings(base, user_folder, nullptr);  // the game's menu may read them first
   if (const KitSettings ks = kit_settings(); !ks.catalogs.empty() && !src.allow_file) src.catalogs = ks.catalogs;
-  // A folder update that stopped part way (a crash between its steps): what stays with the copy, back in its folder;
-  // then a stale .old it left, removed when it is the game's.
+  // A folder's update finished, or put back when it stopped part way. Then what a kit before BT-250 left: what stays with
+  // the copy back in its folder, and a stale .old removed when it is the game's.
   if (const std::string self = self_path(); !self.empty()) {
+    mend_update_at_start(user_folder, src.target);
     const fs::path folder = src.target.empty() ? fs::path(self).parent_path() : fs::path(src.target);
     const std::string marker = src.marker.empty() ? fs::path(self).lexically_relative(folder).generic_string() : src.marker;
     for (const std::string& line : mend_stay(folder.string(), src.stay, marker)) std::printf("rekit: update: %s\n", line.c_str());

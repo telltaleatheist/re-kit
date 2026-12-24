@@ -102,7 +102,7 @@ across the launcher and every game.
     installed,** which the hook reports:
     - Windows Setup (per-user or per-machine): the new Setup.exe run
       silently in the same scope;
-    - a zip or tarball: the folder swapped;
+    - a zip or tarball: its files swapped in place (DESIGN.md, A folder's update);
     - an AppImage: $APPIMAGE replaced;
     - Mac: the whole .app replaced from the notarized disk image, its
       signature kept. An app run from Downloads or the disk image

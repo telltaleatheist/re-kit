@@ -106,9 +106,14 @@ bool take_update_file(const UpdateSource& src, const UpdateCheck& check, const s
                       const ProgressFn& progress, std::string* file, std::string* error, bool* cancelled);
 
 // Why this copy can't update itself ("" when it can): an unknown or development install, a copy the launcher installed
-// (it updates it), a Mac app run translocated, or a folder this user can't change (where the swap writes beside the
-// program: a Mac app in an admin's Applications). The UPDATES page then offers the release page instead.
+// (it updates it), a Mac app run translocated, a place this user can't change (a Mac app in an admin's Applications),
+// or a folder folder_update_refused names a reason for. The UPDATES page then offers the release page instead.
 std::string update_blocked(const UpdateSource& src, InstallKind kind);
+
+// A folder copy's update that was swapped or stopped (rekit/folder_update.h), finished or put back: called first thing in
+// a game's main, before it opens its data or answers a verb. StartUpdateCheck, --update and --uninstall see to it too, but
+// later. Another start at it is waited for, 10 s. `folder`: "" the program's. Said in the update log. Nothing to do: quick.
+void mend_update_at_start(const std::string& user_folder, const std::string& folder = "");
 
 // --uninstall (BT-99, rekit/sdl/uninstall_serve.h): what removing this copy takes. A copy the launcher installed (its
 // record above the program): its folder's files its manifest names, the manifest and the record, or its .app or

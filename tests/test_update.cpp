@@ -13,6 +13,7 @@
 
 #include "check.h"
 #include "rekit/manifest.h"
+#include "rekit/folder_update.h"
 #include "rekit/update.h"
 #if REKIT_HAVE_LIBARCHIVE
 #include "archive_maker.h"
@@ -316,6 +317,7 @@ TEST(update_foreign_files) {
   EXPECT(rekit::foreign_files(g.string(), {"install"}, 10, &none, &unseen).empty() && !none);
   put(g / "install" / "deep" / "a.zbd", "a"), put(g / "rekit-update-failed.txt", "r"), put(g / "rebuild-game-folder.txt", "m");
   put(g / "rebuild-game.txt", "l"), put(g / "rebuild-games.txt", "g"), put(g / "lib" / ".DS_Store", "d");
+  put(g / "kept files" / "mine.txt", "k"), put(g / rekit::kUpdateStage / "new" / "x", "x"), put(g / rekit::kUpdateLock, "");
   put(g / "portable.txt", "p");  // portable mode's switch: the record never lists it (rekit/portable.h)
   EXPECT(rekit::foreign_files(g.string(), {"install"}, 10, &none, &unseen).empty());
 #if !defined(_WIN32)
@@ -401,34 +403,10 @@ TEST(update_windows_scripts) {
   EXPECT(s.rfind("@echo off\r\nchcp 65001 >nul\r\n", 0) == 0);
   const std::string jose = "C:\\Users\\Jos\xC3\xA9\\\xE4\xB8\x8B\xE8\xBD\xBD\\Demo-Setup.exe";
   EXPECT(rekit::windows_setup_script(jose, false, 1, "").find("start \"\" /wait \"" + jose + "\" /VERYSILENT") != std::string::npos);
-  const std::string f = rekit::windows_folder_script("C:\\Games\\Demo.new", "C:\\Games\\Demo", 7, "C:\\Games\\Demo\\demo.exe");
-  EXPECT(f.find("call :mv \"C:\\Games\\Demo\" \"C:\\Games\\Demo.old\" || goto back") != std::string::npos);
-  EXPECT(f.find("|| (call :mv \"C:\\Games\\Demo.old\" \"C:\\Games\\Demo\" & goto back)") != std::string::npos);
-  // Each move waits out a held file (2026-12-01): tried 7 times over about 11 s, each failed try noted for the next
-  // start; the routine sits after the script's last line, reached only by call.
-  const size_t mv = f.find("\r\n:mv\r\n");
-  EXPECT(mv != std::string::npos && mv > f.find("del \"%~f0\"") && f.find("move \"") == std::string::npos);
-  EXPECT(f.find("move %1 %2 >nul 2>nul && exit /b 0\r\n", mv) != std::string::npos &&
-         f.find("echo move %~nx1: try %n% failed>> \"rekit-update-retries.txt\"\r\nif %n% GEQ 7 exit /b 1\r\n", mv) != std::string::npos &&
-         f.find("ping -n %w% 127.0.0.1 >nul\r\ngoto mvtry\r\n", mv) != std::string::npos);
-  // A .old still there is the failure path, never a silent skip; the failure path leaves its reason for the next start.
-  EXPECT(f.find("if exist \"C:\\Games\\Demo.old\" goto back\r\n") != std::string::npos && f.find("goto keep\r\n:back") != std::string::npos);
-  EXPECT(f.find("> \"%~dp0rekit-update-failed.txt\"") > f.find(":back") && f.find("> \"%~dp0rekit-update-failed.txt\"") < f.find(":keep"));
-  EXPECT(f.find(".old\" goto keep") == std::string::npos);
-  // Out of the game's folder before the move (Windows won't move a process's current folder), and started again in it.
-  EXPECT(f.find("setlocal\r\ncd /d \"%~dp0\"\r\n") != std::string::npos && f.find("cd /d \"%~dp0\"") < f.find("move "));
-  EXPECT(f.find("start \"\" /d \"C:\\Games\\Demo\" \"C:\\Games\\Demo\\demo.exe\"") != std::string::npos);
-  EXPECT(s.find("cd /d \"%~dp0\"") != std::string::npos);
+  // Out of the game's folder first, and the game started again in it.
+  EXPECT(s.find("setlocal\r\ncd /d \"%~dp0\"\r\n") != std::string::npos);
   EXPECT(rekit::windows_setup_script("C:\\s.exe", false, 1, "C:\\demo.exe").find("start \"\" /d \"C:\\\" \"C:\\demo.exe\"") != std::string::npos);
-  EXPECT(rekit::windows_setup_script("C:\\100%\\s.exe", false, 1, "").empty() && rekit::windows_folder_script("a\"b", "c", 1, "").empty());
-  // What stays: moved into the new copy before the old moves aside (and before the old is removed), back on a failure.
-  const std::string k = rekit::windows_folder_script("C:\\Games\\Demo.new", "C:\\Games\\Demo", 7, "", {"install"});
-  const size_t carry = k.find("if exist \"C:\\Games\\Demo\\install\" call :mv \"C:\\Games\\Demo\\install\" \"C:\\Games\\Demo.new\\install\" || goto back");
-  EXPECT(carry != std::string::npos && carry < k.find("call :mv \"C:\\Games\\Demo\" \"C:\\Games\\Demo.old\" || goto back") &&
-         carry < k.find("rd /s /q"));
-  EXPECT(k.find("& goto back)") != std::string::npos && k.find(":back\r\nif exist \"C:\\Games\\Demo.new\\install\" if not exist \"C:\\Games\\Demo\\install\" call :mv ") != std::string::npos);
-  EXPECT(k.find("rd /s /q") < k.find(":back") && k.find("goto keep\r\n:back") != std::string::npos);
-  EXPECT(rekit::windows_folder_script("a", "b", 1, "", {"in%stall"}).empty());
+  EXPECT(rekit::windows_setup_script("C:\\100%\\s.exe", false, 1, "").empty());
 }
 
 TEST(update_choices_note_and_count) {

@@ -1,10 +1,10 @@
-// A demo game for real-system runs of the update engine (rekit/sdl/update.h), with no window: built twice, as v1.2.0 and
-// v1.4.0 (REKIT_DEMO_TAG), it updates itself from a world of file:/// stand-ins signed with the test keys (never a real
+// A demo game for real-system runs of the update engine (rekit/sdl/update.h), with no window: built as v1.2.0, v1.4.0
+// and v1.6.0 (REKIT_DEMO_TAG), it updates itself from a world of file:/// stand-ins signed with the test keys (never a real
 // key) and starts again. Each start appends a line to <user>/demo-log.txt and reports a finished update's count; curl's
 // arguments go to <user>/curl-args.txt (the count's address, which never resolves: counts.invalid).
 //
-//   rekit_update_demo world <root> <release file>   the catalog, its home and the release (the file's name with the
-//                                                    tag as {tag} is the recipe's), all signed
+//   rekit_update_demo world <root> <release file>   the catalog, its home and the release (the file's name holds the
+//                                                    tag, v1.4.0 or v1.6.0; {tag} there is the recipe's), all signed
 //   rekit_update_demo run [--update]                 the game; its settings from the environment (a restart from a
 //                                                    Windows helper keeps it, and starts it with no arguments) or these
 //                                                    flags (a Mac app's `open --args`):
@@ -44,7 +44,7 @@ void put(const fs::path& p, const std::string& s) {
 }
 
 int world(const fs::path& root, const fs::path& release) {
-  const std::string name = release.filename().string(), tag = "v1.4.0";
+  const std::string name = release.filename().string(), tag = name.find("v1.6.0") != std::string::npos ? "v1.6.0" : "v1.4.0";
   if (name.find(tag) == std::string::npos) return std::fprintf(stderr, "the release file's name needs %s\n", tag.c_str()), 2;
   const fs::path rel = root / "github" / tag;
   fs::create_directories(rel);
@@ -96,6 +96,7 @@ int run(int argc, char** argv) {
     std::printf("%s\n", s.c_str()), std::fflush(stdout);
   };
   say("started " + std::string(REKIT_DEMO_TAG) + " as " + rekit::self_path() + " at " + std::to_string(std::time(nullptr)));
+  if (kind == "folder") rekit::sdl::mend_update_at_start(user, target);
   rekit::sdl::UpdateSource src;
   src.recipe = {"demo", "demo-re", "v", REKIT_DEMO_TAG, file};
   src.catalogs = {url(fs::path(root) / "catalog.json")};
