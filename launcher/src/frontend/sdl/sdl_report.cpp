@@ -8,8 +8,6 @@
 #include <map>
 #include <mutex>
 
-#include "frontend/sdl/family.h"
-
 namespace sdlfe::report {
 namespace fs = std::filesystem;
 
@@ -29,9 +27,7 @@ std::string date_text(const Date& d) {
   return b;
 }
 
-Date utc_today() {
-  if (const char* s = sdlfe::family::env("REPORT_TODAY"); s && *s)
-    if (Date d; parse_date(s, &d)) return d;
+Date utc_date() {
   const std::time_t now = std::time(nullptr);
   std::tm t{};
 #if defined(_WIN32)

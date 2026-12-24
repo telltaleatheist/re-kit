@@ -1391,12 +1391,6 @@ LauncherStart launcher_start(const std::string& dir, bool seen, bool noted, cons
   return c;
 }
 
-void send_count(const std::string& url) {
-  std::string body, error;
-  if (curl_get(url, 3, &body, &error, false)) std::printf("mw3: launcher: counts: sent %s\n", url.c_str());
-  else std::printf("mw3: launcher: counts: not sent (%s): %s\n", error.c_str(), url.c_str());
-}
-
 void write_update_note(const std::string& dir, const std::string& from, const std::string& to, bool github) {
   if (dir.empty()) return;
   std::ofstream f(fs::path(dir) / kUpdateNote, std::ios::binary | std::ios::trunc);

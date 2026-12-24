@@ -196,8 +196,6 @@ std::string count_url(const std::string& base, const std::string& family, const 
 constexpr const char* kVersionRecord = "launcher-version.txt";
 enum class LauncherStart { kNone, kInstall, kHand };
 LauncherStart launcher_start(const std::string& dir, bool seen, bool noted, const std::string& version, std::string* last);
-// The request sent and its answer ignored: 3 s at most, no retry; a failure is one log line. Blocks: a thread's.
-void send_count(const std::string& url);
 // The launcher's own update reported by the new launcher, at its first start (on Windows the new Setup runs after this
 // one quits): the old one leaves this note in its data folder before the restart, the new one takes it (read and
 // removed, so never twice) and reports it when `to` is its own version.

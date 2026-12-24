@@ -11,7 +11,7 @@ struct Date {
 };
 bool operator==(const Date& a, const Date& b);
 
-Date utc_today();  // MW3_REPORT_TODAY=YYYY-MM-DD (checks) stands in for the clock
+Date utc_date();  // today's, by the computer's clock
 bool parse_date(const std::string& s, Date* out);
 std::string date_text(const Date& d);
 void iso_week(const Date& d, int* year, int* week);

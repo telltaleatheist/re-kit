@@ -1,0 +1,16 @@
+# The launcher's parts that know no screen (docs/plan-launcher-core.md). They link the kit alone: no SDL, no window, no
+# drawing, no family's names. A call that needs one of those stops rekit_launcher_core_tests' link.
+add_library(rekit_launcher_core STATIC counts.cpp ../frontend/sdl/sdl_report.cpp)
+target_include_directories(rekit_launcher_core PUBLIC ..)
+find_package(Threads REQUIRED)
+target_link_libraries(rekit_launcher_core PUBLIC rekit Threads::Threads)
+set_target_properties(rekit_launcher_core PROPERTIES CXX_STANDARD 17)
+
+if(PROJECT_IS_TOP_LEVEL)
+  set(kit ${CMAKE_CURRENT_SOURCE_DIR}/../../..)
+  add_executable(rekit_launcher_core_tests ${kit}/tests/main.cpp ${kit}/launcher/tests/core/test_core_counts.cpp)
+  target_include_directories(rekit_launcher_core_tests PRIVATE ${kit}/tests)
+  target_compile_definitions(rekit_launcher_core_tests PRIVATE REKIT_TEST_TMP_ROOT="${CMAKE_BINARY_DIR}")
+  target_link_libraries(rekit_launcher_core_tests PRIVATE rekit_launcher_core rekit_test_build)
+  set_target_properties(rekit_launcher_core_tests PROPERTIES CXX_STANDARD 20)
+endif()
