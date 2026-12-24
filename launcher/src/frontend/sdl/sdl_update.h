@@ -202,7 +202,9 @@ LauncherStart launcher_start(const std::string& dir, bool seen, bool noted, cons
 constexpr const char* kUpdateNote = "launcher-updated.txt";
 void write_update_note(const std::string& dir, const std::string& from, const std::string& to, bool github);
 bool take_update_note(const std::string& dir, std::string* from, std::string* to, bool* github);
-int run_program(const std::vector<std::string>& args, int seconds, std::string* said, Ran* ran = nullptr, bool quits = false);
+// `stop` set: ended at once, as past its time. `see_out`: given when it would not end, to wait until it has.
+int run_program(const std::vector<std::string>& args, int seconds, std::string* said, Ran* ran = nullptr, bool quits = false,
+                const std::atomic<bool>* stop = nullptr, std::function<void()>* see_out = nullptr);
 
 // The AppImage runtime's variables (APPIMAGE, APPDIR, ARGV0, OWD, and any entry of a variable that points into APPDIR,
 // as LD_LIBRARY_PATH's or PATH's) kept from every program the launcher starts (2026-11-28: a game that trusts

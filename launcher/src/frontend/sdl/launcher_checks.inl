@@ -30,14 +30,14 @@ void Launcher::check_start() {
     if (pick && mw1_served() && !kit_set_up(kMw1At)) auto_go_ = true;
     activate(kMw1);
     if (pick && kit_files_ == kMw1At && screen_ == kSetupScreen) kit_look(pick);
-    done_ = !asking_ && !work_ && !any_checking();
+    done_ = !asking_ && !work_ && !games_.any_asking();
     quit_after_mw1_ = !done_;  // a pick, an install or its status still to come: ended once done (the loop below)
   }
   if (o_.play_pm && !pm_pick) {  // never the picker: a check has nobody to answer it
     if (pm_dir_.empty() && !pm_found_.empty() && sdlfe::family::sdl_env("LAUNCHER_GO"))  // checks: the find offered, INSTALL
       auto_play_ = true, o_.quit_after_game = true, activate(kPm);           // pressed, copied in, then started
     else if (pm_dir_.empty()) done_ = true;
-    else auto_ok_ = true, activate(kPm), o_.quit_after_game = true, done_ = !running(kPmAt);  // its notes' OK; refused: quit
+    else auto_ok_ = true, activate(kPm), o_.quit_after_game = true, quit_after_mw1_ = true;  // its notes' OK; refused: quit
   }
 }
 
@@ -89,7 +89,7 @@ void Launcher::check_presses() {
   }
   if (!install_file_asked_ && sdlfe::family::sdl_env("LAUNCHER_INSTALL_FILE") && screen_ == kMain && !work_)
     install_file_asked_ = true, activate(kInstallFile);  // checks: INSTALL FROM A DOWNLOADED FILE pressed (the picker's MW3_LAUNCHER_PICKER)
-  if (quit_after_mw1_ && !asking_ && !ask_pending_ && !work_ && !any_running() && !any_checking()) done_ = true;
+  if (quit_after_mw1_ && !asking_ && !ask_pending_ && !work_ && !any_running() && !games_.any_asking()) done_ = true;
 }
 
 // Whether a run of so many frames is over.
@@ -110,7 +110,7 @@ bool Launcher::check_frames_over() {
   };
   const bool holding = (holds("checks") && (self_check_ || games_check_ || work_ || job_)) || (holds("running") && any_running()) ||
                        (holds("background") && (bg_game_ || (bg_stage_ && !bg_stage_->done)));  // BT-136
-  return quit_after_ > 0 && frames_ >= quit_after_ && !any_checking() && !notes_ask_ && !pressing && !holding;
+  return quit_after_ > 0 && frames_ >= quit_after_ && !games_.any_asking() && !notes_ask_ && !pressing && !holding;
 }
 
 // MW3_LAUNCHER_NAV's steps (checks): keys or a pad as a list ("next,next,press"), each focus logged.

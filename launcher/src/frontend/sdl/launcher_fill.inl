@@ -38,7 +38,7 @@ state::Game Launcher::fill_game(int i, const std::string& featured) {
       f.download = state::FileSet::Download{static_cast<double>(o.size), o.note};
     }
     if (!f.folder) continue;
-    if (const std::string v = n == kMw3At ? install_.version : n == kPmAt ? pm_data_ : kit_status_[n].data; !v.empty()) f.version = v;
+    if (const std::string v = n == kMw3At ? install_.version : n == kPmAt ? pm_data_ : games_[n].status.data; !v.empty()) f.version = v;
     if (n == kMw3At) {
       if (lacks_movies_) f.lacks.push_back("movies");
       if (lacks_music_) f.lacks.push_back("music");
@@ -46,23 +46,23 @@ state::Game Launcher::fill_game(int i, const std::string& featured) {
       if (pm_lacks_music_) f.lacks.push_back("music");
       if (pm_lacks_sounds_) f.lacks.push_back("full-quality sounds");
     } else {
-      f.lacks = kit_status_[n].lacks;
+      f.lacks = games_[n].status.lacks;
     }
   }
 
   if (here) {
-    const std::string version = source_[i] == kBeside ? launcher_version() : upgrades::update::game_version(tag_of(i));
-    fs::path at = source_[i] == kLinked ? linked_[i] : bin;
+    const std::string version = games_[i].source == kBeside ? launcher_version() : upgrades::update::game_version(tag_of(i));
+    fs::path at = games_[i].source == kLinked ? games_[i].linked : bin;
     if (const size_t in = at.string().find(".app/Contents/MacOS/"); in != std::string::npos) at = at.string().substr(0, in + 4);
-    if (source_[i] != kLinked) at = at.parent_path();
-    g.installed = state::Game::Installed{version, source_[i] == kLinked ? "linked" : source_[i] == kBeside ? "package" : "launcher", at.make_preferred().string()};
-    g.linked_too = source_[i] == kOwnCopy && !linked_[i].empty();
+    if (games_[i].source != kLinked) at = at.parent_path();
+    g.installed = state::Game::Installed{version, games_[i].source == kLinked ? "linked" : games_[i].source == kBeside ? "package" : "launcher", at.make_preferred().string()};
+    g.linked_too = games_[i].source == kOwnCopy && !games_[i].linked.empty();
   }
   if ((check.kind == GC::kNewer || check.kind == GC::kUpToDate) && !check.release.tag.empty()) {
     g.newest = state::Game::Newest{upgrades::update::game_version(check.release.tag), {}};
     if (const upgrades::update::Asset* a = check.asset(); a && a->size > 0) g.newest->bytes = static_cast<double>(a->size);
   }
-  if (here && !beside_[i] && check.kind == GC::kNewer)
+  if (here && !games_[i].beside && check.kind == GC::kNewer)
     g.update = state::Game::Update{upgrades::update::game_version(check.release.tag), bg_game_ && bg_game_->game == i && bg_game_->held};
 
   // Its status, and what a player can do first.
@@ -75,8 +75,8 @@ state::Game Launcher::fill_game(int i, const std::string& featured) {
     if (g.status == "unavailable") g.problem = state::error(check.kind == GC::kFailed ? "offline" : "no_build", name);
   } else {
     const bool silent = own.set.status == "unknown" || (i == kMw1At && !own.linked && !mw1_served());  // it said nothing of its files
-    g.status = checking(i) ? "checking" : needs ? "needs_games" : own.linked || silent || (kit_game(i) && kit_known_[i] && kit_set_up(i)) ? "ready" : "needs_files";
-    if (silent && !checking(i)) g.problem = state::error(kit_known_[i] ? "too_old" : "no_answer", name);
+    g.status = checking(i) ? "checking" : needs ? "needs_games" : own.linked || silent || (kit_game(i) && games_[i].known && kit_set_up(i)) ? "ready" : "needs_files";
+    if (silent && !checking(i)) g.problem = state::error(games_[i].known ? "too_old" : "no_answer", name);
     if (!original_failed_[i].empty()) g.problem = state::Error{"", {}, original_failed_[i], {"files_download", "files_open"}};
   }
   std::string missing;
@@ -91,16 +91,16 @@ state::Game Launcher::fill_game(int i, const std::string& featured) {
   can("install", !here && g.status != "coming", g.problem ? g.problem->words : g.status == "checking" ? state::sentence("checking", name) : work ? busy : std::string());
   can("update", g.update.has_value(), work ? busy : update_after_[i] ? state::sentence("held", name) : std::string());
   std::string stays;
-  if (source_[i] == kLinked) {
-    stays = sdlfe::games::removal_of(linked_[i], upgrades::update::game_at(i)).why;
+  if (games_[i].source == kLinked) {
+    stays = sdlfe::games::removal_of(games_[i].linked, upgrades::update::game_at(i)).why;
     if (stays.empty()) stays = state::sentence("linked", name);
     else stays = static_cast<char>(std::toupper(static_cast<unsigned char>(stays[0]))) + stays.substr(1) + ".";
-  } else if (source_[i] == kBeside) {
+  } else if (games_[i].source == kBeside) {
     stays = state::sentence("with_launcher", name);
   }
   can("uninstall", here, stays.empty() ? held : stays);
-  can("unlink", source_[i] == kLinked, held);
-  can("locate", source_[i] != kBeside, held), can("install_file", source_[i] != kBeside, held);
+  can("unlink", games_[i].source == kLinked, held);
+  can("locate", games_[i].source != kBeside, held), can("install_file", games_[i].source != kBeside, held);
   can("files_open", can_open_files(i), held), can("files_download", own.can_download, held);
   can("configure", cfg_offered(i), held), can("controls_open", ctl_offered(i), running(i) ? runs : std::string());
   can("open_folder", here), can("repair", false), can("notes_get", true);
@@ -210,7 +210,7 @@ std::optional<state::Finder> Launcher::fill_finder() {
     if (lacks_music_) f.can_add.push_back("music");
     if (lacks_movies_) f.can_add.push_back("movies");
   }
-  if (const int g = setup_game(); g >= 0) f.can_download = kit_known_[g] && kit_status_[g].state == rekit::Status::kMissing && can_fetch_original(g);
+  if (const int g = setup_game(); g >= 0) f.can_download = games_[g].known && games_[g].status.state == rekit::Status::kMissing && can_fetch_original(g);
   return f;
 }
 
@@ -261,7 +261,7 @@ std::optional<state::Question> Launcher::question() {
     q.lines = {"Removes " + (fs::path(game_root(i)) / entry(i).key).make_preferred().string()};
     if (!own.empty()) q.lines.push_back((own_rest_.listed ? "Its game files: " : "No list says which files are the game's, so these stay: ") + own);
     else if (own_path(i) && has(kMw1At)) q.lines.push_back("MechWarrior 1 Remake plays these game files too, so they stay.");
-    q.lines.push_back(std::string(has_installed_[i] && !linked_[i].empty() ? "Your other copy, " : "Your ") + sdlfe::family::get().saves_words + ", settings and mods stay.");
+    q.lines.push_back(std::string(games_[i].has_own && !games_[i].linked.empty() ? "Your other copy, " : "Your ") + sdlfe::family::get().saves_words + ", settings and mods stay.");
     q.choices.push_back({"yes", "UNINSTALL", !own.empty() || !own_path(i) ? "Your game files stay" : "", true});
     if (own_rest_.listed) q.choices.push_back({"all", "UNINSTALL AND REMOVE GAME FILES", kept_words(0), true});
     q.choices.push_back({"no", "KEEP IT", "", false}), q.start_on = q.back = "no";
@@ -284,13 +284,13 @@ std::optional<state::Question> Launcher::question() {
     case 7: {
       if (place_game_ < 0) return {};
       const upgrades::update::CatalogGame& e = entry(place_game_);
-      q.id = "where", two("yes", place_file_ ? "INSTALL" : "DOWNLOAD", "BACK"), q.folder = fs::path(place_.empty() ? family_[place_game_] : place_).make_preferred().string();
+      q.id = "where", two("yes", place_file_ ? "INSTALL" : "DOWNLOAD", "BACK"), q.folder = fs::path(place_.empty() ? games_[place_game_].family : place_).make_preferred().string();
       q.title = place_files_  ? "DOWNLOAD " + caps(e.files_title.empty() ? e.title : e.files_title) + "?"
                 : place_file_ ? "INSTALL " + caps(e.name) + " FROM " + caps(fs::u8path(install_file_).filename().string()) + "?"
                               : "DOWNLOAD " + caps(e.name) + " " + upgrades::update::game_version(checks_[place_game_].release.tag) + "?";
       q.lines = {place_files_ ? "The original game files go into the install folder inside this one. Beside the game unless you change it."
                               : "The game and its game files go into this folder. Your " + sdlfe::family::get().saves_words + ", settings and mods stay in your user folder."};
-      if (std::string why = place_.empty() ? family_why_[place_game_] : std::string(); !why.empty())
+      if (std::string why = place_.empty() ? games_[place_game_].family_why : std::string(); !why.empty())
         why[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(why[0]))), q.lines.push_back(why + ".");
       return q;
     }

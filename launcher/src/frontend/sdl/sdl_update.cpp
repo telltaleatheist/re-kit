@@ -741,7 +741,8 @@ Downloaded download_update(const upgrades::update::Release& r, const std::string
 
 namespace {
 // A tool run to its end with its arguments as an array (hdiutil): its exit code, its output in `said`.
-int run_tool(const std::vector<std::string>& args, int seconds, std::string* said, Ran* ran = nullptr, bool quits = false) {
+int run_tool(const std::vector<std::string>& args, int seconds, std::string* said, Ran* ran = nullptr, bool quits = false,
+             const std::atomic<bool>* stop = nullptr, std::function<void()>* see_out = nullptr) {
   std::vector<const char*> argv;
   for (const std::string& a : args) argv.push_back(a.c_str());
   argv.push_back(nullptr);
@@ -762,7 +763,7 @@ int run_tool(const std::vector<std::string>& args, int seconds, std::string* sai
   bool ended = false;
   SDL_IOStream* io = SDL_GetProcessOutput(p);
   const Uint64 until = SDL_GetTicks() + static_cast<Uint64>(seconds) * 1000;
-  while (!(ended = wait_quiet(p, false, &code)) && SDL_GetTicks() < until && !(quits && g_stop_asking)) {
+  while (!(ended = wait_quiet(p, false, &code)) && SDL_GetTicks() < until && !(quits && g_stop_asking) && !(stop && *stop)) {
     char buf[kPipeRead];
     const size_t n = io ? SDL_ReadIO(io, buf, sizeof buf) : 0;
     said->append(buf, n);
@@ -770,10 +771,20 @@ int run_tool(const std::vector<std::string>& args, int seconds, std::string* sai
   }
   if (!ended) {  // killed, and given 5 s to go: one the system can't end never holds the launcher (BT-199)
     SDL_KillProcess(p, true);
-    for (int n = 0; n < 250 && !wait_quiet(p, false, &code); ++n) SDL_Delay(20);
+    bool gone = false;
+    for (int n = 0; n < 250 && !(gone = wait_quiet(p, false, &code)); ++n) SDL_Delay(20);
     code = -1;
+    if (ran) *ran = Ran::kTimedOut;
+    if (!gone && see_out) {  // its handle kept, for the caller to wait on
+      *see_out = [p] {
+        for (int c = 0; !g_stop_asking;) {
+          if (wait_quiet(p, false, &c)) return SDL_DestroyProcess(p);
+          SDL_Delay(200);
+        }
+      };
+      return code;
+    }
   }
-  if (!ended && ran) *ran = Ran::kTimedOut;
   if (io)
     for (char buf[kPipeRead]; const size_t n = SDL_ReadIO(io, buf, sizeof buf);) said->append(buf, n);
   SDL_DestroyProcess(p);
@@ -873,8 +884,9 @@ ChildEnv::~ChildEnv() {
   if (env) SDL_DestroyEnvironment(env);
 }
 
-int run_program(const std::vector<std::string>& args, int seconds, std::string* said, Ran* ran, bool quits) {
-  return run_tool(args, seconds, said, ran, quits);
+int run_program(const std::vector<std::string>& args, int seconds, std::string* said, Ran* ran, bool quits, const std::atomic<bool>* stop,
+                std::function<void()>* see_out) {
+  return run_tool(args, seconds, said, ran, quits, stop, see_out);
 }
 
 bool start_detached(const std::string& program, const std::vector<std::string>& args) {

@@ -1418,7 +1418,8 @@ bool kit_controls(const std::string& bin, rekit::Controls* out, std::string* fil
   return true;
 }
 
-bool kit_status(const std::string& bin, rekit::Status* out, const std::vector<std::string>& more, int seconds, std::string* why) {
+bool kit_status(const std::string& bin, rekit::Status* out, const std::vector<std::string>& more, int seconds, std::string* why,
+                const std::atomic<bool>* stop, std::function<void()>* see_out) {
   std::string said, error;
   std::vector<std::string> args = {bin, "--status"};
   args.insert(args.end(), more.begin(), more.end());
@@ -1433,7 +1434,7 @@ bool kit_status(const std::string& bin, rekit::Status* out, const std::vector<st
   };
   if (bin.empty()) return no("no program");
   Ran ran = Ran::kEnded;
-  const int code = run_program(args, seconds, &said, &ran, true);
+  const int code = run_program(args, seconds, &said, &ran, true, stop, see_out);
   if (ran == Ran::kNotStarted) return no(std::string("it did not start (") + SDL_GetError() + ")");
   if (ran == Ran::kTimedOut) return no("no answer in " + std::to_string(seconds) + " s: stopped");
   if (code != 0) return no("it exited " + std::to_string(code) + ": " + first_line());

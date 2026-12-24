@@ -177,7 +177,7 @@ void keep_claim(const std::string& dir);
 // screen; MechWarrior 1 Rebuild first): false when it did not answer in time or its answer is not one.
 // more: after --status. False with `why` (for the log: "no answer in 10 s", "exited 1: ...") when it gave none.
 bool kit_status(const std::string& bin, rekit::Status* out, const std::vector<std::string>& more = {}, int seconds = 10,
-                std::string* why = nullptr);
+                std::string* why = nullptr, const std::atomic<bool>* stop = nullptr, std::function<void()>* see_out = nullptr);  // run_program's
 // A kit game's controller setup (its status says `controls`; rekit/controls.h, BT-164): `bin --controls`, the
 // recipe and the settings file it is saved in. False with `why` (for the page: "this game has no controller setup").
 bool kit_controls(const std::string& bin, rekit::Controls* out, std::string* file, int seconds = 10, std::string* why = nullptr);

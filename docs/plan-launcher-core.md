@@ -63,7 +63,7 @@ the start. The player can move the folder while the launcher is open, and a kept
 
 **Where a part lives:** `launcher/src/core`. Its library links the kit alone, no SDL, and so does its test program, so a
 call to a window, a drawing or a family's name fails the link. In it since step 3 (BT-210): Clock, Counts, Notes, the
-settings with their rows, and Store.
+settings with their rows, and Store. Since step 4 (BT-211): Games (`core/games.h`) and the asks (`core/asks.h`).
 
 ### 1.3 Threads
 
@@ -78,6 +78,21 @@ settings with their rows, and Store.
 `tick()` empties the inbox, moves the jobs on and says what changed. The inbox wakes the main loop, so nothing polls:
 today about ten "is it done?" flags are read every frame. The calls that stop the picture today (a game's
 `--describe`, `--copies`, `--search`, `--controls`) become asks.
+
+**A game's `--status` since step 4 (BT-211):** always asked on a thread, one ask a game, its answer taken on the main
+thread. An ask belongs to the copy it was begun for: an install, an update (in place too), a removal, a link, the data
+folder's move or a run of the game lets go of it and asks again, so a late answer never counts for another copy. The
+last answer stays on screen meanwhile unless the copy is another one. Before work changes a copy's files that game's ask
+is stopped by the handle of the program the launcher started, 6 s at most; if it won't end, the work says so and does
+not start, and no ask begins until the work is done.
+
+**The start still waits for the games before its first frame,** 10 s at most, as before: the RmlUi screens are drawn
+once with every game's lines. This changes with the web pages (BT-187): they show themselves first and fill in.
+
+**Still asked on the main thread:** the status read before RETRY fetches a game's original files, the one FIND asks
+beside the game's own search, the one an UPDATE or UNINSTALL needs of a copy linked or put in moments before, the one
+asked of a new copy when an older one is moved into the game's folder at a start, and identifying a linked program whose
+file carries no version (steps 8 to 10).
 
 Quitting keeps today's rule: network asks are stopped, not waited for.
 
