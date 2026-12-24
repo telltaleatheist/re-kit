@@ -30,6 +30,19 @@ struct Zip {
   std::vector<Entry> entries;
   ~Zip();
   bool open(const std::filesystem::path& p);
+  // One that is in memory already (a launcher's pages), and nothing but a ZIP: every entry a file stored or deflated,
+  // none named twice (in any case), all within `limits` by what they say of themselves, before anything is unpacked.
+  struct Limits {
+    size_t files;
+    uint64_t bytes;  // all of them unpacked
+  };
+  bool open_bytes(std::string bytes, const Limits& limits, std::string* error);
   bool read(const Entry& en, std::vector<uint8_t>* out, std::string* error);
+
+ private:
+  bool at(uint64_t from, uint8_t* to, size_t n);
+  bool list(uint32_t* count);
+  std::string bytes_;  // open_bytes'
+  uint64_t size_ = 0;
 };
 }  // namespace rekit
