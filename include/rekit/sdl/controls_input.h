@@ -14,13 +14,17 @@ namespace rekit::sdl {
 
 constexpr Sint16 kAxisPress = 16000, kAxisLetGo = 8000;  // a stick or trigger pressed, and let go
 
-// The one place that says which button presses and which goes back, by position on the pad: the bottom and the right one.
-SDL_GamepadButton pad_press_button();
-SDL_GamepadButton pad_back_button();
-
 const char* pad_button_name(int button);  // "south", "dpup", ... ("" one the file has no name for)
 int pad_button(const std::string& name);  // SDL_GAMEPAD_BUTTON_INVALID when none
 std::string joystick_guid(SDL_JoystickID id);
+
+// A and B in our own screens (BT-198, docs/controls.md): the button printed A or Cross accepts, the one printed B or
+// Circle goes back, on the controller that was pressed. No such print: by place, south and east. Never for a capture
+// or a game's own buttons.
+enum class PadPress { kNone, kAccept, kBack };
+PadPress pad_press(SDL_JoystickID id, int button);
+std::string pad_print(SDL_JoystickID id, PadPress which);  // what is printed on it: "A", "B", "CROSS", "CIRCLE"; "" none known
+std::string pad_back_words();  // what the open controllers print on it, for a hint: "B", "Circle", "B or Circle"
 
 // One device's capture: the events of pad `id` (or the keyboard) as presses and releases of named inputs.
 struct InputReader {

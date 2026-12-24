@@ -4634,7 +4634,7 @@ UiModel Launcher::model() {
         const double held = c.hold(SDL_GetTicks());
         if (held > 0) m.path += "  " + std::string(static_cast<size_t>(held * 10), '|');
       }
-      m.words += ctl_dev_ == 0 ? " Every key is the game's here: CANCEL with the mouse or a controller's B." : " Esc on the keyboard stops it.";
+      m.words += ctl_dev_ == 0 ? " Every key is the game's here: CANCEL with the mouse or a controller's " + rekit::sdl::pad_back_words() + "." : " Esc on the keyboard stops it.";
       if (!ctl_said_.empty()) status_ = ctl_said_, status_good_ = !ctl_said_bad_;
       m.status = status_, m.status_kind = status_good_ ? "good" : "bad";
       break;
@@ -5980,7 +5980,8 @@ void Launcher::work_keys(const SDL_Event& e) {
     if (!back && !press && k != SDLK_TAB && k != SDLK_UP && k != SDLK_DOWN && k != SDLK_LEFT && k != SDLK_RIGHT) return;
   } else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
     const int b = e.gbutton.button;
-    back = b == SDL_GAMEPAD_BUTTON_EAST || b == SDL_GAMEPAD_BUTTON_BACK, press = b == SDL_GAMEPAD_BUTTON_SOUTH || b == SDL_GAMEPAD_BUTTON_START;
+    const auto ab = rekit::sdl::pad_press(e.gbutton.which, b);  // by the letter printed (BT-198)
+    back = ab == rekit::sdl::PadPress::kBack || b == SDL_GAMEPAD_BUTTON_BACK, press = ab == rekit::sdl::PadPress::kAccept || b == SDL_GAMEPAD_BUTTON_START;
   } else {
     if (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION || e.type == SDL_EVENT_GAMEPAD_BUTTON_UP) pad_event(e);  // the stick; a held d-pad let go
     return;
@@ -6164,7 +6165,7 @@ bool Launcher::ctl_event(const SDL_Event& e) {
   const bool key = e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP;
   if (ctl_dev_ == 0) {
     if (key && !(e.type == SDL_EVENT_KEY_DOWN && e.key.repeat)) in(rekit::Input::kKeyboard, SDL_GetKeyName(e.key.key), e.type == SDL_EVENT_KEY_DOWN);
-    else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && (e.gbutton.button == SDL_GAMEPAD_BUTTON_EAST || e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK))
+    else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && (rekit::sdl::pad_press(e.gbutton.which, e.gbutton.button) == rekit::sdl::PadPress::kBack || e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK))
       ctl_cancel("a controller's B");
     return key || (e.type >= SDL_EVENT_JOYSTICK_AXIS_MOTION && e.type < SDL_EVENT_FINGER_DOWN);
   }
@@ -6579,8 +6580,9 @@ LauncherChoice Launcher::run() {
           else if (k == SDLK_ESCAPE) a = kEscape;
         } else {
           const int b = e.gbutton.button;
-          if (b == SDL_GAMEPAD_BUTTON_SOUTH || b == SDL_GAMEPAD_BUTTON_START) a = kPress;
-          else if (b == SDL_GAMEPAD_BUTTON_EAST || b == SDL_GAMEPAD_BUTTON_BACK) a = kEscape;
+          const auto ab = rekit::sdl::pad_press(e.gbutton.which, b);
+          if (ab == rekit::sdl::PadPress::kAccept || b == SDL_GAMEPAD_BUTTON_START) a = kPress;
+          else if (ab == rekit::sdl::PadPress::kBack || b == SDL_GAMEPAD_BUTTON_BACK) a = kEscape;
           else pad_event(e);
         }
         nav(a == kNext ? 1 : a == kPrev ? -1 : a == kPress ? 2 : a == kEscape ? 3 : 0);

@@ -21,9 +21,11 @@
 #include "rekit/sdl/theme.h"
 #include "rekit/sdl/child.h"
 #include "rekit/sdl/configure.h"
+#include "rekit/sdl/controls_input.h"
 #include "rekit/sdl/game_menu.h"
 #include "rekit/settings.h"
 #include "rekit/status.h"
+#include "virtual_pad.h"
 
 namespace fs = std::filesystem;
 using rekit::sdl::DisplaySetting;
@@ -1429,15 +1431,12 @@ TEST(game_menu_splash_line_and_switches) {
 // a pad plugged into the test machine plays no part.
 namespace {
 
+using rekit_test::kFace;
+using rekit_test::kPrinted;
 using rekit_test::NoRealPads;
+using rekit_test::pad_button;
+using rekit_test::Printed;
 using rekit_test::VirtualPad;
-SDL_Event pad_button(SDL_JoystickID id, SDL_GamepadButton b, bool down) {
-  SDL_Event e{};
-  e.type = down ? SDL_EVENT_GAMEPAD_BUTTON_DOWN : SDL_EVENT_GAMEPAD_BUTTON_UP;
-  e.gbutton.type = static_cast<SDL_EventType>(e.type);
-  e.gbutton.which = id, e.gbutton.button = static_cast<Uint8>(b), e.gbutton.down = down;
-  return e;
-}
 SDL_Event pad_axis(SDL_JoystickID id, SDL_GamepadAxis a, Sint16 v) {
   SDL_Event e{};
   e.type = SDL_EVENT_GAMEPAD_AXIS_MOTION, e.gaxis.type = SDL_EVENT_GAMEPAD_AXIS_MOTION;
@@ -1711,6 +1710,94 @@ TEST(game_menu_controls_hotkey) {
   m.event(pad_button(vp.id, SDL_GAMEPAD_BUTTON_START, false));
   m.event(pad_button(vp.id, SDL_GAMEPAD_BUTTON_BACK, false));
   EXPECT(pad_got(host).empty());
+}
+
+// BT-198: A and B by the letter printed, on the controller pressed. The rule itself (pad_press), a lone Joy-Con held
+// sideways (A at the bottom, B at the left; the left one has arrows, so by place) and a hint's word for the back button.
+TEST(pad_letters_accept_and_go_back_as_printed) {
+  using rekit::sdl::PadPress;
+  NoRealPads np;
+  EXPECT(rekit::sdl::pad_back_words() == "B" && rekit::sdl::pad_press(0, SDL_GAMEPAD_BUTTON_EAST) == PadPress::kBack);
+  for (const Printed& p : kPrinted) {
+    VirtualPad vp(true, p.name, p.product, p.vendor);
+    EXPECT(rekit::sdl::pad_back_words() == "B");  // not open: not heard
+    SDL_Gamepad* gp = SDL_OpenGamepad(vp.id);
+    int accept = -1, back = -1;
+    for (int b = 0; b < SDL_GAMEPAD_BUTTON_COUNT; ++b) {
+      const PadPress a = rekit::sdl::pad_press(vp.id, b);
+      if (a == PadPress::kAccept) accept = b;
+      if (a == PadPress::kBack) back = b;
+    }
+    const std::string words = rekit::sdl::pad_back_words();
+    std::printf("  %s: type %s, accepts %s, back %s (\"%s\")\n", p.name, SDL_GetGamepadStringForType(SDL_GetGamepadType(gp)), rekit::sdl::pad_button_name(accept),
+                rekit::sdl::pad_button_name(back), words.c_str());
+    EXPECT(gp && accept == p.accept && back == p.back);
+    EXPECT(rekit::sdl::pad_print(vp.id, PadPress::kAccept) == p.a && rekit::sdl::pad_print(vp.id, PadPress::kBack) == p.b);
+    EXPECT(words == (std::string(p.name) == "PlayStation" ? "Circle" : "B"));
+    SDL_CloseGamepad(gp);
+  }
+  VirtualPad sony(true, "PlayStation", 0x0ce6, 0x054c), pro(true, "Switch Pro", 0x2009, 0x057e);
+  SDL_Gamepad *a = SDL_OpenGamepad(sony.id), *b = SDL_OpenGamepad(pro.id);
+  EXPECT(rekit::sdl::pad_back_words() == "B or Circle");
+  SDL_CloseGamepad(a), SDL_CloseGamepad(b);
+}
+
+// The same in the open menu, every controller plugged in at once: A twice on KEYBOARD's SET UP starts it, B twice goes
+// to the sections and closes the menu, any other face button does neither. With the menu closed the game gets each
+// button as pressed.
+TEST(game_menu_pads_accept_and_go_back_as_printed) {
+  Env env;
+  env.set("RE_KIT_TEST", nullptr), env.set("RE_LAUNCHER", "2.2.0");
+  NoRealPads np;
+  std::vector<std::unique_ptr<VirtualPad>> pads;
+  for (const Printed& p : kPrinted) pads.push_back(std::make_unique<VirtualPad>(true, p.name, p.product, p.vendor));
+  Host host;
+  const std::string file = tmp("user") + "/controls-letters.toml";
+  fs::remove(file);
+  MenuHooks h = host.hooks();
+  h.controls = demo_controls(true, "controls-letters.toml");
+  GameMenu m(std::move(h), {});
+  for (size_t i = 0; i < pads.size(); ++i) {
+    std::string said;
+    for (const SDL_GamepadButton b : kFace) {
+      m.hide();
+      host.log.clear(), host.got.clear();
+      pad_tap(m, pads[i]->id, b);
+      const std::string n = SDL_GetGamepadStringForButton(b);
+      EXPECT(pad_got(host) == n + "+ " + n + "-");
+      to_controllers(m);
+      EXPECT(m.is_open());
+      pad_tap(m, pads[i]->id, b), pad_tap(m, pads[i]->id, b);
+      const bool accepts = host.logged("controls: set up KEYBOARD"), closes = !m.is_open();
+      said += std::string(" ") + rekit::sdl::pad_button_name(b) + (accepts ? " accepts" : closes ? " goes back" : " nothing") + ";";
+      EXPECT(accepts == (b == kPrinted[i].accept) && closes == (b == kPrinted[i].back));
+    }
+    std::printf("  %s:%s\n", kPrinted[i].name, said.c_str());
+  }
+}
+
+// A controller's setup records places, whatever is printed (BT-198): a Switch Pro's B is "south".
+TEST(game_menu_controls_capture_stays_by_place) {
+  Env env;
+  env.set("RE_KIT_TEST", nullptr), env.set("RE_LAUNCHER", "2.2.0");
+  NoRealPads np;
+  VirtualPad vp(true, "Switch Pro", 0x2009, 0x057e);
+  Host host;
+  const std::string file = tmp("user") + "/controls-place.toml";
+  fs::remove(file);
+  MenuHooks h = host.hooks();
+  h.controls = demo_controls(true, "controls-place.toml");
+  GameMenu m(std::move(h), {});
+  to_controllers(m);
+  down(m);  // the pad's SET UP
+  enter(m);
+  EXPECT(host.logged("controls: set up SWITCH PRO"));
+  pad_tap(m, vp.id, SDL_GAMEPAD_BUTTON_SOUTH), pad_tap(m, vp.id, SDL_GAMEPAD_BUTTON_EAST);
+  m.event(pad_axis(vp.id, SDL_GAMEPAD_AXIS_LEFTX, 30000)), m.event(pad_axis(vp.id, SDL_GAMEPAD_AXIS_LEFTX, 0));
+  pad_tap(m, vp.id, SDL_GAMEPAD_BUTTON_GUIDE);
+  const std::string text = read_text(file);
+  EXPECT(host.logged("controls: SWITCH PRO saved"));
+  EXPECT(strings(text, "gamepad", "a") == std::vector<std::string>({"south"}) && strings(text, "gamepad", "b") == std::vector<std::string>({"east"}));
 }
 
 // CONFIGURE (BT-133): --setup --configure opens the settings alone in the kit's own window. The column is DISPLAY and

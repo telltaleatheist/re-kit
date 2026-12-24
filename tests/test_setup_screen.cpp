@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -36,12 +37,19 @@
 #include "rekit/settings.h"
 #include "rekit/update.h"
 #include "test_keys.h"
+#include "virtual_pad.h"
 
 namespace fs = std::filesystem;
 using rekit::sdl::Game;
 using rekit::sdl::SetupOptions;
 using rekit::sdl::SetupResult;
 using rekit::sdl::Theme;
+using rekit_test::kFace;
+using rekit_test::kPrinted;
+using rekit_test::NoRealPads;
+using rekit_test::pad_button;
+using rekit_test::Printed;
+using rekit_test::VirtualPad;
 
 namespace {
 
@@ -586,6 +594,31 @@ TEST(setup_screen_keys_reach_play) {
   const SetupResult r = go(run, demo(run), Theme{}, o);
   EXPECT(r.exit == rekit::kSetupReady && r.install_dir == o.in_use && run.has("screen files: PICK A FILE, PICK A FOLDER, SEARCH AGAIN, PLAY"));
   EXPECT(run.has("focus PICK A FILE") && run.has("focus PLAY") && !run.starts("start:") && run.pickers == 0);
+}
+
+// BT-198: A and B by the letter printed, on the controller pressed, every one plugged in at once: A on PICK A FILE asks
+// for it, B ends the setup, any other face button does nothing.
+TEST(setup_screen_pads_accept_and_go_back_as_printed) {
+  NoRealPads np;
+  std::vector<std::unique_ptr<VirtualPad>> pads;
+  std::vector<SDL_Gamepad*> open;
+  for (const Printed& p : kPrinted) pads.push_back(std::make_unique<VirtualPad>(true, p.name, p.product, p.vendor)), open.push_back(SDL_OpenGamepad(pads.back()->id));
+  for (size_t i = 0; i < pads.size(); ++i) {
+    std::string said;
+    for (const SDL_GamepadButton b : kFace) {
+      Run run;
+      Env env;
+      env.set("REKIT_SETUP_FRAMES", "3");
+      SDL_Event down = pad_button(pads[i]->id, SDL_GAMEPAD_BUTTON_DPAD_DOWN, true), face = pad_button(pads[i]->id, b, true);
+      SDL_PushEvent(&down), SDL_PushEvent(&face);
+      go(run, demo(run), Theme{}, options(run, tmp("u-pads")));
+      const bool accepts = run.has("the file picker asked for"), goes_back = !accepts && !run.has("frames 3: ended");
+      said += std::string(" ") + SDL_GetGamepadStringForButton(b) + (accepts ? " accepts" : goes_back ? " goes back" : " nothing") + ";";
+      EXPECT(run.has("focus PICK A FILE") && accepts == (b == kPrinted[i].accept) && goes_back == (b == kPrinted[i].back));
+    }
+    std::printf("  %s:%s\n", kPrinted[i].name, said.c_str());
+  }
+  for (SDL_Gamepad* g : open) SDL_CloseGamepad(g);
 }
 
 // The files in use: what is wrong with them said; picking them again says so and stays (same_words), another copy is

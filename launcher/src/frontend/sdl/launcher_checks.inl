@@ -222,6 +222,10 @@ void Launcher::vpad_steps() {
     SDL_INIT_INTERFACE(&d);
     d.type = SDL_JOYSTICK_TYPE_GAMEPAD, d.naxes = SDL_GAMEPAD_AXIS_COUNT, d.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
     d.name = "Launcher check pad";
+    if (const char* ids = sdlfe::family::sdl_env("LAUNCHER_VPAD_IDS")) {  // "057e:2009": SDL knows its print by these
+      unsigned v = 0, p = 0;
+      if (std::sscanf(ids, "%x:%x", &v, &p) == 2) d.vendor_id = static_cast<Uint16>(v), d.product_id = static_cast<Uint16>(p);
+    }
     vpad_ = SDL_AttachVirtualJoystick(&d);
     std::printf("mw3: launcher: virtual pad %s\n", vpad_ ? "attached" : SDL_GetError());
     if (sdlfe::family::sdl_env("LAUNCHER_VJOY")) {  // and a joystick SDL has no layout for (CONTROLLERS' generic pass)
@@ -285,7 +289,7 @@ void Launcher::vpad_steps() {
   } else {
     static const std::pair<const char*, int> names[] = {
         {"up", SDL_GAMEPAD_BUTTON_DPAD_UP},     {"down", SDL_GAMEPAD_BUTTON_DPAD_DOWN}, {"left", SDL_GAMEPAD_BUTTON_DPAD_LEFT},
-        {"right", SDL_GAMEPAD_BUTTON_DPAD_RIGHT}, {"south", SDL_GAMEPAD_BUTTON_SOUTH},  {"east", SDL_GAMEPAD_BUTTON_EAST},
+        {"right", SDL_GAMEPAD_BUTTON_DPAD_RIGHT}, {"south", SDL_GAMEPAD_BUTTON_SOUTH},  {"east", SDL_GAMEPAD_BUTTON_EAST},   {"west", SDL_GAMEPAD_BUTTON_WEST},
         {"start", SDL_GAMEPAD_BUTTON_START},    {"back", SDL_GAMEPAD_BUTTON_BACK},      {"lb", SDL_GAMEPAD_BUTTON_LEFT_SHOULDER},
         {"rb", SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER}};
     int b = -1;

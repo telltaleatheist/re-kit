@@ -620,9 +620,10 @@ seconds the list says so, and going back works. A big folder shows as it is read
 link that leads back to a folder it is in goes back there. Names are drawn with the
 look's font, and with the system's own for letters it lacks (Arabic unjoined).
 
-**The buttons.** Which one presses and which goes back is said once, by position, in
-`pad_press_button()` and `pad_back_button()` (controls_input.h). Up and down (or the
-stick) move and repeat while held; left, right and the shoulder buttons move a page.
+**The buttons.** A presses and B goes back, by the letter printed on the controller:
+`pad_press()` (controls_input.h, docs/controls.md) says it for all our screens, and the
+list's hint names what is printed (`pad_print()`). Up and down (or the stick) move and
+repeat while held; left, right and the shoulder buttons move a page.
 
 **The Mac's protected folders.** Opening Downloads, Documents, the Desktop or a USB
 drive makes macOS ask the player. Naming one doesn't, so the list names them and
@@ -793,6 +794,7 @@ it in two places in its loop:
 - **Keys in the menu:** Up and Down move through a column. Right goes into
   the page's buttons, and Left goes back to the sections. Enter (a pad's A)
   presses. Esc (a pad's Start) closes. A pad's B goes back, then closes.
+  A and B are the ones printed so on the controller (docs/controls.md).
   The mouse lights what it is over and clicks it.
 - **Checks:** tests/test_game_menu.cpp, in a test host, with
   `REKIT_MENU_SHOTS=<dir>` saving each page's picture.

@@ -152,6 +152,7 @@ class Screen {
   void list_shown();
   void draw_list();
   int list_row(float x, float y) const;  // the row under the pointer, or -1
+  std::string list_hint_;                // the buttons it names, as logged
   void list_view() { list_top_ = std::clamp(list_top_, std::max(0, list_.at() - kListRows + 1), std::max(0, list_.at())); }
   void refused(const std::string& status, bool good);
   void pad_event(const SDL_Event& e);
@@ -773,22 +774,11 @@ void Screen::draw_list() {
     body_.draw(ren_, where.empty() ? "No place to look in was found." : "There is nothing here that could be the game's.", 15,
                t_.dim, kCx + kCw / 2, kListY + 60);
   std::string press = "ENTER", back = "ESC";
-  if (SDL_Gamepad* pad = pad_last_ ? SDL_GetGamepadFromID(pad_) : nullptr) {
-    auto label = [&](SDL_GamepadButton b, const char* other) -> std::string {
-      switch (SDL_GetGamepadButtonLabel(pad, b)) {
-        case SDL_GAMEPAD_BUTTON_LABEL_A: return "A";
-        case SDL_GAMEPAD_BUTTON_LABEL_B: return "B";
-        case SDL_GAMEPAD_BUTTON_LABEL_X: return "X";
-        case SDL_GAMEPAD_BUTTON_LABEL_Y: return "Y";
-        case SDL_GAMEPAD_BUTTON_LABEL_CROSS: return "CROSS";
-        case SDL_GAMEPAD_BUTTON_LABEL_CIRCLE: return "CIRCLE";
-        case SDL_GAMEPAD_BUTTON_LABEL_SQUARE: return "SQUARE";
-        case SDL_GAMEPAD_BUTTON_LABEL_TRIANGLE: return "TRIANGLE";
-        default: return other;
-      }
-    };
-    press = label(pad_press_button(), "THE BOTTOM BUTTON"), back = label(pad_back_button(), "THE RIGHT BUTTON");
+  if (pad_last_ && SDL_GetGamepadFromID(pad_)) {
+    press = pad_print(pad_, PadPress::kAccept), back = pad_print(pad_, PadPress::kBack);
+    if (press.empty()) press = "THE BOTTOM BUTTON", back = "THE RIGHT BUTTON";
   }
+  if (const std::string h = press + ", " + back; h != list_hint_) list_hint_ = h, say("hint %s", h);
   body_.draw(ren_, press + ": open   \xC2\xB7   " + back + ": back" + (n > kListRows ? "   \xC2\xB7   " + std::to_string(list_.at() + 1) + " of " + std::to_string(n) : ""),
              14, t_.dim, kCx + kCw, 498, 1);
 }
@@ -1858,10 +1848,11 @@ SetupResult Screen::run() {  // SDL's video is started (run_setup)
           }
         } else {
           const int b = e.gbutton.button;
+          const PadPress ab = pad_press(e.gbutton.which, b);
           if (b == SDL_GAMEPAD_BUTTON_DPAD_DOWN || b == SDL_GAMEPAD_BUTTON_DPAD_RIGHT) a = 1;
           else if (b == SDL_GAMEPAD_BUTTON_DPAD_UP || b == SDL_GAMEPAD_BUTTON_DPAD_LEFT) a = -1;
-          else if (b == pad_press_button() || b == SDL_GAMEPAD_BUTTON_START) a = 2;
-          else if (b == pad_back_button() || b == SDL_GAMEPAD_BUTTON_BACK) a = 3;
+          else if (ab == PadPress::kAccept || b == SDL_GAMEPAD_BUTTON_START) a = 2;
+          else if (ab == PadPress::kBack || b == SDL_GAMEPAD_BUTTON_BACK) a = 3;
           if (screen_ == kList) {
             if (b == SDL_GAMEPAD_BUTTON_DPAD_RIGHT || b == SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) a = 4;
             else if (b == SDL_GAMEPAD_BUTTON_DPAD_LEFT || b == SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) a = 5;

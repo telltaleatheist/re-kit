@@ -197,10 +197,11 @@ Game demo(Hands& h, bool list = true) {
 // `hands` runs on its own thread; the run ends with it (or when the setup does). `desktop`: the system's file window can
 // be shown; a stand-in counts the times it is asked for, `fails`: answered as one that couldn't open.
 SetupResult go(Hands& h, const Game& g, const fs::path& user, const std::function<void()>& hands, bool desktop = false,
-               bool fails = false, const std::string& look = "") {
+               bool fails = false, const std::string& look = "",
+               const rekit_test::Printed& kind = {"A test's pad", 0x7e57, 0x0191, SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_EAST, "A", "B"}) {
   SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
   rekit_test::NoRealPads none;
-  rekit_test::VirtualPad pad(true, "A test's pad", 0x0191);
+  rekit_test::VirtualPad pad(true, kind.name, kind.product, kind.vendor);
   h.js = SDL_OpenJoystick(pad.id);
   SdlEnv env;
   env.set("REKIT_SETUP_PADS", "1");
@@ -293,6 +294,24 @@ TEST(file_list_opens_only_where_the_systems_window_is_no_use) {
     EXPECT(right);
     EXPECT(h.count("status The system's own file window can't open here") == (c.on && c.fails ? 1 : 0));
     EXPECT(h.count("the picker answered (cancelled)") == (c.pickers > 0 && !c.fails ? 1 : 0) && h.count("work: ") == 0);
+  }
+}
+
+// BT-198: what accepts and goes back in the list is what the controller has printed so, and its hint names those two.
+TEST(file_list_goes_by_the_letters_printed) {
+  const fs::path root = tmp("letters");
+  fs::create_directories(root / "places" / "home" / "Games");
+  ProcessEnv places("REKIT_PLACES", (root / "places").string());
+  for (const rekit_test::Printed& p : rekit_test::kPrinted) {
+    Hands h;
+    const std::string hint = *p.a ? std::string("hint ") + p.a + ", " + p.b : "hint THE BOTTOM BUTTON, THE RIGHT BUTTON";
+    go(h, demo(h), root / "user", [&] {
+      h.wait("status No copy"), h.pad(kDown), h.wait("focus PICK A FILE"), h.pad(p.accept);
+      h.wait("list places: Home"), h.wait(hint), h.pad(p.accept), h.wait("list " + (root / "places" / "home").string() + ": Games");
+      h.pad(p.back), h.wait("list places: Home"), h.pad(p.back), h.wait("screen files");
+    }, false, false, "", p);
+    std::printf("  %s: %s\n", p.name, h.ok ? hint.c_str() : "failed");
+    EXPECT(h.ok && h.count("hint ") == 1 && h.count("work: ") == 0);
   }
 }
 

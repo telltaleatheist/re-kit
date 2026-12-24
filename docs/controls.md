@@ -105,6 +105,36 @@ The hotkey works on every pad the kit opened, while the menu is closed:
     order.
   - Any other button with the hotkey down lets the held press go first.
 
+## A and B in our own screens (BT-198)
+
+The launcher, the setup screen, its file list and the open in-game menu ask one rule which button accepts and which goes back:
+`pad_press` in `rekit/sdl/controls_input.h`. It goes by the letter printed on the controller that was pressed
+(`SDL_GetGamepadButtonLabel`), so two controllers with different layouts each work as printed.
+
+| Controller | Accepts | Goes back |
+|---|---|---|
+| Xbox, and any that says it is one (an 8BitDo in its Xbox mode) | A, bottom | B, right |
+| PlayStation | Cross, bottom | Circle, right |
+| Switch Pro, a pair of Joy-Cons, SNES | A, right | B, bottom |
+| GameCube | A, bottom | B, left (X, at the right, does nothing) |
+| One Joy-Con sideways: right | A, bottom | B, left |
+| One Joy-Con sideways: left (arrows, no letters) | bottom | right |
+| No print known | bottom | right |
+
+- SDL labels a sideways Joy-Con as if it were upright, so the rule has those two itself.
+- SDL knows Nintendo's GameCube adapter and the Mayflash kind as GameCube controllers. A USB pad in a GameCube's shape
+  that says nothing of the kind goes by place.
+- Start still accepts and Back still goes back, in the screens that had them.
+- **Never by letter:** a game's own buttons, what a capture records (`south`, `east`: places), and Hotkey + the top
+  button, which opens the menu.
+- Hints name what is printed (`pad_print`): the file list's, for the controller in use (A and B, CROSS and CIRCLE, THE
+  BOTTOM BUTTON and THE RIGHT BUTTON with no letters), and the launcher's while the keyboard is set up, for all that are
+  connected: B, Circle, or both (`pad_back_words`).
+
+Tests: `pad_letters_accept_and_go_back_as_printed`, `game_menu_pads_accept_and_go_back_as_printed`,
+`setup_screen_pads_accept_and_go_back_as_printed`, `file_list_goes_by_the_letters_printed`,
+`game_menu_controls_capture_stays_by_place`, and the launcher's (the hub's docs/launcher.md).
+
 ## The launcher's page (BT-164)
 
 A launcher asks a game for its controls with `game --controls` (DESIGN.md, The launcher contract), only when the

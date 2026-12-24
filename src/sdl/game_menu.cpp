@@ -734,8 +734,9 @@ struct GameMenu::Impl {
       }
     }
     if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
-      if (e.gbutton.button == rekit::sdl::pad_press_button()) return press(hot);
-      if (e.gbutton.button == rekit::sdl::pad_back_button()) return back();
+      const PadPress ab = pad_press(e.gbutton.which, e.gbutton.button);
+      if (ab == PadPress::kAccept) return press(hot);
+      if (ab == PadPress::kBack) return back();
       switch (e.gbutton.button) {
         case SDL_GAMEPAD_BUTTON_DPAD_UP: return step(-1, false);
         case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return step(1, false);

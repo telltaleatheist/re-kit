@@ -14,9 +14,6 @@ namespace fs = std::filesystem;
 
 namespace rekit::sdl {
 
-SDL_GamepadButton pad_press_button() { return SDL_GAMEPAD_BUTTON_SOUTH; }
-SDL_GamepadButton pad_back_button() { return SDL_GAMEPAD_BUTTON_EAST; }
-
 const char* pad_button_name(int b) {
   switch (b) {
     case SDL_GAMEPAD_BUTTON_SOUTH: return "south";
@@ -54,6 +51,53 @@ std::string joystick_guid(SDL_JoystickID id) {
   char g[64] = {};
   SDL_GUIDToString(SDL_GetJoystickGUIDForID(id), g, sizeof g);
   return g;
+}
+
+namespace {
+struct Letters {
+  int accept = SDL_GAMEPAD_BUTTON_SOUTH, back = SDL_GAMEPAD_BUTTON_EAST;
+  bool printed = false, sony = false;  // A and B, or Cross and Circle
+};
+Letters letters(SDL_JoystickID id) {
+  Letters l;
+  SDL_Gamepad* gp = SDL_GetGamepadFromID(id);
+  if (!gp) return l;
+  // One Joy-Con held sideways: SDL labels it as if upright. The right one has A at the bottom and B at the left; the
+  // left one has arrows.
+  const SDL_GamepadType type = SDL_GetGamepadType(gp);
+  if (type == SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT) return l;
+  if (type == SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT && !SDL_GetHintBoolean(SDL_HINT_JOYSTICK_HIDAPI_VERTICAL_JOY_CONS, false))
+    return l.back = SDL_GAMEPAD_BUTTON_WEST, l.printed = true, l;
+  int accept = -1, back = -1;
+  for (const SDL_GamepadButton b : {SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_WEST, SDL_GAMEPAD_BUTTON_NORTH}) {
+    const SDL_GamepadButtonLabel p = SDL_GetGamepadButtonLabel(gp, b);
+    if (p == SDL_GAMEPAD_BUTTON_LABEL_A || p == SDL_GAMEPAD_BUTTON_LABEL_CROSS) accept = b;
+    if (p == SDL_GAMEPAD_BUTTON_LABEL_B || p == SDL_GAMEPAD_BUTTON_LABEL_CIRCLE) back = b, l.sony = p == SDL_GAMEPAD_BUTTON_LABEL_CIRCLE;
+  }
+  if (accept >= 0 && back >= 0) l.accept = accept, l.back = back, l.printed = true;
+  return l;
+}
+}  // namespace
+
+PadPress pad_press(SDL_JoystickID id, int button) {
+  const Letters l = letters(id);
+  return button == l.accept ? PadPress::kAccept : button == l.back ? PadPress::kBack : PadPress::kNone;
+}
+
+std::string pad_print(SDL_JoystickID id, PadPress which) {
+  const Letters l = letters(id);
+  if (!l.printed || which == PadPress::kNone) return "";
+  return which == PadPress::kAccept ? l.sony ? "CROSS" : "A" : l.sony ? "CIRCLE" : "B";
+}
+
+std::string pad_back_words() {
+  bool b = false, circle = false;
+  int n = 0;
+  SDL_JoystickID* ids = SDL_GetGamepads(&n);
+  for (int i = 0; i < n; ++i)
+    if (SDL_GetGamepadFromID(ids[i])) (pad_print(ids[i], PadPress::kBack) == "CIRCLE" ? circle : b) = true;  // open: one we hear
+  SDL_free(ids);
+  return circle ? b ? "B or Circle" : "Circle" : "B";
 }
 
 void InputReader::reset() {
