@@ -18,7 +18,7 @@ TEST(launcher_pages_package_is_read_whole) {
   Package p;
   std::string why;
   EXPECT(rekit::pages::read_package(zip(page_json(14, "3.0.0")), &p, &why) && why.empty());
-  EXPECT(p.about.number == 14 && p.about.launcher == "3.0.0" && p.about.name == "zephyr" && p.about.interface == 1 && p.about.start == "index.html" && p.about.questions == "questions.css");
+  EXPECT(p.about.number == 14 && p.about.launcher == "3.0.0" && p.about.name == "zephyr" && p.about.interface_no == 1 && p.about.start == "index.html" && p.about.questions == "questions.css");
   EXPECT(p.files.size() == 5 && p.files["fonts/a.woff2"] == "font");
   // The app's own page.json needs none of the new fields.
   rekit::pages::About a;

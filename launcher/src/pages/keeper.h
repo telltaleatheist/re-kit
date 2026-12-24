@@ -22,7 +22,7 @@ class Keeper {
     std::string dir;       // <data folder>/pages; made when something is kept
     std::string name;      // whose pages this launcher takes (family.json)
     std::string launcher;  // this launcher's version
-    int interface = 1;     // the newest it has
+    int interface_no = 1;     // the newest it has
     std::string own;       // the app's own pages: a folder with page.json
     std::vector<std::string> keys;  // the ones good now
   };

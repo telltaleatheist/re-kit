@@ -59,10 +59,10 @@ bool read_about(const std::string& page_json, About* out, std::string* why) {
     if (s->type != Json::kString) return *why = std::string("page.json: ") + key + " is not a text", false;
     return *to = s->s, true;
   };
-  if (!whole("interface", &a.interface) || !whole("number", &a.number) || !text("start", &a.start) || !text("questions", &a.questions) ||
+  if (!whole("interface", &a.interface_no) || !whole("number", &a.number) || !text("start", &a.start) || !text("questions", &a.questions) ||
       !text("pages", &a.name) || !text("launcher", &a.launcher)) return false;
   if (a.start.empty()) a.start = "index.html";
-  if (a.interface < 1) return *why = "page.json names no interface", false;
+  if (a.interface_no < 1) return *why = "page.json names no interface", false;
   if (!a.launcher.empty() && !good_version(a.launcher)) return *why = "page.json: launcher is not a version (\"3.0.0\")", false;
   return *out = std::move(a), true;
 }

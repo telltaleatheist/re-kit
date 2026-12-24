@@ -8,8 +8,9 @@
   *, *::before, *::after { pointer-events: auto !important; }  /* what lies over a word is found by pointing at it */
   .ask, .ask * {
     visibility: visible !important; content: normal !important; content-visibility: visible !important; clip-path: none !important; mask: none !important;
-    -webkit-text-security: none !important; unicode-bidi: normal !important; direction: ltr !important;
+    -webkit-text-security: none !important; unicode-bidi: normal !important; direction: ltr !important; writing-mode: horizontal-tb !important;
   }
+  html, body, .ask, .ask * { filter: none !important; mix-blend-mode: normal !important; perspective: none !important; offset: none !important; }
   .ask-words::before, .ask-words::after { content: none !important; }
   .ask-text { overflow-y: auto !important; }
 }

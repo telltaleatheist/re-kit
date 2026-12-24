@@ -37,12 +37,9 @@ constexpr char kNotAllowed[] =
 
 constexpr char kStart[] = "/.launcher/start.js";
 
-const char* mime_type(const std::string& ext) {
-  static constexpr const char* kTypes[][2] = {{".html", "text/html"}, {".js", "text/javascript"}, {".css", "text/css"}, {".json", "application/json"}, {".png", "image/png"}, {".jpg", "image/jpeg"},
-                                              {".webp", "image/webp"}, {".svg", "image/svg+xml"}, {".ttf", "font/ttf"}, {".otf", "font/otf"}, {".woff2", "font/woff2"}, {".ogg", "audio/ogg"}, {".wav", "audio/wav"}};
-  for (const auto& t : kTypes)
-    if (ext == t[0]) return t[1];
-  return nullptr;
+bool read(const fs::path& file, std::string* text) {
+  std::ifstream in(file, std::ios::binary);
+  return in && (text->assign(std::istreambuf_iterator<char>(in), {}), !in.bad());
 }
 
 // The first thing in a page: the state is there before its own scripts run.
@@ -77,18 +74,17 @@ class Factory : public CefSchemeHandlerFactory {
         if (path == "/ask.js") text = pages_->ask_script(), type = "text/javascript";
         if (path.rfind(kLauncherStyle, 0) == 0) {
           const std::string name = path.substr(sizeof kLauncherStyle - 1);
-          const fs::path file = inside(name);
-          const char* t = mime_type(file.extension().string());
-          const std::string kind = t ? t : "";
-          if ((name == pages_->questions() ? kind == "text/css" : kind.rfind("font/", 0) == 0 || kind.rfind("image/", 0) == 0) && read(file, &text)) type = kind;
-          if (name == pages_->questions())
+          const char* t = pages::mime_type(name);
+          const std::string kind = t ? t : "", questions = pages_->questions();
+          if ((name == questions ? kind == "text/css" : kind.rfind("font/", 0) == 0 || kind.rfind("image/", 0) == 0) && pages_->file(name, &text)) type = kind;
+          if (name == questions)
             for (const auto by = std::chrono::steady_clock::now() + std::chrono::milliseconds(pages_->slow_ms); std::chrono::steady_clock::now() < by;) {}
         }
       } else if (!art && path == kStart) text = pages_->start_script(), type = "text/javascript";
       else {
-        const fs::path file = art ? fs::u8path(pages_->file_of(path.substr(std::min<size_t>(1, path.size())))) : inside(path);
-        const char* t = mime_type(file.extension().string());
-        if (t && read(file, &text)) type = t;
+        const std::string name = path.substr(std::min<size_t>(1, path.size())), file = art ? pages_->file_of(name) : name;
+        const char* t = pages::mime_type(file);
+        if (t && (art ? read(fs::u8path(file), &text) : pages_->file(name, &text))) type = t;
         if (type == "text/html") put_start(&text);
       }
     }
@@ -106,21 +102,6 @@ class Factory : public CefSchemeHandlerFactory {
   // It takes a copy. An empty file is served as an empty line: CEF makes no reader for nothing, then reads from it.
   static CefRefPtr<CefStreamReader> stream(const std::string& s) { return s.empty() ? stream("\n") : CefStreamReader::CreateForData(const_cast<char*>(s.data()), s.size()); }
 
-  static bool read(const fs::path& file, std::string* text) {
-    std::ifstream in(file, std::ios::binary);
-    return in && (text->assign(std::istreambuf_iterator<char>(in), {}), !in.bad());
-  }
-
-  fs::path inside(const std::string& path) const {
-    std::error_code ec;  // the real path, links followed, must be inside the folder
-    const fs::path root = fs::canonical(fs::u8path(pages_->folder()), ec);
-    if (ec) return {};
-    const fs::path real = fs::canonical(root / fs::u8path(path).relative_path(), ec);
-    if (ec || !fs::is_regular_file(real, ec)) return {};
-    const auto [r, f] = std::mismatch(root.begin(), root.end(), real.begin(), real.end());
-    return r == root.end() ? real : fs::path();
-  }
-
   Pages* const pages_;  // as long as Chromium runs
   IMPLEMENT_REFCOUNTING(Factory);
 };
@@ -134,6 +115,34 @@ void Pages::serve() {
   CefRegisterSchemeHandlerFactory(kScheme, "ui", new Factory(this));
   CefRegisterSchemeHandlerFactory(kScheme, "art", new Factory(this));
   CefRegisterSchemeHandlerFactory(kScheme, "ask", new Factory(this));
+}
+
+void Pages::use(std::string folder, std::map<std::string, std::string> files, std::string questions) {
+  std::lock_guard<std::mutex> l(m_);
+  folder_ = std::move(folder), files_ = std::move(files), questions_ = std::move(questions);
+}
+
+std::string Pages::questions() {
+  std::lock_guard<std::mutex> l(m_);
+  return questions_;
+}
+
+bool Pages::file(const std::string& path, std::string* bytes) {
+  std::string folder;
+  {
+    std::lock_guard<std::mutex> l(m_);
+    if (folder_.empty()) {
+      const auto i = files_.find(path);
+      return i != files_.end() && (*bytes = i->second, true);
+    }
+    folder = folder_;
+  }
+  std::error_code ec;  // the real path, links followed, must be inside the folder
+  const fs::path root = fs::canonical(fs::u8path(folder), ec);
+  if (ec) return false;
+  const fs::path real = fs::canonical(root / fs::u8path(path).relative_path(), ec);
+  if (ec || !fs::is_regular_file(real, ec)) return false;
+  return std::mismatch(root.begin(), root.end(), real.begin(), real.end()).first == root.end() && read(real, bytes);
 }
 
 void Pages::picture(const std::string& name, const std::string& file) {

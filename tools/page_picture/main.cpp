@@ -160,7 +160,7 @@ int take(Asked& a, const fs::path& home) {
   w = &window;
 
   Options o;
-  o.program = window_program(), o.pages = a.pages, o.data = utf8(home / "data"), o.title = "page-picture", o.app_id = "re-setup-kit.page-picture";
+  o.program = window_program(), o.pages = {{a.pages, {}}}, o.data = utf8(home / "data"), o.title = "page-picture", o.app_id = "re-setup-kit.page-picture";
   o.width = a.width, o.height = a.height, o.hidden = true;
   const auto run = [&](double seconds, const std::function<bool()>& done) {
     for (const double by = now() + seconds; !done() && failed.empty();) {

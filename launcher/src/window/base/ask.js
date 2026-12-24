@@ -60,6 +60,46 @@
     addEventListener("dragleave", e => e.relatedTarget === null && send("answer leave"));
   }
 
+  // A color as [red, green, blue, alpha], whatever way it is written. Painted over another.
+  const paint = document.createElement("canvas").getContext("2d", {willReadFrequently: true}), known = new Map();
+  const rgba = color => {
+    if (!known.has(color)) paint.clearRect(0, 0, 1, 1), paint.fillStyle = color, paint.fillRect(0, 0, 1, 1), known.set(color, [...paint.getImageData(0, 0, 1, 1).data].map((v, i) => i === 3 ? v / 255 : v));
+    return known.get(color);
+  };
+  const over = (top, under, a = top[3]) => [0, 1, 2].map(i => top[i] * a + under[i] * (1 - a));
+  const light = c => c.slice(0, 3).map(v => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i], 0);
+  const contrast = (a, b) => { const [x, y] = [light(a), light(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); };
+  // A word's contrast against what is behind it, at its worst: the page under the box may be black or white. Of a gradient's
+  // colors the best one counts. A picture behind it can't be judged here (--check-pages does).
+  const stands_out = (s, seen) => {
+    const chain = [];
+    for (let e = s; e; e = e.parentElement) chain.unshift(getComputedStyle(e));
+    return Math.min(...[[0, 0, 0], [255, 255, 255]].map(page => {
+      let behind = [page];
+      for (const c of chain) {
+        const color = rgba(c.backgroundColor), image = c.backgroundImage;
+        behind = color[3] >= .99 ? [color] : behind && behind.map(b => over(color, b));
+        if (image.includes("url(")) behind = null;
+        else if (image !== "none" && behind) {
+          const under = behind.slice(0, 4), all = /^auto(, auto)*$/.test(c.backgroundSize) && /^repeat(, repeat)*$/.test(c.backgroundRepeat);
+          const colors = (image.match(/(?:rgba?|color|oklch|oklab|lab|lch|hsla?|hwb)\([^()]*\)/g) || []).slice(0, 12).flatMap(g => under.map(b => over(rgba(g), b)));
+          behind = all && colors.length ? colors : colors.concat(under);  // one that isn't everywhere leaves what is under it
+        }
+      }
+      return behind ? Math.max(...behind.map(b => contrast(over(rgba(chain.at(-1).webkitTextFillColor), b, seen), b))) : 21;
+    }));
+  };
+  // Whether a word stands as it is written: not turned, mirrored or leaning over.
+  const upright = s => {
+    let m = new DOMMatrix();
+    for (let e = s; e; e = e.parentElement) {
+      const c = getComputedStyle(e), of = v => v === "none" ? "" : v;
+      const turn = of(c.rotate) && (/^-?[\d.]+deg$/.test(c.rotate) ? `rotate(${c.rotate})` : "rotateX(90deg)");  // round another axis: never
+      m = new DOMMatrix(`${turn} ${of(c.scale) && `scale(${c.scale.split(" ").slice(0, 2).join(",")})`} ${of(c.transform)}`.trim()).multiply(m);
+    }
+    return m.is2D && m.a > .1 && m.d > .1 && Math.abs(m.b) < .2 * m.a && Math.abs(m.c) < .4 * m.d;
+  };
+
   // "" when every word and button can be seen, else what is wrong. What is drawn over a word is found by asking what is
   // at its place; a box's own background or border isn't over it.
   const wrong = () => {
@@ -78,6 +118,11 @@
       let seen = Math.min(alpha(getComputedStyle(s).color), alpha(getComputedStyle(s).webkitTextFillColor));
       for (let e = s; e; e = e.parentElement) if (e !== document.documentElement) seen *= getComputedStyle(e).opacity;
       if (seen < .4) return `${name} can't be seen`;
+      if (stands_out(s, seen) < 3) return `${name} has the color of what is behind it`;
+      if (!upright(s)) return `${name} is turned`;
+      const c = getComputedStyle(s), em = parseFloat(c.fontSize);
+      if (parseFloat(c.letterSpacing) < -.15 * em || parseFloat(c.wordSpacing) < -.3 * em || parseFloat(c.webkitTextStrokeWidth) > .1 * em) return `${name} can't be read: its letters run together`;
+      if (rects.some((r, i) => i && r.top > rects[i - 1].top + 1 && r.top - rects[i - 1].top < .6 * r.height)) return `${name} can't be read: its lines run together`;
       if (!rects.length || rects.some(r => r.height < 6) || (button && button.getBoundingClientRect().height < 12)) return `${name} is too small`;
       const field = text.contains(s) && text.getBoundingClientRect(), holder = field || (button ? button.getBoundingClientRect() : box);
       if (!inside(holder, box)) return `${name} isn't all in the box`;

@@ -1,7 +1,7 @@
 # The launcher's web-page window (BT-186)
 
 The launcher's screens as web pages: a window with Chromium in it (CEF 156.0.35, one version for all systems), which
-shows the pages in the launcher's own folder and nothing else. What a page gets and may ask is in
+shows the launcher's own pages, or a newer package of them, and nothing else. What a page gets and may ask is in
 plan-launcher-pages.md; the launcher's side is `launcher/src/window/window.h`. The launcher itself never links Chromium.
 
 ## The parts
@@ -42,7 +42,7 @@ for (;;) { window.wait(ms); window.tick(); /* its own work */ }
 
 | To the window | |
 |---|---|
-| `hello 1 {...}` | the first: the lines' version, the folders, the title |
+| `hello 1 {...}` | the first: the lines' version, the pages in order, the folder to write in, the title |
 | `state <part> <JSON>` | one part of `launcher.state`, whole |
 | `picture <name> "<file>"` | served as `launcher://art/<name>` |
 | `begin` | every part has been given: open the page |
@@ -61,7 +61,9 @@ for (;;) { window.wait(ms); window.tick(); /* its own work */ }
 | `dropped <JSON>`, `front <true or false>`, `close` | the player |
 | `using <keys or mouse>` | what was touched last, when it changes |
 | `handle <number>` | the system's own handle of the window, for a file window to be over |
-| `drawn` | the page has drawn for the first time |
+| `drawn` | the page has drawn for the first time, and the window shows it |
+| `up <n>` | `Options.pages`' n-th came up |
+| `passed <n> <code> <words>` | it didn't, and the next is tried |
 | `failed <code> <words>` | it can't go on |
 | `log <words>` | |
 
@@ -96,9 +98,32 @@ A test build has `test` both ways (`cef/test_tool.h`). A package must be built w
 `failed` is one of: `missing` (a file of it isn't there), `version`, `no_answer`, `ended`, `sandbox`, `start`, `pages`
 (no `page.json`, one that can't be read, or for another interface), `graphics`, `last_time` (both below), `protocol`, `stuck`.
 
+## Which pages
+
+`Options.pages` is a list, best first: packages (a zip and the sum of its bytes) and, last, the launcher's own folder. Which
+ones may be used is the launcher's to say (plan-launcher-pages.md, 3.3); the window knows no key.
+
+- **A package is read once,** its sum taken of those very bytes, and its files are served from memory. The file can be
+  removed or changed while the window is open. What a page can't do is the same for both.
+- **Pages have come up** (`up`) when they have drawn, no script or stylesheet was missing or ended in an error until then,
+  and something visible can be pressed. The window shows itself only then, so nobody sees pages that don't.
+- **If not, they are passed over** (`passed`) and the next are opened in another browser of the same window:
+
+| Code | |
+|---|---|
+| `damaged` | the file can't be read, or isn't the one with that sum |
+| `pages` | `page.json` or what is in the package isn't right, or it is for another interface |
+| `error`, `missing` | a script's error, or one written in the page itself, which is never run; a script or stylesheet that isn't there |
+| `nothing` | drawn for 3 seconds, and nothing to press |
+| `late` | not there after 20 seconds |
+| `ended` | its process ended before it came up, or more than three times in a minute later |
+
+- **The last ones are never passed over.** They are shown as soon as they have drawn, and their errors are only said. With
+  nothing to press after the whole 20 seconds, or not there by then: `failed pages`.
+
 ## What a page can't do
 
-- **Load anything** but the files in its folder (links in it followed: the real file has to be inside) and the pictures
+- **Load anything** but its own files (in a folder links are followed: the real file has to be inside) and the pictures
   the launcher named. Refused by the rules sent with each page, again by the window, and below both no name is looked up.
 - **Go anywhere**, open a window, save a file, open a file window, show a browser's box, print, use a camera, a controller,
   the clipboard. Each try is an `error` line. A web link is opened by its name with the action `open_link`: the launcher
@@ -128,9 +153,12 @@ What a player and a launcher's stylesheet can expect is in plan-launcher-pages.m
 - **The style is tried out before anything is shown**, and looked at again each second and at every new size. Each word has to
   be visible, big enough, inside the box and the window, and on top: the test asks what is at its place, so a box's own
   border, picture or background is no cover. Otherwise the default style is used, and the log says why.
-- **What a style can break without being caught:** words in the color of what is behind them.
+- **Words must also be readable:** at least 3 to 1 against what is behind them, whatever way the colors are written; not turned
+  or mirrored; letters and lines not run together. `filter` and `mix-blend-mode` can't be set at all.
+- **What a style can break without being caught:** a picture behind the words, or a font that has no letters in it. Of a
+  gradient's colors the best one counts.
 
-A question's stylesheet can use only fonts and pictures of its launcher's own folder.
+A question's stylesheet comes with the pages, and can use only their fonts and pictures.
 
 ## Mouse, keys and controller
 
@@ -172,7 +200,8 @@ the last: `failed graphics`. On the Mac Chromium is then left as it is, its work
 window needs a new start of the launcher.
 
 Should the launcher end with its window all the same, a file says so: `window-opening` in `Options.data`, there from
-`open()` until the page has drawn. Found at the next start, `open()` is refused once with `failed last_time`.
+`open()` until the page has drawn. Found at the next start, `open()` is refused once with `failed last_time`. Not when a
+package was being opened: then the file says so, and the launcher passes that package over itself.
 
 For both, and any other `failed`, `sdlfe::window_failed` and `ask_plainly` (`launcher/src/frontend/sdl/plain_box.h`) ask in
 the system's own box: UPDATE, TRY AGAIN or QUIT. It needs no Chromium, so an update can put it right.

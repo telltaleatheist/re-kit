@@ -23,6 +23,7 @@ namespace rekit::window {
 // "eval ID JS" -> "ID <JSON>" (or "ID threw ..."), "click ID SELECTOR" -> "ID true", "lose": the next piece of the state
 // isn't told, "ready ID" -> "ID true" once the page has drawn, "ready-over ID" once what is over it has. "at over" and
 // "at page": where the next ones go. "hang". "key ID NAME", "drag ID FILE[|FILE...]", "drop ID", "leave ID", "hide ID true|false", "size ID W H", "slow ID MS",
+// "patience ID MS MS": how long pages may take to come up, and to have something to press.
 // "picture ID FILE.png": of both together. Through DevTools' own protocol in the process: no port.
 class Tool : public TestTool, public CefDevToolsMessageObserver {
  public:
@@ -34,9 +35,11 @@ class Tool : public TestTool, public CefDevToolsMessageObserver {
     if (what == "hang") return browser(h_)->GetMainFrame()->ExecuteJavaScript("for (;;) {}", "", 0);  // not by DevTools: a page they are on may hang
     if (what == "at") return static_cast<void>(at_over_ = l == "over");
     const std::string id(word(&l));
+    if (what == "patience") patience(h_, std::atoi(std::string(word(&l)).c_str()), std::atoi(std::string(l).c_str())), later(id, 0);
     if (what == "slow") slow(h_, std::atoi(std::string(l).c_str())), later(id, 0);
     if (what == "ready-over") return std::exchange(over_ready_, false) ? Host::say("test " + id + " true") : static_cast<void>(waits_over_ = id);  // each once
     if (what == "ready") return std::exchange(ready_, false) ? Host::say("test " + id + " true") : static_cast<void>(waits_ = id);
+    if (what == "slow" || what == "patience") return;
     if (!browser(h_)) return Host::say("test " + id + " threw no page");
     if (what == "eval") evaluate(std::string(l), [id](const std::string& answer) { Host::say("test " + id + " " + answer); });
     if (what == "click") click(id, std::string(l));
@@ -104,6 +107,7 @@ class Tool : public TestTool, public CefDevToolsMessageObserver {
   static void lose(Host* h);
   static void size(Host* h, int w, int height);
   static void slow(Host* h, int ms);
+  static void patience(Host* h, int up, int nothing);
   CefRefPtr<CefBrowser> browser(Host* h);
 
   static void later(const std::string& id, int ms) { CefPostDelayedTask(TID_UI, base::BindOnce([](std::string id) { Host::say("test " + id + " true"); }, id), ms); }
@@ -185,6 +189,7 @@ class Held : public TestTool {  // CEF counts the tool's holders; the host has i
 }  // namespace
 
 void Tool::lose(Host* h) { ++h->lose_; }
+void Tool::patience(Host* h, int up, int nothing) { h->up_ms_ = up, h->nothing_ms_ = nothing; }
 void Tool::slow(Host* h, int ms) { h->pages_->slow_ms = ms; }
 void Tool::size(Host* h, int w, int height) { h->size_[0] = w, h->size_[1] = height; }
 CefRefPtr<CefBrowser> Tool::browser(Host* h) {

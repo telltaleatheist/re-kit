@@ -11,8 +11,8 @@
 
 namespace pages_support {
 
-inline std::string page_json(int number, const std::string& launcher, const std::string& name = "zephyr", int interface = 1) {
-  return "{\"interface\": " + std::to_string(interface) + ", \"start\": \"index.html\", \"questions\": \"questions.css\", \"pages\": \"" + name + "\", \"number\": " + std::to_string(number) +
+inline std::string page_json(int number, const std::string& launcher, const std::string& name = "zephyr", int interface_no = 1) {
+  return "{\"interface\": " + std::to_string(interface_no) + ", \"start\": \"index.html\", \"questions\": \"questions.css\", \"pages\": \"" + name + "\", \"number\": " + std::to_string(number) +
          ", \"launcher\": \"" + launcher + "\"}";
 }
 // Its files; `more` replaces or adds, "\x01" as the text takes one out.

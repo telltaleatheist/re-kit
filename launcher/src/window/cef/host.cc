@@ -16,6 +16,7 @@
 #include "include/wrapper/cef_closure_task.h"
 #include "include/wrapper/cef_helpers.h"
 #include "json.h"
+#include "rekit/hash.h"
 #include "window/cef/over.h"
 #include "window/cef/test_tool.h"
 #include "window/cef/view.h"
@@ -108,20 +109,14 @@ void Host::failed(const char* code, const std::string& words) { say(std::string(
 bool Host::hello(std::string_view rest) {
   detail::Json v;
   if (word(&rest) != "hello" || word(&rest) != std::to_string(kFace) || !read_json(std::string(rest), &v)) return failed("version", "the launcher is from another version than its window"), false;
-  o_.pages = field(v, "pages"), o_.data = field(v, "data"), o_.title = field(v, "title"), o_.app_id = field(v, "app_id"), o_.icon = field(v, "icon"), o_.drop = field(v, "drop");
+  o_.data = field(v, "data"), o_.title = field(v, "title"), o_.app_id = field(v, "app_id"), o_.icon = field(v, "icon"), o_.drop = field(v, "drop");
   o_.width = std::max(320, std::atoi(field(v, "width").c_str())), o_.height = std::max(240, std::atoi(field(v, "height").c_str()));
   o_.hidden = field(v, "hidden") == "true";
 
-  // page.json: what the pages are written for, and the first one
-  std::ifstream in(std::filesystem::u8path(o_.pages) / "page.json", std::ios::binary);
-  const std::string text((std::istreambuf_iterator<char>(in)), {});
-  detail::Json page;
-  if (!in.is_open()) return failed("pages", "the launcher's pages are missing: no page.json in " + o_.pages), false;
-  if (!read_json(text, &page)) return failed("pages", "page.json can't be read"), false;
-  if (const int i = std::atoi(field(page, "interface").c_str()); i < 1 || i > kInterface)
-    return failed("pages", "the pages are written for interface " + field(page, "interface") + ", this launcher has " + std::to_string(kInterface)), false;
-  o_.questions = field(page, "questions");
-  o_.start = field(page, "start").empty() ? "index.html" : field(page, "start");
+  if (const detail::Json* all = v.at("pages"))
+    for (const detail::Json& p : all->items) o_.pages.emplace_back(field(p, "at"), field(p, "sha256"));
+  pages_ = std::make_unique<Pages>();
+  if (!use_pages()) return false;
 
   std::error_code ec;
   const std::filesystem::path data = std::filesystem::u8path(o_.data);
@@ -129,8 +124,75 @@ bool Host::hello(std::string_view rest) {
   const auto real = std::filesystem::canonical(data, ec).u8string();
   o_.data.assign(real.begin(), real.end());
   if (ec) return failed("start", "the window has no folder to write in: " + ec.message()), false;
-  pages_ = std::make_unique<Pages>(o_.pages, o_.questions);
   return true;
+}
+
+bool Host::use_pages() {
+  for (; at_ < o_.pages.size(); ++at_) {
+    const auto& [at, sum] = o_.pages[at_];
+    std::ifstream in(sum.empty() ? std::filesystem::u8path(at) / "page.json" : std::filesystem::u8path(at), std::ios::binary);
+    std::string bytes((std::istreambuf_iterator<char>(in)), {}), why, code = "pages";
+    pages::Package p;
+    if (sum.empty()) {
+      if (!in.is_open()) why = "the launcher's pages are missing: no page.json in " + at;
+      else pages::read_about(bytes, &p.about, &why);
+    } else if (!in.is_open() || sha256_hex(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()) != sum) {
+      code = "damaged", why = in.is_open() ? "its file isn't the one that was checked" : "its file can't be read";
+    } else {
+      pages::read_package(std::move(bytes), &p, &why);
+    }
+    if (why.empty() && p.about.interface_no > kInterface) why = "the pages are written for interface " + std::to_string(p.about.interface_no) + ", this launcher has " + std::to_string(kInterface);
+    if (why.empty()) {
+      pages_->use(sum.empty() ? at : std::string(), std::move(p.files), p.about.questions);
+      start_ = p.about.start;
+      return true;
+    }
+    if (last_pages()) return failed("pages", why), false;
+    say("passed " + std::to_string(at_) + " " + code + " " + one_line(why, 500));
+  }
+  return failed("pages", "the launcher has no pages"), false;
+}
+
+void Host::begin_pages() {
+  up_ = drew_ = false, ++tries_;
+  CefPostDelayedTask(TID_UI, base::BindOnce([](int n) {
+    if (get()) get()->too_late(n, false);
+  }, tries_), up_ms_);
+}
+
+// Not up in time. `drawn`: it has been there for a while and there is nothing to press.
+void Host::too_late(int tries, bool drawn) {
+  if (tries != tries_ || up_ || ending_) return;
+  if (resting_ || !view_->browser()) {  // away, or Chromium itself isn't ready yet
+    CefPostDelayedTask(TID_UI, base::BindOnce([](int n) {
+      if (get()) get()->too_late(n, false);
+    }, tries), up_ms_);
+    return;
+  }
+  if (drawn && last_pages()) return;  // its whole time
+  drew_ ? next_pages("nothing", "there is nothing on it to press") : next_pages("late", "it wasn't there after " + std::to_string(up_ms_ / 1000) + " seconds");
+}
+
+void Host::next_pages(const std::string& code, const std::string& words) {
+  if (ending_ || changing_) return;
+  if (last_pages()) return failed(code == "ended" ? "ended" : "pages", words);
+  say("passed " + std::to_string(at_) + " " + code + " " + one_line(words, 500));
+  up_ = false, changing_ = true, ++at_, ++tries_;
+  if (!use_pages()) return;
+  CefPostTask(TID_UI, base::BindOnce([] {  // after the browser's own calls
+    if (!get() || get()->ending_) return;
+    get()->changing_ = false, get()->begin_pages();
+    get()->view_->again(kPages + get()->start_);
+  }));
+}
+
+// Something to press is there. The last pages are shown as soon as they are drawn, and an error in them is only said: there
+// is nothing behind them.
+void Host::came_up() {
+  if (up_) return;
+  up_ = true;
+  if (!last_pages()) show();
+  say("up " + std::to_string(at_));
 }
 
 void Host::started() {
@@ -152,9 +214,9 @@ void Host::line(const std::string& whole) {
     later();
   } else if (what == "begin") {
     if (!view_ && !ending_) {
-      view_ = new View(this, kPages, kPages + o_.start, this, false);
+      view_ = new View(this, kPages, kPages + start_, this, false);
       view_->on_files = [this](const std::vector<std::string>& files) { files_over(files); };
-      view_->open();
+      view_->open(), begin_pages();
       CefPostDelayedTask(TID_UI, base::BindOnce([] {
         if (get() && !get()->ready_ && !get()->ending_) page_error("the page isn't ready after " + std::to_string(kReadySeconds) + " seconds");
       }), kReadySeconds * 1000);
@@ -228,7 +290,7 @@ bool Host::too_much() {
   return true;
 }
 
-bool Host::OnQuery(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, int64_t id, const CefString& request, bool persistent, CefRefPtr<Callback> callback) {
+bool Host::OnQuery(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, int64_t id, const CefString& request, bool persistent, CefRefPtr<Callback> callback) {
   CEF_REQUIRE_UI_THREAD();
   if (!frame->IsMain() || frame->GetURL().ToString().rfind(kPages, 0) != 0) return callback->Failure(403, "not one of the launcher's pages"), true;
   const std::string all = request;
@@ -244,8 +306,12 @@ bool Host::OnQuery(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, int64_t id,
     callback->Success("true");
   } else if (what == "all") {
     callback->Success(pages_->all());
-  } else if (what == "ready") {
-    ready(false), callback->Success("true");
+  } else if (what == "ready" || what == "up" || what == "bad") {
+    callback->Success("true");
+    if (changing_ || !view_ || !view_->browser() || !view_->browser()->IsSame(browser)) return true;  // of pages passed over
+    if (what == "ready") ready(false);
+    else if (what == "up") came_up();
+    else if (const std::string code(word(&rest)); !up_ && !last_pages()) next_pages(code == "missing" ? "missing" : "error", one_line(std::string(rest), 300));
   } else if (what == "action") {
     const std::string name(word(&rest));
     const bool named = !name.empty() && name.size() <= 40 && name.find_first_not_of("abcdefghijklmnopqrstuvwxyz_") == std::string::npos;
@@ -309,9 +375,19 @@ void Host::graphics(int failed_) {
 }
 
 void Host::ready(bool over) {
-  if (view_ && !over) view_->show();
-  if (!over && ++ready_ == 1) say("drawn");
-  if (test_) test_->ready(over);
+  if (over) return static_cast<void>(test_ ? test_->ready(true) : void());
+  drew_ = true;
+  if (up_ || last_pages()) show();  // else once it is up
+  if (!up_)
+    CefPostDelayedTask(TID_UI, base::BindOnce([](int n) {
+      if (get()) get()->too_late(n, true);
+    }, tries_), nothing_ms_);
+}
+
+void Host::show() {
+  view_->show();
+  if (++ready_ == 1) say("drawn");
+  if (test_) test_->ready(false);
 }
 
 CefRefPtr<View> Host::view() const { return view_; }

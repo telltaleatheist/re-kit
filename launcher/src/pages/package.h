@@ -12,7 +12,7 @@ constexpr size_t kMostZip = 10u << 20, kMostUnpacked = 20u << 20, kMostFiles = 3
 
 // page.json. The app's own pages may lack `name`, `number` and `launcher`; a package may not.
 struct About {
-  int interface = 0;                                   // the pages' (2.11)
+  int interface_no = 0;                                   // the pages' (2.11)
   std::string start = "index.html", questions;         // `questions`: its style for the base's questions, "" none
   std::string name, launcher;                          // whose; the oldest launcher they work with, "3.0.0"
   int number = 0;

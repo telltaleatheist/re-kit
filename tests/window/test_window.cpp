@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <string>
 #include <thread>
 #include <vector>
@@ -14,6 +15,8 @@
 #endif
 
 #include "check.h"
+#include "rekit/hash.h"
+#include "zip_maker.h"
 #include "frontend/sdl/launcher_state.h"
 #include "window/lines.h"
 #include "window/window.h"
@@ -47,6 +50,7 @@ struct Launcher {
   std::function<bool(const Action&, const Answer&)> on_action;
   std::string program = ::program(), drop_words;
   int closes = 0;  // its close button, pressed
+  std::vector<std::string> pages;  // "0 error a script's error: ...", "1 up": what became of Options.pages
   int turns = 0;  // of the loop
   bool ready = false, looked_at = false;
 
@@ -57,11 +61,12 @@ struct Launcher {
         [this](const std::string& q, const std::string& c) { answered.push_back(q + " " + c); }, [this](const std::string& w) { used.push_back(w); }, [this](bool yes) { looked_at = yes; }, [this] { ++closes; },
         [this](const std::string& code, const std::string& words) { failed = code, failed_words = words; },
         [this](const std::string& l) { log.push_back(l), l.find(": again") == std::string::npos && std::printf("    %s\n", l.substr(0, 300).c_str()); },
-        [this](const std::string& r) { answers.push_back(r); }}) {}
+        [this](const std::string& r) { answers.push_back(r); }, [this](size_t n) { pages.push_back(std::to_string(n) + " up"); },
+        [this](size_t n, const std::string& c, const std::string& w) { pages.push_back(std::to_string(n) + " " + c + " " + w); }}) {}
 
   Options options(const std::string& pages) {
     Options o;
-    o.program = program, o.pages = std::string(REKIT_SOURCE_DIR) + "/" + pages, o.data = std::string(REKIT_TEST_TMP) + "/data";
+    o.program = program, o.pages = {{std::string(REKIT_SOURCE_DIR) + "/" + pages, {}}}, o.data = std::string(REKIT_TEST_TMP) + "/data";
     o.title = "EXAMPLE", o.drop_words = drop_words, o.app_id = "re-setup-kit.window-test", o.hidden = true;
     return o;
   }
@@ -151,6 +156,28 @@ struct Launcher {
   }
 };
 constexpr char kExample[] = "docs/examples/launcher-page";
+
+using Files = std::map<std::string, std::string>;
+Files files_in(const fs::path& folder) {
+  Files all;
+  for (const auto& f : fs::recursive_directory_iterator(folder)) {
+    std::ifstream in(f.path(), std::ios::binary);
+    if (f.is_regular_file()) all[fs::relative(f.path(), folder).generic_string()].assign(std::istreambuf_iterator<char>(in), {});
+  }
+  return all;
+}
+// A package of these files, on the disk. page.json gets what a package's has to say.
+PageSet package(const std::string& name, Files files, int interface = 1) {
+  std::string start = "index.html";
+  if (const std::string& had = files["page.json"]; had.find("\"start\": \"") != std::string::npos) start = had.substr(had.find("\"start\": \"") + 10), start.resize(start.find('"'));
+  files["page.json"] = "{\"interface\": " + std::to_string(interface) + ", \"start\": \"" + start + "\"" + (files.count("questions.css") ? ", \"questions\": \"questions.css\"" : "") +
+                       ", \"pages\": \"example\", \"number\": 14, \"launcher\": \"3.0.0\"}";
+  std::vector<zip_maker::File> list;
+  for (const auto& [n, text] : files) list.push_back({n, text});
+  const std::string bytes = zip_maker::zip(list), at = std::string(REKIT_TEST_TMP) + "/" + name + ".zip";
+  std::ofstream(at, std::ios::binary) << bytes;
+  return {at, rekit::sha256_hex(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size())};
+}
 }  // namespace
 
 // The launcher's loop: it sleeps until there is something to do, and Chromium does its work meanwhile, on the Mac inside
@@ -379,11 +406,14 @@ TEST(window_says_what_is_wrong) {
 
 // A page can't get out: nothing is loaded, called, opened or saved but the launcher's own files, by itself or by a
 // player's click. What it tried is said.
-TEST(window_pages_stay_inside) {
+namespace {
+void stay_inside(bool packed) {
   Listener outside(18182);
   EXPECT(outside.ok());
   Launcher l;
-  l.window.open(l.options("tests/window/pages/limits"));
+  Options o = l.options("tests/window/pages/limits");
+  if (packed) o.pages = {package("limits", files_in(o.pages[0].at))};
+  l.window.open(o);
   l.give();
   l.window.picture("mw3/cover", std::string(REKIT_SOURCE_DIR) + "/tests/window/pages/limits/cover.png");
   l.window.begin();
@@ -392,7 +422,7 @@ TEST(window_pages_stay_inside) {
   const std::string got = l.eval("Object.entries(tried).filter(([k, v]) => !v.startsWith('refused')).map(([k, v]) => k + ' ' + v).join('; ')");
   if (got != "\"\"") std::printf("  got out: %s\n", got.c_str());
   EXPECT(got == "\"\"");
-  EXPECT(l.eval("Object.keys(tried).length") == "34");
+  EXPECT(l.eval("Object.keys(tried).length") == "34" && l.eval("window.writtenRan === undefined") == "true");
   EXPECT(l.eval("[document.getElementById('art').naturalWidth, document.getElementById('none').naturalWidth].join()") == "\"2,0\"");
   for (const char* link : {"#web", "#blank", "#file", "#mail", "#save", "#pick", "#post"}) EXPECT(l.press(link) == "true");
   EXPECT(l.eval("location.href") == "\"launcher://ui/limits.html\"");
@@ -412,6 +442,140 @@ TEST(window_pages_stay_inside) {
   l.window.close();
   EXPECT(outside.heard().empty());
   for (const std::string& h : outside.heard()) std::printf("  reached the outside: %s\n", h.c_str());
+}
+}  // namespace
+TEST(window_pages_stay_inside) { stay_inside(false); }
+TEST(window_pages_of_a_package_stay_inside) { stay_inside(true); }
+
+// A package's pages come from memory: read once, checked by its sum, there with their questions' style and their font also
+// when its file is gone and a game has run meanwhile.
+TEST(window_pages_of_a_package_come_from_memory) {
+  Launcher l;
+  Options o = l.options(kExample);
+  Files files = files_in(o.pages[0].at);
+  files["questions.css"] += "\n.ask { --ask-back: rgb(1, 2, 3); }";
+  const PageSet own = o.pages[0], packed = package("example", files);
+  o.pages = {packed, own};
+  EXPECT(l.window.open(o));
+  l.give(), l.window.begin();
+  EXPECT(l.ask("ready") == "true" && l.until([&] { return l.pages.size() == 1; }) && l.pages[0] == "0 up");
+  EXPECT(l.eval("document.getElementById('name').textContent") == "\"First Game\"" && l.errors.empty());
+  EXPECT(fs::remove(packed.at));
+  l.window.rest(true), l.until([] { return false; }, 1), l.window.rest(false);
+  EXPECT(l.ask("ready") == "true" && l.eval("document.getElementById('name').textContent") == "\"First Game\"");
+  const std::string question = R"({"id": "q", "title": "SURE?", "lines": [], "choices": [{"id": "a", "words": "YES"}], "start_on": "a", "back": "a"})";
+  EXPECT(l.window.ask(question) && l.ask("ready-over") == "true");
+  l.window.test("at over");
+  EXPECT(l.eval("getComputedStyle(document.querySelector('.ask')).backgroundColor") == "\"rgb(1, 2, 3)\"" && l.errors.empty());
+  EXPECT(l.pages.size() == 1);
+  l.nothing_failed();
+}
+
+// Each way pages don't come up, one after another in one window, and at last the launcher's own.
+TEST(window_pages_that_do_not_come_up_are_passed_over) {
+  Launcher l;
+  Options o = l.options(kExample);
+  const PageSet own = o.pages[0];
+  const std::string head = "<!doctype html><title>x</title>", button = "<button>PLAY</button>";
+  PageSet changed = package("changed", {{"index.html", head + button}});
+  std::ofstream(changed.at, std::ios::binary | std::ios::app) << " ";
+  const std::vector<std::pair<PageSet, std::string>> bad = {
+      {package("process", {{"index.html", head + "<p>x"}}), "ended the page's process ended"},  // ended below
+      {changed, "damaged its file isn't the one"},
+      {{std::string(REKIT_TEST_TMP) + "/none.zip", std::string(64, '0')}, "damaged its file can't be read"},
+      {package("interface", {{"index.html", head + button}}, 2), "pages the pages are written for interface 2"},
+      {package("start", {{"other.html", head + button}}), "pages page.json names index.html"},
+      {package("throws", {{"index.html", head + "<script src=a.js defer></script>" + button}, {"a.js", "launcher.nothing.there();"}}), "error a script's error: Uncaught TypeError"},
+      {package("syntax", {{"index.html", head + "<script src=a.js></script>" + button}, {"a.js", "const = ;"}}), "error a script's error: Uncaught SyntaxError"},
+      {package("promise", {{"index.html", head + "<script src=a.js></script>" + button}, {"a.js", "(async () => { await 0; throw new Error('mine'); })();"}}), "error a script's error: mine"},
+      {package("written", {{"index.html", head + "<script>1</script>" + button}}), "error a script is written in the page itself"},
+      {package("script", {{"index.html", head + "<script src=gone/a.js></script>" + button}}), "missing a file is missing: gone/a.js"},
+      {package("style", {{"index.html", head + "<link rel=stylesheet href=gone.css>" + button}}), "missing a file is missing: gone.css"},
+      {package("empty", {{"index.html", head + "<p>PLAY</p>"}}), "nothing there is nothing on it to press"},
+      {package("hidden", {{"index.html", head + "<link rel=stylesheet href=a.css>" + button}, {"a.css", "button { opacity: 0 }"}}), "nothing there is nothing on it to press"},
+      {package("covered", {{"index.html", head + "<link rel=stylesheet href=a.css>" + button + "<div></div>"}, {"a.css", "div { position: fixed; inset: 0; background: #000 }"}}), "nothing there"},
+      {package("hangs", {{"index.html", head + "<script src=a.js></script>" + button}, {"a.js", "for (;;) {}"}}), "late it wasn't there after 4 seconds"}};
+  o.pages.clear();
+  for (const auto& [set, why] : bad) o.pages.push_back(set);
+  o.pages.push_back(own);
+  EXPECT(l.window.open(o));
+  l.give();
+  EXPECT(l.ask("patience 20000 20000") == "true");
+  l.window.begin();
+  EXPECT(l.sees([&] { return l.eval("document.querySelector('p') !== null") == "true"; }, 15));
+  EXPECT(l.ask("patience 4000 700") == "true");
+  for (const Process& p : processes_of(program()))
+    if (p.renderer) end_process(p.pid);
+  EXPECT(l.until([&] { return l.pages.size() > bad.size() || !l.failed.empty(); }, 60));
+  for (size_t i = 0; i < bad.size(); ++i) {
+    const std::string got = i < l.pages.size() ? l.pages[i] : "nothing", want = std::to_string(i) + " " + bad[i].second;
+    if (got.rfind(want, 0)) std::printf("  \"%s\", not \"%s\"\n", got.c_str(), want.c_str());
+    EXPECT(got.rfind(want, 0) == 0);
+  }
+  EXPECT(!l.pages.empty() && l.pages.back() == std::to_string(bad.size()) + " up");
+  EXPECT(l.eval("document.getElementById('name').textContent") == "\"First Game\"");
+  l.on_action = [](const Action&, const Answer& answer) { return answer.give(ok("j1")), true; };
+  EXPECT(l.eval("(async () => (await launcher.ask('play', {game: 'one'})).job)()") == "\"j1\"" && l.actions.size() == 1);
+  EXPECT(l.ask("ready") == "true");  // the window was shown with these alone: once
+  l.nothing_failed();
+}
+
+// Up, and later its process ends again and again: the next, though the player has seen it. The last keep what they had: they
+// are loaded again, and then it is over.
+TEST(window_pages_whose_process_keeps_ending) {
+  Launcher l;
+  Options o = l.options(kExample);
+  o.pages.insert(o.pages.begin(), package("example", files_in(o.pages[0].at)));
+  EXPECT(l.window.open(o));
+  l.give(), l.window.begin();
+  EXPECT(l.ask("ready") == "true" && l.until([&] { return l.pages.size() == 1; }));
+  for (int i = 0; i < 8 && l.failed.empty(); ++i) {
+    const size_t said = l.errors.size();
+    for (const Process& p : processes_of(program()))
+      if (p.renderer) end_process(p.pid);
+    EXPECT(l.until([&] { return l.errors.size() > said; }));
+    if (i == 3) {
+      EXPECT(l.until([&] { return l.pages.size() == 3; }));
+      EXPECT(l.pages.size() == 3 && l.pages[1].rfind("0 ended", 0) == 0 && l.pages[2] == "1 up");
+    }
+    if (i < 7) EXPECT(l.ask("ready") == "true" && l.eval("document.getElementById('name').textContent") == "\"First Game\"");
+    if (i == 2) EXPECT(l.pages.size() == 1);
+  }
+  EXPECT(l.until([&] { return !l.failed.empty(); }) && l.failed == "ended");
+}
+
+// None comes up, the launcher's own neither: failed(), and the system's box takes over (window_plain_box).
+TEST(window_pages_none_of_which_comes_up) {
+  const fs::path own = fs::path(REKIT_TEST_TMP) / "own";
+  fs::create_directories(own);
+  std::ofstream(own / "page.json") << R"({"interface": 1})";
+  std::ofstream(own / "index.html") << "<!doctype html><script src=gone.js></script><p>x";
+  const std::string marker = std::string(REKIT_TEST_TMP) + "/data/window-opening";
+  Launcher l;
+  Options o = l.options(kExample);
+  o.pages = {package("bad", {{"index.html", "<!doctype html><script src=gone.js></script>"}}), {own.generic_string(), {}}};
+  const auto what = [&] {
+    std::string s;
+    return std::ifstream(marker) >> s, s;
+  };
+  EXPECT(l.window.open(o) && what() == "package");
+  l.give();
+  EXPECT(l.ask("patience 3000 500") == "true");
+  l.window.begin();
+  EXPECT(l.until([&] { return l.pages.size() == 1; }) && what() == "pages");  // the launcher's own from here on
+  EXPECT(l.until([&] { return !l.failed.empty(); }));
+  EXPECT(l.failed == "pages" && l.failed_words == "there is nothing on it to press" && l.pages.size() == 1 && l.pages[0].rfind("0 missing", 0) == 0 && !l.window.is_open());
+#if !defined(__APPLE__)
+  // A launcher that ended while it opened a package tries again: the keeper chooses other pages. While its own: not at once.
+  for (const char* left : {"package", "pages", ""}) {
+    std::ofstream(marker) << left << "\n";
+    l.failed.clear(), l.window.open(l.options(kExample)), l.window.tick();
+    EXPECT(l.failed == (std::string(left) == "package" ? "" : "last_time"));
+    l.window.close();
+  }
+  o.pages.clear(), l.window.open(o), l.window.tick();
+  EXPECT(l.failed == "pages");
+#endif
 }
 
 // Words can't become markup, by any way this Chromium has.
@@ -448,12 +612,12 @@ TEST(window_that_cannot_open_says_why) {
   EXPECT(why([](Options* o) { o->program += ".gone"; }) == "missing");
 #if defined(__APPLE__)
   EXPECT(why([](Options* o) { o->program = REKIT_SOURCE_DIR "/README.md"; }) == "start");  // Chromium itself once a process: the rest is the other systems'
-  EXPECT(why([](Options* o) { o->pages += "/none"; }) == "pages");
+  EXPECT(why([](Options* o) { o->pages[0].at += "/none"; }) == "pages");
 #else
   const std::string pages = std::string(REKIT_TEST_TMP) + "/pages";
   fs::create_directories(pages);
-  const auto page = [&](const std::string& json) { return std::ofstream(pages + "/page.json") << json, [pages](Options* o) { o->pages = pages; }; };
-  EXPECT(why([](Options* o) { o->pages += "/none"; }) == "pages");
+  const auto page = [&](const std::string& json) { return std::ofstream(pages + "/page.json") << json, [pages](Options* o) { o->pages = {{pages, {}}}; }; };
+  EXPECT(why([](Options* o) { o->pages[0].at += "/none"; }) == "pages");
   EXPECT(why(page("{")) == "pages");
   EXPECT(why(page(R"({"interface": 2, "start": "index.html"})")) == "pages");
   const auto self_as = [](Options* o) { o->program = self().string(); };
@@ -709,7 +873,7 @@ TEST(window_question_style) {
   fs::copy(fs::path(REKIT_SOURCE_DIR) / kExample, pages, fs::copy_options::recursive);
   Launcher l;
   Options o = l.options(kExample);
-  o.pages = pages.generic_string();
+  o.pages = {{pages.generic_string(), {}}};
   l.window.open(o), l.give(), l.window.begin();
   EXPECT(l.ask("ready") == "true");
   size_t asked = 0;
@@ -747,6 +911,27 @@ TEST(window_question_style) {
   looks(".ask { min-width: 3000px; }", "the box isn't all in the window");
   looks(".ask-choice { height: 1rem; padding: 0; flex: 0 0 5rem; overflow: hidden; }", "\"");
   looks(".ask { animation: in 1s 5s backwards; } @keyframes in { from { opacity: 0; } }", "it takes too long to open");
+  // The color of what is behind it, whatever way it is written; and what is readable stays.
+  looks(".ask-title { color: var(--ask-back); }", "\"UNINSTALL FIRST GAME?\" has the color of what is behind it", "same");
+  looks(".ask-choice { background: oklch(.95 0 0); color: #eee; }", "\"UNINSTALL\" has the color of what is behind it");
+  looks(".ask-line { color: #333; }", "\"Removes this folder:\" has the color");
+  looks(".ask-title { opacity: .45; color: #888; }", "\"UNINSTALL FIRST GAME?\" has the color");
+  looks(".ask { background: linear-gradient(#e6e9ee, #ddd); }", "\"UNINSTALL FIRST GAME?\" has the color");
+  looks(".ask-choice { background: linear-gradient(#111, #444); } [data-choice=no] { background: #fff; color: color-mix(in srgb, black 80%, white); }", "", "light");
+  looks("body { background: none; } .ask { background: #0008; }", "\"UNINSTALL FIRST GAME?\" has the color");  // the page under it may be white
+  // Turned, mirrored, blurred, run together.
+  looks(".ask-title { transform: scaleX(-1); }", "\"UNINSTALL FIRST GAME?\" is turned");
+  looks("[data-choice=all] .ask-words { display: inline-block; rotate: 180deg; }", "\"UNINSTALL AND REMOVE GAME FILES\" is turned");
+  looks("body { transform: rotate(180deg); }", "\"UNINSTALL FIRST GAME?\" is turned");
+  looks("[data-choice=no] .ask-words { display: inline-block; rotate: y 180deg; }", "\"KEEP IT\" is turned");
+  looks(".ask-title { transform: skewX(-8deg); } .ask-choice { scale: .95; }", "");
+  looks("[data-choice=no] { letter-spacing: -.5em; }", "\"KEEP IT\" can't be read");
+  looks(".ask-text { width: 9rem; } .ask-line { line-height: .1; }", "\"");
+  looks("html, body, .ask, .ask-words { filter: blur(20px) !important; mix-blend-mode: difference !important; } .ask-title { writing-mode: vertical-rl !important; }", "", "blur");  // the base's rules win
+  EXPECT(shows(l, uninstall()) && l.eval("[...document.querySelectorAll('html, body, .ask, .ask-words')].every(e => getComputedStyle(e).filter === 'none' && getComputedStyle(e).mixBlendMode === 'normal')") == "true");
+  rest(l), l.ask("key Escape");
+  EXPECT(l.until([&] { return l.answered.size() == asked + 1; }));
+  asked = l.answered.size();
   l.ask("slow 1500");
   looks("", "it took over a second");
   l.ask("slow 0");

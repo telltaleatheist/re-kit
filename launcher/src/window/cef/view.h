@@ -37,6 +37,7 @@ class View : public CefClient,
   void close();
   void rest();  // the page is closed; the window stays, with the page's last picture
   void back();
+  void again(const std::string& first);  // other pages, in a browser of their own
   void covered(bool yes);  // something is over it: the keyboard isn't its own
   void focus();            // the keyboard is its own
   void sized();            // the window was: what is over it follows
@@ -103,7 +104,8 @@ class View : public CefClient,
   bool own(const std::string& url) const { return url.rfind(site_, 0) == 0; }
 
   Host* const host_;
-  const std::string site_, first_;
+  const std::string site_;
+  std::string first_;
   CefMessageRouterBrowserSide::Handler* handler_;
   const bool over_;
   bool covered_;  // it takes no keyboard: something is over it, or it hasn't drawn yet

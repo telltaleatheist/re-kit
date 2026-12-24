@@ -19,8 +19,9 @@ namespace rekit::window {
 CefMessageRouterConfig router_config();   // the same in the page's process
 
 struct Hello {  // the launcher's first line
-  std::string pages, data, title, app_id, icon, start;
-  std::string questions, drop;  // page.json's stylesheet for questions; what is said while a file is dragged over, "" when none is taken
+  std::string data, title, app_id, icon;
+  std::string drop;  // what is said while a file is dragged over, "" when none is taken
+  std::vector<std::pair<std::string, std::string>> pages;  // best first: a folder, or a package and its sum
   int width = 1280, height = 720;
   bool hidden = false;
 };
@@ -64,6 +65,10 @@ class Host : public CefMessageRouterBrowserSide::Handler {
   // the page's (view.cc)
   void front(bool yes);
   void ready(bool over);  // it has been drawn
+  // The pages it is at can't be used: the next, or failed(). Also once they are up, when their process keeps ending.
+  void next_pages(const std::string& code, const std::string& words);
+  bool up() const { return up_; }
+  bool last_pages() const { return at_ + 1 >= o_.pages.size(); }
   void sized();
   void look();  // the player looks at the window
   CefRefPtr<View> view() const;
@@ -77,6 +82,11 @@ class Host : public CefMessageRouterBrowserSide::Handler {
  private:
   friend class Tool;  // test_tool.cc
   struct Asked { int64_t query; CefRefPtr<Callback> callback; };
+  bool use_pages();  // o_.pages[at_], or the first after it that can be read; false: none, and it has been said why
+  void begin_pages();
+  void too_late(int tries, bool drawn);
+  void came_up();
+  void show();
   void flush();
   void put_over(const std::string& json, std::function<void(const std::string& answer)> then);
   void take_over();
@@ -89,6 +99,11 @@ class Host : public CefMessageRouterBrowserSide::Handler {
   const Say say_;
   Hello o_;
   std::unique_ptr<Pages> pages_;
+  size_t at_ = 0;           // of o_.pages
+  std::string start_;       // their first page
+  bool up_ = false, drew_ = false, changing_ = false;  // changing_: the next ones are about to be opened
+  int tries_ = 0;           // counts the pages opened, so that a timer knows whose it is
+  int up_ms_ = 20000, nothing_ms_ = 3000;
   CefRefPtr<View> view_;
   std::unique_ptr<Over> over_;
   std::string question_;  // its number; "" while what is over the page is a place to drop, or nothing

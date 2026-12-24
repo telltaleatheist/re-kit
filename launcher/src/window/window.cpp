@@ -64,14 +64,20 @@ bool Window::open(const Options& o) {
   std::error_code ec;
   if (!std::filesystem::exists(std::filesystem::path(std::u8string(o.program.begin(), o.program.end())), ec)) return fail("missing", "a part of the launcher is missing: " + o.program), false;
   opening_ = o.data + "/window-opening";
-  if (std::filesystem::exists(std::filesystem::u8path(opening_), ec)) return fail("last_time", "the launcher ended while its window was opening, the last time"), opening(false), false;
+  if (o.pages.empty()) return fail("pages", "the launcher has no pages"), false;
+  pages_ = o.pages, at_ = 0;
+  // A package that was being opened: the keeper has noted it and chosen again (docs/plan-launcher-pages.md, 3.4).
+  std::string was;
+  if (std::ifstream(std::filesystem::u8path(opening_)) >> was, was != "package" && std::filesystem::exists(std::filesystem::u8path(opening_), ec)) return fail("last_time", "the launcher ended while its window was opening, the last time"), opening(false), false;
   opening(true);
   std::string words;
   link_ = make_link();
   if (!link_->start(o, in_.get(), &words)) return link_.reset(), in_->reset(), opening(false), fail("start", words), false;
   answers_ = std::make_shared<Answers>(), answers_->wakes = in_.get();
   hello_by_ = now() + kHelloSeconds;
-  link_->send("hello " + std::to_string(kFace) + " {\"pages\":" + text_of(o.pages) + ",\"data\":" + text_of(o.data) + ",\"title\":" + text_of(o.title) + ",\"app_id\":" + text_of(o.app_id) +
+  std::string pages;
+  for (const PageSet& p : o.pages) pages += (pages.empty() ? "" : ",") + ("{\"at\":" + text_of(p.at) + ",\"sha256\":" + text_of(p.sha256) + "}");
+  link_->send("hello " + std::to_string(kFace) + " {\"pages\":[" + pages + "],\"data\":" + text_of(o.data) + ",\"title\":" + text_of(o.title) + ",\"app_id\":" + text_of(o.app_id) +
                   ",\"icon\":" + text_of(o.icon) + ",\"drop\":" + text_of(o.drop_words) + ",\"width\":" + std::to_string(o.width) + ",\"height\":" + std::to_string(o.height) + ",\"hidden\":" + (o.hidden ? "true" : "false") + "}",
               {});
   return true;
@@ -93,7 +99,7 @@ void Window::opening(bool yes) {
   std::error_code ec;
   const std::filesystem::path file = std::filesystem::u8path(opening_);
   if (opening_.empty()) return;
-  if (yes) std::filesystem::create_directories(file.parent_path(), ec), std::ofstream(file) << "\n";
+  if (yes) std::filesystem::create_directories(file.parent_path(), ec), std::ofstream(file) << (pages_[at_].sha256.empty() ? "pages\n" : "package\n");
   else std::filesystem::remove(file, ec), opening_.clear();
 }
 
@@ -195,7 +201,7 @@ void Window::tick() {
 void Window::line(const std::string& whole) {
   std::string_view rest = whole;
   const std::string_view what = word(&rest);
-  if (hello_by_ > 0 && what != "log" && what != "failed") {  // the first thing it says is who it is
+  if (hello_by_ > 0 && what != "log" && what != "failed" && what != "passed") {  // the first thing it says is who it is
     if (what != "hello" || word(&rest) != std::to_string(kFace)) return fail("version", "the window is from another version of the launcher");
     hello_by_ = 0;
     if (handlers_.log) handlers_.log("window: open, " + std::string(rest));
@@ -224,6 +230,17 @@ void Window::line(const std::string& whole) {
     if (handlers_.using_ && (rest == "keys" || rest == "mouse")) handlers_.using_(std::string(rest));
   } else if (what == "drawn") {
     opening(false);
+  } else if (what == "up" || what == "passed") {
+    const size_t n = std::strtoul(std::string(word(&rest)).c_str(), nullptr, 10);
+    if (n >= pages_.size()) return fail("protocol", "the window named pages it wasn't given");
+    if (what == "up") {
+      if (handlers_.up) handlers_.up(n);
+      return;
+    }
+    const std::string code(word(&rest));
+    if (at_ = std::min(n + 1, pages_.size() - 1); !opening_.empty()) opening(true);
+    if (handlers_.log) handlers_.log("window: pages passed over (" + code + "): " + std::string(rest));
+    if (handlers_.passed) handlers_.passed(n, code, std::string(rest));
   } else if (what == "handle") {
     handle_ = std::strtoull(std::string(rest).c_str(), nullptr, 10);
   } else if (what == "close") {

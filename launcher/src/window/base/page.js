@@ -101,12 +101,34 @@
       return answer;
     },
   });
+  // What went wrong while it opened: a script of its own that ended in an error, one that isn't there, or a stylesheet.
+  let up = false;
+  const file = url => (url || "").replace(/^launcher:\/\/ui\//, "");
+  const bad = (code, words) => up || send(`bad ${code} ${words}`);
+  addEventListener("error", e => {
+    if (e.target instanceof HTMLScriptElement || (e.target instanceof HTMLLinkElement && e.target.relList.contains("stylesheet"))) bad("missing", `a file is missing: ${file(e.target.src || e.target.href)}`);
+    else if (e instanceof ErrorEvent) bad("error", `a script's error: ${e.message} (${file(e.filename)}:${e.lineno})`);
+  }, true);
+  addEventListener("unhandledrejection", e => bad("error", `a script's error: ${e.reason?.message ?? e.reason}`));
+  addEventListener("securitypolicyviolation", e => e.blockedURI === "inline" && /^script-src/.test(e.effectiveDirective) && bad("error", `a script is written in the page itself, not in a file (line ${e.lineNumber})`));
+  // Whether there is something to press, on the screen and with nothing over it.
+  const pressable = () => things().some(e => {
+    const r = e.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
+    if (r.width < 4 || r.height < 4 || x < 0 || y < 0 || x >= innerWidth || y >= innerHeight || !e.checkVisibility({opacityProperty: true, visibilityProperty: true})) return false;
+    const on = document.elementFromPoint(x, y);
+    return on && (e.contains(on) || on.contains(e));
+  });
+
   query({request: `listen ${at}`, persistent: true, onSuccess: message => take(JSON.parse(message)), onFailure: () => {}});
 
   // Drawn: its fonts and pictures are in and two frames have gone by. The window shows itself then.
   addEventListener("load", async () => {
     await document.fonts.ready;
     await Promise.all([...document.images].map(i => i.decode().catch(() => {})));
-    requestAnimationFrame(() => requestAnimationFrame(() => send("ready")));
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      send("ready");
+      const look = () => pressable() ? (up = true, send("up")) : setTimeout(look, 100);
+      look();
+    }));
   });
 }

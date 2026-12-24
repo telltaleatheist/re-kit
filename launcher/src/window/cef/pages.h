@@ -1,11 +1,12 @@
 #pragma once
-// launcher://ui/<file>: the launcher's own pages. launcher://art/<name>: the pictures the launcher named. Nothing else.
+// launcher://ui/<file>: the launcher's own pages, from a folder or from a package in memory. launcher://art/<name>: the pictures the launcher named. Nothing else.
 #include <map>
 #include <mutex>
 #include <set>
 #include <string>
 
 #include "include/cef_scheme.h"
+#include "pages/package.h"
 
 namespace rekit::window {
 
@@ -19,8 +20,10 @@ void register_scheme(CefRawPtr<CefSchemeRegistrar> registrar);  // in every proc
 // What the pages are served from. Read on Chromium's own thread, written on the window's.
 class Pages {
  public:
-  Pages(std::string folder, std::string questions) : folder_(std::move(folder)), questions_(std::move(questions)) {}
   void serve();  // once Chromium has started
+  // These from now on: a folder, or a package's files (then `folder` is empty). `questions`: their stylesheet for questions.
+  void use(std::string folder, std::map<std::string, std::string> files, std::string questions);
+  bool file(const std::string& path, std::string* bytes);  // one of theirs; false: there is none
 
   void picture(const std::string& name, const std::string& file);
   void state(const std::string& part, const std::string& json);
@@ -32,16 +35,16 @@ class Pages {
   void question(const std::string& json);
   std::string ask_script();  // ask.js, with the question in it
   int slow_ms = 0;  // a test's: how long that stylesheet takes
-  const std::string& questions() const { return questions_; }  // the launcher's stylesheet for them
+  std::string questions();  // the launcher's stylesheet for them
 
   std::string file_of(const std::string& name);  // a picture's
   std::string start_script();                    // page.js, with the state in it
-  const std::string& folder() const { return folder_; }
 
  private:
   std::string whole();
-  const std::string folder_, questions_;
   std::mutex m_;
+  std::string folder_, questions_;
+  std::map<std::string, std::string> files_;
   int n_ = 0;
   std::map<std::string, std::string> parts_, pictures_;
   std::string question_ = "null";

@@ -167,6 +167,16 @@ void View::back() {
   if (view_) view_->RequestFocus();
 }
 
+void View::again(const std::string& first) {
+  first_ = first, ended_.clear();
+  if (closing_ || away_) return;
+  const CefRefPtr<CefBrowser> old = std::exchange(browser_, nullptr);
+  if (view_) window_->RemoveChildView(view_), view_ = nullptr;  // its browser ends with it
+  else if (old) old->GetHost()->CloseBrowser(true);
+  put_page();
+  if (view_ && !covered_) view_->RequestFocus();
+}
+
 void View::show() {
   if (window_ && !window_->IsVisible() && !host_->ending()) window_->Show(), view_ ? view_->RequestFocus() : void();
 }
@@ -290,7 +300,7 @@ bool View::OnRenderProcessUnresponsive(CefRefPtr<CefBrowser>, CefRefPtr<CefUnres
 
 void View::OnRenderProcessTerminated(CefRefPtr<CefBrowser> b, TerminationStatus, int code, const CefString& text) {
   router_->OnRenderProcessTerminated(b);
-  if (host_->ending() || closing_ || away_) return;
+  if (host_->ending() || closing_ || away_ || !browser_ || !browser_->IsSame(b)) return;
 #if !defined(OS_WIN)
   if (WIFEXITED(code)) code = WEXITSTATUS(code);  // as waitpid() has it
 #endif
@@ -300,7 +310,7 @@ void View::OnRenderProcessTerminated(CefRefPtr<CefBrowser> b, TerminationStatus,
   int lately = 0;
   for (const double t : ended_) lately += now() - t < 60;
   Host::page_error("the page's process ended (" + std::to_string(code) + ", " + text.ToString() + ")");
-  if (lately > 3) return Host::failed("ended", "the page keeps failing");
+  if (lately > 3 || (!host_->up() && !host_->last_pages())) return host_->next_pages("ended", lately > 3 ? "the page keeps failing" : "the page's process ended while it opened");
   CefPostTask(TID_UI, base::BindOnce([](CefRefPtr<CefBrowser> browser) { browser->Reload(); }, b));
 }
 

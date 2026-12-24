@@ -14,9 +14,16 @@ namespace rekit::window {
 constexpr int kFace = 1;       // the lines' version: a window of another one is refused
 constexpr int kInterface = 1;  // the pages' (docs/plan-launcher-pages.md, 2.11)
 
+// The launcher's pages: a folder with page.json; or, with `sha256`, a package (pages/package.h), used only when that is the
+// sum of its bytes as the window reads them.
+struct PageSet {
+  std::string at, sha256;
+};
+
 struct Options {
   std::string program;  // the window program; the Mac: the library
-  std::string pages;    // the launcher's own pages: a folder with page.json
+  // Best first. One that doesn't come up is passed over for the next, in the same window; the last are the launcher's own.
+  std::vector<PageSet> pages;
   std::string data;     // the folder the window may write in
   std::string title;    // the window's
   std::string app_id;   // whose taskbar button it is: the launcher's AppUserModelID, its app id on Linux
@@ -64,6 +71,11 @@ struct Handlers {  // called inside tick() alone
   std::function<void(const std::string& code, const std::string& words)> failed;
   std::function<void(const std::string& line)> log;
   std::function<void(const std::string& reply)> test;  // a test build's window alone
+  // Options.pages' n-th came up: drawn, no script failed or missing, and something to press. Or it was passed over for the
+  // next, also later when its process keeps ending. error | missing | nothing | late | ended | damaged | pages (its
+  // page.json, or what is in it). When the last doesn't come up either: failed().
+  std::function<void(size_t n)> up;
+  std::function<void(size_t n, const std::string& code, const std::string& words)> passed;
 };
 
 class Link;
@@ -122,6 +134,8 @@ class Window {
   unsigned long long handle_ = 0;
   std::string failed_code_, failed_words_;
   void opening(bool yes);
+  std::vector<PageSet> pages_;  // Options.pages; at_: the one it is at
+  size_t at_ = 0;
   std::string opening_;   // a file that is there until the page has been drawn: the launcher may end with its window (Mac)
   double hello_by_ = 0;  // when it has to have answered by; 0: it has
 };

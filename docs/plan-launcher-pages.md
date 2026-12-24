@@ -791,7 +791,9 @@ A line in the signed games list, beside `latest` and `next`:
 "launcher": {"latest": {...}, "next": {...},
   "pages": [{"number": 14, "launcher": "3.0.0", "file": "battletech-pages-14.zip", "size": 412345, "sha256": "...",
              "sig": ["..."],                      // the zip's own signature, a line for each key
-             "urls": ["https://reverse-engineered.com/launcher/pages/battletech-pages-14.zip", "https://github.com/..."]}]}
+             "urls": ["https://reverse-engineered.com/launcher/pages/battletech-pages-14.zip",
+                      "https://github.com/<owner>/mw3-re/releases/download/launcher-pages/battletech-pages-14.zip",
+                      "https://<mirror>/<owner>/mw3-re/releases/download/launcher-pages/battletech-pages-14.zip"]}]}
 ```
 
 - **Why the list and not a file of its own:** the list is already signed, asked for at the start and every four hours, on
@@ -801,11 +803,21 @@ A line in the signed games list, beside `latest` and `next`:
   before it is published: `check_old_launchers_take.py --field pages`.
 - **Up to four entries,** for pages that need a newer launcher: older launchers go on getting theirs. A bad entry is left
   out and the rest of the list kept.
-- **Addresses:** up to four, https, asked in order. The sum decides, so an address needs no trust. First the site, then
-  GitHub, then the mirror.
-- **GitHub and the mirror have them as releases of a small repo of their own** (`launcher-pages`, tags `battletech-14` and
-  `retro-3`). Not as releases of mw3-re: launchers up to 2.5.3 see only its newest 40, and pages would push the step
-  release out (decision 1064). Not as files in mw3-re: every version would stay in its history for good.
+- **Addresses:** up to four, https, asked in order. The sum decides, so an address needs no trust. **First the site, then
+  mw3-re on GitHub, then the mirror's copy of mw3-re** (decided by the owner; no repo of its own).
+- **In mw3-re, one standing release holds every package as a file:** the fixed tag `launcher-pages`, marked as a prerelease.
+  A release for each package would push the step release out of the newest 40, all that launchers up to 2.5.3 see (decision
+  1064), and files in the repo would stay in its history for good. What was checked, 2026-12-24:
+
+| | |
+|---|---|
+| Is it taken for a launcher? | No. Every released launcher that looks for updates (1.1.0 to 2.7.0) passes over prereleases, and takes only tags of `v` and three numbers. Read in the code of each; run in the rehearsal (3.8) |
+| Is it in WHAT'S NEW? | No: prereleases are left out there too, in each version that has it (from 2.2.0) |
+| Its place in GitHub's list | Set by the date of the commit its tag is on, not by when it was published or got a file. GitHub documents that date (`created_at`), not the order; the order is what public repos show. One there has a standing release from 2019 on a commit from 2017, gets files daily, and is last of 64. **So the tag goes on mw3-re's first commit:** then it is last, and takes none of the 40 places. `publish` refuses when it is on another commit, or the release isn't a prerelease |
+| Does the mirror get files added later? | Yes. Its sync compares the files of a kept release at every run. Run with stand-ins: five packages one after another, each arrived and the earlier ones stayed. It keeps the files of the newest two releases of each kind of tag, and this tag is a kind of its own, so the launcher's two aren't touched. It runs every six hours, so a publish starts it at once, as a release does |
+| Can files be added to a published release? | Yes, as long as GitHub's "immutable releases" stays off for mw3-re. It is off |
+| Is it left out of the download counts? | **No.** The site adds up every file of mw3-re but the `SHA256SUMS`, and takes a `.zip` for a Windows download. Before the first package is published it has to leave out `*-pages-<n>.zip` and its `.sig`, in the totals, by day and by system |
+
 - **Each launcher has its own** by its own list. Retro's needs two things first: a signing key in its `family.json`
   (`keys` is empty, so it takes no fetched list at all today) and its list on the site.
 
@@ -870,7 +882,8 @@ once a page has drawn. Chromium isn't started again.
 - **Given up on** lasts until the launcher itself is updated, or a package with a newer number comes.
 - **A note, `trying`, is written before a package is opened** and taken away once it is up. It catches the case where the
   launcher ends with its window (Mac). If the note can't be written, the app's own pages are used.
-- **The app's own pages are never given up on.** If they fail too, today's system box comes (`window_failed`).
+- **The app's own pages are never given up on.** They are shown as soon as they have drawn, their errors are only said, and they
+  have the whole 20 seconds to show something to press. If they fail too, today's system box comes (`window_failed`).
 - **`last_time`** (window-opening, launcher-window.md) no longer stops the first try when a package was being opened:
   the note already says what to avoid.
 - **What can't be noticed:** a page that comes up but where, say, the UPDATE button does nothing. For that there is a newer
@@ -901,7 +914,7 @@ copy it is where `catalog/` is.
 
 | | |
 |---|---|
-| No connection | The kept pages, else the app's own. Nothing waits for the network |
+| No connection, or blocked for good | The kept pages, else the app's own, which every launcher ships with. Nothing waits for the network (below) |
 | A full disk | The room is looked at first. A failed write removes its own part, changes nothing else, and is tried again when the list is next fetched |
 | A damaged zip | Removed; the last good or the app's own; fetched again |
 | `pages.json` lost or damaged | Every kept package counts as untried |
@@ -909,6 +922,20 @@ copy it is where `catalog/` is.
 | The data folder is moved, or its drive goes away | The open window has its pages in memory. A move first stops a fetch, and the kept zips are copied with the rest |
 | Two launchers | Each reads into memory, so neither can take pages from the other. A lock covers fetching and removing: the second does without. `trying` is a folder with the note and a lock, so an open launcher isn't taken for a crash; the second one then takes only what has come up before |
 | The launcher closes during a fetch | The fetch stops at once, as every other does |
+
+**With no internet at all,** also when a player has blocked the launcher for good: the window comes up at once with the pages it
+has, with no error box and no wait, installed games can be played, and the state says `online: false`. No answer at all takes longer to
+notice than a refusal, so the start may not depend on either. Named tests, on the three systems, from a first start on:
+`launcher_with_every_address_refused` and `launcher_with_every_address_silent` (3.8).
+
+**Battle.net's app, to compare** (looked up 2026-12-24; only what is public):
+- Its offline mode is chosen by the player at the login, for some games, and needs a login from time to time
+  ([Blizzard's support](https://support.blizzard.com/en/article/2862), as a search shows it; the page itself asks for a login).
+  Ours has no login, so there is nothing to choose: it just works.
+- A player reports UPDATE in place of PLAY while offline, for a game that was up to date
+  ([Blizzard's forum](https://us.forums.blizzard.com/en/starcraft/t/no-longer-can-play-starcraft-without-internet-connection/3091)).
+  To do better: with no connection an installed game always has PLAY. The two tests look for it.
+- How it keeps its pages isn't documented anywhere I found, so nothing here is taken from it.
 
 **The switch "update the launcher by itself"** (decided): when it is off, no pages are fetched either. They are offered with UPDATE
 ALL. Pages are code, and a player who said no to updates means that too.
@@ -934,7 +961,7 @@ ALL. Pages are code, and a player who said no to updates means that too.
 | `pack <folder>` | Checks names, types and limits, and that no page has inline script or a web address to load from. Writes the zip; the same files give the same bytes. Refuses a number that is already out |
 | `check <zip>` | Runs it on **the oldest launcher it names** and the newest, and keeps the result with the zip's sum. Once on each system |
 | `sign <zip>` | With `sign.py`'s keys. The lead's |
-| `publish <zip>` | Refuses without a good check from all three systems. Puts the file on its addresses, fetches it back from each and compares; only then writes the entry into `games.json`. The list goes out as always (`publish_catalog.py`). First it says who sees what (below) |
+| `publish <zip>` | Refuses without a good check from all three systems. Puts the file and its `.sig` on the site and into mw3-re's standing release, starts the mirror's sync, fetches it back from each address and compares; only then writes the entry into `games.json`. The list goes out as always (`publish_catalog.py`). First it says who sees what (below) |
 | `released <version> <page.json>` | After a launcher's release: notes the pages it has in it |
 | `take-back <n>` | Makes a new package, with the next number, from the pages before `<n>`. `launcher` stays `<n>`'s, so it wins wherever `<n>` did. Then `check`, `sign` and `publish` as for any other |
 
@@ -983,13 +1010,15 @@ Everything new is in the kit: `launcher/src/pages/` (a part of its own, no SDL, 
 | 2 | The list's `pages` | Good, bad and too many entries; an older launcher's reading (hub) | the three; released launchers: Mac |
 | 3 | The package and the keeper: check, keep, choose, `trying`, giving up, locks | Every row of 3.3 to 3.5, with made-up versions, a test key, a revoked key, a full disk, a folder that can't be written, two at once | the three |
 | 4 | The window: a list of pages, zips from memory, up or passed over, the questions' new guards | Each way of not coming up; the limits on a package; the file removed or changed while open, then back from a game; a style for each row of the table in 3.4; all pages failing: the system box, and UPDATE from it | the three, hidden |
-| 5 | Fetching: a thread of its own, stopped at a quit or a move | Stand-in server: wrong sum, too large, stops halfway, first address down | the three |
+| 5 | Fetching: a thread of its own, stopped at a quit or a move | Stand-in server: wrong sum, too large, stops halfway, first address down; every address refused, and every one silent: the keeper's pages are there at once, and a quit doesn't wait | the three |
 | 6 | `--check-pages`, `--own-pages` | The example page, one with a missing action, one with a script's error, one whose style hides a question | the three |
-| 7 | `pages.py` | Each refusal; the same bytes twice; `take-back` wins over what it takes back; 3.1.0 with its own pages for 3.1.0, and a later package that names 3.0.0: refused, and taken when told so | Mac; `check` on the three |
-| 8 | The calls from the launcher (below) | A whole run: list, fetch, next start, bad package, taken back | the three, hidden |
+| 7 | `pages.py` | Each refusal; the same bytes twice; the standing release's tag on another commit, or no prerelease: refused; `take-back` wins over what it takes back; 3.1.0 with its own pages for 3.1.0, and a later package that names 3.0.0: refused, and taken when told so | Mac; `check` on the three |
+| 8 | The calls from the launcher (below) | A whole run: list, fetch, next start, bad package, taken back; `launcher_with_every_address_refused` and `launcher_with_every_address_silent` (3.5) | the three, hidden |
 
 A rehearsal comes last, before 3.0.0 is published: a real package for each launcher, signed with a test key, onto the
-finished 3.0.0 on the three systems, then a bad one and its taking back. Each new test gets a break that shows it fails.
+finished 3.0.0 on the three systems, then a bad one and its taking back. And two released launchers, 2.7.0 and the oldest that
+looks for updates and still runs (from 1.1.0 on), with a made-up GitHub list that has the standing release **first**: neither
+may offer it, show it in WHAT'S NEW or miss the real newest launcher. Each new test gets a break that shows it fails.
 
 **What I need from launcher.cpp and the core** (not mine; one small commit once BT-215 is done):
 1. Before the window opens: ask the keeper for the pages in order, for `Options.pages`.
@@ -1004,8 +1033,8 @@ Commits 1 to 7 don't wait for it. Commit 4 changes what `Options.pages` is, befo
 
 ### 3.9 Open
 
-1. **The repo `launcher-pages`** on GitHub and the mirror: asked of the owner. The addresses are a list, so everything works with
-   the site alone.
+1. **Before the first package:** the site's counts must leave the packages out, live (3.2; a story of its own). The standing
+   release is made with the first real package, by the one who publishes it.
 2. **Retro's key:** the same as BattleTech's or its own. Keys are per launcher in `family.json`, and a package names its
    launcher, so either works.
 3. **To try first:** whether 20 seconds is enough on a slow computer at a first start with a virus scanner. A wrong

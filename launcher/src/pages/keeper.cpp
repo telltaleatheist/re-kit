@@ -145,7 +145,7 @@ std::vector<Keeper::Kept> Keeper::read_kept() {
     if (!zip || !sig || signed_by(*zip, *sig, s_.keys).empty()) continue;
     Package p;
     std::string why;
-    if (!read_package(*zip, &p, &why) || p.about.number != number || p.about.name != s_.name || p.about.interface > s_.interface || !usable(number, p.about.launcher)) continue;
+    if (!read_package(*zip, &p, &why) || p.about.number != number || p.about.name != s_.name || p.about.interface_no > s_.interface_no || !usable(number, p.about.launcher)) continue;
     Kept k;
     k.number = number, k.launcher = p.about.launcher, k.at = i->path().string();
     k.sha256 = sha256_hex(reinterpret_cast<const uint8_t*>(zip->data()), zip->size());
@@ -280,7 +280,7 @@ std::string Keeper::take(const LauncherPages& e, const std::string& zip) {
   Package p;
   bool good = read_package(zip, &p, &why);
   if (good && (p.about.number != e.number || p.about.launcher != e.launcher || p.about.name != s_.name)) good = false, why = "its page.json is not what the list says";
-  if (good && p.about.interface > s_.interface) good = false, why = "written for interface " + std::to_string(p.about.interface);
+  if (good && p.about.interface_no > s_.interface_no) good = false, why = "written for interface " + std::to_string(p.about.interface_no);
   if (!good) return give_up(k, "not a good package: " + why), save(), why;  // the right file, so it won't get better
   std::error_code ec;
   fs::create_directories(s_.dir, ec);
