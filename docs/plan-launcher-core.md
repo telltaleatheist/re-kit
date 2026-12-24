@@ -4,7 +4,7 @@ How launcher.cpp comes apart into a core that knows no screen, no window and no 
 launcher fit to release. The core offers the data, actions and events of plan-launcher-pages.md (called "the interface"
 here). Three things stand on it: today's RmlUi screens, web pages if they come, and the terminal commands (BT-192).
 
-Written from b7db32f with BT-174, BT-175 and BT-176 about to land. Code is named by function.
+Written from the kit's main at 9657aaa, with BT-174, BT-175 and BT-176 in it. Code is named by function.
 
 ## 1. The shape
 
@@ -103,9 +103,9 @@ BT-177 and BT-178 own these. Step 3 and on should come after BT-177, so the core
 
 ## 2. The steps
 
-Before the first: BT-174, BT-175 and BT-176 in main (they touch the same functions). **Steps 1 and 2 (BT-194, BT-195)
-then start at once,** whatever is decided about web pages (the owner). Step 3 and on wait for that decision and for
-BT-177 (8 points already on it). BT-178 can come at any time.
+BT-174, BT-175 and BT-176, which touch the same functions, are in main. **Steps 1 and 2 (BT-194, BT-195) start at
+once,** whatever is decided about web pages (the owner). Step 3 and on wait for that decision and for BT-177 (8 points
+already on it). BT-178 can come at any time.
 
 Every step moves code behind today's RmlUi screens and is released, or not, like any other change. In all of them:
 `layout()`, `model()` and `activate()` shrink; the screens' pictures stay the same byte for byte (tools/launcher/shots.sh
@@ -115,7 +115,7 @@ in the hub); log lines stay.
 
 | No. | What moves | Guard | Risk | Points |
 |---|---|---|---|---|
-| 1 | **Dead code out (BT-194).** `setup_only`, `pm`, `choose_again`, `kPatch`, `kGameBack`, `kGameRemove`, `movies_to_convert`, question 5. The check variables' presses (in `run()` and spread around) go into a file of their own | All pictures; the whole launcher file once | Low. A check that quietly used one | 3 |
+| 1 | **Dead code out (BT-194).** `setup_only`, `pm`, `choose_again`, `kPatch`, `kGameBack`, `kGameRemove`, `movies_to_convert`, question 5. The check variables' presses (in `run()` and spread around) go into a file of their own | All pictures; the launcher tests that reach what moved | Low. A check that quietly used one | 3 |
 | 2 | **The state, written out (BT-195).** The interface's types, `Launcher` fills them each time something changes, a JSON writer, a check variable that saves it. Nothing reads it yet but tests. The table of sentences starts here; each later step moves its own into it. Codes for sentences not moved yet are left out | New: the state beside what each screen shows, for every picture | Low; finds the interface's mistakes early | 5 |
 | 3 | **Small parts:** Kept (settings, notes seen, the store) and Counts. The clock | settings_gear_panel, whats_new_*, sends_its_report, counts_updates, `launcher_settings_*` | Low | 3 |
 | 4 | **Games.** What is installed and what each game says, with asks through the inbox. No fixed number of games | family_cards, page_lists_its_game_files, never_plays_an_unread_status, sees_a_game_removed_while_open, asks_together, says_an_unknown_status_is_not_older | Medium: many functions read these arrays | 5 |

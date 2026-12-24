@@ -8,9 +8,9 @@ offer it, the steps and the open questions are in plan-launcher-core.md. An exam
 The interface doesn't depend on Chromium. The screens drawn by RmlUi today, a web page and a terminal command can all
 stand on it, so it is worth having whatever is decided about web pages.
 
-Written from the kit's main at b7db32f, plus three branches about to land: BT-174 (uninstalls and mending never delete
-the player's files), BT-175 (UPDATE ALL with a background update, input fixes) and BT-176 (smaller fixes). Code is
-named by function, because its lines are moving. The second draft has the owner's decisions and what retro-re needs.
+Written from the kit's main at 9657aaa, with BT-174 (uninstalls and mending never delete the player's files), BT-175
+(UPDATE ALL with a background update, input fixes) and BT-176 (smaller fixes) in it. Code is named by function, because
+its lines are moving. The second draft has the owner's decisions and what retro-re needs.
 
 ## 1. Today's launcher
 
