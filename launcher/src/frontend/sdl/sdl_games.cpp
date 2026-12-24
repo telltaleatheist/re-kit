@@ -1346,6 +1346,7 @@ namespace {
 // `seconds` 0: as long as it takes. False: it did not start.
 struct Followed {
   bool stopping = false, timed_out = false;
+  bool by_itself = false;  // past its last look at "cancel": given longer before it is ended
   int code = 0;
 };
 bool follow(const std::string& bin, const std::vector<std::string>& args, int seconds, const std::function<void(const std::string&)>& line_fn,
@@ -1382,7 +1383,7 @@ bool follow(const std::string& bin, const std::vector<std::string>& args, int se
       }
     if (ended) break;
     if (!going() && !f->stopping) {
-      f->stopping = true, until = SDL_GetTicks() + 30000;  // it stops at its next step and leaves nothing half done
+      f->stopping = true, until = SDL_GetTicks() + (f->by_itself ? 600000 : 30000);  // it stops at its next step and leaves nothing half done
       if (SDL_IOStream* in = SDL_GetProcessInput(p)) SDL_WriteIO(in, "cancel\n", 7), SDL_FlushIO(in);
     }
     if (until && SDL_GetTicks() >= until) {
@@ -1468,7 +1469,7 @@ std::unique_ptr<UpdateFile> fetch_update_file(u::Game g, const u::Release& r, co
 }
 
 Done ask_update(const std::string& bin, u::Game g, const std::string& tag, const std::vector<std::string>& more, const Progress& progress,
-                int wait_seconds) {
+                int wait_seconds, std::atomic<bool>* by_itself) {
   Done d;
   d.game = g;
   const std::string name = u::game_info(g).name;
@@ -1484,6 +1485,10 @@ Done ask_update(const std::string& bin, u::Game g, const std::string& tag, const
     if (!rekit::parse_update_message(line, &m)) return;  // a log line among them is passed over
     if (m.done) last = m, answered = true;
     else step = m;
+    if (m.done ? m.ok && !m.pending.empty() : m.step == "install") {  // the game looks for no "cancel" after it
+      f.by_itself = true;
+      if (by_itself) *by_itself = true;
+    }
   }, [&] { return !progress || progress(step.fraction, step.words.empty() ? "Starting the update" : step.words); }, &f);
   if (!started) return std::printf("mw3: launcher: games: %s did not start: %s\n", bin.c_str(), SDL_GetError()), d.words = name + " did not start, so it was not updated.", d;
   if (!answered) {
@@ -1541,7 +1546,8 @@ Done ask_update(const std::string& bin, u::Game g, const std::string& tag, const
   return d.words = said && !s.update_failed.empty() ? s.update_failed : "The update did not finish.", d;
 }
 
-Done ask_uninstall(const std::string& bin, u::Game g, const std::vector<std::string>& more, const Progress& progress, int wait_seconds) {
+Done ask_uninstall(const std::string& bin, u::Game g, const std::vector<std::string>& more, const Progress& progress, int wait_seconds,
+                   std::atomic<bool>* by_itself) {
   Done d;
   d.game = g;
   const std::string name = u::game_info(g).name;
@@ -1567,6 +1573,7 @@ Done ask_uninstall(const std::string& bin, u::Game g, const std::vector<std::str
   if (!last.ok) return d.words = last.why.empty() ? "The game was not removed." : last.why, d;
   std::error_code ec;
   if (!last.pending.empty()) {  // Windows: its helper removes it once the game has ended; the script goes last
+    if (by_itself) *by_itself = true;
     std::printf("mw3: launcher: games: %s handed its removal to its %s; waiting for %s\n", name.c_str(), last.pending.c_str(), last.helper.c_str());
     const fs::path helper = fs::u8path(last.helper);
     const Uint64 until = SDL_GetTicks() + static_cast<Uint64>(wait_seconds) * 1000;

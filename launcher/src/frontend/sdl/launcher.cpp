@@ -289,6 +289,7 @@ struct Work {
   own::Progress progress;
   own::Result result;
   std::atomic<bool> cancel{false}, done{false};
+  std::atomic<bool> by_itself{false};  // BT-203: a quit no longer stops it (its Setup has it)
   std::string title;
   // Its share of the press's one bar (launcher_job.h): the parts it fills, its download's bytes, and its phase (0 not
   // yet, 1 the bytes coming, 2 past them, 3 the game's setup).
@@ -504,9 +505,10 @@ class Launcher {
   // work the player would lose goes on; it goes on behind the box, which closes by itself when that work ends.
   void ask_quit(const char* how);
   bool quit_loses_work() const;
+  bool goes_on_by_itself() const;
   std::string quit_words();
   void close_quit_box(const char* why);
-  bool quit_box_ = false;
+  bool quit_box_ = false, quit_by_itself_ = false;  // quit_by_itself_: as its buttons were laid out
   int quit_from_ = -1;  // the button picked before the box, picked again after it
   std::atomic<bool> system_quits_{false};
   void nav(int action);  // 1 next, -1 previous, 2 press, 3 back (keys and a pad)
@@ -1717,7 +1719,7 @@ void Launcher::uninstall_go(bool files) {
   const std::vector<std::string> more = asks ? status_args(i) : std::vector<std::string>();
   if (asks) std::printf("mw3: launcher: games: %s: the launcher's copy removes itself (its status serves --uninstall)\n", upgrades::update::game_info(g).key);
   const auto bg = stop_bg_game(i);  // else it would put the game back
-  work_->start(title, [root, g, fdir, name, asks, bin, more, bg, wait = update_wait_seconds()](const own::ProgressFn& f) {
+  work_->start(title, [root, g, fdir, name, asks, bin, more, bg, w = work_.get(), wait = update_wait_seconds()](const own::ProgressFn& f) {
     own::Result res;
     if (bg && !bg->end(f)) return res.cancelled = true, res.summary = "Canceled. Nothing was removed.", res;
     // Never under a running game started elsewhere (BT-175): a running program can be moved, on Windows too.
@@ -1725,7 +1727,7 @@ void Launcher::uninstall_go(bool files) {
     std::string error;
     f(own::Progress{"Removing the game", 0.2, ""});
     if (asks) {
-      const sdlfe::games::Done d = sdlfe::games::ask_uninstall(bin, g, more, [&](double x, const std::string& w) { return f(own::Progress{w, x, ""}); }, wait);
+      const sdlfe::games::Done d = sdlfe::games::ask_uninstall(bin, g, more, [&](double x, const std::string& say) { return f(own::Progress{say, x, ""}); }, wait, &w->by_itself);
       if (!d.ok) return res.cancelled = d.cancelled, res.summary = "Nothing was removed: " + d.words, res;
       sdlfe::games::drop_folder_if_bare(root);
     } else if (!sdlfe::games::uninstall(root, g, &error))
@@ -2616,7 +2618,7 @@ void Launcher::install_game_now(int i) {
       std::vector<std::string> with = more;
       for (const std::string& a : got->args()) with.push_back(a);
       if (got->cancelled) done->cancelled = true, done->words = "Canceled.";
-      else *done = sdlfe::games::ask_update(bin, g, r.tag, with, progress, update_wait_seconds());
+      else *done = sdlfe::games::ask_update(bin, g, r.tag, with, progress, update_wait_seconds(), &w->by_itself);
     } else {
       *done = sdlfe::games::install_release(root, g, r, progress, &m, folder);
     }
@@ -4418,7 +4420,8 @@ void Launcher::layout() {
   if (quit_box_) {  // over any screen, which waits
     for (Button& b : buttons_) b.enabled = false;
     add(kQuitStay, "quit", "KEEP GOING").kind = "amber", first_focus = static_cast<int>(buttons_.size()) - 1, asked_focus = -1;
-    add(kQuitStop, "quit", "QUIT AND STOP").kind = "flat";
+    quit_by_itself_ = goes_on_by_itself();
+    add(kQuitStop, "quit", quit_by_itself_ ? "QUIT" : "QUIT AND STOP").kind = "flat";
   } else if (quit_from_ >= 0) {
     for (size_t b = 0; b < buttons_.size() && asked_focus < 0; ++b)
       if (buttons_[b].id == quit_from_ && buttons_[b].enabled) asked_focus = static_cast<int>(b);
@@ -5636,7 +5639,7 @@ void Launcher::activate(int id) {
     case kQuitStop:
       if (work_ && work_->done) finish_work();  // it ended as this was pressed: never thrown away
       if (!quit_loses_work()) return close_quit_box("the work had ended");
-      std::printf("mw3: launcher: quit: QUIT AND STOP\n");
+      std::printf("mw3: launcher: quit: %s\n", quit_by_itself_ ? "QUIT" : "QUIT AND STOP");
       done_ = true;
       break;
     case kData:
@@ -5949,6 +5952,8 @@ bool Launcher::quit_loses_work() const {
   }
 }
 
+bool Launcher::goes_on_by_itself() const { return work_ && work_->by_itself; }
+
 void Launcher::ask_quit(const char* how) {
   if (quit_box_) return void(std::printf("mw3: launcher: quit: %s: asked already\n", how));
   if (!quit_loses_work()) return void(done_ = true);
@@ -5968,9 +5973,14 @@ void Launcher::close_quit_box(const char* why) {
 
 // What stops, and what is left then (each work's own cancel).
 std::string Launcher::quit_words() {
+  const auto name = [](int i) { return i >= 0 ? std::string(upgrades::update::game_info(upgrades::update::game_at(i)).name) : std::string("The game"); };
+  if (goes_on_by_itself()) {
+    if (work_->kind == Work::kUninstall) return name(page_game_) + " is almost uninstalled. You can quit now: the rest finishes by itself.";
+    const bool more = upd_box_ == kRunBox && std::any_of(upd_rows_.begin(), upd_rows_.end(), [](const UpdateRow& r) { return r.state == UpdateRow::kWaiting; });
+    return name(work_game_) + "'s update is almost done. " + (more ? "If you quit now, it finishes by itself, and what is not updated yet keeps the version it has." : "You can quit now: it finishes by itself.");
+  }
   if (upd_box_ == kRunBox) return "Your updates are still being installed. If you quit now, the one at work stops, and what is not updated yet keeps the version it has.";
   if (!work_) return "";
-  const auto name = [](int i) { return i >= 0 ? std::string(upgrades::update::game_info(upgrades::update::game_at(i)).name) : std::string("The game"); };
   switch (work_->kind) {
     case Work::kGameInstall:
       return work_game_ >= 0 && !game_bin(work_game_).empty()
@@ -6678,6 +6688,10 @@ LauncherChoice Launcher::run() {
     take_bg_game();
     update_bg_row();
     if (quit_box_ && !quit_loses_work()) close_quit_box("the work ended: the launcher stays open");
+    if (quit_box_ && quit_by_itself_ != goes_on_by_itself()) {  // handed over (or UPDATE ALL's next) under the question
+      std::printf("mw3: launcher: quit: now: %s\n", quit_words().c_str());
+      layout();
+    }
     auto_update_games();
     take_notes_ask();
     take_catalog();

@@ -244,7 +244,7 @@ std::optional<state::Question> Launcher::question() {
   };
   if (quit_box_) {
     q.id = "quit", q.title = "QUIT NOW?", q.lines = {quit_words()};
-    q.choices = {{"no", "KEEP GOING", "", false}, {"yes", "QUIT AND STOP", "", true}}, q.start_on = q.back = "no";
+    q.choices = {{"no", "KEEP GOING", "", false}, {"yes", quit_by_itself_ ? "QUIT" : "QUIT AND STOP", "", !quit_by_itself_}}, q.start_on = q.back = "no";
     return q;
   }
   if (screen_ == kNotes) {

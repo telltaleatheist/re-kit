@@ -4,6 +4,7 @@
 // from that game's package for this platform: Windows' zip, the Mac's disk image (its app copied out), Linux's
 // AppImage (unpacked with its own --appimage-extract). A folder is replaced or removed only when it holds the
 // launcher's record (rebuild-game.txt), and the games folder only holds what the launcher put there.
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -186,9 +187,11 @@ bool kit_setup(const std::string& bin, const std::vector<std::string>& args, int
 // A game whose status says it answers `--uninstall` (rekit/sdl/uninstall_serve.h, BT-99): `bin --uninstall <more>`
 // (its saves kept: nothing extra passed), followed as ask_update is. Handed over (Windows): its helper's script waited
 // for up to `wait_seconds`. ok: `bin` is gone. Not ok: `words` for the player (theirs, or "The game was not removed.").
-Done ask_uninstall(const std::string& bin, u::Game g, const std::vector<std::string>& more, const Progress& progress, int wait_seconds);
+// `by_itself` (both, BT-203): set once a stop no longer stops it: the game puts the update in place, or handed over.
+Done ask_uninstall(const std::string& bin, u::Game g, const std::vector<std::string>& more, const Progress& progress, int wait_seconds,
+                   std::atomic<bool>* by_itself = nullptr);
 Done ask_update(const std::string& bin, u::Game g, const std::string& tag, const std::vector<std::string>& more, const Progress& progress,
-                int wait_seconds = 600);
+                int wait_seconds = 600, std::atomic<bool>* by_itself = nullptr);
 
 // BT-151: the release's file for this platform, downloaded into the launcher's own temp folder and checked against its
 // SHA256SUMS line as install_release's is, for the game's `--update --from` (its args()); removed when this goes. No
