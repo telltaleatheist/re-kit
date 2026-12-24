@@ -1,6 +1,7 @@
 #include "rekit/search.h"
 
 #include "rekit/archive.h"
+#include "rekit/places.h"
 
 #include <algorithm>
 #include <cctype>
@@ -153,6 +154,7 @@ std::vector<std::string> download_candidates(const SearchHints& h, const std::st
   std::vector<std::string> out;
   std::vector<fs::path> places;
   std::string home = given;
+  const std::vector<std::string> usb = given.empty() && h.scan_usb ? usb_places() : std::vector<std::string>();
   if (const char* stand_in = std::getenv("RE_KIT_TEST") ? std::getenv("REKIT_SEARCH_HOME") : nullptr; home.empty() && stand_in && *stand_in)
     home = stand_in;
 #if defined(__APPLE__)
@@ -174,6 +176,7 @@ std::vector<std::string> download_candidates(const SearchHints& h, const std::st
 #endif
   }
 #endif
+  places.insert(places.end(), usb.begin(), usb.end());
   std::set<std::string> seen;
   for (const fs::path& place : places) {
     std::error_code ec;

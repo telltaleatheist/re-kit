@@ -53,6 +53,10 @@ class Text {
 // Sans on Linux); "" when none is found.
 std::string system_font();
 
+// This system's fonts for the letters the theme's font lacks (a file's name in another alphabet), in the order tried.
+// Read only once such a letter is drawn. Arabic and the like are drawn letter by letter, unjoined.
+std::vector<std::string> other_fonts();
+
 // A PNG read with stb_image into an SDL surface (ABGR8888 bytes); null when it cannot be read.
 SDL_Surface* load_png(const std::string& path);
 

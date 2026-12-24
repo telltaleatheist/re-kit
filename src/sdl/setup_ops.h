@@ -3,6 +3,7 @@
 // What the setup screen and the served setup (setup_serve.h) do alike: the search, a look at a pick, the words.
 #include <string>
 
+#include "file_list.h"
 #include "rekit/sdl/setup_screen.h"
 
 namespace rekit::sdl::detail {
@@ -17,6 +18,9 @@ std::string found_words(const Game& g, const Found& f);
 // Whether the automatic search looks in Downloads (and on Windows and Linux the Desktop and Documents): only when it
 // could find something there, a disc clue or known files an archive reader opens (BT-103).
 bool looks_in_downloads(const Game& g);
+
+// What the kit's own file list shows (Game::file_list): `folder` a folder is picked; `need` for another game's files.
+ListFilter list_filter(const Game& g, bool folder, bool need);
 
 // The automatic search: a copy found on this computer, or "".
 std::string search_copy(const Game& g, const std::string& program_dir);

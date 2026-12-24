@@ -38,7 +38,7 @@ add_library(rekit_objs OBJECT
   src/original.cpp
   src/player_files.cpp
   src/program_record.cpp
-  src/search.cpp
+  src/places.cpp src/search.cpp
   src/settings.cpp
   src/sign.cpp
   src/sources.cpp
@@ -160,7 +160,7 @@ if(TARGET SDL3::SDL3)
     endforeach()
   endif()
   # rekit_sdl over the whole kit (rekit), rekit_sdl_core over rekit_core: the same objects.
-  add_library(rekit_sdl_objs OBJECT src/sdl/child.cpp src/sdl/configure.cpp src/sdl/controls_input.cpp src/sdl/game_menu.cpp src/sdl/setup_ops.cpp src/sdl/setup_original.cpp src/sdl/setup_screen.cpp src/sdl/setup_serve.cpp src/sdl/setup_text.cpp src/sdl/theme.cpp src/sdl/update.cpp src/sdl/update_serve.cpp src/sdl/uninstall_serve.cpp "${REKIT_ASSETS_CPP}")
+  add_library(rekit_sdl_objs OBJECT src/sdl/child.cpp src/sdl/configure.cpp src/sdl/controls_input.cpp src/sdl/file_list.cpp src/sdl/game_menu.cpp src/sdl/setup_ops.cpp src/sdl/setup_original.cpp src/sdl/setup_screen.cpp src/sdl/setup_serve.cpp src/sdl/setup_text.cpp src/sdl/theme.cpp src/sdl/update.cpp src/sdl/update_serve.cpp src/sdl/uninstall_serve.cpp "${REKIT_ASSETS_CPP}")
   target_include_directories(rekit_sdl_objs PRIVATE src/sdl)
   target_link_libraries(rekit_sdl_objs PUBLIC rekit_usage SDL3::SDL3)
   set_target_properties(rekit_sdl_objs PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -189,7 +189,7 @@ if(PROJECT_IS_TOP_LEVEL)
   target_compile_definitions(rekit_core_tests PRIVATE REKIT_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}" REKIT_TEST_TMP_ROOT="${CMAKE_BINARY_DIR}")
   target_link_libraries(rekit_core_tests PRIVATE rekit_disc rekit_core rekit_test_build)
   if(TARGET rekit_sdl)
-    target_sources(rekit_tests PRIVATE tests/test_sdl.cpp tests/test_game_menu.cpp tests/test_setup_screen.cpp tests/test_setup_serve.cpp tests/test_update_sdl.cpp tests/test_update_menu.cpp tests/test_counts.cpp tests/test_player_files.cpp)
+    target_sources(rekit_tests PRIVATE tests/test_sdl.cpp tests/test_file_list.cpp tests/test_game_menu.cpp tests/test_setup_screen.cpp tests/test_setup_serve.cpp tests/test_update_sdl.cpp tests/test_update_menu.cpp tests/test_counts.cpp tests/test_player_files.cpp)
     target_link_libraries(rekit_tests PRIVATE rekit_sdl)
     if(WIN32)
       target_link_libraries(rekit_tests PRIVATE ws2_32)  # test_counts.cpp's stand-in server (count_server.h)

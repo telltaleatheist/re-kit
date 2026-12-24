@@ -83,7 +83,8 @@ inline const std::vector<Var>& binary_vars() {
                                      {"ProgramW6432", "Program Files"},
                                      {"ProgramFiles(x86)", "Program Files (x86)"},
                                      {"ProgramData", "ProgramData"},
-                                     {"REKIT_APPLICATIONS", "Applications-shared"}};
+                                     {"REKIT_APPLICATIONS", "Applications-shared"},
+                                     {"REKIT_PLACES", "places"}};  // no real drive or folder in a list or a search
   return v;
 }
 

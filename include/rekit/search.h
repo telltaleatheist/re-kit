@@ -41,6 +41,8 @@ struct SearchHints {
   std::vector<KnownFile> known_files;
   bool scan_downloads = true;  // search_copy's look in the home folder's Downloads, Desktop and Documents
   bool scan_drives = true;     // and in mounted disc drives
+  // Also on USB drives, after those (Game::file_list turns it on). Never on the Mac: reading one makes macOS ask.
+  bool scan_usb = false;
   // The Mac's one look in ~/Downloads (macOS asks the player once). false for a game that downloads its own files
   // when no copy is found: on the Mac it reads no protected folder at all. Windows and Linux ignore it.
   bool mac_downloads = true;
@@ -60,7 +62,8 @@ std::vector<std::string> install_candidates(const SearchHints& hints, const std:
 // folders one level down (up to 200 entries a folder, by name, no links, no hidden folders). A file is named when its
 // extension is a disc image's or an archive's (.zip .7z) and it fits `hints.known_files` by name or size (see there),
 // from the directory's entry alone: nothing is opened. A .cue is named when a .bin beside it fits, and its .bin not
-// again; a .bin alone is named as an image. Read-only. On the Mac only Downloads, and only with
+// again; a .bin alone is named as an image. Read-only. With `hints.scan_usb` and no `home` given, then the USB drives
+// (usb_places, rekit/places.h), looked at the same way. On the Mac only Downloads, and only with
 // `hints.mac_downloads`: macOS asks the player for each protected folder read, and one question is the most the
 // search may cause (BT-103). The Desktop, Documents and the rest go through the picker (a folder picked is granted).
 std::vector<std::string> download_candidates(const SearchHints& hints, const std::string& home = {});

@@ -14,6 +14,10 @@ namespace rekit::sdl {
 
 constexpr Sint16 kAxisPress = 16000, kAxisLetGo = 8000;  // a stick or trigger pressed, and let go
 
+// The one place that says which button presses and which goes back, by position on the pad: the bottom and the right one.
+SDL_GamepadButton pad_press_button();
+SDL_GamepadButton pad_back_button();
+
 const char* pad_button_name(int button);  // "south", "dpup", ... ("" one the file has no name for)
 int pad_button(const std::string& name);  // SDL_GAMEPAD_BUTTON_INVALID when none
 std::string joystick_guid(SDL_JoystickID id);

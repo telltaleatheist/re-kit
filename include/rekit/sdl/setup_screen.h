@@ -13,12 +13,15 @@
 //
 // In a run no player is at (unattended(), pickers.h) no picker opens. The checks drive it through REKIT_SETUP_*:
 //   REKIT_SETUP_FRAMES=n        end (cancelled) after n frames
-//   REKIT_SETUP_PICKER=cancel   the picker answered as cancelled; =path:<file> answered with that file (no picker opens)
+//   REKIT_SETUP_PICKER=cancel   the picker answered as cancelled; =path:<file> answered with that file; =fail: as one that
+//                               can't open (no picker opens in any of them)
+//   REKIT_SETUP_PADS=1          controllers read in a hidden run too (a check's virtual one)
 //   REKIT_SETUP_GO=1            INSTALL pressed once a find is offered
 //   REKIT_SETUP_PICK_OTHER=1    the find's plate pressed once (other files picked)
 //   REKIT_SETUP_FILES_TO=<dir>  CHANGE FOLDER's pick
 //   REKIT_SETUP_FIND=1          the setup window at once, its search, and the file picker when the search finds none
-//   REKIT_SETUP_NAV=next,prev,press,back   keys, in order, at the start
+//   REKIT_SETUP_NAV=next,prev,press,back   keys, in order, at the start (with the kit's own file list, one at a time,
+//                               each once nothing is at work; its places: REKIT_PLACES, rekit/places.h)
 //   REKIT_SETUP_NAV_INSTALL=... the same keys when the first install or download starts (CANCEL, the link)
 //   REKIT_SETUP_SHOT=<file.bmp> the frame saved at REKIT_SETUP_FRAMES' end (else the first), then the end (cancelled)
 //   REKIT_SETUP_DOWNLOAD=1      DOWNLOAD pressed once it is offered (a fresh setup with none found starts it anyway)
@@ -109,6 +112,16 @@ struct Game {
   std::string pick_words;  // "a download, or DEMO.EXE" (after "Pick it: " and "Pick the copy to use: ")
   std::string find_sub;    // FIND THE GAME's second line, in a launcher's served setup (the kit's window shows none)
   std::string find_show;   // "a download (.zip, .7z) or the folder where it is installed" (after "Pick ")
+  // The kit's own file list (DESIGN.md, The kit's own file list; BT-191) in place of the system's file window where that
+  // one is no use: a controller was the last thing used, or the window failed or can't exist. The first search looks on
+  // USB drives too (search.h, scan_usb). Off: neither.
+  struct FileList {
+    bool on = false;
+    bool folders = true;  // false: the game takes no folder, and PICK A FOLDER is left out
+    // Files shown besides the kit's kinds (disc images with a disc clue, archives), `program`, `rules.programs` and
+    // `hints.known_files`: {".cia", ".3ds"}. Empty with `find` set: every file.
+    std::vector<std::string> extensions;
+  } file_list;
   // Words for a find ("An installed copy of MechWarrior 1, revision 1990-01-22."); null: the kit's.
   std::function<std::string(const Found&)> describe;
   // Whether a copy found on this computer (the first start, USE THIS) is shown on the confirm screen, with `describe`'s

@@ -734,13 +734,13 @@ struct GameMenu::Impl {
       }
     }
     if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+      if (e.gbutton.button == rekit::sdl::pad_press_button()) return press(hot);
+      if (e.gbutton.button == rekit::sdl::pad_back_button()) return back();
       switch (e.gbutton.button) {
         case SDL_GAMEPAD_BUTTON_DPAD_UP: return step(-1, false);
         case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return step(1, false);
         case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: return into_page();
         case SDL_GAMEPAD_BUTTON_DPAD_LEFT: return back_to_nav();
-        case SDL_GAMEPAD_BUTTON_SOUTH: return press(hot);
-        case SDL_GAMEPAD_BUTTON_EAST: return back();
         case SDL_GAMEPAD_BUTTON_START: return hide();
         default: return;
       }

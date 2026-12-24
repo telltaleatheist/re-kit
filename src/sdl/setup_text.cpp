@@ -69,6 +69,35 @@ std::vector<unsigned char> read_file(const std::string& path) {
 
 }  // namespace
 
+namespace {
+
+struct Font {
+  std::vector<unsigned char> bytes;
+  stbtt_fontinfo info{};
+};
+// The first of other_fonts() with `cp`, or null. Kept, and shared by every Text: these files are large.
+const stbtt_fontinfo* other_font(int cp) {
+  static std::vector<std::string> left = other_fonts();
+  static std::list<Font> read;
+  static std::map<int, const stbtt_fontinfo*> known;
+  if (const auto it = known.find(cp); it != known.end()) return it->second;
+  const stbtt_fontinfo*& got = known[cp];
+  for (const Font& f : read)
+    if (stbtt_FindGlyphIndex(&f.info, cp)) return got = &f.info;
+  while (!left.empty()) {
+    Font f;
+    f.bytes = read_file(left.front());
+    left.erase(left.begin());
+    const int at = f.bytes.empty() ? -1 : stbtt_GetFontOffsetForIndex(f.bytes.data(), 0);
+    if (at < 0 || !stbtt_InitFont(&f.info, f.bytes.data(), at)) continue;
+    read.push_back(std::move(f));  // the bytes stay where they are: `info` points into them
+    if (stbtt_FindGlyphIndex(&read.back().info, cp)) return got = &read.back().info;
+  }
+  return got;
+}
+
+}  // namespace
+
 struct Text::Impl {
   std::vector<unsigned char> bytes;
   stbtt_fontinfo font{};
@@ -89,15 +118,22 @@ struct Text::Impl {
   SDL_Renderer* renderer = nullptr;
   static constexpr size_t kKeep = 256;
 
-  float em(int size) const { return stbtt_ScaleForMappingEmToPixels(&font, static_cast<float>(size) * scale); }
+  float em(int size) const { return em(font, size); }
+  float em(const stbtt_fontinfo& f, int size) const { return stbtt_ScaleForMappingEmToPixels(&f, static_cast<float>(size) * scale); }
+  const stbtt_fontinfo& font_for(uint32_t cp) const {
+    if (cp <= 0x7F || stbtt_FindGlyphIndex(&font, static_cast<int>(cp))) return font;
+    const stbtt_fontinfo* other = other_font(static_cast<int>(cp));
+    return other ? *other : font;
+  }
   // The string's width in physical pixels at `size`.
   float advance(const std::vector<uint32_t>& cps, int size) const {
     const float k = em(size);
     float x = 0;
     for (size_t i = 0; i < cps.size(); ++i) {
       int adv = 0, lsb = 0;
-      stbtt_GetCodepointHMetrics(&font, static_cast<int>(cps[i]), &adv, &lsb);
-      x += adv * k;
+      const stbtt_fontinfo& f = font_for(cps[i]);
+      stbtt_GetCodepointHMetrics(&f, static_cast<int>(cps[i]), &adv, &lsb);
+      x += adv * em(f, size);
       if (i + 1 < cps.size()) x += k * stbtt_GetCodepointKernAdvance(&font, static_cast<int>(cps[i]), static_cast<int>(cps[i + 1]));
     }
     return x;
@@ -115,29 +151,32 @@ struct Text::Impl {
       return &it->second;
     }
     const std::vector<uint32_t> cps = code_points(s);
-    const float k = em(size);
+    const float main_k = em(size);
     const int w = std::max(1, static_cast<int>(std::ceil(advance(cps, size))) + 2);
-    const int top = static_cast<int>(std::ceil(ascent * k)), h = std::max(1, top + static_cast<int>(std::ceil(-descent * k)) + 1);
+    const int top = static_cast<int>(std::ceil(ascent * main_k)), h = std::max(1, top + static_cast<int>(std::ceil(-descent * main_k)) + 1);
     std::vector<unsigned char> alpha(static_cast<size_t>(w) * h, 0);
     float x = 1;
     for (size_t i = 0; i < cps.size(); ++i) {
       const int cp = static_cast<int>(cps[i]);
+      const stbtt_fontinfo& f = font_for(cps[i]);
+      const float k = em(f, size);
       int adv = 0, lsb = 0, x0, y0, x1, y1;
-      stbtt_GetCodepointHMetrics(&font, cp, &adv, &lsb);
+      stbtt_GetCodepointHMetrics(&f, cp, &adv, &lsb);
       const float frac = x - std::floor(x);
-      stbtt_GetCodepointBitmapBoxSubpixel(&font, cp, k, k, frac, 0, &x0, &y0, &x1, &y1);
+      stbtt_GetCodepointBitmapBoxSubpixel(&f, cp, k, k, frac, 0, &x0, &y0, &x1, &y1);
       const int gx = static_cast<int>(std::floor(x)) + x0, gy = top + y0, gw = x1 - x0, gh = y1 - y0;
-      if (gw > 0 && gh > 0 && gx >= 0 && gy >= 0 && gx + gw <= w && gy + gh <= h) {
+      if (gw > 0 && gh > 0) {
         std::vector<unsigned char> g(static_cast<size_t>(gw) * gh);
-        stbtt_MakeCodepointBitmapSubpixel(&font, g.data(), gw, gh, gw, k, k, frac, 0, cp);
+        stbtt_MakeCodepointBitmapSubpixel(&f, g.data(), gw, gh, gw, k, k, frac, 0, cp);
         for (int yy = 0; yy < gh; ++yy)
           for (int xx = 0; xx < gw; ++xx) {
+            if (gx + xx < 0 || gx + xx >= w || gy + yy < 0 || gy + yy >= h) continue;  // another font's taller letter
             unsigned char& d = alpha[static_cast<size_t>(gy + yy) * w + gx + xx];
             d = static_cast<unsigned char>(std::min(255, d + g[static_cast<size_t>(yy) * gw + xx]));
           }
       }
       x += adv * k;
-      if (i + 1 < cps.size()) x += k * stbtt_GetCodepointKernAdvance(&font, cp, static_cast<int>(cps[i + 1]));
+      if (i + 1 < cps.size()) x += main_k * stbtt_GetCodepointKernAdvance(&font, cp, static_cast<int>(cps[i + 1]));
     }
     SDL_Surface* surf = SDL_CreateSurface(w, h, SDL_PIXELFORMAT_ARGB8888);
     if (!surf) return nullptr;
@@ -284,6 +323,24 @@ std::string system_font() {
   for (const std::string& p : c)
     if (std::filesystem::is_regular_file(p, ec)) return p;
   return "";
+}
+
+std::vector<std::string> other_fonts() {
+#if defined(_WIN32)
+  const char* windir = SDL_getenv("WINDIR");
+  const std::string fonts = std::string(windir ? windir : "C:\\Windows") + "\\Fonts\\";
+  return {fonts + "segoeui.ttf", fonts + "YuGothM.ttc", fonts + "msyh.ttc", fonts + "malgun.ttf", fonts + "msgothic.ttc",
+          fonts + "simsun.ttc", fonts + "LeelawUI.ttf", fonts + "Nirmala.ttc", fonts + "Nirmala.ttf", fonts + "seguisym.ttf"};
+#elif defined(__APPLE__)
+  const std::string at = "/System/Library/Fonts/";
+  return {at + "Supplemental/Arial Unicode.ttf", at + "Hiragino Sans GB.ttc", at + "AppleSDGothicNeo.ttc", at + "Apple Symbols.ttf"};
+#else
+  const std::string at = "/usr/share/fonts/";
+  return {system_font(), at + "opentype/noto/NotoSansCJK-Regular.ttc", at + "noto-cjk/NotoSansCJK-Regular.ttc",
+          at + "google-noto-cjk/NotoSansCJK-Regular.ttc", at + "truetype/droid/DroidSansFallbackFull.ttf",
+          at + "truetype/wqy/wqy-microhei.ttc", at + "truetype/noto/NotoSans-Regular.ttf", at + "truetype/freefont/FreeSans.ttf",
+          at + "truetype/unifont/unifont.ttf"};
+#endif
 }
 
 SDL_Surface* load_png(const std::string& path) {

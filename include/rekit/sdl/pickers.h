@@ -4,6 +4,8 @@
 // the ask is answered at once as cancelled and SDL is never called. A hidden test once put a picker on the player's
 // screen.
 #include <SDL3/SDL_dialog.h>
+#include <SDL3/SDL_stdinc.h>
+#include <SDL3/SDL_video.h>
 
 #include <functional>
 
@@ -12,6 +14,20 @@ namespace rekit::sdl {
 // Whether no player is at this run; the game sets it (mw3-re: platform::pointer_hands_off). Default: a player is.
 inline std::function<bool()>& unattended() {
   static std::function<bool()> f = [] { return false; };
+  return f;
+}
+
+// Whether this system can show a picker at all: a desktop's video driver (not a console's or a check's), and not the
+// Steam Deck's gaming mode, where a second window has no place. One that fails all the same answers with a null list.
+inline std::function<bool()>& picker_possible() {
+  static std::function<bool()> f = [] {
+    const char* v = SDL_GetCurrentVideoDriver();
+    const char* desktop = SDL_getenv("XDG_CURRENT_DESKTOP");
+    if (!v || (desktop && SDL_strcasecmp(desktop, "gamescope") == 0)) return false;
+    for (const char* d : {"windows", "cocoa", "x11", "wayland"})
+      if (SDL_strcmp(v, d) == 0) return true;
+    return false;
+  };
   return f;
 }
 

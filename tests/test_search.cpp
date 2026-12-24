@@ -199,13 +199,22 @@ TEST(search_copy_offers_a_disc_image_from_downloads_and_else_nothing) {
   const std::string wrong = rekit::sdl::detail::search_copy(g, "");
   touch(home + "/Downloads/Games/demo.iso", 0, write_archive("iso9660", {{"SETUP.HDR", "DHDR1"}}));
   const std::string right = rekit::sdl::detail::search_copy(g, "");
+  // On a USB drive: only for a game with the kit's own file list on (BT-191).
+  fs::remove_all(fs::path(home) / "Downloads");
+  const std::string usb = std::string(REKIT_TEST_TMP) + "/copy-usb", places = std::getenv("REKIT_PLACES");
+  touch(usb + "/drives/STICK/demo.iso", 0, write_archive("iso9660", {{"SETUP.HDR", "DHDR1"}}));
+  setenv("REKIT_PLACES", usb.c_str(), 1);
+  const std::string not_on = rekit::sdl::detail::search_copy(g, "");
+  g.file_list.on = true;
+  const std::string on_usb = rekit::sdl::detail::search_copy(g, "");
   g.hints.scan_downloads = false;
   const std::string off = rekit::sdl::detail::search_copy(g, "");
+  setenv("REKIT_PLACES", places.c_str(), 1);
   if (old) setenv("HOME", saved.c_str(), 1);
   if (oldwp) setenv("WINEPREFIX", oldwp, 1);
   EXPECT(none.empty() && wrong.empty());
   EXPECT(right == home + "/Downloads/Games/demo.iso");
-  EXPECT(off.empty());
+  EXPECT(off.empty() && not_on.empty() && on_usb == usb + "/drives/STICK/demo.iso");
 }
 #endif
 

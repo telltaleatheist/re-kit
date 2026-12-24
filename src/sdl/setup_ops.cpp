@@ -92,6 +92,21 @@ bool looks_in_downloads(const Game& g) {
   return g.hints.scan_downloads && (has_disc_clue(g.rules) || (archives_supported() && !g.hints.known_files.empty()));
 }
 
+ListFilter list_filter(const Game& g, bool folder, bool need) {
+  ListFilter f;
+  f.folders_only = folder;
+  if (folder || (!need && g.find && g.file_list.extensions.empty())) return f;
+  for (std::string e : g.file_list.extensions) f.endings.push_back(lower(e.rfind('.', 0) == 0 ? e : "." + e));
+  if (need || has_disc_clue(g.rules)) f.endings.insert(f.endings.end(), {".iso", ".cue", ".bin", ".img", ".nrg"});
+  if (archives_supported()) f.endings.insert(f.endings.end(), {".zip", ".7z", ".rar", ".tar", ".tgz", ".txz", ".gz", ".xz"});
+  if (need) return f;
+  if (!g.program.empty()) f.names.push_back(lower(g.program));
+  for (const std::string& p : g.rules.programs) f.names.push_back(lower(p));
+  for (const SearchHints::KnownFile& k : g.hints.known_files)
+    if (!k.name.empty()) f.names.push_back(lower(k.name));
+  return f;
+}
+
 std::string search_copy(const Game& g, const std::string& program_dir) {
   if (g.search) return g.search();
   for (const std::string& place : install_candidates(g.hints, program_dir)) {
@@ -108,7 +123,9 @@ std::string search_copy(const Game& g, const std::string& program_dir) {
   if (g.hints.scan_drives && has_disc_clue(g.rules))
     for (const std::string& place : disc_drive_candidates())
       if (ours(place)) return place;
-  return looks_in_downloads(g) ? find_download(g.hints, ours) : std::string();
+  SearchHints hints = g.hints;
+  hints.scan_usb = hints.scan_usb || g.file_list.on;
+  return looks_in_downloads(g) ? find_download(hints, ours) : std::string();
 }
 
 void pick_source(const Game& g, const std::string& path, std::string* source, std::string* file) {

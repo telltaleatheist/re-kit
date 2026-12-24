@@ -149,7 +149,8 @@ the kit can't read.) An empty answer, a throw or no hook keeps the kit's sentenc
 offers it like any find. With it set, a picked file of no kind the kit knows is asked
 about itself before its folder. `pick_words`, `find_sub` and `find_show` are the
 screen's words for what to pick. A game that sets none of these has the screen as it
-was.
+was. `file_list.on` lets the screen show the kit's own file list where the system's
+file window is no use (The kit's own file list).
 
 ## The launcher contract
 
@@ -577,6 +578,64 @@ flow.
   - the users record is written;
   - a per-user run never writes into an all-users root;
   - a Mac app moves into a folder made this way.
+
+### The kit's own file list (BT-191, 2026-12-23)
+
+A controller can't use the system's file window, and a computer that starts
+straight into EmulationStation may have none. A game that sets
+`Game::file_list.on` gets a list of the kit's own there: the same setup window,
+its files drawn by the kit (`src/sdl/file_list.h` holds the list, the setup
+screen draws it). A game that doesn't has the screen as it was.
+
+**When it opens.** At each PICK A FILE, PICK A FOLDER or CHANGE FOLDER, the first
+of these that holds; otherwise the system's window opens, as before.
+
+| Where | How it is told |
+|---|---|
+| Anywhere, with a controller | the last thing used was a controller (a button, or the left stick pushed). A key or a mouse button goes back to the system's window |
+| No desktop (a console, a Pi showing only EmulationStation) | SDL's video driver is none of `windows`, `cocoa`, `x11` and `wayland` (`picker_possible()`, pickers.h) |
+| The Steam Deck's gaming mode | `XDG_CURRENT_DESKTOP` is `gamescope` |
+| Linux with a desktop but no portal and no zenity; a file window that fails on any system | SDL answers with a null list, which a cancel never is. The list opens at once, says why, and is used from then on |
+
+**What it shows.** First the places: Home, Downloads, then the drives, USB ones
+first, and on Linux and the Mac This computer (`/`). `rekit/places.h` names them
+from what the system says is there: the drive letters on Windows, the mounted
+volumes on the Mac, `/proc/self/mountinfo` under `/media`, `/run/media` and `/mnt`
+on Linux. A USB drive nothing has mounted isn't there: a Pi without a desktop needs
+its own automount. The places are asked again every two seconds, so a drive plugged
+in appears; one taken out while open leads back to the places. In a folder: its
+folders, and only the files that could be the game's (the kit's disc images and
+archives, the recipe's programs and known files, `file_list.extensions`). When a
+folder is picked, the first row is USE THIS FOLDER. Hidden files are left out.
+
+**A pick that can't be used** comes back to the list, on the same row, with the
+reason. A file still being copied is waited for: until its size and time have stood
+still for three seconds and, on Windows, no program has it open for writing. One not
+touched for ten seconds isn't waited for. If it changed while it was looked at, it is
+waited for and looked at again.
+
+**Never in the way.** Every folder, and the list of places, is read on a thread
+nothing waits for. A drive that doesn't answer leaves the screen alive: after four
+seconds the list says so, and going back works. A big folder shows as it is read. A
+link that leads back to a folder it is in goes back there. Names are drawn with the
+look's font, and with the system's own for letters it lacks (Arabic unjoined).
+
+**The buttons.** Which one presses and which goes back is said once, by position, in
+`pad_press_button()` and `pad_back_button()` (controls_input.h). Up and down (or the
+stick) move and repeat while held; left, right and the shoulder buttons move a page.
+
+**The Mac's protected folders.** Opening Downloads, Documents, the Desktop or a USB
+drive makes macOS ask the player. Naming one doesn't, so the list names them and
+reads one only when the player opens it.
+
+**The search on USB drives.** With the list on, the search that runs before anyone
+is asked also looks on USB drives on Windows and Linux: the drive's top and one
+folder down, by the same names and sizes. A game with a search of its own sets
+`SearchHints::scan_usb` for `find_download`. On the Mac it never does: macOS would
+ask the player about a drive before they had chosen anything.
+
+**Checks.** `REKIT_PLACES=<folder>` stands in for every place and drive, and a test
+run (`RE_KIT_TEST`) without it has none. The kit's tests always set it.
 
 ## Signed data (2026-11-26)
 

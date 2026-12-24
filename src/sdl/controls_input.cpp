@@ -14,6 +14,9 @@ namespace fs = std::filesystem;
 
 namespace rekit::sdl {
 
+SDL_GamepadButton pad_press_button() { return SDL_GAMEPAD_BUTTON_SOUTH; }
+SDL_GamepadButton pad_back_button() { return SDL_GAMEPAD_BUTTON_EAST; }
+
 const char* pad_button_name(int b) {
   switch (b) {
     case SDL_GAMEPAD_BUTTON_SOUTH: return "south";

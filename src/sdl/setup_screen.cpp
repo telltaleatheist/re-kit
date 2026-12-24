@@ -18,9 +18,12 @@
 #include "rekit/game_folder.h"
 #include "rekit/needs.h"
 #include "rekit/sdl/child.h"
+#include "rekit/sdl/controls_input.h"
 #include "rekit/sdl/pickers.h"
 #include "rekit/sdl/setup_original.h"
 #include "rekit/update.h"
+#include "../narrow.h"
+#include "file_list.h"
 #include "setup_ops.h"
 #include "setup_text.h"
 
@@ -34,8 +37,11 @@ namespace {
 constexpr int W = 960, H = 540, kSmallW = 600, kSmallH = 270;
 // The setup window: the header band, the list of sections at the left, the section's content at the right.
 constexpr int kHeadH = 72, kNavW = 180, kCx = 204, kCw = W - 24 - kCx;
+// The kit's own file list: its panel's rows.
+constexpr int kListY = 184, kRowH = 28, kListRows = 10;
+constexpr Uint64 kHoldFirst = 400000000, kHoldNext = 70000000;  // a direction held: its second move, then each next
 
-enum Id { kFind = 10, kDownload, kBack, kUseFound, kPickFile, kPickFolder, kSearch, kOwnCopy, kGo = 30, kCancel, kPickOther = 33, kInstallTo,
+enum Id { kFind = 10, kDownload, kBack, kUseFound, kPickFile, kPickFolder, kSearch, kOwnCopy, kGo = 30, kCancel, kPickOther = 33, kInstallTo, kListClose,
           kNeedGet = 40, kNeedLater, kNeedPlay, kNeedLauncher, kNeedRow = 100 };  // a need's row: kNeedRow + row * 8 + action
 enum NeedAction { kRowGet, kRowSearch, kRowFolder, kRowFile };
 enum Style { kPlain, kPrimary, kLink };
@@ -90,12 +96,12 @@ struct Pick {
   std::mutex m;
   int what = 0;
   std::string path;
-  bool answered = false, cancelled = false;
+  bool answered = false, cancelled = false, failed = false;  // failed: no window could be shown (a null list)
   static void SDLCALL done(void* user, const char* const* list, int) {
     auto* p = static_cast<Pick*>(user);
     std::lock_guard<std::mutex> g(p->m);
-    p->answered = true;
-    if (list && list[0]) p->path = list[0];
+    p->answered = true, p->failed = !list;
+    if (list && list[0] && *list[0]) p->path = list[0];  // zenity's cancel is an empty name
     else p->cancelled = true;
   }
 };
@@ -118,7 +124,8 @@ class Screen {
  private:
   // kFiles: GAME FILES (the setup window's section); kAsking: the small window while the catalog is asked; kNeedAsk: the
   // small window asking the needs' catalog, then the one question; kNeeds: WHAT <GAME> NEEDS, a row each.
-  enum Kind { kFiles, kConfirm, kWorking, kAsking, kNeedAsk, kNeeds } screen_ = kFiles;
+  // kList: the kit's own file list, over the screen it was opened from.
+  enum Kind { kFiles, kConfirm, kWorking, kAsking, kNeedAsk, kNeeds, kList } screen_ = kFiles;
 
   void say(const char* fmt, const std::string& a = {}, const std::string& b = {});
   void layout();
@@ -133,10 +140,22 @@ class Screen {
   void search();
   void search_here();
   void look_at(const std::string& path, const std::string& file = {});
+  std::function<InstallResult(const ProgressFn&)> settled(std::function<InstallResult(const ProgressFn&)> op) const;
   void picked(int what, const std::string& path);
   void ask_file(int what);
   void ask_folder(int what);
   void open_picker();
+  bool use_list() const;
+  void open_list(const std::string& status);
+  void close_list();
+  void list_press();
+  void list_shown();
+  void draw_list();
+  int list_row(float x, float y) const;  // the row under the pointer, or -1
+  void list_view() { list_top_ = std::clamp(list_top_, std::max(0, list_.at() - kListRows + 1), std::max(0, list_.at())); }
+  void refused(const std::string& status, bool good);
+  void pad_event(const SDL_Event& e);
+  void step_nav();
   void finish_work();
   // Other games' files (Game::needs): ready() is the end of the game's own part.
   void ready(const std::string& install_dir);
@@ -202,6 +221,18 @@ class Screen {
   Pick pick_;
   bool asking_ = false, ask_pending_ = false, ask_folder_ = false;
   Uint64 ask_at_ = 0;
+  // The kit's own file list (Game::file_list).
+  detail::FileList list_;
+  int list_what_ = 0, list_top_ = 0;        // what is picked; the first row drawn
+  Kind list_over_ = kFiles;                 // the screen it was opened from
+  std::string list_over_status_, picked_;   // that screen's status; the file or folder picked from it, being used
+  bool list_over_good_ = true, no_picker_ = false;  // no_picker_: the system's window failed once
+  bool pad_last_ = false;                   // a controller was the last thing used
+  SDL_JoystickID pad_ = 0;
+  int held_ = 0;                            // a direction held on the controller, as nav's action
+  bool held_stick_ = false;
+  Uint64 held_next_ = 0;
+  std::vector<std::string> nav_left_;       // REKIT_SETUP_NAV's steps not taken yet
   bool auto_go_ = false, pick_other_ = false;
   bool done_ = false;
   SetupResult result_;
@@ -305,8 +336,8 @@ void Screen::layout() {
         screen_ = kFiles;
         if (!found_here_.empty()) add(kUseFound, {kCx + kCw - 16 - 140, 196, 140, 40}, "USE THIS", kPrimary);
         add(kPickFile, {kCx + 16, 332, 160, 36}, "PICK A FILE");
-        add(kPickFolder, {kCx + 188, 332, 160, 36}, "PICK A FOLDER");
-        add(kSearch, {kCx + 360, 332, 160, 36}, "SEARCH AGAIN");
+        if (!g_.file_list.on || g_.file_list.folders) add(kPickFolder, {kCx + 188, 332, 160, 36}, "PICK A FOLDER");
+        add(kSearch, {kCx + (!g_.file_list.on || g_.file_list.folders ? 360 : 188), 332, 160, 36}, "SEARCH AGAIN");
         // The accent for the one suggested action: USE THIS when a copy was found, else DOWNLOAD.
         if (!offer_.empty()) add(kDownload, {kCx + kCw - 16 - 160, 414, 160, 40}, "DOWNLOAD", found_here_.empty() ? kPrimary : kPlain);
         break;
@@ -320,6 +351,11 @@ void Screen::layout() {
       case kWorking:
         name = "work";
         add(kCancel, {kCx, 330, 140, 38}, "CANCEL");
+        break;
+      case kList:
+        name = "list";
+        add(kBack, {kCx, 480, 110, 36}, "BACK");
+        add(kListClose, {kCx + 122, 480, 110, 36}, "CLOSE");
         break;
       case kNeeds:
       case kNeedAsk:
@@ -550,6 +586,7 @@ void Screen::draw() {
     switch (screen_) {
       case kFiles:
       case kAsking: draw_files(); break;
+      case kList: draw_list(); break;
       case kNeeds:
       case kNeedAsk: draw_needs(); break;
       case kConfirm: {
@@ -568,7 +605,7 @@ void Screen::draw() {
   }
   const int hot = focus_ >= 0 ? focus_ : hot_;
   for (size_t i = 0; i < buttons_.size(); ++i) plate(buttons_[i], static_cast<int>(i) == hot && buttons_[i].enabled);
-  if (ask_pending_) {  // the frame left on screen while the system's picker comes up
+  if (ask_pending_ && !use_list()) {  // the frame left on screen while the system's picker comes up
     const SDL_FRect box{w / 2 - 150.0f, h - 42.0f, 300, 30};
     SDL_SetRenderDrawColor(ren_, t_.panel.r, t_.panel.g, t_.panel.b, 255);
     SDL_RenderFillRect(ren_, &box);
@@ -596,7 +633,7 @@ void Screen::play(const Sound& s) {
 void Screen::ask_file(int what) {
   {
     std::lock_guard<std::mutex> g(pick_.m);
-    pick_.what = what, pick_.path.clear(), pick_.answered = pick_.cancelled = false;
+    pick_.what = what, pick_.path.clear(), pick_.answered = pick_.cancelled = pick_.failed = false;
   }
   asking_ = ask_pending_ = true, ask_folder_ = false;
 }
@@ -607,11 +644,13 @@ void Screen::ask_folder(int what) {
 
 void Screen::open_picker() {
   ask_pending_ = false, ask_at_ = SDL_GetTicksNS();
+  if (use_list()) return asking_ = false, open_list("");
   say("the %s picker asked for", ask_folder_ ? "folder" : "file");
   static const SDL_DialogFileFilter kFiles[] = {{"Your copy: a download, an image or any file of the game", "*"}};
   const char* check = SDL_getenv("REKIT_SETUP_PICKER");
-  if (check && std::strcmp(check, "cancel") == 0) {
-    Pick::done(&pick_, nullptr, 0);
+  if (check && (std::strcmp(check, "cancel") == 0 || std::strcmp(check, "fail") == 0)) {
+    static const char* const kNone[] = {nullptr};
+    Pick::done(&pick_, *check == 'c' ? kNone : nullptr, 0);
   } else if (check && std::strncmp(check, "path:", 5) == 0) {  // checks: the picker's answer as given
     const char* list[] = {check + 5, nullptr};
     Pick::done(&pick_, list, 0);
@@ -628,6 +667,174 @@ void Screen::open_picker() {
 #endif
     if (!::rekit::sdl::open_picker(a)) say("no picker in a run no player is at: cancelled");
   }
+}
+
+// ---- The kit's own file list (DESIGN.md) ----
+
+// Asked at each pick: the list in place of the system's window.
+bool Screen::use_list() const {
+  return g_.file_list.on && !SDL_getenv("REKIT_SETUP_PICKER") && (pad_last_ || no_picker_ || !picker_possible()());
+}
+
+// Where the list last was, or its places; `status`: why it is open, or what was wrong with the last pick.
+void Screen::open_list(const std::string& status) {
+  if (screen_ != kList && picked_.empty()) list_over_ = screen_, list_over_status_ = status_, list_over_good_ = status_good_;
+  picked_.clear(), held_ = 0;
+  {
+    std::lock_guard<std::mutex> g(pick_.m);
+    list_what_ = pick_.what;
+  }
+  list_.open(detail::list_filter(g_, ask_folder_, list_what_ >= kNeedRow));
+  status_ = status, status_good_ = false, screen_ = kList;
+  list_view(), layout();
+  list_shown();
+}
+
+void Screen::close_list() {
+  list_.close();
+  held_ = 0, screen_ = list_over_, status_ = list_over_status_, status_good_ = list_over_good_;
+  layout();
+}
+
+void Screen::list_shown() {
+  std::string names;
+  const auto& rows = list_.rows();
+  for (size_t i = 0; i < rows.size() && i < 12; ++i) names += (i ? ", " : "") + rows[i].name;
+  if (rows.size() > 12) names += ", ... (" + std::to_string(rows.size()) + ")";
+  say(list_.waiting() ? "list %s (reading): %s" : "list %s: %s", list_.where().empty() ? "places" : list_.where(), names);
+  if (!list_.says().empty()) say("list says %s", list_.says());
+}
+
+void Screen::list_press() {
+  fs::path at;
+  status_.clear();
+  if (!list_.press(&at)) return list_view(), list_shown();
+  std::string path;
+  if (!narrow(at, &path)) {
+    status_ = "This program can't open a name with those letters. Give the file or its folder a plainer name first.", status_good_ = false;
+    return say("status %s", status_);
+  }
+  say("list pick %s", path);
+  list_.close();
+  const std::string why = list_over_status_;  // of the screen below, which a pick for it lays out again
+  picked_ = path, screen_ = list_over_, status_ = why, status_good_ = list_over_good_;
+  picked(list_what_, path);
+  if (!work_) picked_.clear();  // used at once (CHANGE FOLDER, a need's folder)
+}
+
+// A pick that can't be used: from the kit's own list, back on it with the reason; else the setup window with it.
+void Screen::refused(const std::string& status, bool good) {
+  if (picked_.empty()) return to_full(status, good);
+  open_list(status);
+  status_good_ = good;
+}
+
+void Screen::draw_list() {
+  const bool folder = ask_folder_;
+  title_.draw(ren_, list_what_ == kInstallTo ? "PICK WHERE THE GAME GOES" : folder ? "PICK A FOLDER" : "PICK A FILE", 22, t_.accent, kCx, 98, -1);
+  const std::string where = list_.where();
+  body_.draw(ren_, where.empty() ? "Where to look:" : body_.fit(where, 14, kCw - 90), 14, t_.dim, kCx, 122, -1);
+  const std::string& words = list_.says().empty() ? status_ : list_.says();
+  const int size = body_.wrap(words, 15, kCw).size() > 2 ? 13 : 15;
+  if (!words.empty()) body_.draw_wrapped(ren_, words, size, list_.says().empty() && status_good_ ? t_.good : t_.bad, kCx, 144, kCw, -1);
+  const SDL_FRect box{static_cast<float>(kCx), static_cast<float>(kListY), static_cast<float>(kCw), kRowH * kListRows + 4.0f};
+  auto fill = [&](SDL_Color c, const SDL_FRect& f) {
+    SDL_SetRenderDrawColor(ren_, c.r, c.g, c.b, 255);
+    SDL_RenderFillRect(ren_, &f);
+  };
+  fill(t_.panel, box);
+  SDL_SetRenderDrawColor(ren_, t_.rule.r, t_.rule.g, t_.rule.b, 255);
+  SDL_RenderRect(ren_, &box);
+  const auto& rows = list_.rows();
+  const int n = static_cast<int>(rows.size());
+  list_top_ = std::clamp(list_top_, 0, std::max(0, n - kListRows));
+  for (int i = list_top_; i < std::min(n, list_top_ + kListRows); ++i) {
+    const detail::ListRow& r = rows[static_cast<size_t>(i)];
+    const float y = kListY + 2.0f + kRowH * (i - list_top_), x = kCx + 14.0f;
+    const bool on = i == list_.at(), file = r.kind == detail::ListRow::kFile, use = r.kind == detail::ListRow::kUse;
+    if (on) fill(t_.nav_on, {kCx + 1.0f, y, kCw - 2.0f, kRowH}), fill(t_.accent, {kCx + 1.0f, y, 3, kRowH});
+    const SDL_Color c = on ? t_.text : file || use ? t_.text : mix(t_.text, t_.dim, 1, 2);
+    const SDL_Color mark = on || use ? t_.accent : t_.dim;
+    if (r.kind == detail::ListRow::kFolder) fill(mark, {x, y + 8, 7, 3}), fill(mark, {x, y + 10, 16, 10});
+    else if (r.kind == detail::ListRow::kPlace) fill(mark, {x, y + 11, 16, 7});
+    else if (file) fill(mark, {x + 2, y + 7, 11, 14});
+    const int tx = use ? kCx + 14 : kCx + 42, mid = static_cast<int>(y) + kRowH / 2;
+    const int room = kCw - (tx - kCx) - (file ? 120 : 30);
+    if (use) title_.draw(ren_, r.name, 15, t_.accent, tx, mid, -1);
+    else body_.draw(ren_, body_.fit(r.name, 16, room), 16, c, tx, mid, -1);
+    if (file) body_.draw(ren_, detail::megabytes(r.size), 14, t_.dim, kCx + kCw - 20, mid, 1);
+  }
+  if (n > kListRows) {
+    const float all = box.h - 4, h = std::max(16.0f, all * kListRows / n);
+    fill(t_.dim, {box.x + box.w - 7, box.y + 2 + (all - h) * list_top_ / (n - kListRows), 4, h});
+  }
+  if (list_.waiting()) body_.draw(ren_, "Looking...", 14, t_.accent, kCx + kCw, 122, 1);
+  else if (n == 0)
+    body_.draw(ren_, where.empty() ? "No place to look in was found." : "There is nothing here that could be the game's.", 15,
+               t_.dim, kCx + kCw / 2, kListY + 60);
+  std::string press = "ENTER", back = "ESC";
+  if (SDL_Gamepad* pad = pad_last_ ? SDL_GetGamepadFromID(pad_) : nullptr) {
+    auto label = [&](SDL_GamepadButton b, const char* other) -> std::string {
+      switch (SDL_GetGamepadButtonLabel(pad, b)) {
+        case SDL_GAMEPAD_BUTTON_LABEL_A: return "A";
+        case SDL_GAMEPAD_BUTTON_LABEL_B: return "B";
+        case SDL_GAMEPAD_BUTTON_LABEL_X: return "X";
+        case SDL_GAMEPAD_BUTTON_LABEL_Y: return "Y";
+        case SDL_GAMEPAD_BUTTON_LABEL_CROSS: return "CROSS";
+        case SDL_GAMEPAD_BUTTON_LABEL_CIRCLE: return "CIRCLE";
+        case SDL_GAMEPAD_BUTTON_LABEL_SQUARE: return "SQUARE";
+        case SDL_GAMEPAD_BUTTON_LABEL_TRIANGLE: return "TRIANGLE";
+        default: return other;
+      }
+    };
+    press = label(pad_press_button(), "THE BOTTOM BUTTON"), back = label(pad_back_button(), "THE RIGHT BUTTON");
+  }
+  body_.draw(ren_, press + ": open   \xC2\xB7   " + back + ": back" + (n > kListRows ? "   \xC2\xB7   " + std::to_string(list_.at() + 1) + " of " + std::to_string(n) : ""),
+             14, t_.dim, kCx + kCw, 498, 1);
+}
+
+int Screen::list_row(float x, float y) const {
+  if (x < kCx || x >= kCx + kCw || y < kListY + 2 || y >= kListY + 2 + kRowH * kListRows) return -1;
+  const int row = list_top_ + static_cast<int>(y - kListY - 2) / kRowH;
+  return row < static_cast<int>(list_.rows().size()) ? row : -1;
+}
+
+// Which device is in use, controllers opened as they come, and a direction held (the list's: the D-pad or left stick).
+void Screen::pad_event(const SDL_Event& e) {
+  int dir = 0;
+  if (e.type == SDL_EVENT_GAMEPAD_ADDED) {
+    SDL_OpenGamepad(e.gdevice.which);
+  } else if (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_WHEEL) {
+    pad_last_ = false;
+  } else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+    pad_last_ = true, pad_ = e.gbutton.which;
+    if (e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_DOWN) dir = 1;
+    else if (e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_UP) dir = -1;
+    if (dir != 0) held_ = dir, held_stick_ = false, held_next_ = SDL_GetTicksNS() + kHoldFirst;
+  } else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_UP) {
+    if (!held_stick_ && (e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_DOWN || e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_UP)) held_ = 0;
+  } else if (e.type == SDL_EVENT_GAMEPAD_REMOVED) {
+    held_ = 0;
+  } else if (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY && g_.file_list.on) {
+    const int v = e.gaxis.value;
+    if (v >= kAxisPress || v <= -kAxisPress) {
+      dir = v > 0 ? 1 : -1;
+      if (held_ == dir && held_stick_) return;
+      pad_last_ = true, pad_ = e.gaxis.which;
+      held_ = dir, held_stick_ = true, held_next_ = SDL_GetTicksNS() + kHoldFirst;
+      if (!asking_ && !work_ && screen_ != kAsking) nav(dir);
+    } else if (held_stick_ && v < kAxisLetGo && v > -kAxisLetGo) {
+      held_ = 0;
+    }
+  }
+}
+
+// REKIT_SETUP_NAV's next step, once nothing is at work.
+void Screen::step_nav() {
+  if (nav_left_.empty() || asking_ || work_ || (screen_ == kList && list_.waiting())) return;
+  const std::string s = nav_left_.front();
+  nav_left_.erase(nav_left_.begin());
+  nav(s == "next" ? 1 : s == "prev" ? -1 : s == "press" ? 2 : s == "back" ? 3 : 0);
 }
 
 // REKIT_SETUP_FIND's way (the screen before 2026-11-27): the search's copy looked at and confirmed, else the picker.
@@ -676,7 +883,36 @@ void Screen::look_at(const std::string& path, const std::string& file) {
   w->sub = downloaded_.empty() ? path : download_sub();
   auto found = found_;
   const Game* game = &g_;  // the caller's, kept for the whole of run_setup
-  start_work(std::move(w), [path, file, found, game](const ProgressFn& f) { return detail::look(*game, path, file, found.get(), f); });
+  start_work(std::move(w), settled([path, file, found, game, list = !picked_.empty()](const ProgressFn& f) {
+    std::string source = path, itself = file;
+    if (list) detail::pick_source(*game, path, &source, &itself);
+    return detail::look(*game, source, itself, found.get(), f);
+  }));
+}
+
+// `op` on a pick from the kit's own list, which can't show that a file is still being copied: waited for before `op`,
+// and after an `op` that failed when the file has changed meanwhile. Any other work: `op` as it is.
+std::function<InstallResult(const ProgressFn&)> Screen::settled(std::function<InstallResult(const ProgressFn&)> op) const {
+  if (picked_.empty()) return op;
+  return [op = std::move(op), pick = picked_](const ProgressFn& f) {
+    const std::vector<fs::path> files = detail::picked_files(pick);
+    InstallResult r;
+    for (;;) {
+      bool said = false;
+      for (const fs::path& p : files)
+        if (!detail::wait_settled(p, [&](uint64_t size) {
+              said = true;
+              return f({"Waiting for the file to finish copying", 0, detail::megabytes(size) + " so far"});
+            }))
+          return r.cancelled = true, r.summary = "Stopped. Nothing was changed.", r;
+      if (said) f({"", 0, ""});
+      std::string before, after;
+      for (const fs::path& p : files) before += detail::stamp(p) + "\n";
+      r = op(f);
+      for (const fs::path& p : files) after += detail::stamp(p) + "\n";
+      if (r.ok || r.cancelled || before == after) return r;
+    }
+  };
 }
 
 void Screen::picked(int what, const std::string& path) {
@@ -699,6 +935,7 @@ void Screen::picked(int what, const std::string& path) {
     status_.clear();
     return layout();
   }
+  if (!picked_.empty()) return look_at(path);  // its drive may be slow: pick_source on the look's thread
   std::string source, file;
   detail::pick_source(g_, path, &source, &file);
   look_at(source, file);
@@ -1015,9 +1252,9 @@ void Screen::need_from(size_t row, const std::string& source) {
   w->title = "INSTALLING " + upper(n.title) + "'S GAME FILES";
   w->sub = "From " + fs::path(source).make_preferred().string();
   queue_.clear(), queue_total_ = 1;
-  start_work(std::move(w), [n, source, all = o_.all_users, user = g_.folder_key](const ProgressFn& f) {
+  start_work(std::move(w), settled([n, source, all = o_.all_users, user = g_.folder_key](const ProgressFn& f) {
     return install_one(n, all, user, source, "", "", f, 0);
-  });
+  }));
 }
 
 // WHAT <GAME> NEEDS in the setup window.
@@ -1133,6 +1370,11 @@ void Screen::finish_work() {
     const std::string& title = g_.needs[work_row].title;
     if (r.ok) row.where = r.install_dir, row.why.clear(), say("needs: %s installed at %s", title, r.install_dir + (r.detail.empty() ? "" : " (" + r.detail + ")"));
     else row.why = r.summary, say("needs: %s not installed: %s", title, r.summary + (r.detail.empty() ? "" : " (" + r.detail + ")"));
+    if (!r.ok && !picked_.empty()) {  // picked from the kit's own list: back on it with the reason
+      while (!r.cancelled && !r.summary.empty() && r.summary.back() == '.') r.summary.pop_back();
+      return refused(r.cancelled ? r.summary : title + "'s files can't come from there: " + r.summary + ".", r.cancelled);
+    }
+    picked_.clear();
     if (r.cancelled || own) {
       queue_.clear();
       find_needs();
@@ -1175,11 +1417,12 @@ void Screen::finish_work() {
   if (!r.ok || own) {
     drop_download();
     if (was_found && !r.ok && !r.cancelled) found_here_.clear();  // not offered again
-    return to_full(own ? pick_own : r.summary, own || r.cancelled);
+    return own ? to_full(pick_own, true) : refused(r.summary, r.cancelled);
   }
   std::error_code same;
   if (!o_.same_words.empty() && !o_.in_use.empty() && f.on_disk && fs::equivalent(f.path, o_.in_use, same))
-    return to_full(o_.same_words, true);
+    return refused(o_.same_words, true);
+  picked_.clear();
   if (f.kind == Found::kInstall && f.on_disk && !o_.default_out.empty() && fs::equivalent(f.path, o_.default_out, same)) {
     // The game's own copy, set up already: used where it is.
     return ready(f.path);
@@ -1284,8 +1527,13 @@ void Screen::activate(int id) {
       if (work_) work_->cancel = true;
       else if (screen_ == kAsking) download_at_once_ = false, to_full("No copy of " + g_.title + " was found on this computer.", true);
       break;
+    case kListClose: close_list(); break;
     case kBack:
-      if (screen_ == kConfirm) {
+      if (screen_ == kList) {
+        status_.clear();
+        if (!list_.back()) close_list();
+        else list_view(), list_shown();
+      } else if (screen_ == kConfirm) {
         drop_download();
         into_.clear(), status_.clear(), screen_ = kFiles, layout();
       } else if (screen_ == kFiles) {
@@ -1350,6 +1598,20 @@ void Screen::activate(int id) {
 }
 
 void Screen::nav(int action) {
+  if (screen_ == kList) {  // 4 and 5: a page down and up; 6 and 7: its end and its top
+    const int page = kListRows - 1, n = static_cast<int>(list_.rows().size());
+    if (action == 2) return play(click_), list_press();
+    if (action == 3) return activate(kBack);
+    if (action == 0) return;
+    const int was = list_.at();
+    if (action == 1 || action == -1) list_.move(action);
+    else list_.move(action == 4 ? page : action == 5 ? -page : action == 6 ? n : -n);
+    list_view();
+    if (list_.at() == was) return;
+    play(hover_);
+    return say("focus %s", list_.rows()[static_cast<size_t>(list_.at())].name);
+  }
+  if (action > 3) return;
   const int n = static_cast<int>(buttons_.size());
   const int at = focus_ >= 0 ? focus_ : hot_;
   if (n == 0) return;
@@ -1509,7 +1771,9 @@ SetupResult Screen::run() {  // SDL's video is started (run_setup)
   say("window %s", small_ ? "small" : "full");
   if (!o_.hidden) SDL_SetRenderVSync(ren_, 1);
   load_look();
-  const bool pads = !o_.hidden && SDL_InitSubSystem(SDL_INIT_GAMEPAD);
+  const bool hidden_pads = o_.hidden && SDL_getenv("REKIT_SETUP_PADS") != nullptr;
+  if (hidden_pads) SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");  // a hidden window is never in front
+  const bool pads = (!o_.hidden || hidden_pads) && SDL_InitSubSystem(SDL_INIT_GAMEPAD);
   if (!o_.in_use.empty() && !needs_on_)
     status_ = "In use: " + o_.in_use + (o_.play_button ? ". Choose other files below, or PLAY to go on." : "."), status_good_ = true;
   const char* frames_env = SDL_getenv("REKIT_SETUP_FRAMES");
@@ -1540,7 +1804,8 @@ SetupResult Screen::run() {  // SDL's video is started (run_setup)
     for (size_t at = 0; at <= all.size() && !done_;) {
       const size_t comma = std::min(all.find(',', at), all.size());
       const std::string s = all.substr(at, comma - at);
-      nav(s == "next" ? 1 : s == "prev" ? -1 : s == "press" ? 2 : s == "back" ? 3 : 0);
+      if (g_.file_list.on) nav_left_.push_back(s);
+      else nav(s == "next" ? 1 : s == "prev" ? -1 : s == "press" ? 2 : s == "back" ? 3 : 0);
       at = comma + 1;
     }
   }
@@ -1553,6 +1818,7 @@ SetupResult Screen::run() {  // SDL's video is started (run_setup)
         if (work_) work_->cancel = true;
         done_ = true;
       }
+      pad_event(e);
       if (asking_) continue;
       const bool busy = screen_ == kWorking || screen_ == kAsking;
       if (busy && e.type != SDL_EVENT_MOUSE_BUTTON_UP && e.type != SDL_EVENT_KEY_DOWN && e.type != SDL_EVENT_MOUSE_MOTION &&
@@ -1564,14 +1830,16 @@ SetupResult Screen::run() {  // SDL's video is started (run_setup)
           const SDL_Rect& r = buttons_[i].r;
           if (e.motion.x >= r.x && e.motion.x < r.x + r.w && e.motion.y >= r.y && e.motion.y < r.y + r.h) h = static_cast<int>(i);
         }
+        if (const int row = screen_ == kList ? list_row(e.motion.x, e.motion.y) : -1; row >= 0) list_.select(row);
         if (h != hot_) {
           hot_ = h, focus_ = -1;
           if (h >= 0 && buttons_[h].enabled) play(hover_);
         }
       } else if (e.type == SDL_EVENT_MOUSE_BUTTON_UP && e.button.button == SDL_BUTTON_LEFT) {
-        if (hot_ >= 0 && hot_ < static_cast<int>(buttons_.size()) && buttons_[hot_].enabled) activate(buttons_[hot_].id);
-      } else if (e.type == SDL_EVENT_GAMEPAD_ADDED) {
-        SDL_OpenGamepad(e.gdevice.which);
+        if (const int row = screen_ == kList ? list_row(e.button.x, e.button.y) : -1; row >= 0) list_.select(row), nav(2);
+        else if (hot_ >= 0 && hot_ < static_cast<int>(buttons_.size()) && buttons_[hot_].enabled) activate(buttons_[hot_].id);
+      } else if (e.type == SDL_EVENT_MOUSE_WHEEL && screen_ == kList) {
+        list_top_ -= static_cast<int>(std::lround(e.wheel.y * 3));  // drawn within the rows (draw_list)
       } else if (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
         int a = 0;
         if (e.type == SDL_EVENT_KEY_DOWN) {
@@ -1580,30 +1848,48 @@ SetupResult Screen::run() {  // SDL's video is started (run_setup)
           else if (k == SDLK_UP || k == SDLK_LEFT) a = -1;
           else if (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE) a = 2;
           else if (k == SDLK_ESCAPE) a = 3;
+          if (screen_ == kList) {
+            if (k == SDLK_RIGHT || k == SDLK_PAGEDOWN) a = 4;
+            else if (k == SDLK_LEFT || k == SDLK_PAGEUP) a = 5;
+            else if (k == SDLK_END) a = 6;
+            else if (k == SDLK_HOME) a = 7;
+            else if (k == SDLK_BACKSPACE) a = 3;
+            if (e.key.repeat && (a == 2 || a == 3)) a = 0;  // one press opens one folder
+          }
         } else {
           const int b = e.gbutton.button;
           if (b == SDL_GAMEPAD_BUTTON_DPAD_DOWN || b == SDL_GAMEPAD_BUTTON_DPAD_RIGHT) a = 1;
           else if (b == SDL_GAMEPAD_BUTTON_DPAD_UP || b == SDL_GAMEPAD_BUTTON_DPAD_LEFT) a = -1;
-          else if (b == SDL_GAMEPAD_BUTTON_SOUTH || b == SDL_GAMEPAD_BUTTON_START) a = 2;
-          else if (b == SDL_GAMEPAD_BUTTON_EAST || b == SDL_GAMEPAD_BUTTON_BACK) a = 3;
+          else if (b == pad_press_button() || b == SDL_GAMEPAD_BUTTON_START) a = 2;
+          else if (b == pad_back_button() || b == SDL_GAMEPAD_BUTTON_BACK) a = 3;
+          if (screen_ == kList) {
+            if (b == SDL_GAMEPAD_BUTTON_DPAD_RIGHT || b == SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) a = 4;
+            else if (b == SDL_GAMEPAD_BUTTON_DPAD_LEFT || b == SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) a = 5;
+          }
         }
         nav(a);
       }
     }
     if (done_) break;
+    step_nav();
+    if (screen_ == kList) {
+      if (list_.tick()) list_shown();
+      if (held_ != 0 && SDL_GetTicksNS() >= held_next_) held_next_ = SDL_GetTicksNS() + kHoldNext, nav(held_);
+    }
     if (asking_ && !ask_pending_) {
       int what = 0;
       std::string path;
-      bool answered = false, cancelled = false;
+      bool answered = false, cancelled = false, failed = false;
       {
         std::lock_guard<std::mutex> g(pick_.m);
-        answered = pick_.answered, cancelled = pick_.cancelled, what = pick_.what, path = pick_.path;
+        answered = pick_.answered, cancelled = pick_.cancelled, failed = pick_.failed, what = pick_.what, path = pick_.path;
       }
       if (answered) {
         asking_ = false;
-        say("the picker answered (%s) %s ms after it was asked for", cancelled ? "cancelled" : "a pick",
+        say("the picker answered (%s) %s ms after it was asked for", failed ? "failed" : cancelled ? "cancelled" : "a pick",
             std::to_string(static_cast<long>((SDL_GetTicksNS() - ask_at_) / 1000000)));
-        if (!cancelled) picked(what, path);
+        if (failed && g_.file_list.on) no_picker_ = true, open_list("The system's own file window can't open here, so pick it in this list.");
+        else if (!cancelled) picked(what, path);
         else if (what == kInstallTo) status_.clear(), layout();
       }
     }
@@ -1613,7 +1899,7 @@ SetupResult Screen::run() {  // SDL's video is started (run_setup)
     if (done_) break;
     draw();
     // A preview's frames count while its made-up work holds; else only those drawn with nothing at work.
-    const bool counting = !preview_.empty() || (!work_ && !catalog_asked_ && !needs_asked_);
+    const bool counting = !preview_.empty() || (!work_ && !catalog_asked_ && !needs_asked_ && nav_left_.empty() && !(screen_ == kList && list_.waiting()));
     const bool last = frames_max <= 0 || (counting && frames + 1 >= frames_max);
     if (shot && *shot && last) {  // the frame as drawn, then the end (a review's picture; never committed)
       if (SDL_Surface* s = SDL_RenderReadPixels(ren_, nullptr)) {
@@ -1628,7 +1914,7 @@ SetupResult Screen::run() {  // SDL's video is started (run_setup)
     // A fixed count of the frames drawn with nothing at work, so a check's count ends at the same place however
     // long a look or an install takes.
     if (counting) ++frames;
-    else if (o_.hidden) SDL_Delay(1);
+    if (o_.hidden && (!counting || pads)) SDL_Delay(1);
     if (frames_max > 0 && frames >= frames_max) {
       say("frames %s: ended", std::to_string(frames));
       if (work_) work_->cancel = true;
@@ -1639,6 +1925,7 @@ SetupResult Screen::run() {  // SDL's video is started (run_setup)
   }
   work_.reset();
   if (pads) SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+  if (hidden_pads) SDL_ResetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS);
   return result_;
 }
 
