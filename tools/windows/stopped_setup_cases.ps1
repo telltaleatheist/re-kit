@@ -5,7 +5,8 @@
 #   stopped_setup_cases.ps1 -Work <empty folder under E:\claude-files\scratch> -Game <its .psd1> -Repo <its checkout>
 #                           -IssBefore <its installer.iss before the fix> -Old <a released package's folder>
 #                           -New <a later package's folder> [-Iscc <iscc.exe>] [-Look] [-Only stops,first,failed,shared,break]
-# The first case also uninstalls: a player's files in the package's folders stay (BT-219).
+# The first case also uninstalls: a player's files in the package's folders stay (BT-219), and in a game with Links in
+# its .psd1 a folder the player made a link (BT-241).
 # -Look: one install and one start only, then what they touched (run it first on a new game). -Only: some of the cases.
 #
 # Every Setup is a twin (twin_safe.ps1): a stand-in AppId, its shortcuts and user folders under -Work, always /DIR under
@@ -198,11 +199,11 @@ function Start-Game([string]$dir) {
   return [pscustomobject]@{ Ok = $ended -and $p.ExitCode -eq 0; Said = $said; Code = $(if ($ended) { $p.ExitCode } else { 'stopped after 30 s' }) }
 }
 # The uninstall as Windows' Apps list starts it, silent; its exit code.
-function Run-Uninstall() {
-  $un = (Get-ItemProperty $Keys[0]).UninstallString.Trim('"')
+function Run-Uninstall([string]$key = $Keys[0]) {
+  $un = (Get-ItemProperty $key).UninstallString.Trim('"')
   if (-not $un.StartsWith("$Work\", 'OrdinalIgnoreCase')) { throw "an uninstaller outside Work: $un" }
   $p = Start-Process -FilePath $un -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru -WindowStyle Hidden
-  for ($i = 0; $i -lt 120 -and ((Test-Path $Keys[0]) -or (Test-Path -LiteralPath $un)); $i++) { Start-Sleep -Milliseconds 250 }
+  for ($i = 0; $i -lt 120 -and ((Test-Path $key) -or (Test-Path -LiteralPath $un)); $i++) { Start-Sleep -Milliseconds 250 }
   return $p.ExitCode
 }
 # Uninstalled: only $keep is left, no empty folder, and the mark while anything is.
@@ -320,10 +321,10 @@ try {
   Row $case 'one uninstaller, with its list' (($un -join ' ') -eq 'unins000.dat unins000.exe') ($un -join ' ')
   # Then uninstalled, with a half-written file of a stopped update there and the player's in every folder of the
   # package's: only the player's files are left, each in its folder, and the mark.
-  # Emptied: that game's uninstaller also removes by name what earlier versions had.
+  # What earlier versions had goes too, by name.
   $mine = @($own + 'licenses' | Select-Object -Unique | ForEach-Object { "$_\my file.txt" })
   $keep = @($stay + $mine | Select-Object -Unique)
-  foreach ($f in $keep + $half + @(if ($G.Emptied) { $dropped })) { Put (Join-Path $dir $f) "planted $f" }
+  foreach ($f in $keep + $half + $dropped) { Put (Join-Path $dir $f) "planted $f" }
   Uninstall 'uninstalled' $dir $keep
   Clean (Join-Path $Work 'g\new')
 
@@ -342,8 +343,38 @@ try {
   Uninstall 'installed again, then uninstalled' $dir @()
   Clean $dir
 
-  # The break: the uninstaller of the Setup before, where that one still deleted a folder whole.
-  if ($textBefore -match '(?m)^Type: filesandordirs; Name: "\{app\}\\') {
+  # An update stopped and then uninstalled, by the list of the Setup before it: the player's files stay.
+  $case = 'update stopped, then uninstalled'; $dir = Join-Path $Work 'g\stopped'
+  Run-Setup $Whole 'CURRENTUSER' $dir | Out-Null
+  Run-Setup $Stop 'CURRENTUSER' $dir $at['middle'] | Out-Null
+  foreach ($f in $keep) { Put (Join-Path $dir $f) "planted $f" }
+  Uninstall $case $dir $keep
+  Row $case "the player's files as they were" (-not @($keep | Where-Object { $p = Join-Path $dir $_; -not (Test-Path -LiteralPath $p) -or [IO.File]::ReadAllText($p) -ne "planted $_" }).Count)
+  Clean $dir
+
+  # The player's install folder a link to another place: the link stays, and what it leads to.
+  foreach ($mode in $(if ($G.Links) { 'CURRENTUSER', 'ALLUSERS' })) {
+    $case = "$mode, install a link, then uninstalled"; $dir = Join-Path $Work "g\link-$mode"; $to = Join-Path $Work "elsewhere-$mode"
+    Run-Setup $Whole $mode $dir | Out-Null
+    if (Test-Path -LiteralPath "$dir\install") { [IO.Directory]::Delete("$dir\install") }
+    foreach ($empty in $true, $false) {
+      New-Item -ItemType Directory -Force $to | Out-Null
+      if (-not $empty) { Put "$to\ORIGINAL.DAT" 'planted'; Run-Setup $Whole $mode $dir | Out-Null }
+      if (-not (Test-Path -LiteralPath "$dir\install")) { New-Item -ItemType Junction -Path "$dir\install" -Target $to | Out-Null }
+      $null = Run-Uninstall $(if ($mode -eq 'ALLUSERS') { $Keys[1] } else { $Keys[0] })
+      $left = @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.Name } | Sort-Object)
+      Row $case "only the link and the mark left, $(if ($empty) { 'nothing' } else { 'a file' }) behind it" (($left -join ' ') -eq "install $mark" -and ($empty -or (Test-Path -LiteralPath "$to\ORIGINAL.DAT"))) ($left -join ', ')
+    }
+    if (Test-Path -LiteralPath "$dir\install") { [IO.Directory]::Delete("$dir\install") }
+    Clean $dir
+  }
+
+  # The breaks: the uninstaller of the Setup before. Where that one deleted a folder whole, a player's file goes with it;
+  # where its list was added to the earlier ones (before the mend), a folder that kept a player's file once stays.
+  $before = [regex]::Match($textBefore, '(?ms)^\[UninstallDelete\].*?(?=^\[)').Value
+  $deletes = $before -match '(?m)^Type: filesandordirs; Name: "\{app\}\\'
+  if (-not $deletes) { Log "  the break 'the uninstaller before deletes a player's file' doesn't apply to $($G.Name): that Setup deleted no folder whole" }
+  if ($deletes) {
     $dir = Join-Path $Work 'g\before'
     Run-Setup $WholeBefore 'CURRENTUSER' $dir | Out-Null
     foreach ($f in $mine) { Put (Join-Path $dir $f) "planted $f" }
@@ -351,6 +382,18 @@ try {
     $gone = @($mine | Where-Object { -not (Test-Path -LiteralPath (Join-Path $dir $_)) })
     Row 'break' "the uninstaller before deletes a player's file" ($gone.Count -gt 0)
     Log "  break: the uninstaller before deletes $($gone -join ', ')"
+    Clean $dir
+  } elseif ($textBefore -notmatch '(?m)^UninstallLogMode=overwrite') {
+    $dir = Join-Path $Work 'g\before'
+    Run-Setup $WholeBefore 'CURRENTUSER' $dir | Out-Null
+    foreach ($f in $mine) { Put (Join-Path $dir $f) "planted $f" }
+    $null = Run-Uninstall
+    Run-Setup $WholeBefore 'CURRENTUSER' $dir | Out-Null
+    foreach ($f in $mine) { Remove-Item -LiteralPath (Join-Path $dir $f) }
+    $null = Run-Uninstall
+    $left = @(Get-ChildItem -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName.Substring($dir.Length + 1) })
+    Row 'break' 'the uninstaller before leaves the folder' ($left.Count -gt 0)
+    Log "  break: the uninstaller before leaves $($left -join ', ')"
     Clean $dir
   }
   }
