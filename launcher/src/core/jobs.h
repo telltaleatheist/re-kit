@@ -9,6 +9,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "core/games.h"
 #include "frontend/sdl/launcher_own.h"
@@ -98,6 +99,9 @@ class Jobs {
   void leave();
   void close();
   void drop() { let_go(Job::kPlayer); }  // stopped, its end never run
+  // The player's, one that only looks: told to stop, its end never run, and not waited for. The line is free at once.
+  void give_up();
+  std::vector<std::shared_ptr<Job>> given_up(int game) const;  // those on `game` (-1: any) that still run
 
   // Whether a job changes this game's files now: the player's from its start, the background's once it is given the game.
   bool changing(int game) const;
@@ -117,6 +121,7 @@ class Jobs {
   std::function<void(int)> ask_;
   std::function<void(const Job&, const own::Result&)> ending_;
   std::shared_ptr<Job> now_[2];
+  std::vector<std::shared_ptr<Job>> given_up_;
   int last_ = 0;
 };
 

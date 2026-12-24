@@ -105,7 +105,7 @@ std::string json(const Job& j) {
                       {"background", b(j.background)}, {"can_cancel", b(j.can_cancel)}, {"error", maybe(j.error, [](const Error& e) { return json(e); })}});
 }
 std::string json(const Finder& f) {
-  return json_object({{"game", t(f.game)}, {"words", t(f.words)}, {"pick_words", t(f.pick_words)}, {"searching", b(f.searching)}, {"searched", kNull},
+  return json_object({{"game", t(f.game)}, {"words", t(f.words)}, {"pick_words", t(f.pick_words)}, {"searching", b(f.searching)}, {"searched", b(f.searched)},
                       {"found", all(f.found, [](const Found& c) {
                          return json_object({{"id", t(c.id)}, {"name", t(c.name)}, {"words", t(c.words)}, {"version", t(c.version)}, {"folder", t(c.folder)},
                                              {"in_use", b(c.in_use)}, {"in_place", b(c.in_place)}, {"lacks", texts(c.lacks)}});

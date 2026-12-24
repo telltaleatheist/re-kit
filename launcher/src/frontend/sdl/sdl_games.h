@@ -187,10 +187,11 @@ const char* kit_id(upgrades::update::Game g);
 // A kit game's setup on the launcher's screens (its status says `setup`; re-setup-kit's rekit/sdl/setup_serve.h): runs
 // `bin --setup <args>` and follows its lines. `seconds` 0: as long as it takes. False: no answer (why in `out`'s
 // summary). A stopped one is told to stop and, after a wait, ended. `each` (optional) gets every line before the
-// answer, in order: --copies' rows (progress sees only the latest line of a read).
+// answer, in order: --copies' rows (progress sees only the latest line of a read). `stop_seconds`: a stopped one's wait,
+// within `seconds`; 0 the usual 30, which a game half way through a file may need.
 bool kit_setup(const std::string& bin, const std::vector<std::string>& args, int seconds,
                const std::function<bool(const rekit::SetupMessage&)>& progress, rekit::SetupMessage* out,
-               const std::function<void(const rekit::SetupMessage&)>& each = nullptr);
+               const std::function<void(const rekit::SetupMessage&)>& each = nullptr, int stop_seconds = 0);
 
 // A copy the launcher did not install (linked: a Setup's, one the player unpacked) whose status says it answers
 // `--update` (re-setup-kit's rekit/sdl/update_serve.h, 2026-11-28, G3): `bin --update --to <tag> <more>`, followed

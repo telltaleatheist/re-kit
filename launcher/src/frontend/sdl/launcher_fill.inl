@@ -193,18 +193,19 @@ std::optional<state::Finder> Launcher::fill_finder() {
   const int i = files_game();
   if (i < 0) return {};
   state::Finder f;
-  f.game = entry(i).key, f.words = kit_files_ >= 0 ? kit_ask_.find_words : files_pm_ ? kFindWordsPm : kFindWords;
-  f.pick_words = kit_files_ >= 0 ? kit_ask_.find_sub : kFindSub, f.searching = looks, f.takes_folder = kit_files_ < 0 || kit_ask_.folders;
+  const rekit::SetupMessage words = find_words(i);
+  f.game = entry(i).key, f.words = words.find_words;
+  f.pick_words = words.find_sub, f.searching = looks, f.searched = finder_.game() == i && finder_.searched(), f.takes_folder = words.folders;
   if (screen_ == kCopies)
-    for (const Copy& c : copies_)
+    for (const Copy& c : finder_.copies())
       f.found.push_back({"c" + std::to_string(f.found.size() + 1), fs::path(c.path).filename().string(), (files_pm_ ? "Pirate's Moon " : "MechWarrior 3 ") + c.version,
                          c.version, c.path, c.in_use, false, c.missing});
   if (offered) f.found.push_back({"c1", offered->name, offered->words, "", "", false, false, {}});
   if (screen_ == kSetupScreen && !status_good_ && !status_.empty()) f.refused = state::Error{"", {}, status_, {}};
-  if (kit_files_ < 0 && files_pm_ && !pm_dir_.empty()) {
+  if (kit_files() < 0 && files_pm_ && !pm_dir_.empty()) {
     if (pm_lacks_music_) f.can_add.push_back("music");
     if (pm_lacks_sounds_) f.can_add.push_back("full-quality sounds");
-  } else if (kit_files_ < 0 && !files_pm_ && install_.ok) {
+  } else if (kit_files() < 0 && !files_pm_ && install_.ok) {
     if (lacks_music_) f.can_add.push_back("music");
     if (lacks_movies_) f.can_add.push_back("movies");
   }

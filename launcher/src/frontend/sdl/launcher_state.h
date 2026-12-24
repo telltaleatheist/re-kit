@@ -100,7 +100,7 @@ struct Found {
 };
 struct Finder {
   std::string game, words, pick_words;
-  bool searching = false;
+  bool searching = false, searched = false;
   std::vector<Found> found;
   std::optional<Error> refused;
   std::vector<std::string> can_add;

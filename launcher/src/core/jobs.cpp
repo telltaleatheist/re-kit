@@ -1,5 +1,6 @@
 #include "core/jobs.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <utility>
@@ -87,7 +88,23 @@ void Jobs::let_go(Job::Line line) {
   if (j->holds != Job::kNothing) games_->release(j->holds);
 }
 
+void Jobs::give_up() {
+  const std::shared_ptr<Job> j = std::move(now_[Job::kPlayer]);
+  if (!j) return;
+  j->cancel = true;
+  if (j->holds != Job::kNothing) games_->release(j->holds);
+  given_up_.push_back(j);
+}
+
+std::vector<std::shared_ptr<Job>> Jobs::given_up(int game) const {
+  std::vector<std::shared_ptr<Job>> out;
+  for (const auto& j : given_up_)
+    if (!j->done && (game < 0 || j->game == game)) out.push_back(j);
+  return out;
+}
+
 bool Jobs::finish(Job::Line line) {
+  given_up_.erase(std::remove_if(given_up_.begin(), given_up_.end(), [](const auto& j) { return j->done.load(); }), given_up_.end());
   if (!now_[line] || !now_[line]->done) return false;
   Job& j = *now_[line];
   if (j.taken_by_ && now_[Job::kPlayer] && now_[Job::kPlayer]->id == j.taken_by_) return false;
@@ -113,6 +130,7 @@ void Jobs::close() {
     if (now_[line]->th_.joinable()) now_[line]->th_.join();
     if (now_[line]->result().ok) run_end(line, true);
   }
+  given_up_.clear();  // each waited for
 }
 
 bool Jobs::changing(int game) const {

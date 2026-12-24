@@ -29,7 +29,7 @@ void Launcher::check_start() {
     // checks: MECHWARRIOR 1 pressed; its own setup's screens (b5), with MW3_LAUNCHER_PICK as the pick, then the game
     if (pick && mw1_served() && !kit_set_up(kMw1At)) auto_go_ = true;
     activate(kMw1);
-    if (pick && kit_files_ == kMw1At && screen_ == kSetupScreen) kit_look(pick);
+    if (pick && kit_files() == kMw1At && screen_ == kSetupScreen) told(finder_.pick(pick));
     done_ = !asking_ && !work() && !games_.any_asking();
     quit_after_mw1_ = !done_;  // a pick, an install or its status still to come: ended once done (the loop below)
   }

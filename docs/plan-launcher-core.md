@@ -35,7 +35,7 @@ runs there, so there are no locks in the logic.
 | **Catalog** | The catalog in use, a fetched one that waits, newest versions, online or not | `start_catalog_fetch`, `take_catalog`, `start_games_check`, `take_games_check`, `recheck`, sdl_catalog; `checks_`, `self_check_`, `offline_` |
 | **Jobs** | The two lines, groups, progress, results | `core/jobs.h`, `core/group.h`; still in the launcher: `job::Job`, `upd_rows_` (the box's rows and words), `auto_original` |
 | **Installs** | What each action was asked with, until its job ends; the updates that wait for their game to close | `core/installs.h`; still in the launcher: `get_original`, `needs_go`, `game_installed` |
-| **Finder** | One search for the player's own copy | `open_kit_files`, `kit_look`, `kit_looked`, `kit_install`, `find_copies_served`, `search`, `add_disc`; `kit_files_`, `kit_ask_`, `copies_`, `files_into_` |
+| **Finder** | One search for the player's own copy: whose, its words, the copies found, what is offered, why a pick was no good | `core/finder.h`; still in the launcher: `known_copy` (what it knows of the older games' files), `served_installed`, `disc_added` |
 | **Questions** | The one open question and what it was asked about | `confirm_go_`, `ask_needs`, `ask_place`, `notes_once`, `Launcher::moved`'s ask |
 | **Runs** | A game each: its process, ready file, log | `track`, `start_game`, `run_kit`, `watch_game`, `game_exited`, `configure_game`, `mount_wait`; `runs_` |
 | **Own update** | The launcher's newer version, a staged one | `start_self_check`, `start_bg_stage`, `kUpdateGo`'s work, sdl_update |
@@ -115,6 +115,20 @@ today about ten "is it done?" flags are read every frame. The calls that stop th
   the moment its turn comes, when the game is uninstalled, another copy is linked or its copy is unlinked, and when the
   launcher quits. A program that is gone is taken for nothing more than that: its drive may only be unplugged.
 
+**Finding the player's files since step 10 (BT-214):** `core::Finder` has the search of one game at a time, by the
+interface's names: `open`, `close`, `search`, `pick`, `use` (a copy it listed), `install`, `add` and `convert`.
+- **Asked on a thread.** `--describe`, `--copies` and an older game's `--search` no longer hold the picture; `frame`
+  tells what has answered. The RmlUi screens have no picture of an open question, so they still `wait`. A page need not.
+- **Given up** when the page is left, another game is opened or the launcher quits: the program is told to stop, the
+  thread ends by itself, and nobody hears the answer. The next search doesn't wait for it. One that is only asked has
+  5 s to end, then it is ended; a look keeps its 30 s, as it may be half way through a disc. A quit waits for both.
+- **Before a game's files change,** `ends_first` closes its search, and the work waits on its own thread until every
+  program given up on that game has ended.
+- **An install goes on** when its page is left. Nothing is started after it.
+- **The first games' own ways** stay behind one function the launcher gives, `FinderEvents::here`: what it knows of their
+  files before their program searches. `make_room` says whether other work of the player's gives way: today's screens
+  always let it, a page gets `busy`.
+
 **A game's `--status` since step 4 (BT-211):** always asked on a thread, one ask a game, its answer taken on the main
 thread. An ask belongs to the copy it was begun for: an install, an update (in place too), a removal, a link, the data
 folder's move or a run of the game lets go of it and asks again, so a late answer never counts for another copy. The
@@ -126,7 +140,7 @@ not start, and no ask begins until the work is done.
 once with every game's lines. This changes with the web pages (BT-187): they show themselves first and fill in.
 
 **Still asked on the main thread:** the status read before RETRY fetches a game's original files, the one FIND asks
-beside the game's own search, the one an UPDATE or UNINSTALL needs of a copy linked or put in moments before, the one
+of an older game before its search, the one an UPDATE or UNINSTALL needs of a copy linked or put in moments before, the one
 asked of a new copy when an older one is moved into the game's folder at a start, and identifying a linked program whose
 file carries no version (steps 8 to 10).
 
@@ -183,7 +197,7 @@ in the hub); log lines stay.
 | 7 | **Jobs (BT-212).** `Work` becomes a job with an id; each branch of `finish_work` becomes that job's own end (2.1). Still one at a time, on the same work screen; the lines come with step 9 | shows_one_bar_for_a_download, `launcher_job_*`, quits_without_waiting_on_the_network | High: everything ends in `finish_work`, and the order it sets things in matters | 5 |
 | 8 | **Install, update, uninstall, from a file, link (BT-213)** as actions with jobs; what step 9 moves is reached through named events | installs_*, asks_its_own_copy_to_*, asks_a_linked_copy_to_update, moves_its_copies_into_the_game_folder, `sdl_games_*` | High: the player's files. BT-174's code in sdl_games is called, not changed | 5 |
 | 9 | **Needed games, original files, UPDATE ALL and background updates (BT-213)** as groups in the two lines, behind step 8's events | installs_what_a_game_needs, fetches_missing_original_files, updates_all, updates_games_in_the_background, uninstall_stops_a_background_update | High: the most timing. BT-175's rules are the test | 5 |
-| 10 | **Finder:** search, copies, picks, adding from a disc | sets_a_kit_game_up, gets_a_games_original_files, says_the_picker_is_opening | Medium | 5 |
+| 10 | **Finder (BT-214):** search, copies, picks, adding from a disc | launcher_game_files_screens_go_in_their_order, sets_a_kit_game_up, gets_a_games_original_files, says_the_picker_is_opening | Medium | 5 |
 | 11 | **Runs:** play, configure, watching and how a game ended; `last_played` | starts_mw3_as_its_own_program, stays_when_the_game_fails_or_is_slow, says_why_*, waits_for_the_game_in_an_appimage, tells_a_game_its_update, `launcher_configure_*` | Medium: the Linux package's mount | 3 |
 | 12 | **The launcher's own update and the data folder's move.** The old update screen goes (`kUpdateScreen`, `kSelfUpdate`, `kUpdateNotNow`, `show_update`, the "update" shot): no player reaches it, but the end of the launcher's own update still falls back on it | `sdl_update_*`, updates_all | Medium: a broken own update strands players. sdl_update isn't changed | 3 |
 | 13 | **Controllers,** and A and B by their printed letter, with the kit's setup screen and in-game menu | `launcher_controllers_page_*`, `launcher_pad_*`. New: a virtual controller with a Switch Pro's numbers | Low; players with a Nintendo controller must be told in the release notes | 3 |
@@ -231,7 +245,7 @@ starts no game after it (`Ended::alone`).
 | 3 | The job gone, the log line. Before all that follows, because each thing that starts work refuses while there is some, and an end may start the next | installs_what_a_game_needs, `launcher_core_jobs_an_end_may_begin_the_next` |
 | 4 | Old data removed: the words, back to the games | moves_the_data_folder_and_goes_on_there * |
 | 5 | Data moved (`moved`): this run goes on in the new folder. Pirate's Moon: `pm_install=` follows, its data folder. MechWarrior 3: its install, MechWarrior 1's, the data folder and the games' `--write-dir`. Then the status asked again, and KEEP or REMOVE. Failed: said on the data screen, nothing changed | moves_the_data_folder_and_goes_on_there * (the copying itself: the kit's `data_folder_*`) |
-| 6 | A kit game's look (`kit_looked`): in use as it is, or the question; nothing found opens the picker | sets_a_kit_game_up |
+| 6 | A kit game's look: in use as it is, or the question; nothing found opens the picker | sets_a_kit_game_up |
 | 7 | A kit game's files in (`kit_ready`): back to its page, or on to the game it was for. Failed: said on the find screen | sets_a_kit_game_up, page_lists_its_game_files, sets_its_game_up_and_plays_it |
 | 8 | Uninstalled: `install=` or `pm_install=` emptied, only if the game files went too and all went well; then the game looked for again (after the emptying); its page | page_after_an_uninstall; the settings: uninstall_forgets_only_the_files_it_removed * |
 | 9 | Original files (`got_original`): the main screen; failed: kept on the card with why, CANCEL ends the waiting downloads; in: where they came from is noted, MechWarrior 3's and Pirate's Moon's put in use; then the next waiting download | gets_a_games_original_files, fetches_missing_original_files, installs_what_a_game_needs. The note and the two games' own way: nothing |
@@ -245,9 +259,9 @@ starts no game after it (`Ended::alone`).
 | 10h | First install: its original files next, before the waiting downloads; else the next one (`after_game_work`: UPDATE ALL's row, or the queue, emptied after a failure) | gets_a_games_original_files, installs_what_a_game_needs, updates_all |
 | 11 | A file checked (`file_checked`): matches, installed; doesn't, refused; no sums, asked | counts_updates, downloads_go_where_asked, asks_before_a_file_it_cannot_check * |
 | 12 | The launcher's update: the note for the new one written before it is started; UPDATE ALL's row or its screen; the new one started, this one done | takes_a_catalog_while_open, updates_all, `sdl_update_*` |
-| 13 | Movies converted: on to what waited for them | nothing |
-| 14 | Added from the disc (`disc_added`): words, notes read again, NO MUSIC, the new movies converted, then back | nothing (NO MUSIC's picture only) |
-| 15 | MechWarrior 3's or Pirate's Moon's look (`served_looked`): in use as it is, or the question | the question: puts_the_players_own_copy_in_use * |
+| 13 | Movies converted: on to what waited for them | launcher_game_files_screens_go_in_their_order * |
+| 14 | Added from the disc (`disc_added`): words, notes read again, NO MUSIC, the new movies converted, then back | launcher_game_files_screens_go_in_their_order * |
+| 15 | MechWarrior 3's or Pirate's Moon's look: in use as it is, or the question | the question: puts_the_players_own_copy_in_use * |
 | 16 | Their own files installed (`served_installed`): `install=` or `pm_install=` saved before the copies are looked for, then in use | puts_the_players_own_copy_in_use * |
 
 **Several at once since step 9 (BT-213):**

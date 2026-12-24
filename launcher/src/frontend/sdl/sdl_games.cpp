@@ -1455,7 +1455,7 @@ struct Followed {
   int code = 0;
 };
 bool follow(const std::string& bin, const std::vector<std::string>& args, int seconds, const std::function<void(const std::string&)>& line_fn,
-            const std::function<bool()>& going, Followed* f) {
+            const std::function<bool()>& going, Followed* f, int stop_seconds = 0) {
   std::vector<const char*> argv{bin.c_str()};
   for (const std::string& a : args) argv.push_back(a.c_str());
   argv.push_back(nullptr);
@@ -1488,7 +1488,9 @@ bool follow(const std::string& bin, const std::vector<std::string>& args, int se
       }
     if (ended) break;
     if (!going() && !f->stopping) {
-      f->stopping = true, until = SDL_GetTicks() + (f->by_itself ? 600000 : 30000);  // it stops at its next step and leaves nothing half done
+      f->stopping = true;
+      const Uint64 ends = SDL_GetTicks() + (f->by_itself ? 600000 : stop_seconds ? static_cast<Uint64>(stop_seconds) * 1000 : 30000);
+      until = until && stop_seconds ? std::min(until, ends) : ends;  // it stops at its next step and leaves nothing half done
       if (SDL_IOStream* in = SDL_GetProcessInput(p)) SDL_WriteIO(in, "cancel\n", 7), SDL_FlushIO(in);
     }
     if (until && SDL_GetTicks() >= until) {
@@ -1505,7 +1507,7 @@ bool follow(const std::string& bin, const std::vector<std::string>& args, int se
 
 bool kit_setup(const std::string& bin, const std::vector<std::string>& args, int seconds,
                const std::function<bool(const rekit::SetupMessage&)>& progress, rekit::SetupMessage* out,
-               const std::function<void(const rekit::SetupMessage&)>& each) {
+               const std::function<void(const rekit::SetupMessage&)>& each, int stop_seconds) {
   *out = {};
   std::vector<std::string> all{"--setup"};
   all.insert(all.end(), args.begin(), args.end());
@@ -1519,7 +1521,7 @@ bool kit_setup(const std::string& bin, const std::vector<std::string>& args, int
       else step = m;
       if (!m.done && each) each(m);
     }
-  }, [&] { return progress(step); }, &f);
+  }, [&] { return progress(step); }, &f, stop_seconds);
   if (!started) return out->summary = std::string("It did not start: ") + SDL_GetError() + ".", false;
   if (answered) return true;
   out->cancelled = f.stopping;
