@@ -613,7 +613,7 @@ class Launcher {
   std::string update_words(const UpdateRow& r) const;
   const char* update_kind(const UpdateRow& r) const;
   // Offline (2026-11-27, checks_.offline()): every game's repo asked and none answered (a check run's unasked ones never
-  // count; MW3_LAUNCHER_OFFLINE in checks). Only the installed games are listed; with none, the status says what to do.
+  // count; MW3_LAUNCHER_OFFLINE in checks). Only the installed games and those coming are listed; with none, the status says what to do.
   std::string empty_words_;  // the list's place, when it has no panel
   void offline_words();
   upgrades::update::Verdict::Kind self_kind_ = upgrades::update::Verdict::kFailed;  // the last answer about the launcher
@@ -687,6 +687,12 @@ class Launcher {
   // Removed from the catalog and not on this computer: its repo is not asked, its panel not shown (b7).
   bool removed_away(int i) {
     return upgrades::update::catalog_game(upgrades::update::game_at(i)).state == upgrades::update::CatalogGame::kRemoved && game_bin(i).empty();
+  }
+  // Marked as coming, not here and no release of it found: nothing about it waits for a server (BT-253).
+  bool coming(int i) const {
+    using GC = upgrades::update::GameCheck;
+    return upgrades::update::catalog_game(upgrades::update::game_at(i)).state == upgrades::update::CatalogGame::kComingSoon && game_bin(i).empty() &&
+           checks_[i].kind != GC::kNewer && checks_[i].kind != GC::kUpToDate;
   }
   static bool no_downloads(int i) { return upgrades::update::no_downloads(upgrades::update::catalog_game(upgrades::update::game_at(i))); }
   void run_kit(int i, bool set_up = false);
@@ -1415,7 +1421,7 @@ std::vector<upgrades::update::Notes> Launcher::notes_shown(int i, std::string* n
   if (show.empty() && installed.empty() && !all.empty()) show = {all.front()};  // offline: the newest cached
   if (!show.empty()) none->clear();
   else if (!all.empty()) *none = "No notes for version " + game_version(installed) + ".";
-  else *none = !known && c.kind != GameCheck::kNoRelease && !no_downloads(i) ? "Notes need a connection." : "No release notes yet.";
+  else *none = !known && c.kind != GameCheck::kNoRelease && !no_downloads(i) && !coming(i) ? "Notes need a connection." : "No release notes yet.";
   return show;
 }
 
@@ -1748,7 +1754,7 @@ void Launcher::start_games_check() {
   }
   std::vector<core::Newest::Ask> asks;
   for (int i = 0; i < upgrades::update::game_count(); ++i)
-    if (!games_[i].beside) asks.push_back({i, tag_of(i), !removed_away(i) && !no_downloads(i)});
+    if (!games_[i].beside) asks.push_back({i, tag_of(i), !removed_away(i) && !no_downloads(i), !coming(i)});
   checks_.ask(std::move(asks), [](int i, const std::string& tag) { return sdlfe::games::check(upgrades::update::game_at(i), tag); });
 }
 
@@ -2031,6 +2037,9 @@ void Launcher::offline_words() {
   empty_words_ = checks_.offline() && !installed ? kOffline : "";
   if (empty_words_ != was && !empty_words_.empty()) std::printf("mw3: launcher: %s\n", kOffline);
   if (checks_.offline() && !installed && status_.rfind("Couldn't check", 0) == 0) status_.clear();  // said once, in the middle
+  static const char* const kLine = "Can't connect to the internet. Check your connection or firewall, then press CHECK FOR UPDATES to try again.";
+  if (!empty_words_.empty() && !shown_games().empty()) status_ = kLine, status_good_ = false;  // the list has a coming game: no middle
+  else if (status_ == kLine) status_.clear();
 }
 
 void Launcher::recheck_done() {
@@ -2243,6 +2252,7 @@ const char* Launcher::update_kind(const UpdateRow& r) const {
 std::string Launcher::game_words(int i) const {
   using C = upgrades::update::GameCheck;
   const C& c = checks_[i];
+  if (coming(i)) return "Coming soon";
   switch (c.kind) {
     case C::kAsking: return "Checking for the newest version...";
     case C::kFailed: return "Can't reach the server:\nthe gear can install from a file";
@@ -2297,7 +2307,7 @@ bool Launcher::ask_needs(int i, bool play) {
     if (n == i || games_[n].beside || !game_bin(n).empty()) continue;  // there already
     core::Need need{n, catalog_game(g).name, checks_[n].kind == GC::kAsking ? core::Need::kAsking : checks_[n].kind == GC::kNewer ? core::Need::kReady : core::Need::kCannot, ""};
     if (need.state == core::Need::kCannot) {  // offline, none for this computer: said in the question
-      std::string w = checks_[n].kind == GC::kFailed ? std::string("check the internet connection") : game_words(n);
+      std::string w = checks_[n].kind == GC::kFailed && !coming(n) ? std::string("check the internet connection") : game_words(n);
       w = w.substr(0, w.find('\n'));
       if (!w.empty() && w.back() == ':') w.pop_back();
       if (!w.empty()) w[0] = static_cast<char>(std::tolower(static_cast<unsigned char>(w[0])));
@@ -3869,17 +3879,15 @@ void Launcher::watch_game() {
 }
 
 // The games the main screen shows, in the catalog's order: a removed one only while it is installed (b7), offline the
-// installed ones alone, a coming_soon one with panel_before_release false once a release is found or it is installed.
+// installed ones and those coming, a coming_soon one with panel_before_release false once a release is found or it is
+// installed.
 std::vector<int> Launcher::shown_games() const {
-  using GC = upgrades::update::GameCheck;
   std::vector<int> out;
   for (const upgrades::update::CatalogGame& e : upgrades::update::active_catalog().games) {
     upgrades::update::Game g;
     if (!upgrades::update::game_of_key(e.key, &g)) continue;
     const int i = static_cast<int>(g);
-    const bool here = !game_bin(i).empty(), out_now = checks_[i].kind == GC::kNewer || checks_[i].kind == GC::kUpToDate;
-    if (!here && (checks_.offline() || e.state == upgrades::update::CatalogGame::kRemoved)) continue;
-    if (!here && !out_now && e.state == upgrades::update::CatalogGame::kComingSoon && !e.panel_before_release) continue;
+    if (coming(i) ? !e.panel_before_release : game_bin(i).empty() && (checks_.offline() || e.state == upgrades::update::CatalogGame::kRemoved)) continue;
     out.push_back(i);
   }
   return out;
@@ -3969,7 +3977,7 @@ void Launcher::layout() {
       // repo has no release yet says COMING SOON and turns to DOWNLOAD by itself once its first release is out.
       auto install = [&](Panel& p, int i, const char* name) {
         p.id = kGameInstall + i, p.name = name, p.upd = -1;
-        if (checks_[i].kind == GC::kNoRelease) {
+        if (checks_[i].kind == GC::kNoRelease || coming(i)) {
           p.lines = {"Coming soon"}, p.label = "COMING SOON", p.on = false, p.soon = true;
         } else {
           p.lines = {"Not installed"};
@@ -4378,6 +4386,7 @@ void Launcher::layout() {
         } else {
           state = c.kind == GC::kNewer ? "Not installed. Version " + upgrades::update::game_version(c.release.tag) + " is on GitHub."
                                        : no_downloads(i)        ? std::string("Not installed. It is no longer in the games list.")
+                                       : coming(i)              ? std::string("Not installed. Coming soon.")
                                        : c.kind == GC::kAsking  ? std::string("Not installed. Checking GitHub for the newest version...")
                                        : c.kind == GC::kFailed  ? std::string("Not installed. GitHub can't be reached right now.")
                                        : c.kind == GC::kNoRelease ? std::string("Not installed. No download for this computer yet.")

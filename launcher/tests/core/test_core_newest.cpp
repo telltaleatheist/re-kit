@@ -77,6 +77,15 @@ TEST(launcher_core_newest_no_answer_changes_nothing_known) {
   h.newest[0] = "";
   h.round({{0, "v1.1.0"}, {1, ""}});
   EXPECT(h.take() && h.took == std::vector<int>({1}) && h.checks[0].kind == Check::kNewer && h.checks[0].release.tag == "v1.2.0" && !h.checks.offline());
+  // A coming game's silence says nothing of the connection; its answer does.
+  h.round({{1, "", true, false}});
+  EXPECT(h.take() && !h.checks.offline());
+  h.newest[1] = "v2.0.0";
+  h.round({{2, ""}, {1, "", true, false}});
+  EXPECT(h.take() && !h.checks.offline());
+  h.newest[1] = "";
+  h.round({{2, ""}, {3, "", true, false}});
+  EXPECT(h.take() && h.checks.offline());
 }
 
 TEST(launcher_core_newest_a_newer_list_waits_its_turn) {

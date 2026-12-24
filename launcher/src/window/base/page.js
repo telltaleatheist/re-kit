@@ -21,14 +21,15 @@
 
   // Keys, mouse and controller (docs/plan-launcher-pages.md, 2.7). The page hears of a move or a press first, and has done
   // it itself when it returns true; else the focus goes to the nearest thing that way, by the rule the launcher always had.
-  const kThings = "button, a[href], input, select, textarea, [tabindex]:not([tabindex='-1'])";
+  const kThings = "button, a[href], input, select, textarea, [tabindex]";
   // A modal dialog makes all outside it inert, with no attribute to see: focus() there does nothing. Of several the last
   // opened is on top, wherever it is in the document.
   let opened = [];
   addEventListener("beforetoggle", e => {
     if (e.target instanceof HTMLDialogElement && e.newState === "open") opened = [...opened.filter(d => d !== e.target && d.isConnected), e.target];
   }, true);
-  const things = () => [...(opened.findLast(d => d.matches(":modal")) || document).querySelectorAll(kThings)].filter(e => !e.disabled && !e.closest("[inert]") && e.checkVisibility({visibilityProperty: true}));
+  const usable = () => [...(opened.findLast(d => d.matches(":modal")) || document).querySelectorAll(kThings)].filter(e => !e.disabled && !e.closest("[inert]") && e.checkVisibility({visibilityProperty: true}));
+  const things = () => usable().filter(e => e.tabIndex >= 0);  // tabindex="-1": only a page's own script puts the focus there
   const step = by => {
     const all = things(), at = all.indexOf(document.activeElement);
     if (all.length) all[at < 0 ? (by > 0 ? 0 : all.length - 1) : (at + by + all.length) % all.length].focus();
@@ -36,7 +37,7 @@
   const move = (way, again) => {
     if (tell("move", way)) return;
     const all = things(), from = document.activeElement, back = way === "up" || way === "left", across = way === "up" || way === "down";
-    if (!all.includes(from)) return step(back ? -1 : 1);
+    if (!usable().includes(from)) return step(back ? -1 : 1);
     const middle = e => { const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; };
     const [x, y] = middle(from);
     let best = null, least = Infinity;
@@ -49,7 +50,7 @@
     if (best) best.focus();
     else if (!again) step(back ? -1 : 1);  // held: it stops at the last one
   };
-  const press = () => { if (!tell("press") && things().includes(document.activeElement)) document.activeElement.click(); };
+  const press = () => { if (!tell("press") && usable().includes(document.activeElement)) document.activeElement.click(); };
   const scroll = by => {
     let e = document.activeElement;
     while (e && !(e.scrollHeight > e.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(e).overflowY))) e = e.parentElement;

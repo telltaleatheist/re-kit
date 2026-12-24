@@ -58,7 +58,7 @@ banner's button.
 - "X is installed. Its original game files could not be fetched: why."
 - Offline with nothing installed, over the whole screen: "Can't connect to the internet, and no game is installed yet.
   Check your connection or firewall, then press CHECK FOR UPDATES to try again." Offline otherwise: only installed
-  games are listed.
+  games and those coming are listed.
 
 **Hidden games:** one the catalog removed and the player doesn't have; one coming soon whose entry says not to show it.
 
@@ -336,7 +336,7 @@ there only because a listed game needs one, or its page is open.
 
 | `status` | Means | The list in the story |
 |---|---|---|
-| `coming` | No release yet | Coming later |
+| `coming` | The list marks it as coming and no release of it was found; the same with no connection | Coming later |
 | `available` | Not installed, can be | Can be installed |
 | `unavailable` | Not installed and can't be now; `problem` says why (offline, nothing for this computer) | |
 | `checking` | Its own program is being asked, or where it is published | |

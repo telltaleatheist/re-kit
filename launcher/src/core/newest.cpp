@@ -39,7 +39,7 @@ bool Newest::take(const std::function<std::string(int)>& tag_now, const std::fun
       installed(i, tag_now(i));
       took(i, c);
     }
-    if (r->asks[k].asked) any = true, answered = answered || c.kind != GameCheck::kFailed;
+    if (r->asks[k].asked) any = any || r->asks[k].counts, answered = answered || c.kind != GameCheck::kFailed;
   }
   offline_ = any && !answered;
   return true;

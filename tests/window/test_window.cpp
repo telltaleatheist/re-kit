@@ -817,6 +817,15 @@ TEST(window_input) {
   l.ask("key Tab"); EXPECT(at() == "\"b6\"");
   pad("press"), l.ask("key Enter"), pad("back"), l.ask("key Escape"), pad("tab_left"), pad("tab_right"), pad("more"), l.ask("key F1"), pad("extra");
   EXPECT(l.becomes("heard.join()", "\"click b6,click b6,back,back,tab-1,tab1,more,more,extra\""));
+  // One the page took out of the order (tabindex="-1") is passed over; where the page puts the focus there itself, it is
+  // pressed and moved from as any.
+  l.eval("(heard.length = 0, document.getElementById('b1').tabIndex = -1, document.getElementById('b0').focus(), 1)");
+  l.ask("key Right"); EXPECT(at() == "\"b2\"");
+  pad("left"); EXPECT(at() == "\"b0\"");
+  l.eval("(document.getElementById('b1').focus(), 1)");
+  pad("press"), pad("down");
+  EXPECT(at() == "\"b7\"" && l.becomes("heard.join()", "\"click b1\""));
+  l.eval("(document.getElementById('b1').tabIndex = 0, document.getElementById('b6').focus(), 1)");
   // The page does it itself.
   l.eval("(heard.length = 0, launcher.on('move', way => (heard.push(way), way === 'up')), launcher.on('press', () => (heard.push('press'), true)), 1)");
   pad("up"), l.ask("key Up"), pad("right"), pad("press"), l.ask("key Enter");
@@ -826,7 +835,7 @@ TEST(window_input) {
   l.ask("key Left"), l.ask("key Escape");
   EXPECT(l.eval("heard.join()") == "\"back\"");
   // What was touched last, said once each time it changes.
-  EXPECT((l.used == std::vector<std::string>{"keys", "keys", "keys", "keys", "keys", "keys", "keys"}));
+  EXPECT((l.used == std::vector<std::string>{"keys", "keys", "keys", "keys", "keys", "keys", "keys", "keys"}));
   l.press("#b0");
   EXPECT(l.until([&] { return l.used.back() == "mouse"; }));
   // A question: the controller is its own.

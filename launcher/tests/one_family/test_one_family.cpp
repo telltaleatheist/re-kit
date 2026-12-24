@@ -438,6 +438,64 @@ TEST(one_family_launcher_asks_for_the_download_after_a_file_that_failed) {
   EXPECT(ok && foreign(r.log + "\n" + r.state).empty());
 }
 
+// A game the list marks as coming is listed as coming whatever its releases' server says, and with no connection
+// (BT-253), until a release of it is found; its server's silence alone is no lost connection.
+TEST(one_family_launcher_lists_a_coming_game_without_a_server) {
+  World w("coming");
+  const auto swap = [](std::string s, const std::string& from, const std::string& to) {
+    for (size_t at = 0; (at = s.find(from, at)) != std::string::npos; at += to.size()) s.replace(at, from.size(), to);
+    return s;
+  };
+  const auto glider = [&](const std::string& s) { return swap(swap(swap(s, "kite", "glider"), "Kite", "Glider"), "KITE", "GLIDER"); };
+  const std::string own = read(CATALOG), soon = "\"state\": \"coming_soon\"";
+  const size_t from = own.find('{', own.find("\"games\"")), to = own.rfind('}', own.rfind(']')) + 1;
+  const std::string kite = own.substr(from, to - from), coming = swap(glider(kite), "\"state\": \"released\"", soon);
+  const auto list = [&](const char* name, const std::string& games) {
+    std::ofstream(w.root / name, std::ios::binary) << own.substr(0, from) << games << own.substr(to);
+    return (w.root / name).string();
+  };
+  const std::string both = list("both.json", kite + ", " + coming), only = list("only.json", coming);
+  EXPECT(has(coming, soon) && has(coming, "\"glider\""));
+  const std::string api = damaged_release(w);
+  const fs::path kites = w.root / "api" / "kite.json", gliders = w.root / "api" / "glider.json";
+  // What the state's last line says: {game: status}, those listed, and the connection.
+  struct Said {
+    std::string kite, glider, online, all;
+  };
+  const auto start = [&](const std::string& catalog) {
+    const World::Ran r = w.start({{"ZEPHYR_BUILTIN_CATALOG_FILE", catalog}, {"ZEPHYR_GAMES_API", api}, {"ZEPHYR_LAUNCHER_FRAMES", "120"}, {"ZEPHYR_LAUNCHER_FRAMES_HOLD", "checks"}});
+    EXPECT(r.code == 0 && foreign(r.log + "\n" + r.state).empty());
+    const size_t end = r.state.find_last_not_of('\n'), begin = r.state.rfind('\n', end) + 1;
+    Said s;
+    s.all = r.log + "\n" + r.state.substr(begin, end - begin + 1);
+    const std::string last = swap(r.state.substr(begin, end - begin + 1), "\": ", "\":");
+    const auto after = [&](const std::string& what, size_t at) {
+      if ((at = last.find(what, at)) == std::string::npos) return std::string();
+      at += what.size();
+      return last.substr(at, last.find_first_of(",}", at) - at);
+    };
+    s.online = after("\"online\":", 0);
+    for (const char* key : {"kite", "glider"})
+      if (const size_t at = last.find(std::string("{\"key\":\"") + key + "\""); at != std::string::npos && after("\"listed\":", at) == "true")
+        (std::string(key) == "kite" ? s.kite : s.glider) = after("\"status\":", at);
+    return s;
+  };
+  const auto is = [](const char* what, const Said& s, const std::string& kite_is, const std::string& glider_is, const std::string& online) {
+    const bool ok = s.kite == kite_is && s.glider == glider_is && s.online == online;
+    std::printf("  %s: Kite %s, Glider %s, online %s\n", what, s.kite.empty() ? "not listed" : s.kite.c_str(), s.glider.empty() ? "not listed" : s.glider.c_str(), s.online.c_str());
+    if (!ok) std::printf("%s\n", s.all.c_str());
+    EXPECT(ok);
+  };
+  is("its releases can't be read", start(both), "\"available\"", "\"coming\"", "true");
+  is("the only game, its releases can't be read", start(only), "", "\"coming\"", "null");
+  std::ofstream(gliders) << glider(read(kites));
+  is("a release of it is out", start(both), "\"available\"", "\"available\"", "true");
+  fs::remove(gliders), fs::remove(kites);
+  const Said none = start(both);
+  is("no connection", none, "", "\"coming\"", "false");
+  EXPECT(has(none.all, "Can't connect to the internet"));
+}
+
 // An error line is in the log a player sends, beside the others (BT-222: on Windows only a start with an output to inherit
 // had them there).
 TEST(one_family_launcher_log_has_its_error_lines) {

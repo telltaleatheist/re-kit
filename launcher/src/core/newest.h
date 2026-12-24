@@ -43,6 +43,7 @@ class Newest {
     int game;
     std::string tag;     // the installed copy's, "" none
     bool asked = true;   // false: not asked, nothing known of it
+    bool counts = true;  // false: no answer says nothing of the connection (a coming game may have no releases to read)
   };
   ~Newest() { stop(); }
 
@@ -57,7 +58,7 @@ class Newest {
   // meanwhile; `took` each game whose answer counts, in order. No answer where there was one before: as known.
   bool take(const std::function<std::string(int)>& tag_now, const std::function<void(int, const Check&)>& took);
   void installed(int i, const std::string& tag);  // the copy's now: what is known judged against it
-  // None of the games asked in the last round was answered for.
+  // None of the games asked in the last round was answered for, not counting those whose silence says nothing.
   bool offline() const { return offline_; }
   void set_offline(bool on) { offline_ = on; }
   void stop();  // waits for the threads: the caller stops their asks first (stop_asking)
