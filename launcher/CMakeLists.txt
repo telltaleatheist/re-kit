@@ -17,12 +17,11 @@ set_target_properties(rekit_rmlui PROPERTIES CXX_STANDARD 17)
 add_library(rekit_launcher_update STATIC
   src/upgrades/update/update.cpp
   src/upgrades/update/games.cpp
-  src/upgrades/update/whats_new.cpp
   src/upgrades/update/sources.cpp
   src/frontend/sdl/family.cpp
   src/frontend/sdl/run_log.cpp)
 target_include_directories(rekit_launcher_update PUBLIC src)
-target_link_libraries(rekit_launcher_update PUBLIC rekit SDL3::SDL3)  # the kit's update logic (BT-95); family.cpp's SDL_getenv
+target_link_libraries(rekit_launcher_update PUBLIC rekit rekit_launcher_core SDL3::SDL3)  # the kit's update logic (BT-95); family.cpp's SDL_getenv
 set_target_properties(rekit_launcher_update PROPERTIES CXX_STANDARD 17)
 
 add_library(rekit_launcher STATIC
@@ -50,7 +49,7 @@ add_library(rekit_launcher STATIC
   src/frontend/sdl/text_fit.cpp
   src/frontend/sdl/vulkan_check.cpp)
 target_include_directories(rekit_launcher PUBLIC src)
-target_link_libraries(rekit_launcher PUBLIC rekit_rmlui rekit_launcher_update rekit_launcher_core rekit_sdl SDL3::SDL3)
+target_link_libraries(rekit_launcher PUBLIC rekit_rmlui rekit_launcher_update rekit_sdl SDL3::SDL3)
 set_target_properties(rekit_launcher PROPERTIES CXX_STANDARD 17)
 if(WIN32)
   target_link_libraries(rekit_launcher PUBLIC ole32 uuid shell32)  # launcher_pins' shell links

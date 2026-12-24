@@ -34,6 +34,7 @@
 #include <thread>
 
 #include "core/counts.h"
+#include "core/notes.h"
 #include "frontend/sdl/launcher_own.h"
 #include "rekit/name_kept.h"
 #include "rekit/portable.h"
@@ -818,15 +819,10 @@ class Launcher {
   sdlfe::games::SetupCopy setup_copy_[upgrades::update::kMaxGames];  // the linked copy's Setup install (BT-223)
   sdlfe::games::Removal removal_[upgrades::update::kMaxGames];  // why the linked copy is not the launcher's to remove (its row)
   std::vector<UiPanel> rows_;    // the page's rows
-  // WHAT'S NEW (2.2.0, docs/launcher.md, A game's page): the page's tab; each game's notes (its check's, else the
-  // cache's, <write dir>/whats-new/<key>.json); the version each page last knew installed (whats-new/seen.txt), for
-  // the one landing on the tab after an update.
-  bool page_notes_ = false, notes_read_ = false, seen_read_ = false;
-  std::vector<upgrades::update::Notes> game_notes_[upgrades::update::kMaxGames];
-  std::map<std::string, std::string> seen_;
-  std::string notes_dir() const { return (fs::path(o_.write_dir) / "whats-new").string(); }
-  void read_notes_caches();
-  void keep_notes(int i, const std::vector<upgrades::update::Notes>& n, bool merge = false);
+  bool page_notes_ = false;  // the page's tab: WHAT'S NEW (2.2.0, docs/launcher.md, A game's page)
+  core::Notes whats_new_;    // each game's notes, and which were seen
+  void keep_notes(int i, const core::Notes::List& n, bool merge) { whats_new_.keep(o_.write_dir, game_key(i), n, merge); }
+  static std::string game_key(int i) { return upgrades::update::game_info(upgrades::update::game_at(i)).key; }
   // A page's WHAT'S NEW notes asked of the game's lists (BT-97): when the catalog judged it and an update waits,
   // once a game a session, on the page's opening, never at a start.
   struct NotesAsk {
@@ -842,8 +838,6 @@ class Launcher {
   bool notes_asked_[upgrades::update::kMaxGames] = {};
   void start_notes_ask(int i);
   void take_notes_ask();
-  std::string& seen(const std::string& key);
-  void write_seen();
   std::vector<UiLine> page_notes_lines(int i);
   std::vector<upgrades::update::Notes> notes_shown(int i, std::string* none) const;  // none: said when there are none
   // A key's or the d-pad's scroll of WHAT'S NEW in lines (a page 8, Home and End all the way); 0 none.
@@ -1374,11 +1368,10 @@ void Launcher::open_game_page(int i) {
   page_game_ = i, page_confirm_ = false, files_page_ = -1, status_.clear(), screen_ = kGamePage;
   gone(i);  // removed outside the launcher since it last looked: the page shows what is here now
   // WHAT'S NEW once after an update (2.2.0): the version the page last knew installed against the one now.
-  const std::string key = upgrades::update::game_info(upgrades::update::game_at(i)).key, now = tag_of(i);
-  std::string& was = seen(key);
+  const std::string key = game_key(i), now = tag_of(i), was = whats_new_.seen(o_.write_dir, key);
   page_notes_ = upgrades::update::land_on_whats_new(was, now);
   if (page_notes_) std::printf("mw3: launcher: page %s: WHAT'S NEW, updated from %s to %s\n", key.c_str(), was.c_str(), now.c_str());
-  if (!now.empty() && was != now) was = now, write_seen();
+  whats_new_.mark_seen(o_.write_dir, key, now);
   start_notes_ask(i);
   layout();
   // Keys or a pad (BT-164, lead review): the focus on the page's main button, the rebuild's DOWNLOAD when it is lit,
@@ -1422,61 +1415,18 @@ void Launcher::take_notes_ask() {
   if (screen_ == kGamePage && page_game_ == i) layout();
 }
 
-// The notes of every game cached by an earlier start (offline, the page shows them).
-void Launcher::read_notes_caches() {
-  if (std::exchange(notes_read_, true)) return;
-  for (int i = 0; i < upgrades::update::game_count(); ++i) {
-    std::ifstream f(fs::path(notes_dir()) / (std::string(upgrades::update::game_info(upgrades::update::game_at(i)).key) + ".json"), std::ios::binary);
-    if (!f) continue;
-    const std::string json((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-    if (!upgrades::update::read_notes_cache(json, &game_notes_[i])) game_notes_[i].clear();
-  }
-}
-
-// A check's notes in use, and cached when they changed.
-void Launcher::keep_notes(int i, const std::vector<upgrades::update::Notes>& in, bool merge) {
-  if (in.empty()) return;
-  const std::vector<upgrades::update::Notes> n = merge ? upgrades::update::merge_notes(game_notes_[i], in) : in;  // the catalog's: one release's
-  const auto same = [](const upgrades::update::Notes& a, const upgrades::update::Notes& b) { return a.tag == b.tag && a.text == b.text; };
-  if (n.size() == game_notes_[i].size() && std::equal(n.begin(), n.end(), game_notes_[i].begin(), same)) return;
-  game_notes_[i] = n;
-  std::error_code ec;
-  fs::create_directories(notes_dir(), ec);
-  const fs::path to = fs::path(notes_dir()) / (std::string(upgrades::update::game_info(upgrades::update::game_at(i)).key) + ".json");
-  std::ofstream f(to.string() + ".part", std::ios::binary | std::ios::trunc);
-  f << upgrades::update::notes_cache(n);
-  f.close();
-  if (f) fs::rename(to.string() + ".part", to, ec);
-}
-
-std::string& Launcher::seen(const std::string& key) {
-  if (!std::exchange(seen_read_, true)) {
-    std::ifstream f(fs::path(notes_dir()) / "seen.txt");
-    for (std::string line; std::getline(f, line);)
-      if (const size_t t = line.find('\t'); t != std::string::npos) seen_[line.substr(0, t)] = line.substr(t + 1);
-  }
-  return seen_[key];
-}
-
-void Launcher::write_seen() {
-  std::error_code ec;
-  fs::create_directories(notes_dir(), ec);
-  std::ofstream f(fs::path(notes_dir()) / "seen.txt", std::ios::trunc);
-  for (const auto& [key, tag] : seen_)
-    if (!tag.empty()) f << key << '\t' << tag << '\n';
-}
-
 // WHAT'S NEW's lines: the installed version's notes, or with an update waiting every version after it up to the
 // newest, newest first, each under its version.
 std::vector<upgrades::update::Notes> Launcher::notes_shown(int i, std::string* none) const {
   using namespace upgrades::update;
   const GameCheck& c = checks_[i];
   const std::string installed = tag_of(i);
+  const std::vector<Notes>& all = whats_new_.of(o_.write_dir, game_key(i));
   const bool known = c.kind == GameCheck::kNewer || c.kind == GameCheck::kUpToDate;
-  std::vector<Notes> show = notes_to_show(game_notes_[i], installed, known ? c.release.tag : std::string());
-  if (show.empty() && installed.empty() && !game_notes_[i].empty()) show = {game_notes_[i].front()};  // offline: the newest cached
+  std::vector<Notes> show = notes_to_show(all, installed, known ? c.release.tag : std::string());
+  if (show.empty() && installed.empty() && !all.empty()) show = {all.front()};  // offline: the newest cached
   if (!show.empty()) none->clear();
-  else if (!game_notes_[i].empty()) *none = "No notes for version " + game_version(installed) + ".";
+  else if (!all.empty()) *none = "No notes for version " + game_version(installed) + ".";
   else *none = !known && c.kind != GameCheck::kNoRelease ? "Notes need a connection." : "No release notes yet.";
   return show;
 }
@@ -1775,7 +1725,6 @@ void Launcher::uninstall_go(bool files) {
 // Each game's repo asked on a thread of its own, all at once, the cards saying "asking" meanwhile; a check run (hidden, or a shot)
 // asks only a stand-in (MW3_GAMES_API), never GitHub or git.owenmorgan.com, unless it is a live check (MW3_LIVE_CHECK).
 void Launcher::start_games_check() {
-  read_notes_caches();
   if ((o_.hidden || !o_.shot.empty()) && !sdlfe::family::sdl_env("GAMES_API") && !sdlfe::live_check()) {  // a shot is a check run too
     for (auto& c : checks_) c.kind = upgrades::update::GameCheck::kFailed, c.words = "not asked in a check run";
     std::printf("mw3: launcher: games: not asked in a check run\n");
@@ -2581,7 +2530,7 @@ void Launcher::install_game_now(int i) {
   const Release r = checks_[i].release;
   count_kind_ = asks ? "" : update ? "update" : "install";  // a --update the game counts itself
   count_from_ = update && !asks ? tag_of(i) : std::string(), count_to_ = asks ? std::string() : r.tag;
-  if (std::string& was = seen(game_info(g).key); update && was.empty() && !tag_of(i).empty()) was = tag_of(i), write_seen();  // WHAT'S NEW lands after it
+  if (update && whats_new_.seen(o_.write_dir, game_key(i)).empty()) whats_new_.mark_seen(o_.write_dir, game_key(i), tag_of(i));  // WHAT'S NEW lands after it
   // Into the game's folder L (2026-11-28): the picked one, else the family folder's. An older launcher's copy elsewhere
   // (<games>/<key>, <L>/<key>) is updated where it is only while L can't take the new one; else it goes once the new
   // copy in L answers (finish_move).

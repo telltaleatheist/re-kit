@@ -364,9 +364,6 @@ const Asset* release_asset(const Release& r, const std::vector<std::string>& nam
 
 const Asset* game_asset(Game g, const Release& r, Platform p) { return release_asset(r, game_asset_names(g, r.tag, p)); }
 
-// compare_versions reads from the first digit, which in "mw1-v" is mw1's own "1".
-int compare_game(const std::string& a, const std::string& b) { return compare_versions(game_version(a), game_version(b)); }
-
 std::vector<CatalogGame::Original> original_sources(const CatalogGame& g, const std::string& installed) {
   std::vector<CatalogGame::Original> out = g.original;
   const bool known = release_version(game_version(installed));
@@ -541,13 +538,6 @@ bool judge_launcher_latest(const std::string& current, Platform p, Verdict* out)
   }
   *out = std::move(v);
   return true;
-}
-
-std::string game_version(const std::string& tag) {
-  // After the "v" that starts the numbers: "mw1-v1.0.7" has a digit in its prefix.
-  for (size_t i = 0; i + 1 < tag.size(); ++i)
-    if (tag[i] == 'v' && tag[i + 1] >= '0' && tag[i + 1] <= '9' && (i == 0 || tag[i - 1] == '-')) return tag.substr(i + 1);
-  return tag;
 }
 
 std::string size_words(uint64_t bytes) {

@@ -51,6 +51,7 @@ const Release* newest_package(const std::vector<Release>& releases, Platform p);
 // ("v1.0.5-264-gHASH-dirty") counts as the release it follows. <0, 0, >0; a version without numbers is lowest.
 // Not the kit's compare_versions (BT-95): that reads after a tag's last "v" ("v1.2.0-dev" has none after it).
 int compare_versions(const std::string& a, const std::string& b);
+std::vector<long> numbers(const std::string& v);  // a version's: "v1.0.5-264-gHASH" gives 1, 0, 5
 
 // The check's verdict, in words for the launcher's status line.
 struct Verdict {

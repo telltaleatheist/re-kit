@@ -122,7 +122,7 @@ state::Game Launcher::fill_game(int i, const std::string& featured) {
     next.action = "play";
   }
   next.can = next.action != "none" && next.why.empty();
-  if (here) g.unseen_notes = upgrades::update::land_on_whats_new(seen(e.key), tag_of(i));
+  if (here) g.unseen_notes = upgrades::update::land_on_whats_new(whats_new_.seen(o_.write_dir, e.key), tag_of(i));
   return g;
 }
 
