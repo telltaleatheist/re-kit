@@ -1,4 +1,5 @@
 // The disc image's CD audio as music files (rekit/cue_audio.h).
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -75,4 +76,64 @@ TEST(cue_audio_writes_each_audio_track_from_index_01) {
   EXPECT(rekit::write_cue_audio((d / "empty.cue").string(), (d / "m2").string(), nullptr, &err) == -1);
   { std::ofstream(d / "noindex.cue") << "FILE \"t4.bin\" BINARY\n  TRACK 01 AUDIO\n"; }
   EXPECT(rekit::write_cue_audio((d / "noindex.cue").string(), (d / "m2").string(), nullptr, &err) == -1);
+}
+
+// docs/cd-audio.md: the samples say which byte is first, whatever the cue says; the cue does when they can't.
+TEST(cue_audio_samples_come_out_low_byte_first) {
+  const fs::path d = fs::path(REKIT_TEST_TMP) / "cue_order";
+  std::error_code ec;
+  fs::remove_all(d, ec);
+  fs::create_directories(d, ec);
+  constexpr int kFrames = 75, kSamples = kFrames * 588;
+  std::vector<int16_t> tone, noise;
+  uint32_t r = 1;
+  for (int i = 0; i < kSamples; ++i) {
+    tone.push_back(int16_t(9000 * std::sin(i * 0.05))), tone.push_back(int16_t(7000 * std::sin(i * 0.031)));
+    for (int c = 0; c < 2; ++c) r = r * 1664525u + 1013904223u, noise.push_back(int16_t(r >> 16));
+  }
+  const auto put = [](std::ofstream& o, const std::vector<int16_t>& v, bool high_first) {
+    for (const int16_t x : v) {
+      const char b[2] = {char(x), char(uint16_t(x) >> 8)};
+      o.put(b[high_first ? 1 : 0]), o.put(b[high_first ? 0 : 1]);
+    }
+  };
+  const std::vector<int16_t> silence(size_t(kSamples) * 2, 0);
+  struct Case { const char* name; const std::vector<int16_t>* sound; bool high_first; const char* type; };
+  for (const Case& c : {Case{"usual", &tone, false, "BINARY"}, Case{"cdrdao", &tone, true, "BINARY"},
+                        Case{"motorola", &tone, true, "MOTOROLA"}, Case{"wrongly_motorola", &tone, false, "motorola"},
+                        Case{"noise", &noise, false, "BINARY"}, Case{"noise_motorola", &noise, true, "MOTOROLA"},
+                        Case{"silence", &silence, false, "MOTOROLA"}}) {
+    const std::string bin = std::string(c.name) + ".bin";
+    {
+      std::ofstream o(d / bin, std::ios::binary);
+      put(o, silence, false), put(o, *c.sound, c.high_first);  // a track before it, as the disc's data
+      std::ofstream(d / "disc.cue") << "FILE \"" << bin << "\" " << c.type << "\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n"
+                                    << "  TRACK 02 AUDIO\n    INDEX 01 00:01:00\n";
+    }
+    std::string err;
+    EXPECT(rekit::write_cue_audio((d / "disc.cue").string(), (d / c.name).string(), nullptr, &err) == 1 && err.empty());
+    const fs::path wav = d / c.name / "track02.wav";
+    const std::vector<unsigned char> b = read_all(wav);
+    EXPECT(b.size() == 44 + c.sound->size() * 2);
+    if (b.size() != 44 + c.sound->size() * 2) continue;
+    size_t wrong = 0;
+    for (size_t i = 0; i < c.sound->size(); ++i) wrong += int16_t(b[44 + i * 2] | b[45 + i * 2] << 8) != (*c.sound)[i];
+    if (wrong) std::printf("  %s: %zu samples wrong\n", c.name, wrong);
+    EXPECT(wrong == 0);
+    EXPECT(!rekit::cue_audio_file_swapped(wav.string()));
+    if (c.sound != &tone) continue;
+    // The same file as written before: its samples high byte first. With another header it is a player's own.
+    const auto old = [&](unsigned char rate) {
+      std::ofstream o(d / "old.wav", std::ios::binary);
+      std::vector<unsigned char> h(b.begin(), b.begin() + 44);
+      h[24] = rate;
+      o.write(reinterpret_cast<const char*>(h.data()), 44);
+      put(o, tone, true);
+    };
+    old(b[24]);
+    EXPECT(rekit::cue_audio_file_swapped((d / "old.wav").string()));
+    old(0);
+    EXPECT(!rekit::cue_audio_file_swapped((d / "old.wav").string()));
+  }
+  EXPECT(!rekit::cue_audio_file_swapped((d / "none.wav").string()));
 }

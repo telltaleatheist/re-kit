@@ -9,7 +9,9 @@
 // rebuild plays music/trackNN.wav, so a cue sheet's AUDIO track N is
 // written as trackNN.wav: 44100 Hz, 16-bit stereo, from its
 // INDEX 01 (the pregap, INDEX 00 to 01, left out) to the next track's start
-// in the same file, or the file's end.
+// in the same file, or the file's end. A WAV's samples have the low byte first; an image made
+// by cdrdao has the high byte first, often under a cue that says BINARY, and plays as white
+// noise when copied as it is. So the samples themselves say (docs/cd-audio.md).
 namespace rekit {
 
 struct CueTrack {
@@ -19,6 +21,7 @@ struct CueTrack {
   std::string file;          // as the cue names it, relative to the cue's folder
   int64_t index0 = -1;       // frames (1/75 s, 2352 bytes) into the file; -1 none
   int64_t index1 = -1;
+  bool motorola = false;     // its FILE line's type: samples with the high byte first (BINARY: the low byte)
 };
 
 // The cue's tracks in order; false (and why) when it cannot be read or has none.
@@ -32,5 +35,9 @@ bool read_cue(const std::string& cue_path, std::vector<CueTrack>* tracks, std::s
 int32_t write_cue_audio(const std::string& cue_path, const std::string& out_dir,
                         const std::function<void(int32_t track, uint64_t bytes)>& done, std::string* err,
                         const std::function<bool(uint64_t written, uint64_t total)>& progress = nullptr);
+
+// Whether a file is a trackNN.wav as write_cue_audio writes it with its samples' bytes the wrong way round: one written
+// before the samples were looked at. Any other file: false.
+bool cue_audio_file_swapped(const std::string& wav_path);
 
 }  // namespace rekit

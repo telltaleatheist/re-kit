@@ -2,9 +2,11 @@
 
 #include <cctype>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <utility>
 
 namespace rekit {
 namespace {
@@ -20,7 +22,44 @@ void put16(std::ofstream& o, uint16_t v) {
   o.write(b, 2);
 }
 
+// Whether the samples from `start` to `end` have the high byte first (docs/cd-audio.md): in the right order a sample is near
+// the one before it, in the wrong one it isn't. 32 frames, spread out. `otherwise` when they don't say (silence).
+bool high_byte_first(std::ifstream& in, int64_t start, int64_t end, bool otherwise) {
+  constexpr int64_t kLooks = 32;
+  double step[2] = {}, energy[2] = {};  // [0] low byte first, [1] high byte first
+  unsigned char f[kSector];
+  for (int64_t k = 0; k < kLooks; ++k) {
+    in.clear();
+    in.seekg(start + (end - start) / kSector * k / kLooks * kSector);
+    in.read(reinterpret_cast<char*>(f), kSector);
+    const auto got = static_cast<size_t>(in.gcount());
+    for (size_t i = 4; i + 1 < got; i += 2)
+      for (int o = 0; o < 2; ++o) {
+        const auto at = [&](size_t p) { return double(int16_t(f[p + o] | f[p + 1 - o] << 8)); };
+        const double now = at(i), d = now - at(i - 4);  // the same channel's, a sample before
+        step[o] += d * d, energy[o] += now * now;
+      }
+  }
+  in.clear();
+  const double low = step[0] * energy[1], high = step[1] * energy[0];  // each step over its own energy, multiplied out
+  if (high * 4 < low) return true;
+  if (low * 4 < high) return false;
+  return otherwise;
+}
+
 }  // namespace
+
+bool cue_audio_file_swapped(const std::string& wav_path) {
+  std::ifstream in(wav_path, std::ios::binary);
+  char h[44];
+  if (!in.read(h, sizeof h)) return false;
+  // write_cue_audio's own header, but for the two sizes
+  static const char kFormat[] = "WAVEfmt \x10\0\0\0\x01\0\x02\0\x44\xac\0\0\x10\xb1\x02\0\x04\0\x10\0data";
+  static_assert(sizeof kFormat - 1 == 32);
+  if (std::memcmp(h, "RIFF", 4) != 0 || std::memcmp(h + 8, kFormat, 32) != 0) return false;
+  in.seekg(0, std::ios::end);
+  return high_byte_first(in, 44, static_cast<int64_t>(in.tellg()), false);
+}
 
 int32_t write_cue_audio(const std::string& cue_path, const std::string& out_dir,
                         const std::function<void(int32_t, uint64_t)>& done, std::string* err,
@@ -64,6 +103,7 @@ int32_t write_cue_audio(const std::string& cue_path, const std::string& out_dir,
     const auto [start, end] = span(i, size);
     if (start >= end) continue;
     std::ifstream src(bin, std::ios::binary);
+    const bool swap = high_byte_first(src, start, end, t.motorola);
     src.seekg(start);
     char name[16];
     std::snprintf(name, sizeof name, "track%02d.wav", t.number);
@@ -77,6 +117,8 @@ int32_t write_cue_audio(const std::string& cue_path, const std::string& out_dir,
     for (int64_t left = end - start; left > 0;) {
       const auto n = static_cast<std::streamsize>(left < static_cast<int64_t>(buf.size()) ? left : static_cast<int64_t>(buf.size()));
       src.read(buf.data(), n);
+      if (swap)
+        for (size_t k = 0; k + 1 < static_cast<size_t>(src.gcount()); k += 2) std::swap(buf[k], buf[k + 1]);
       o.write(buf.data(), src.gcount());
       if (src.gcount() < n) break;
       left -= n;
