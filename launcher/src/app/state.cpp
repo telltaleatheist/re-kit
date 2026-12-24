@@ -93,6 +93,7 @@ state::Game App::fill_game(int i, const std::string& featured) {
 
   state::Game::Next& next = g.next;
   next.missing = b.missing, next.why = running(i) ? runs : at_work && (!here || !own_path(i)) ? busy : std::string();
+  if (const auto other = jobs_.elsewhere(i); other && next.why.empty()) next.why = other->words;
   if (original_auto_ && work() && work()->kind == core::Job::kOriginal && work()->game == i) {
     next.action = "cancel", next.input = {{"job", "j" + std::to_string(work()->id)}}, next.why.clear();
   } else if (running(i)) {
@@ -119,7 +120,10 @@ std::vector<state::Can> App::offers(int i, const state::Game& g, const std::stri
   const state::Values name = {{"name", e.name}};
   const bool here = !game_bin(i).empty(), at_work = work() != nullptr;
   std::vector<state::Can> out;
-  const auto offer = [&](const char* action, bool applies, const std::string& code = {}, const std::string& words = {}) {
+  const std::optional<core::Refused> other = jobs_.elsewhere(i);  // nothing of it here while another launcher is at it
+  const auto offer = [&](const char* action, bool applies, std::string code = {}, std::string words = {}) {
+    static const std::set<std::string> kStill{"open_folder", "repair", "notes_get", "controls_open"};
+    if (other && code.empty() && !kStill.count(action)) code = other->code, words = other->words;
     out.push_back({action, applies && code.empty(), !applies || code.empty() ? std::string() : !words.empty() ? words : state::sentence(code, name), applies ? code : std::string()});
   };
   // While something is at work no action waits its turn yet, but for MechWarrior 3's and Pirate's Moon's PLAY (step 7).

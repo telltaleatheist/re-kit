@@ -1261,7 +1261,8 @@ FileCheck check_file(const std::string& file) {
 }
 
 Done install_file(const std::string& root, const std::function<std::string(u::Game)>& folder_of, const std::string& file,
-                  const std::string& sha256, const Progress& progress, const std::string& stage_in) {
+                  const std::string& sha256, const Progress& progress, const std::string& stage_in,
+                  const std::function<std::string(u::Game)>& may_put) {
   Done d;
   std::string error;
   std::error_code ec;
@@ -1288,6 +1289,8 @@ Done install_file(const std::string& root, const std::function<std::string(u::Ga
   if (found.size() > 1) return fail(name + " holds more than one game (the full package): pick one game's own download.");
   const u::Game g = found.front();
   d.game = g;
+  if (may_put)
+    if (const std::string no = may_put(g); !no.empty()) return fail(no);
   const std::string prog = program_in(staged.string(), g);
   make_runnable(prog);
   // Into the game's folder L (2026-11-28), its program directly in it; the games folder's <key> only for a copy of an

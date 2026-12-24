@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <filesystem>
 #include <functional>
 #include <mutex>
 #include <string>
@@ -216,4 +217,20 @@ TEST(launcher_core_own_update_needs_all_its_functions) {
   EXPECT((u.missing() == Said{"install", "leave"}));
   u.check();
   EXPECT(!u.checking() && u.install()->code == "bad_input");
+}
+
+TEST(launcher_core_own_update_one_launcher_at_a_time) {
+  World w;
+  const std::string dir = (std::filesystem::path(REKIT_TEST_TMP) / "own_update_shared").string();
+  std::filesystem::remove_all(dir);
+  Locks mine, other;
+  EXPECT(mine.open(dir) && other.open(dir));
+  w.jobs.share(&mine, [](int) { return Jobs::Named{"oak", "Oak"}; });
+  LockGot theirs = other.own_update();
+  EXPECT(w.checked() && w.quiet() && w.take().empty() && std::string(w.update.status()) == "available");
+  const auto no = w.update.install();
+  EXPECT(no && no->code == "busy_elsewhere" && !w.jobs.now() && w.take().empty());
+  theirs = {};
+  EXPECT(w.checked() && w.update.staging() && other.own_update().refused && w.quiet());
+  EXPECT(std::string(w.update.status()) == "restart" && !other.own_update().refused);
 }

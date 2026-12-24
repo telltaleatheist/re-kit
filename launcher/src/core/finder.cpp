@@ -228,7 +228,10 @@ std::optional<Refused> Finder::install() {
   if (!on_.make_room()) return busy();
   refused_.reset();
   auto said = std::make_shared<SetupMessage>();
+  std::vector<LockHold> held;
+  if (auto no = jobs_->claim(game, Locks::kSetUp, &held)) return no;
   Job& job = jobs_->begin(Job::kKitInstall, game);
+  job.locks = std::move(held);
   job.changed = [game](const own::Result& r) { return r.ok ? game : -1; };
   job.end = [this, game, open](const Job::Ended& e) {
     if (!e.closing && open == open_ && !e.r.ok && !e.r.cancelled) refused_ = Refused{"failed", e.r.summary, false};
@@ -270,7 +273,11 @@ std::optional<Refused> Finder::serve(Job::Kind kind, int game, const FinderGame&
   refused_.reset();
   if (kind == Job::kLook) offered_.reset();
   auto said = std::make_shared<SetupMessage>();
+  std::vector<LockHold> held;
+  if (kind != Job::kLook)
+    if (auto no = jobs_->claim(game, Locks::kSetUp, &held)) return no;
   Job& job = jobs_->begin(kind, game);
+  job.locks = std::move(held);
   job.changed = [kind, game, said, again = g.asked_again](const own::Result& r) {
     if (kind == Job::kLook) return r.ok && said->in_place ? game : -1;
     if (kind == Job::kInstallIt) return r.ok || again ? game : -1;

@@ -233,6 +233,7 @@ core::GroupRun::On App::group_events() {
   core::GroupRun::On on;
   on.leave = [this](int i) -> std::string {
     if (upd_box_ != kRunBox) return "";  // a DOWNLOAD's needs: each says itself why it can't be installed
+    if (const core::LockGot alone = locks_->mend(game_key(i)); alone.refused) return alone.shared ? "it's running" : "another launcher is at it";
     return running(i) ? "it's running" : checks_[i].kind != GameCheck::kNewer ? "it's up to date already" : "";  // started or updated meanwhile
   };
   on.coming = [this](int i) {
@@ -451,12 +452,13 @@ void App::ask_where(core::Where::What what, int i, const std::string& folder, co
 }
 
 void App::fetch_files(int i) {
-  original_state_changed(i), original_auto_ = true;
+  original_state_changed(i), original_auto_ = true, original_no_.reset();
   if (get_original(i)) {
     if (by_name_ && screen_ == kConfirm) asked_ = {}, screen_ = kMain, changed();  // asked where: answered
     return;
   }
-  original_auto_ = false, refusal_ = catalog_.start_waits() ? "busy" : "failed";
+  original_auto_ = false, refusal_ = original_no_ ? original_no_->code : catalog_.start_waits() ? "busy" : "failed";
+  if (original_no_) status_ = original_no_->words, status_good_ = false;
   if (screen_ == kConfirm) asked_ = {}, screen_ = kGamePage;  // asked where, and nothing to fetch after all: its page says why
   changed();
 }
@@ -522,14 +524,14 @@ core::InstallEvents App::install_events() {
     return [bg, search](const own::ProgressFn& f) { return bg->end_first(f) && (!search || search(f)); };
   };
   on.work_begins = [this](int i, bool update) {
-    if (update && whats_new_.seen(o_.write_dir, game_key(i)).empty()) whats_new_.mark_seen(o_.write_dir, game_key(i), tag_of(i));  // WHAT'S NEW lands after it
+    if (update && whats_new_.seen(o_.write_dir, game_key(i)).empty()) mark_seen(i);  // WHAT'S NEW lands after it
     if (job_ && job_->has(std::string("game:") + game_info(game_at(i)).key)) return;  // UPDATE ALL's
     std::vector<job::Part> parts{game_part(i, update ? "the update" : "the game")};  // its own press: the game, then its original files
     if (!update && !games_[i].has_own) add_original_parts(i, &parts);
     start_job(game_info(game_at(i)).name, std::move(parts));
   };
-  on.keep = [this](const std::string& key, const std::string& value) { own::save_config_value(o_.write_dir, key, value); };
-  on.keep_entry = [this](const std::string& key) { catalog::keep(o_.write_dir, key); };
+  on.keep = [this](const std::string& key, const std::string& value) { keep(key, value); };
+  on.keep_entry = [this](const std::string& key) { save([dir = o_.write_dir, key = std::string(key)] { catalog::keep(dir, key); }); };
   on.look_again = [this](int i) { resolve_game(i, true); };
   on.install_ended = [this](const own::Result& r) { status_ = r.summary, status_good_ = r.ok || r.cancelled, screen_ = kMain; };
   on.list_may_be_newer = [this] { start_catalog_fetch("an install or update"); };  // put in use once the work is done (catalog_waits_for)
@@ -539,8 +541,8 @@ core::InstallEvents App::install_events() {
   on.goes_on = [this](const own::Result& r) { changed(), group_.ended(r.ok, r.cancelled, r.summary); };
   on.file_checked = [this](const core::FilePicked& file, const sdlfe::games::FileCheck& check) { file_checked(file, check); };
   on.game_files_gone = [this](int i) {  // no longer named as the ones in use
-    if (i == kMw3At) own::save_config_value(o_.write_dir, "install", "");
-    if (i == kPmAt) own::save_config_value(o_.write_dir, "pm_install", ""), own::save_config_value(pm_wd(), "install", "");
+    if (i == kMw3At) keep("install", "");
+    if (i == kPmAt) keep("pm_install", ""), keep("install", "", pm_wd());
   };
   on.uninstall_ended = [this](int, const own::Result& r) {  // the game's page again: what PLAY starts now (a linked copy, or nothing)
     status_ = r.summary, status_good_ = r.ok, page_confirm_ = false, screen_ = kGamePage;
@@ -578,8 +580,10 @@ std::string App::work_stuck(int i) const {
 sdlfe::games::Repoint App::repoint(int i) {
   std::vector<std::string> cfgs = {(fs::path(o_.write_dir) / sdlfe::family::get().settings_file).string()};
   if (i == kPmAt && !pm_wd().empty()) cfgs.push_back((fs::path(pm_wd()) / "mw3.cfg").string());
-  return [cfgs](const std::string& from, const std::string& to) {
-    for (const std::string& c : cfgs) rekit::data_folder::retarget_config(c, {{from, to}});
+  return [cfgs, locks = locks_](const std::string& from, const std::string& to) {
+    locks->save([=] {
+      for (const std::string& c : cfgs) rekit::data_folder::retarget_config(c, {{from, to}});
+    });
   };
 }
 
@@ -590,21 +594,18 @@ void App::game_installed(const sdlfe::games::Done& d, const std::optional<core::
   original_state_changed(i);
   const std::string key = std::string("games_") + game_info(d.game).key;
   if (placed && placed->game == i) {  // a card's INSTALL (or LOCATE's file): its folder kept
-    games_.set_place(i, placed->folder), own::save_config_value(o_.write_dir, key, placed->folder);
+    games_.set_place(i, placed->folder), keep(key, placed->folder);
   } else if (from_file && !games_[i].place.empty()) {  // INSTALL FROM A DOWNLOADED FILE: into the games folder, now the one in use
-    games_.set_place(i, ""), own::save_config_value(o_.write_dir, key, "");
+    games_.set_place(i, ""), keep(key, "");
   }
   std::string prog;
   upgrades::update::InstalledGame record;
   const bool here = sdlfe::games::installed(game_root(i), d.game, &record, &prog);
   games_.set_installed(i, record, here ? prog : std::string());
-  if (games_[i].has_own) catalog::keep(o_.write_dir, game_info(d.game).key);  // its entry kept should a catalog drop it
+  if (games_[i].has_own) save([dir = o_.write_dir, key = std::string(game_info(d.game).key)] { catalog::keep(dir, key); });  // its entry kept should a catalog drop it
   if (!d.moved.words.empty()) finish_move(i, d.moved);
   if (games_[i].has_own && sdlfe::games::copy_dir(game_root(i), d.game) == game_root(i)) {  // in its folder L (2026-11-28)
     sdlfe::games::record_family_root(game_root(i), o_.check);
-    if (from_file && !closing)  // from a file: an older launcher's copy in the games folder goes as an UPDATE's would
-      if (const std::string older = sdlfe::games::copy_dir(games_root_, d.game); games_[i].place.empty() && older != games_root_)
-        move_older(i, game_root(i), older);
   }
   if (closing) return;
   if (games_[i].beside) {
@@ -636,8 +637,18 @@ bool App::get_original(int i) {
   }
   rekit::Status s;
   std::string why;
+  if (by_name_ && !original_auto_ && !original_asked_ && !games_[i].fresh) {  // no page stands still while its program is asked: this goes on with the answer
+    if (!games_.asking(i)) kit_ask(i);
+    then_[i] = [this, i] {
+      original_asked_ = true;
+      const bool goes = get_original(i);
+      original_asked_ = false;
+      if (!goes) changed(), group_.ended(true, false, "");
+    };
+    return true;
+  }
   if (games_.asking(i)) ask_now(i);  // just installed: the ask under way is the one it needs
-  const bool just = games_[i].fresh;
+  const bool just = games_[i].fresh || original_asked_;
   if ((original_auto_ || just) && games_[i].known) {
     s = games_[i].status;  // just read (auto_original): nothing asked on this thread, the window never waits
   } else if (just ? (why = games_[i].why, true) : !sdlfe::games::kit_status(game_bin(i), &s, status_args(i), 10, &why)) {
@@ -658,6 +669,13 @@ bool App::get_original(int i) {
     std::printf("mw3: launcher: original: %s: not fetched: its compact copies need a newer game than %s\n", e.key.c_str(), s.version.c_str());
     return job_drop(i, e.name + " needs updating before its game files can be downloaded"), false;
   }
+  std::vector<core::LockHold> held;
+  if (const auto no = jobs_.claim(i, core::Locks::kSetUp, &held)) {
+    std::printf("mw3: launcher: original: %s: not fetched: %s\n", e.key.c_str(), no->words.c_str());
+    original_no_ = no;
+    if (!original_auto_) refusal_ = no->code, status_ = no->words, status_good_ = false;
+    return job_drop(i, "another launcher is at " + e.name), false;
+  }
   std::printf("mw3: launcher: original: %s: getting its original game files (%d sources: %d original, %d compact)%s\n", e.key.c_str(),
               static_cast<int>(sources.size()), static_cast<int>(e.original.size()), static_cast<int>(sources.size() - e.original.size()),
               original_auto_ ? ", on its card" : "");
@@ -668,6 +686,7 @@ bool App::get_original(int i) {
     start_job(e.name, std::move(parts));
   }
   core::Job& job = jobs_.begin(core::Job::kOriginal, i);
+  job.locks = std::move(held);
   auto done = std::make_shared<sdlfe::games::Done>();
   done->game = game_at(i);
   job.changed = [i](const own::Result& r) { return r.ok ? i : -1; };
@@ -777,8 +796,8 @@ void App::got_original(const core::Job::Ended& e, int i, const sdlfe::games::Don
   const std::string where = d.where;
   if (e.closing) {
     save_files_from(key, d.from, where);
-    if (!where.empty() && i == kMw3At) own::save_install(o_.write_dir, where);
-    if (!where.empty() && i == kPmAt) own::save_config_value(o_.write_dir, "pm_install", where);
+    if (!where.empty() && i == kMw3At) save([dir = o_.write_dir, at = where] { own::save_install(dir, at); });
+    if (!where.empty() && i == kPmAt) keep("pm_install", where);
     return;
   }
   screen_ = kMain;

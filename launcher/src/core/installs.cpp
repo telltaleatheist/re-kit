@@ -2,10 +2,14 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
+#include <memory>
+#include <thread>
 #include <utility>
 
+#include "rekit/folder_update.h"
 #include "rekit/player_files.h"
 #include "rekit/status.h"
 
@@ -26,6 +30,28 @@ own::Result result_of(const games::Done& d) {
   r.ok = d.ok, r.cancelled = d.cancelled, r.summary = d.words;
   return r;
 }
+
+// On a job's thread, before files go into a game's folder. Another launcher is kept off by its lock; a game that runs all
+// the same (one whose launcher was closed, one started from its icon) and a game that updates itself know of none.
+constexpr int kStatusMs = 2000;
+bool runs_on(const FileWork& files, const std::string& bin) {  // given a moment: another launcher asks its status now and then
+  if (bin.empty()) return false;
+  for (int k = 0; files.program_running(bin); ++k, std::this_thread::sleep_for(std::chrono::milliseconds(100)))
+    if (k * 100 >= kStatusMs) return true;
+  return false;
+}
+std::string runs_words(const std::string& name) { return name + " is running. Close it and try again."; }
+// Its own update (rekit::FolderLock) under way in `dir`. `waits`: or prepared there for its next start, which would go
+// over ours; asked where nothing after this puts such a one right first (the file code's mend).
+std::string own_update_words(const std::string& dir, const std::string& name, bool waits, std::unique_ptr<rekit::FolderLock>* hold) {
+  std::error_code ec;
+  if (dir.empty() || !fs::is_directory(dir, ec)) return {};
+  bool busy = false;
+  *hold = rekit::FolderLock::take(dir, &busy);
+  if (busy) return name + " is putting in an update of its own. Try again in a moment.";
+  if (waits && fs::exists(fs::path(dir) / rekit::kUpdateStage / rekit::kUpdateJournal, ec)) return hold->reset(), name + " has an update of its own to finish. Try again.";
+  return {};
+}
 }  // namespace
 
 games::Meter meter(Job* j) {
@@ -38,7 +64,7 @@ std::vector<std::string> FileWork::missing() const {
     if (!set) none.push_back(name);
   };
 #define LOOK(f) look(#f, static_cast<bool>(f))
-  LOOK(install_release), LOOK(install_when), LOOK(installed), LOOK(check_file), LOOK(install_file), LOOK(fetch_update_file), LOOK(ask_update), LOOK(run_setup), LOOK(ask_uninstall), LOOK(uninstall);
+  LOOK(install_release), LOOK(installed), LOOK(check_file), LOOK(install_file), LOOK(fetch_update_file), LOOK(ask_update), LOOK(run_setup), LOOK(ask_uninstall), LOOK(uninstall);
   LOOK(remove_game_files), LOOK(removable), LOOK(drop_folder_if_bare), LOOK(finish_move), LOOK(copy_dir), LOOK(can_place), LOOK(program_running);
   LOOK(program_of_pick), LOOK(identify), LOOK(launchers_own);
   return none;
@@ -85,7 +111,10 @@ Started Installs::install(int game, const std::optional<Where>& given) {
                     (at.source == Game::kLinked ? at.status.update >= rekit::kServedUpdate
                                                 : at.source == Game::kOwnCopy && at.status.update >= rekit::kServedUpdateLauncherCopy);
   const bool setup = update && !asks && a.setup;  // BT-223: its own Setup, into the same folder
+  std::vector<LockHold> held;
+  if (const auto no = jobs_->claim(game, update ? Locks::kUpdated : Locks::kInstalled, &held, true)) return {0, no, ""};
   Job& job = jobs_->begin(Job::kGameInstall, game);
+  job.locks = std::move(held);
   auto done = std::make_shared<games::Done>();
   std::optional<Where> placed = given;
   if (placed && placed->game != game) placed.reset();
@@ -119,16 +148,21 @@ Started Installs::install(int game, const std::optional<Where>& given) {
   job.job_key = "game:" + a.key;
   if (asks) std::printf("mw3: launcher: games: %s: the %s copy updates itself (its status serves --update)\n", a.key.c_str(), at.source == Game::kLinked ? "linked" : "launcher's");
   const std::string bin = asks || setup ? at.bin : std::string();
+  const std::string runs = asks || setup || at.source == Game::kOwnCopy ? at.bin : std::string();  // the program in the folder it changes
   job.start(upper((update ? "UPDATING " : "DOWNLOADING ") + a.name),
-            [files = files_, a, done, w = &job, asks, setup, bin, root, folder, older, by_hand, ending = hold(job, game)](const own::ProgressFn& f) {
+            [files = files_, a, done, w = &job, asks, setup, bin, runs, root, folder, older, by_hand, ending = hold(job, game)](const own::ProgressFn& f) {
     if (!ending.wait(kAskEndMs)) return done->words = a.stuck, result_of(*done);
     const games::Meter m = meter(w);
     const auto progress = [&](double x, const std::string& words) { return f(own::Progress{words, x, ""}); };
+    std::unique_ptr<rekit::FolderLock> own;
+    std::string no;
+    if (runs_on(files, runs)) return done->words = "Nothing was changed: " + runs_words(a.name), result_of(*done);
     if (asks) {  // from the launcher's download (BT-151)
       const auto got = files.fetch_update_file(a.id, a.release, [&](double x, const std::string& words) { return progress(x * 0.5, words); }, nullptr, false);
       std::vector<std::string> with = a.args;
       for (const std::string& arg : got.args) with.push_back(arg);
       if (got.cancelled) done->cancelled = true, done->words = "Canceled.";
+      else if (runs_on(files, runs)) done->words = "Nothing was changed: " + runs_words(a.name);
       else *done = files.ask_update(bin, a.id, a.release.tag, with, progress, &w->by_itself);
     } else if (!by_hand.empty()) {
       done->words = by_hand;
@@ -136,9 +170,15 @@ Started Installs::install(int game, const std::optional<Where>& given) {
       const auto got = files.fetch_update_file(a.id, a.release, progress, &m, true);
       if (got.cancelled) done->cancelled = true, done->words = "Canceled.";
       else if (got.path.empty()) done->words = got.words;
+      else if (runs_on(files, runs)) done->words = "Nothing was changed: " + runs_words(a.name);
       else *done = files.run_setup(got, a.id, a.release.tag, bin, a.setup, progress, &w->by_itself);
     } else {
-      *done = files.install_release(root, a.id, a.release, progress, &m, folder);
+      *done = files.install_release(root, a.id, a.release, progress, &m, folder, [&] {
+        no = runs_on(files, runs) ? runs_words(a.name) : own_update_words(folder ? root : (fs::path(root) / a.key).string(), a.name, true, &own);
+        return no.empty();
+      });
+      own.reset();
+      if (!no.empty()) done->ok = done->cancelled = false, done->words = "Nothing was changed: " + no;
     }
     if (done->ok && !older.empty()) done->moved = files.finish_move(root, a.id, older, a.repoint);
     return result_of(*done);
@@ -186,7 +226,11 @@ Started Installs::update_by_itself(int game) {
   if (!a.newer || !at.has_own || at.source != Game::kOwnCopy) return refuse("no_release");
   const bool asks = at.known && at.status.update >= rekit::kServedUpdateLauncherCopy;
   const std::string from = u::game_version(at.tag()), to = u::game_version(a.release.tag);
+  LockGot comes;  // its download alone: the game is only taken when its files go in (Jobs::give)
+  if (Locks* l = jobs_->locks()) comes = l->download(a.key);
+  if (comes.refused) return {0, jobs_->taken(game, comes), ""};
   Job& job = jobs_->begin(Job::kGameInstall, game, Job::kBackground);
+  job.locks.push_back(std::move(comes.hold));
   auto done = std::make_shared<games::Done>();
   job.end = [this, game, key = a.key, asks, from, to, done, w = &job](const Job::Ended& e) {
     if (e.closing || (e.taken && !e.r.ok && !w->by_itself)) return;
@@ -203,10 +247,13 @@ Started Installs::update_by_itself(int game) {
               asks ? "the game updates itself once it is closed" : "put in place once it is closed");
   job.start("UPDATING " + upper(a.name), [files = files_, a, done, w = &job, asks, bin = at.bin](const own::ProgressFn&) {
     Job::Put put = Job::kStopped;
+    std::unique_ptr<rekit::FolderLock> own;
+    std::string no;
     const auto may_put = [&] {
       put = w->wait_to_put([&] { return !files.installed(a.place, a.id) ? Job::kGone : !bin.empty() && files.program_running(bin) ? Job::kRuns : Job::kClosed; },
                            [&] { std::printf("mw3: launcher: games: %s: its update waits for the game to be closed\n", a.key.c_str()); });
-      return put == Job::kGo;
+      if (put == Job::kGo && !asks) no = own_update_words(a.place, a.name, true, &own);  // one that updates itself takes that lock itself
+      return put == Job::kGo && no.empty();
     };
     const auto progress = [&](double, const std::string&) { return !w->cancel; };
     if (asks) {
@@ -216,8 +263,10 @@ Started Installs::update_by_itself(int game) {
       if (got.cancelled || !may_put()) done->cancelled = true, done->words = "the launcher closed first";
       else *done = files.ask_update(bin, a.id, a.release.tag, with, [&](double, const std::string&) { return !w->cancel || w->see_out; }, &w->by_itself);
     } else {
-      *done = files.install_when(a.place, a.id, a.release, progress, may_put);
+      *done = files.install_release(a.place, a.id, a.release, progress, nullptr, true, may_put);
+      own.reset();
     }
+    if (!no.empty()) done->words = "nothing was changed: " + no;
     done->game = a.id;
     if (put == Job::kStuck) done->words = a.stuck;
     if (put == Job::kNoGame) done->words = "the game has gone, so nothing was put in place";
@@ -236,7 +285,10 @@ Started Installs::uninstall(const UninstallAsk& ask) {
   if ((*games_)[i].checking) on_.answer_needed(i);  // whether it removes itself is its answer
   const Game& at = (*games_)[i];
   const About a = on_.about(i);
+  std::vector<LockHold> held;
+  if (const auto no = jobs_->claim(i, Locks::kRemoved, &held)) return {0, no, ""};
   Job& job = jobs_->begin(Job::kUninstall, i);
+  job.locks = std::move(held);
   job.end = [this, i, with_files = !ask.files.empty()](const Job::Ended& e) {
     if (with_files && e.r.ok) on_.game_files_gone(i);  // no longer named as the ones in use
     if (e.closing) return;
@@ -254,7 +306,9 @@ Started Installs::uninstall(const UninstallAsk& ask) {
     if (!ending.wait(kAskEndMs)) return res.summary = a.stuck, res;
     if (stop && !stop(f)) return res.cancelled = true, res.summary = "Canceled. Nothing was removed.", res;
     // Never under a running game started elsewhere (BT-175): a running program can be moved, on Windows too.
-    if (!bin.empty() && files.program_running(bin)) return res.summary = "Nothing was removed: " + a.name + " is running. Close it and try again.", res;
+    if (runs_on(files, bin)) return res.summary = "Nothing was removed: " + runs_words(a.name), res;
+    if (std::unique_ptr<rekit::FolderLock> own; !asks)
+      if (const std::string no = own_update_words(a.root, a.name, false, &own); !no.empty()) return res.summary = "Nothing was removed: " + no, res;
     std::string error;
     f(own::Progress{"Removing the game", 0.2, ""});
     if (asks) {
@@ -313,14 +367,35 @@ Started Installs::install_file(const FilePicked& file, const std::optional<Where
   // BT-117: the folder LOCATE's install was given, for its page's game; unpacked inside it (one disk for the move)
   std::string stage;
   if (placed && !placed->folder.empty() && static_cast<size_t>(placed->game) < folders.size()) folders[static_cast<size_t>(placed->game)] = stage = placed->folder;
-  job.end = [this, w = Work{-1, false, "file", "", "", placed, done}](const Job::Ended& e) { ended(e, w); };
+  auto held = std::make_shared<std::vector<LockHold>>();
+  job.end = [this, held, w = Work{-1, false, "file", "", "", placed, done}](const Job::Ended& e) { ended(e, w); };
   const std::string stuck = on_.about(-1).stuck;
   const auto stop = on_.files_will_change(-1);  // the file may be the same game's (BT-174)
-  job.start("INSTALLING FROM A FILE", [files = files_, done, games_root, file, folders = std::move(folders), stage, stuck, stop, ending = hold(job, -1)](const own::ProgressFn& f) {
+  // Which game's it is shows once it is unpacked: its lock is taken then, and goes with the job.
+  struct Of {
+    About about;
+    std::string bin;
+  };
+  std::vector<Of> of;
+  for (int i = 0; i < static_cast<int>(folders.size()); ++i) of.push_back({on_.about(i), (*games_)[i].source == Game::kOwnCopy ? (*games_)[i].bin : std::string()});
+  job.start("INSTALLING FROM A FILE", [files = files_, jobs = jobs_, of = std::move(of), held, done, games_root, file, folders = std::move(folders), stage, placed_at = placed ? placed->game : -1, stuck, stop, ending = hold(job, -1)](const own::ProgressFn& f) {
     if (!ending.wait(kAskEndMs)) return done->words = stuck, result_of(*done);
     if (stop && !stop(f)) return done->cancelled = true, done->words = "Canceled. Nothing was installed.", result_of(*done);
     const auto folder_of = [&](u::Game g) { return static_cast<size_t>(g) < folders.size() ? folders[static_cast<size_t>(g)] : std::string(); };
-    *done = files.install_file(games_root, folder_of, file.path, file.sha256, [&](double x, const std::string& w) { return f(own::Progress{w, x, ""}); }, stage);
+    *done = files.install_file(games_root, folder_of, file.path, file.sha256, [&](double x, const std::string& w) { return f(own::Progress{w, x, ""}); }, stage, [&](u::Game g) -> std::string {
+      const int i = static_cast<int>(g);
+      if (i < 0 || i >= static_cast<int>(of.size())) return {};
+      if (const auto no = jobs->claim(i, Locks::kInstalled, held.get())) return "Nothing was installed: " + no->words;
+      if (runs_on(files, of[i].bin)) return "Nothing was installed: " + runs_words(of[i].about.name);
+      std::unique_ptr<rekit::FolderLock> own;  // let go of again: the install takes it itself when there is one to put right
+      const std::string no = own_update_words(folder_of(g), of[i].about.name, false, &own);
+      return no.empty() ? no : "Nothing was installed: " + no;
+    });
+    // An older launcher's copy in the games folder goes as an update's would.
+    if (const int i = static_cast<int>(done->game); done->ok && i >= 0 && i < static_cast<int>(of.size()) && i != placed_at) {
+      const std::string root = folder_of(done->game), older = files.copy_dir(games_root, done->game);
+      if (!root.empty() && files.copy_dir(root, done->game) == root && older != games_root) done->moved = files.finish_move(root, done->game, older, of[static_cast<size_t>(i)].about.repoint);
+    }
     return result_of(*done);
   });
   return {job.id, std::nullopt, ""};

@@ -116,3 +116,29 @@ TEST(launcher_core_data_move_needs_all_its_functions) {
   DataMove m(&w.games, &w.jobs, w.data, half);
   EXPECT((m.missing() == Said{"removed"}) && m.move(0, w.to)->code == "bad_input" && !w.jobs.now());
 }
+
+TEST(launcher_core_data_move_with_another_launcher) {
+  World w("data_move_shared");
+  Locks mine;
+  EXPECT(mine.open(w.at));
+  w.jobs.share(&mine, [](int) { return Jobs::Named{"oak", "Oak"}; });
+  {
+    Locks other;
+    EXPECT(other.open(w.at));
+    const auto no = w.move.move(0, w.to);
+    EXPECT(no && no->code == "busy_elsewhere" && no->words == "Another launcher is open. Close it and try again." && !w.jobs.now());
+    EXPECT(other.everything().refused);  // this one is open in it still
+  }
+  EXPECT(!w.move.move(0, w.to));
+  Locks late;
+  EXPECT(!late.open(w.usual, 0));  // one that starts while it goes on
+  while (w.jobs.now()) {
+    if (w.jobs.now()->done) mine.open(w.to);  // as the launcher does once it is moved
+    w.jobs.finish(), nap(1);
+  }
+  EXPECT(w.move.old() == w.usual && fs::exists(w.to + "/saves/39") && !Locks().everything().refused);
+  EXPECT(late.open(w.usual, 0) && w.move.remove_old()->code == "busy_elsewhere" && fs::exists(w.usual + "/saves/39"));
+  EXPECT(late.open(w.to, 0) && !w.move.remove_old());
+  w.run();
+  EXPECT(!fs::exists(w.usual + "/saves"));
+}

@@ -19,7 +19,7 @@ constexpr Takes kActions[] = {
     {"open_folder", "game:s"}, {"configure", "game:s"}, {"files_open", "game:s"}, {"files_close", "game:s"}, {"files_search", ""},
     {"files_pick", "kind:s"}, {"files_use", "found:s"}, {"files_add", "kind:s"}, {"files_download", "game:s"}, {"notes_get", "game:s"},
     {"setting_set", "key:s value:* game?:s"}, {"setting_reset", "key:s game?:s"}, {"controls_open", "game:s"}, {"controls_start", "game?:s device:s"},
-    {"controls_cancel", ""}, {"controls_close", ""}, {"data_move", "to:s"}, {"check_updates", ""}, {"update_launcher", ""}, {"open_link", "item:s link:s"},
+    {"controls_cancel", ""}, {"controls_close", ""}, {"data_move", "to:s game?:s"}, {"check_updates", ""}, {"update_launcher", ""}, {"open_link", "item:s link:s"},
     {"banner_hide", "hidden:b item?:s"}, {"message_close", "id:n"}, {"store_set", "key:s value:*"}, {"full_screen", "on:b"}, {"quit", ""}};
 
 bool is(const detail::Json& v, char type) {

@@ -22,7 +22,64 @@ void App::stop() {
 // where the checks of MechWarrior 3's and Pirate's Moon's files were, so the first frame has every panel's lines.
 void App::begin() {
   starting_ = true;
+  if (locks_->folder() != o_.write_dir && !locks_->open(o_.write_dir)) {
+    status_ = kMovingElsewhere, status_good_ = false, done_ = true;
+    return void(std::printf("mw3: launcher: %s\n", kMovingElsewhere));
+  }
   resolve_games();
+}
+
+// Once a second: what another launcher or a command on this data folder did (core/locks.h), and what waited for one.
+void App::look_at_others() {
+  if (SDL_GetTicks() < others_at_) return;
+  others_at_ = SDL_GetTicks() + 1000;
+  bool draw = false;
+  if (locks_->write_kept()) {
+    std::printf("mw3: launcher: locks: every game read again, with what was saved\n");
+    for (int i = 0; i < upgrades::update::game_count(); ++i) others_did_.insert(i);
+    status_ = "Your changes are saved.", status_good_ = true, kept_said_ = false, draw = true;
+  } else if (locks_->saves_kept() && !std::exchange(kept_said_, true)) {
+    status_ = "Your change is in use, but not saved yet: another launcher is busy with the settings. It is saved as soon as that one lets go.";
+    std::printf("mw3: launcher: %s\n", status_.c_str());
+    status_good_ = false, draw = true;
+  }
+  for (const std::string& key : locks_->news())
+    if (upgrades::update::Game g; upgrades::update::game_of_key(key, &g)) others_did_.insert(static_cast<int>(g));
+  for (auto at = others_did_.begin(); at != others_did_.end();) {
+    const int i = *at;
+    if (const auto by = jobs_.elsewhere(i)) {  // at it now: read once it has ended
+      std::printf("mw3: launcher: games: %s: %s\n", game_key(i).c_str(), by->words.c_str());
+    } else if (jobs_.changing(i) || running(i) || (work() && work()->game == i)) {
+      ++at;
+      continue;
+    } else {
+      std::printf("mw3: launcher: games: %s: changed by another launcher: read again\n", game_key(i).c_str());
+      read_places(i), mend_game(i), resolve_game(i, true);
+    }
+    draw = true, at = others_did_.erase(at);
+  }
+  if (draw) changed();
+}
+
+void App::save(std::function<void()> write) { locks_->save(std::move(write)); }
+
+void App::keep(const std::string& key, const std::string& value, const std::string& in) {
+  save([dir = in.empty() ? o_.write_dir : in, key, value] { own::save_config_value(dir, key, value); });
+}
+
+void App::mark_seen(int i) {
+  save([this, key = game_key(i), tag = tag_of(i)] { whats_new_.mark_seen(o_.write_dir, key, tag); });
+}
+
+// In use at once, saved or not.
+bool App::save_setting(settings::Id id, double value, std::vector<std::string>* lines) {
+  const auto saved = std::make_shared<bool>(false);
+  const auto said = std::make_shared<std::vector<std::string>>();
+  if (locks_->save([=, dir = o_.write_dir] { *saved = settings::save(id, value, dir, said.get()); })) return *lines = *said, *saved;
+  std::vector<std::string> none;
+  settings::save(id, value, "", &none);
+  lines->push_back("another launcher has the settings: saved once it lets go");
+  return true;
 }
 
 void App::look(bool wait_for_all) {
@@ -103,6 +160,7 @@ void App::step() {
     std::printf("mw3: launcher: quit: now: %s\n", quit_words().c_str());
     changed();
   }
+  look_at_others();
   auto_update_games();
   take_notes_ask();
   take_catalog();
@@ -357,7 +415,7 @@ void App::ask_back() {
 void App::auto_update_games() {
   using namespace upgrades::update;
   jobs_.give([this](int i) { return running(i); }, [this](int i) { return wait_.game() == i || finder_.at_work(i) || controllers_.at_work(i); });
-  if (jobs_.now(core::Job::kBackground)) return;
+  if (jobs_.now(core::Job::kBackground) || SDL_GetTicks() < auto_at_) return;
   if (!settings::on(settings::kAutoUpdateGames) || o_.write_dir.empty() || work()) return;
   if ((o_.hidden || !o_.shot.empty()) && !sdlfe::family::sdl_env("GAMES_AUTO_UPDATE")) return;  // checks: MW3_GAMES_AUTO_UPDATE
   for (int i = 0; i < game_count(); ++i) {
@@ -375,7 +433,12 @@ void App::auto_update_games() {
       std::printf("mw3: launcher: games: %s: not updated in the background: its copy moves into %s with its UPDATE\n", game_info(g).key, root.c_str());
       continue;
     }
-    if (installs_.update_by_itself(i).job) return;
+    const core::Started s = installs_.update_by_itself(i);
+    if (s.job) return;
+    if (s.refused && s.refused->code == "busy_elsewhere") {  // its turn again later
+      std::printf("mw3: launcher: games: %s: not updated in the background yet: %s\n", game_info(g).key, s.refused->words.c_str());
+      return auto_tried_[i] = false, void(auto_at_ = SDL_GetTicks() + 30000);
+    }
   }
 }
 
@@ -428,7 +491,7 @@ void App::find_pm() {
   if (o_.cfg_pm_install.empty() || !fs::equivalent(o_.cfg_pm_install, s.where, ec)) {
     if (!o_.cfg_pm_install.empty())
       std::printf("mw3: launcher: Pirate's Moon in our folder %s, not %s: ours in use\n", s.where.c_str(), o_.cfg_pm_install.c_str());
-    own::save_config_value(o_.write_dir, "pm_install", s.where);
+    keep("pm_install", s.where);
   }
   std::printf("mw3: launcher: Pirate's Moon at %s: ready\n", pm_dir_.c_str());
 }
@@ -447,7 +510,7 @@ void App::find_pm_older() {
     if (!o_.cfg_pm_install.empty() && !fs::equivalent(o_.cfg_pm_install, ours, ec))
       std::printf("mw3: launcher: Pirate's Moon in our folder %s, not %s: ours in use\n", ours.c_str(), o_.cfg_pm_install.c_str());
     if (o_.cfg_pm_install.empty() || !fs::equivalent(o_.cfg_pm_install, ours, ec))
-      own::save_config_value(o_.write_dir, "pm_install", ours);
+      keep("pm_install", ours);
   }
   if (dir.empty() && !o_.cfg_pm_install.empty() && fs::is_directory(o_.cfg_pm_install, ec)) dir = o_.cfg_pm_install;
   if (dir.empty()) {
@@ -994,7 +1057,7 @@ void App::activate(int id) {
       }
       if (where.what == core::Where::kFiles) {  // a files row's DOWNLOAD: kept for its next one and the card's own fetch, then fetched
         const std::string key = std::string("files_") + upgrades::update::game_info(upgrades::update::game_at(i)).key;
-        games_.set_files_place(i, where.folder == game_root(i) ? std::string() : where.folder), own::save_config_value(o_.write_dir, key, games_[i].files_place);
+        games_.set_files_place(i, where.folder == game_root(i) ? std::string() : where.folder), keep(key, games_[i].files_place);
         std::printf("mw3: launcher: games: %s's game files go into %s\n", upgrades::update::game_info(upgrades::update::game_at(i)).key,
                     (fs::path(where.folder) / "install").make_preferred().string().c_str());
         return fetch_files(i);

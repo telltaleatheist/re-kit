@@ -62,7 +62,7 @@ std::string Store::all(const std::string& dir) {
 }
 
 Store::Result Store::set(const std::string& dir, const std::string& name, const std::string& value) {
-  read(dir);
+  read_ = false, read(dir);  // again: another launcher may have written since
   Json v, next = values_;
   if (!parse(value, &v)) return Result::kNotJson;
   next.type = Json::kObject;

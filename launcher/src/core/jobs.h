@@ -3,18 +3,28 @@
 // with all that end needs. One thread owns all of it but what a job's thread writes (its progress, its result, the atomics).
 #pragma once
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include "core/games.h"
+#include "core/locks.h"
 #include "frontend/sdl/launcher_own.h"
 
 namespace sdlfe::core {
+
+// Why an action did not start: the interface's name for it (plan-launcher-pages.md, 2.3), which pages rely on, and
+// today's words, "" when today says nothing.
+struct Refused {
+  std::string code, words;
+  bool good = false;  // no error: it comes by itself, or there is nothing to do
+};
 
 struct Job {
   // The background's and the own download's (the launcher's newer version, which waits for no game and no game for it) say
@@ -45,6 +55,7 @@ struct Job {
   std::string title;
   static constexpr int kNothing = -2;
   int holds = kNothing;  // the game whose files it changes, not asked meanwhile (Games::hold)
+  std::vector<LockHold> locks;  // against another launcher (Jobs::claim), held until its end has run
   // What follows it. `changed`: the game it changed (-1 none), asked again before the end, its bar up meanwhile.
   std::function<int(const own::Result&)> changed;
   std::function<void(const Ended&)> end;
@@ -83,6 +94,7 @@ struct Job {
   int asks_ = -1;
   std::atomic<bool> wants_{false}, busy_{false}, given_{false};  // given_: ending_ set before it
   int taken_by_ = 0;  // the player's job
+  std::chrono::steady_clock::time_point again_{};  // when another launcher's lock is tried again (Jobs::give)
   Ending ending_;
 };
 
@@ -91,6 +103,18 @@ class Jobs {
   // `ask`: a game whose files changed, asked again. `ending`: a job over, before its end (its part of the bar).
   Jobs(Games* games, std::function<void(int)> ask, std::function<void(const Job&, const own::Result&)> ending)
       : games_(games), ask_(std::move(ask)), ending_(std::move(ending)) {}
+
+  // Another launcher on this data folder (core/locks.h). `named`: a game's key and name. Never called: this one is alone.
+  struct Named {
+    std::string key, name;
+  };
+  void share(Locks* locks, std::function<Named(int)> named) { locks_ = locks, named_ = std::move(named); }
+  Locks* locks() const { return locks_; }
+  // The game's lock before begin(), for what changes its files: put into `held`, which then goes into Job::locks. Its
+  // download's too when a release's file is fetched first. Refused: another launcher has it, or runs the game.
+  std::optional<Refused> claim(int game, const char* doing, std::vector<LockHold>* held, bool downloads = false);
+  std::optional<Refused> elsewhere(int game) const;  // what another launcher does with it, as last seen
+  Refused taken(int game, const LockGot& got) const;
 
   Job& begin(Job::Kind kind, int game = -1, Job::Line line = Job::kPlayer);  // one still going in its line is stopped first
   int last() const { return last_; }  // the last one begun: its id, 0 none
@@ -122,6 +146,8 @@ class Jobs {
   void run_end(Job::Line line, bool closing);
   void let_go(Job::Line line);
   Games* games_;
+  Locks* locks_ = nullptr;
+  std::function<Named(int)> named_;
   std::function<void(int)> ask_;
   std::function<void(const Job&, const own::Result&)> ending_;
   std::shared_ptr<Job> now_[Job::kLines];

@@ -84,10 +84,28 @@ struct App::Actions {
     c.a.leave_screens(), c.a.install_game(c.game);
     return {};
   }
+  // Its program's answer first, when it is being asked: the work needs it, and no page stands still for it.
+  static bool asks_first(Call& c, Answer (*again)(Call&)) {
+    App& a = c.a;
+    if (!a.wanted_ || !a.games_[c.game].checking || !a.games_.asking(c.game)) return false;
+    a.wanted_->asks_first = true;
+    a.then_[c.game] = [&a, game = c.game, again, in = std::make_shared<Json>(c.in)] {
+      if (!a.wanted_ || !a.wanted_->asks_first) return;
+      a.wanted_->asks_first = false;
+      Call same{a, *in, game, a.wanted_->gives.front()};
+      if (const Answer now = again(same)) {
+        const Wanted w = std::move(*a.wanted_);
+        a.wanted_.reset();
+        for (const Give& g : w.gives) g(*now);
+      }
+    };
+    return true;
+  }
   static Answer update(Call& c) {
     if (Answer w = already(c, core::Job::kGameInstall)) return w;
     if (c.a.installs_.waits(c.game)) return held();
     if (Answer w = no(c, "update", here(c) ? "no_release" : "not_installed")) return w;
+    if (asks_first(c, update)) return {};
     c.a.leave_screens(), c.a.install_game(c.game);
     return {};
   }
@@ -121,6 +139,7 @@ struct App::Actions {
   static Answer uninstall(Call& c) {
     if (Answer w = already(c, core::Job::kUninstall)) return w;
     if (Answer w = no(c, "uninstall", "not_installed")) return w;
+    if (asks_first(c, uninstall)) return {};
     c.a.leave_screens();
     c.a.page_game_ = c.game, c.a.page_confirm_ = true, c.a.screen_ = kGamePage;
     c.a.read_own_rest(), c.a.changed();
@@ -256,7 +275,7 @@ struct App::Actions {
 
   static Answer notes_get(Call& c) {
     App& a = c.a;
-    a.whats_new_.mark_seen(a.o_.write_dir, game_key(c.game), a.tag_of(c.game));
+    a.mark_seen(c.game);
     a.start_notes_ask(c.game);
     if (!a.notes_ask_ || a.notes_ask_->game != c.game) return notes(a, c.game);
     a.notes_wanted_.push_back({c.game, c.give});
@@ -277,7 +296,7 @@ struct App::Actions {
   }
   static Answer keep_setting(Call& c, const settings::Key& k, double value) {
     std::vector<std::string> lines;
-    const bool saved = settings::save(k.id, value, c.a.o_.write_dir, &lines);
+    const bool saved = c.a.save_setting(k.id, value, &lines);
     std::printf("mw3: launcher: setting %s: %s%s\n", k.name, settings::on(k.id) ? "on" : "off", saved ? ", saved" : ", not saved");
     for (const std::string& l : lines) std::printf("mw3: launcher: settings: %s\n", l.c_str());
     c.a.changed();
@@ -313,11 +332,13 @@ struct App::Actions {
     App& a = c.a;
     const std::string to = c.text("to");
     if (to != "pick" && to != "usual") return a.refused(kBad, "to is pick or usual.");
-    if (kMw3At < 0 || a.o_.write_dir_fixed) return a.refused(kBad, "This launcher's data folder can't be moved.");
+    const int g = c.game < 0 ? kMw3At : c.game;  // Pirate's Moon has one of its own
+    if (g >= 0 && g != kMw3At && g != kPmAt) return a.refused(kBad, entry(g).name + " has no data folder of its own to move.");
+    if (g < 0 || (g == kMw3At && a.o_.write_dir_fixed) || (g == kPmAt && a.pm_wd().empty())) return a.refused(kBad, "This launcher's data folder can't be moved.");
     if (Answer w = busy(c)) return w;
-    if (a.running(kMw3At)) return a.refused("running", words_of("running", kMw3At));
+    if (a.running(g)) return a.refused("running", words_of("running", g));
     a.leave_screens();
-    a.files_pm_ = false;
+    a.files_pm_ = g == kPmAt;
     if (to == "pick") a.pick_folder(kDataPick);
     else a.ask_move(a.files_usual());
     return {};
@@ -354,7 +375,9 @@ struct App::Actions {
   }
   static Answer store_set(Call& c) {
     using R = core::Store::Result;
-    const R r = c.a.store_.set(c.a.o_.write_dir, c.text("key"), core::text_of(*c.in.at("value")));
+    R r = R::kNotSaved;
+    if (!c.a.locks_->save_now([&] { r = c.a.store_.set(c.a.o_.write_dir, c.text("key"), core::text_of(*c.in.at("value"))); }))
+      return c.a.refused("busy_elsewhere", words_of("store_busy"));
     if (r == R::kDone) return ok();
     return c.a.refused(r == R::kFull ? "store_full" : r == R::kNotJson ? kBad : "failed", words_of(r == R::kFull ? "store_full" : "not_saved"));
   }
@@ -462,7 +485,7 @@ void App::leave_screens() {
 }
 
 bool App::still_open() const {
-  return asking() || picking() || wait_.on() || needs_wait_ >= 0 || (finder_.asking() && wanted_->name != "files_search") || controllers_.asking() ||
+  return wanted_->asks_first || asking() || picking() || wait_.on() || needs_wait_ >= 0 || (finder_.asking() && wanted_->name != "files_search") || controllers_.asking() ||
          (work() && work()->kind == core::Job::kGameFileCheck);
 }
 

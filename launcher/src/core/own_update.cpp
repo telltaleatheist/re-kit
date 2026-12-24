@@ -81,8 +81,12 @@ void OwnUpdate::answered(const Verdict& v, bool asked) {
 // Once for a run of the launcher, unless what it had was taken back.
 void OwnUpdate::stage() {
   if (stage_ != kNone || !on_.may_stage()) return;
+  LockGot got;
+  if (Locks* l = jobs_->locks()) got = l->own_update();
+  if (got.refused) return void(std::printf("mw3: launcher: update: another launcher is at it: not downloaded here\n"));
   stage_ = kComing;
   Job& job = jobs_->begin(Job::kUpdateStage, -1, Job::kOwnDownload);
+  job.locks.push_back(std::move(got.hold));
   auto staged = std::make_shared<bool>(false);
   job.end = [this, staged](const Job::Ended&) { stage_ = *staged ? kStaged : kNotStaged; };
   job.start("The launcher's update", [r = newer_->release, stage = work_.stage, dir = work_.folder(), staged, w = &job](const own::ProgressFn&) {
@@ -107,9 +111,13 @@ std::optional<Refused> OwnUpdate::install() {
   if (!missing_.empty()) return Refused{"bad_input", "This can't be done: a part of it is missing."};
   if (!newer_) return Refused{"no_release", "There is no newer version."};
   if (jobs_->now()) return Refused{"busy", "Wait until the work under way has ended."};
+  LockGot got;
+  if (Locks* l = jobs_->locks()) got = l->own_update();
+  if (got.refused) return Refused{"busy_elsewhere", "The launcher is being updated by another launcher. Try again when it has ended."};
   const u::Release release = newer_->release;
   on_.begins(release);
   Job& job = jobs_->begin(Job::kUpdateDownload);
+  job.locks.push_back(std::move(got.hold));
   auto next = std::make_shared<std::string>();
   auto github = std::make_shared<bool>(false);
   job.end = [this, release, next, github](const Job::Ended& e) {

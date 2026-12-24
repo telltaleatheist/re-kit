@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "platform/pointer_hands_off.h"
+#include "core/locks.h"
 #include "frontend/sdl/family.h"
 #include "frontend/sdl/family_games.h"
 #include "frontend/sdl/crash_report.h"
@@ -190,6 +191,21 @@ int main(int argc, char** argv) {
   o.launcher_seen = o.write_dir.empty() || fs::exists(fs::path(o.write_dir) / (sdlfe::family::get().program + ".log"), ec) ||
                     fs::exists(fs::path(o.write_dir) / sdlfe::kVersionRecord, ec);
   if (!o.write_dir.empty()) fs::create_directories(o.write_dir, ec);
+  // Open in the data folder (core/locks.h), before anything is written there: not while another launcher moves it.
+  o.locks = std::make_shared<sdlfe::core::Locks>();
+  if (!o.write_dir.empty() && !o.locks->open(o.write_dir, 0)) {
+    const bool free = o.locks->open(o.write_dir);
+    std::string now = o.write_dir;  // its pointer may name the new one by now
+    if (free && !write_dir_given) sdlfe::own::data_folder_at_start(&now, false, &pointer);
+    while (now.size() > 1 && now.back() == '/') now.pop_back();
+    if (!free || (now != o.write_dir && !o.locks->open(o.write_dir = now))) {
+      const char* words = "Another launcher is moving your data folder. Open this one again when that has ended.";
+      std::printf("mw3: launcher: %s\n", words);
+      if (!hidden_log && !o.hidden) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, sdlfe::family::get().launcher.c_str(), words, nullptr);
+      SDL_Quit();
+      return 1;
+    }
+  }
   // Its own log beside the game's: mw3launcher.log (the game's is mw3.log).
   sdlfe::RunLog run_log;
   if (!hidden_log && !sdlfe::log_to_file(o.write_dir, sdlfe::family::get().program.c_str()) && !o.write_dir.empty())
@@ -216,12 +232,16 @@ int main(int argc, char** argv) {
   // Pirate's Moon's folder in place before its saved path is read (family_move; its old nested folder mw3pm's own).
   if (!write_dir_given && !sdlfe::family::env("USUAL_FOLDER") && sdlfe::kPmAt >= 0) sdlfe::own::usual_folder("Pirate's Moon");
   read_config(o.write_dir, o);
-  if (!o.write_dir.empty() && sdlfe::apply_stage_at_start(o.write_dir, argc, argv)) {  // BT-136: a staged update put in place and started
-    SDL_Quit();
-    return 0;
+  if (const sdlfe::core::LockGot alone = o.locks->own_update(2000); alone.refused) {
+    std::printf("mw3: launcher: update: another launcher is at it: nothing put in place at this start\n");
+  } else {
+    if (!o.write_dir.empty() && sdlfe::apply_stage_at_start(o.write_dir, argc, argv)) {  // BT-136: a staged update put in place and started
+      SDL_Quit();
+      return 0;
+    }
+    // After the stage (BT-199): a portable copy's is a folder this clears, so it never got its own update by itself.
+    sdlfe::clear_update_leftovers(o.write_dir);
   }
-  // After the stage (BT-199): a portable copy's is a folder this clears, so it never got its own update by itself.
-  sdlfe::clear_update_leftovers(o.write_dir);
   sdlfe::hold_running_mutex();  // BT-136: a Setup a launcher started waits for this process to end
   // Windowed always (2026-11-20): on the Mac a fullscreen launcher is a fullscreen game to macOS (the bundle's
   // games category), so Game Mode slowed the file picker to 7-12 s (docs/launcher.md). The games keep fullscreen.
@@ -242,7 +262,7 @@ int main(int argc, char** argv) {
   o.quit_after_game = o.play;
   o.window_given = window_given;
   sdlfe::run_launcher(o);
-  if (!o.write_dir.empty()) sdlfe::apply_stage_at_exit(o.write_dir);  // BT-136: Windows' per-user Setup
+  if (!o.write_dir.empty() && !o.locks->own_update().refused) sdlfe::apply_stage_at_exit(o.write_dir);  // BT-136: Windows' per-user Setup
   SDL_Quit();
   return 0;
 }

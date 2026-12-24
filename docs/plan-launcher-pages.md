@@ -462,13 +462,13 @@ so a page that only draws the state still shows it.
 | `notes_get` | game | | `offline`. Answers `{notes: [{version, installed, lines: [{kind, text}]}], credit, words}` and marks them read. `words`: said when there are none |
 | `setting_set`, `setting_reset` | key, value, game? | the file window for a `folder`: no value is taken | `bad_input` |
 | `controls_open`, `controls_start`, `controls_cancel`, `controls_close` | game; device | | `controls_open` (also while the game runs, so its controllers can be looked at): `too_old` (its program has no setup to give), `busy` (its update is being put in place), `no_answer`, `failed`. `controls_start`: `running` (the game reads the file as it starts), `busy` (one is being set up), `bad_input` (no such device) |
-| `data_move` | to ("pick" or "usual") | the file window, `move_data`, then `remove_old_data` | `running` (a game that writes there), `disk_full`, `busy`, `bad_input` (the folder can't be used: the words say why) |
+| `data_move` | to ("pick" or "usual"), game? (Pirate's Moon, which has a data folder of its own; left out: the launcher's, with MechWarrior 3's) | the file window, `move_data`, then `remove_old_data` | `running` (a game that writes there), `disk_full`, `busy`, `busy_elsewhere` (another launcher is open), `bad_input` (the folder can't be used: the words say why) |
 | `check_updates` | | | `offline` |
 | `update_launcher` | | | `no_release` (nothing newer known), `busy` |
 | `open_link` | item (a game, a banner item or "launcher"), link (its name) | | `no_link` |
 | `banner_hide` | hidden, item? (left out: all of it) | | |
 | `message_close` | id | | |
-| `store_set` | key, value | | `store_full` |
+| `store_set` | key, value | | `store_full`, `busy_elsewhere` (another launcher is saving: ask again) |
 | `full_screen` | on (yes or no) | | |
 | `quit` | | `quit` while a job of the player's runs, as when the window is closed | |
 
@@ -492,7 +492,11 @@ One that only waits for a program to say something gives way to the next, and is
 
 - `files_search` that finds nothing says so and sets `finder.searched`. It never opens the file window by itself.
 - `cancel` with one job of a press stops all of that press's, as CANCEL does today.
-- `files_open` doesn't start a search. Pirate's Moon's own data folder has no `data_move` yet.
+- `files_open` doesn't start a search. Pirate's Moon's own data folder moves by `data_move` with
+  its name: its files screen has that today, so the pages need it too.
+- `update` and `uninstall` of a game that was just put in or linked wait for its program's first answer, and are answered
+  then. Nothing asked for by name waits for a program on the launcher's thread, but for one case: an uninstall whose game is
+  asked again between the question and its yes (10 seconds at most).
 - `play` of a game without its files is refused as `needs_files`; the page opens them with `files_open`.
 
 **`where` is asked once.** A family's settings file says `ask_where`: `first` or `always`. With `first`, the first install
@@ -717,12 +721,63 @@ needs a display.
 - `--status`, `--setup` and `--ready-file` stay as they are: the launcher in MechWarrior 3's own Linux package passes
   those on to the game beside it. Bare words don't collide with them.
 
-**One changer at a time.** Before a job changes a game, it takes a lock: a file per game in the data folder, locked
-through the system so that it is free again however the program ends, with "installing" and the process number in it. A
-second launcher or a command gets `busy_elsewhere`: "MechWarrior 3 is being installed by another launcher." One more
-lock covers what the games share: settings, the catalog, the launcher's own update. When a lock is let go, a small
-counter file goes up; an open launcher looks at it every second and reads those games again, so a game installed from
-the terminal appears by itself. Today two open launchers have no such guard at all.
+**One changer at a time** (BT-215, `launcher/src/core/locks.h`). The files are in `<data folder>/locks`, and the system
+locks them. A file there means nothing by itself: it stays for good, and nobody ever has to remove one. When a program
+ends, killed or not, the system lets go of what it held. The line in a file (a process number and what it does) is only
+for the other launcher's words.
+
+| Lock | Who has it | How long |
+|---|---|---|
+| `game-<key>`, alone | an install, update or uninstall, its original files, a disc's extras, the mending at a start | the whole job, until its records are written. An update in the background: from the moment its files go in |
+| `game-<key>`, shared | a launcher this game runs from | until the game ends |
+| `game-<key>.download`, alone | whoever downloads that game | until the job ends |
+| `launcher`, alone | saving: settings, picked folders, the games list, a page's store, the count below | the moment it takes. The file is read again first |
+| `update`, alone | the launcher's own update: its download, and its putting in place at a start or an end | until it is done |
+| `open`, shared | every open launcher or command | while it is open. Moving the data folder needs it alone |
+| `move`, alone | who tries to get `open` alone | while the data moves |
+
+The second one is refused, it never waits: `busy_elsewhere`, "MechWarrior 3 is being installed by another launcher. Try
+again when it has ended." The game's `can` says so too, PLAY's as well while files go in. Where the game runs from another
+launcher, it is `running`. UPDATE ALL passes such a game over and says why; a quiet update tries again half a minute later.
+
+Each job on a game raises the game's count in `locks/changed` when it begins and when it has let go. An open launcher looks
+there once a second and reads such a game again, so one installed from the terminal appears by itself. A launcher that was
+killed raises nothing, so a game seen to be held is looked at until it is free.
+
+What a killed launcher left half done is put right by the next one that takes the game's lock, before it does anything
+else, and by an open launcher as soon as it sees the lock is free. A start passes over a game that another launcher has.
+
+**What the locks can't see,** and what is done about it:
+
+1. **A game that runs on after its launcher closed** holds no lock: the lock was the launcher's. So before an install, an
+   update or an uninstall touches an installed copy, the launcher asks the system whether that copy's program runs (its
+   path, on Windows, Mac and Linux), once before the download and again just before the files go in. It is given two
+   seconds, as another launcher asks a game for its status now and then. Then: "Nothing was changed: MechWarrior 3 is
+   running. Close it and try again." This also holds for a game started from its own icon. Until 3.0.0 only the update in
+   the background and the uninstall asked.
+2. **A game that updates itself** (BT-134) takes a lock of its own in its folder, `.rebuild-update.lock`. The launcher takes
+   that one too while it puts files in. When the game has it, or has an update prepared for its next start, nothing is
+   changed and the words say why. Without this, the game's next start would put its older update over the new files.
+3. **A launcher before 3.0.0** knows no locks. A 2.x that is open beside a 3.0.0 is as safe as two 2.x are today, no more.
+4. **A Setup that outlives its launcher** (Windows): the launcher's own Setup is found by its running program at the next
+   start, as before.
+
+**A setting is never lost in silence.** When another launcher has `launcher` for more than two seconds (it hangs, or the
+computer is all but stopped), the change is in use at once, and kept. The launcher says "Your change is in use, but not
+saved yet: another launcher is busy with the settings. It is saved as soon as that one lets go.", tries once a second, and
+says when it is saved. One that closes meanwhile waits two seconds more and then writes without the lock, as every launcher
+does today. A page's `store_set` isn't kept: it is refused as `busy_elsewhere`, and the page still has the value.
+
+**Moving the data folder.** Going from shared to alone is not one step: the system lets go in between. So a launcher takes
+`move` first, and only the one that has it tries. Two that try at once: one is refused at `move`, the other finds the first
+one still open. Both are refused, or one wins, never both. One that starts while the data moves waits two seconds, then
+says "Another launcher is moving your data folder. Open this one again when that has ended." and closes.
+
+**A started program gets none of it:** the files are opened so that no child has them. A game or a Setup that runs on
+after its launcher keeps nothing locked.
+
+**Where the system can't lock** (some network drives, a folder that can't be written to), one line in the log says so, and
+everything goes on as it did without locks.
 
 Two launchers with different data folders don't see each other's locks. That is right for portable copies, which have
 their own games, and I'd leave the rest.

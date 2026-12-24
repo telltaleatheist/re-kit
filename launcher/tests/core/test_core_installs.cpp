@@ -2,12 +2,16 @@
 // (docs/plan-launcher-core.md, step 8): order, refusals, stops and what each action owns. What is then on the disk is the
 // hub's to test, with the real file code.
 #include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <functional>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include "check.h"
 #include "core/installs.h"
+#include "rekit/folder_update.h"
 
 using sdlfe::core::About;
 using sdlfe::core::Answer;
@@ -22,6 +26,9 @@ using sdlfe::core::Job;
 using sdlfe::core::Jobs;
 using sdlfe::core::PerGame;
 using sdlfe::core::Question;
+using sdlfe::core::LockGot;
+using sdlfe::core::Locks;
+using sdlfe::core::Refused;
 using sdlfe::core::Started;
 using sdlfe::core::Where;
 using sdlfe::games::Done;
@@ -60,10 +67,12 @@ struct World {
   }
   FileWork files() {
     FileWork w;
-    w.install_release = [this](const std::string& root, u::Game g, const u::Release& r, const games_ns::Progress& p, const games_ns::Meter*, bool folder) {
-      return work("install " + r.tag + " into " + root + (folder ? "" : " (games folder)"), g, p);
-    };
-    w.install_when = [this](const std::string& root, u::Game g, const u::Release& r, const games_ns::Progress& p, const std::function<bool()>& may_put) {
+    w.install_release = [this](const std::string& root, u::Game g, const u::Release& r, const games_ns::Progress& p, const games_ns::Meter* m, bool folder, const std::function<bool()>& may_put) {
+      if (m) {  // the player's
+        Done d = work("install " + r.tag + " into " + root + (folder ? "" : " (games folder)"), g, p);
+        if (d.ok && !may_put()) return d.ok = false, d.cancelled = true, d.words = "Not put in.", d;
+        return d;
+      }
       Done d = work("download " + r.tag, g, p);
       if (!d.ok) return d;
       if (!may_put()) return d.ok = false, d.cancelled = true, d.words = "Not put in.", d;
@@ -79,7 +88,11 @@ struct World {
       return c;
     };
     w.install_file = [this](const std::string& root, const std::function<std::string(u::Game)>& folder_of, const std::string& file, const std::string& sha,
-                            const games_ns::Progress& p, const std::string& stage) {
+                            const games_ns::Progress& p, const std::string& stage, const std::function<std::string(u::Game)>& may_put) {
+      if (const std::string no = may_put(u::Game{1}); !no.empty()) {
+        Done d;
+        return d.words = no, d;
+      }
       return work("file " + file + " (" + sha + ") into " + folder_of(u::Game{1}) + " by " + (stage.empty() ? root : stage), u::Game{1}, p);
     };
     w.fetch_update_file = [this](u::Game, const u::Release& r, const games_ns::Progress& p, const games_ns::Meter*, bool setup) {
@@ -219,7 +232,7 @@ TEST(launcher_core_installs_nothing_starts_with_a_function_missing) {
   EXPECT(code(broken.check_file({"f", "", -1})) == "failed" && code(broken.install_file({"f", "", -1}, {}, "games", {})) == "failed");
   EXPECT(broken.locate(0, "theirs", nullptr)->code == "failed" && broken.unlink(1)->code == "failed");
   EXPECT(!w.jobs.now() && w.did.empty() && w.heard.empty());
-  EXPECT(FileWork().missing().size() == 20 && InstallEvents().missing().size() == 19);
+  EXPECT(FileWork().missing().size() == 19 && InstallEvents().missing().size() == 19);
 }
 
 // Everything an action was asked with is its own: the next question, another game and a new list change nothing of it.
@@ -489,4 +502,99 @@ TEST(launcher_core_installs_an_update_taken_over_that_its_helper_finishes) {
   w.jobs.now()->stop();
   w.finish();
   EXPECT(w.finish_bg() && w.heard.back() == "look again at 0");
+}
+
+// Another launcher on the same data folder (core/locks.h).
+namespace {
+struct Shared : World {
+  std::string dir;
+  Locks mine, other;
+  explicit Shared(const char* name) : dir((std::filesystem::path(REKIT_TEST_TMP) / name).string()) {
+    std::filesystem::remove_all(dir);
+    EXPECT(mine.open(dir) && other.open(dir));
+    jobs.share(&mine, [this](int i) { return Jobs::Named{games_now[i].key, games_now[i].name}; });
+  }
+};
+const char kBusy[] = "Otter is being updated by another launcher. Try again when it has ended.";
+const char kRuns[] = "Otter is running. Close it and try again.";
+bool is(const std::optional<Refused>& no, const char* code, const std::string& words) { return no && no->code == code && no->words == words; }
+}  // namespace
+
+TEST(launcher_core_installs_another_launcher_has_the_game) {
+  Shared w("core_installs_shared");
+  w.have(0, "otter");
+  {
+    const LockGot theirs = w.other.change("otter", Locks::kUpdated);
+    EXPECT(is(w.installs.install(0, {}).refused, "busy_elsewhere", kBusy) && is(w.installs.uninstall({0, ""}).refused, "busy_elsewhere", kBusy));
+    EXPECT(is(w.jobs.elsewhere(0), "busy_elsewhere", kBusy) && !w.jobs.elsewhere(1) && !w.jobs.now());
+    w.installs.install_file({"kite.zip", "sum", -1}, {}, "games", {"Family/Otter", "Family/Kite"}), w.finish();  // another game's
+    EXPECT(w.did.size() == 1 && w.jobs.elsewhere(0));
+  }
+  {
+    const LockGot theirs = w.other.play("otter");
+    EXPECT(is(w.installs.install(0, {}).refused, "running", kRuns) && is(w.installs.uninstall({0, ""}).refused, "running", kRuns));
+  }
+  {
+    const LockGot theirs = w.other.download("otter");
+    EXPECT(is(w.installs.install(0, {}).refused, "busy_elsewhere", kBusy) && is(w.installs.update_by_itself(0).refused, "busy_elsewhere", kBusy));
+  }
+  w.clear();
+  {  // the file says which game it is once it is unpacked
+    const LockGot theirs = w.other.change("kite", Locks::kInstalled);
+    w.installs.install_file({"kite.zip", "sum", -1}, {}, "games", {"Family/Otter", "Family/Kite"}), w.finish();
+    EXPECT(w.did.empty() && w.heard.back() == "goes on after a failure");
+    EXPECT(w.heard[1] == "ended: Nothing was installed: Kite is being installed by another launcher. Try again when it has ended.");
+  }
+  w.clear(), w.held = true;  // and it is ours the other way round, until its end has run
+  EXPECT(w.installs.install(0, {}).job > 0);
+  EXPECT(w.other.change("otter", Locks::kUpdated).doing == Locks::kUpdated && w.other.download("otter").refused);
+  w.held = false, w.finish();
+  EXPECT(w.did == Said{"install k-v2.0.0 into Family/Otter"} && w.other.change("otter", Locks::kUpdated).hold);
+}
+
+TEST(launcher_core_installs_a_background_update_waits_for_another_launcher) {
+  Shared w("core_installs_waits");
+  w.have(0, "otter");
+  LockGot theirs = w.other.play("otter");
+  EXPECT(w.installs.update_by_itself(0).job > 0);
+  const auto turn = [&](const std::function<bool()>& done, int ms) {
+    for (int k = 0; k < ms && !done(); ++k) w.jobs.give([](int) { return false; }, [](int) { return false; }), w.jobs.finish(Job::kBackground), nap(1);
+    return done();
+  };
+  EXPECT(turn([&] { const Job* j = w.jobs.now(Job::kBackground); return j && j->held; }, 4000));
+  EXPECT(!turn([&] { return w.did.size() > 1; }, 1500) && w.other.change("otter", Locks::kUpdated).hold);  // it runs there; and here nothing has it yet
+  theirs = {};
+  EXPECT(turn([&] { return !w.jobs.now(Job::kBackground); }, 8000));
+  EXPECT(w.did == (Said{"download k-v2.0.0", "put into Family/Otter"}));
+}
+
+// A game that runs though no lock says so, and one with an update of its own: neither knows of any lock.
+TEST(launcher_core_installs_leave_a_game_that_knows_no_locks) {
+  Shared w("core_installs_no_locks");
+  const std::string at = w.dir + "/Otter";
+  std::filesystem::create_directories(at);
+  w.games_now[0].root = w.games_now[0].place = at;
+  w.have(0, "open"), w.installs.install(0, {}), w.finish();
+  EXPECT(w.did.empty() && w.heard.back() == "goes on after a failure" && w.heard[1] == std::string("ended: Nothing was changed: ") + kRuns);
+  w.clear(), w.have(0, "otter"), w.held = true, w.installs.install(0, {});
+  while (!w.at_it) nap(1);
+  w.outside = true, w.held = false, w.finish();  // started while its update came
+  EXPECT(w.did.size() == 1 && w.heard[1] == std::string("ended: Nothing was changed: ") + kRuns);
+  w.outside = false, w.clear();
+  {
+    bool busy = false;
+    const auto own = rekit::FolderLock::take(at, &busy);
+    EXPECT(own != nullptr);
+    w.installs.install(0, {}), w.finish();
+    EXPECT(w.did.size() == 1 && w.heard[1] == "ended: Nothing was changed: Otter is putting in an update of its own. Try again in a moment.");
+    w.clear(), w.installs.uninstall({0, ""}), w.finish();
+    EXPECT(w.did.empty() && w.heard.back() == "uninstall of 0: Nothing was removed: Otter is putting in an update of its own. Try again in a moment.");
+  }
+  const std::filesystem::path stage = std::filesystem::path(at) / rekit::kUpdateStage;
+  std::filesystem::create_directories(stage), std::ofstream(stage / rekit::kUpdateJournal) << "one";
+  w.clear(), w.installs.install(0, {}), w.finish();
+  EXPECT(w.did.size() == 1 && w.heard[1] == "ended: Nothing was changed: Otter has an update of its own to finish. Try again.");
+  std::filesystem::remove_all(stage);
+  w.clear(), w.installs.install(0, {}), w.finish();
+  EXPECT(w.heard[1] == "ended: Done." && !std::filesystem::exists(std::filesystem::path(at) / rekit::kUpdateLock));
 }

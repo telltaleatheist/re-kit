@@ -82,10 +82,16 @@ bool App::begin_run(core::RunAsk ask) {
   const int i = ask.game;
   const bool play = ask.kind != core::RunAsk::kConfigure;
   ask.key = upgrades::update::game_info(upgrades::update::game_at(i)).key;
+  core::LockGot plays = locks_->play(ask.key);  // no other launcher changes it while it runs
+  if (plays.refused) {
+    const core::Refused no = jobs_.taken(i, plays);
+    return status_ = no.words, status_good_ = false, refusal_ = no.code, changed(), false;
+  }
   if (!runs_.start(std::move(ask))) return refusal_ = "did_not_start", false;
+  plays_[i] = std::move(plays.hold);
   if (!play) return true;
   counts_.play(counts_to(), report_game(i));
-  played_.mark(o_.write_dir, upgrades::update::game_info(upgrades::update::game_at(i)).key, upgrades::update::today_date());
+  save([this, key = game_key(i)] { played_.mark(o_.write_dir, key, upgrades::update::today_date()); });
   return true;
 }
 
@@ -217,7 +223,7 @@ bool App::notes_once(const std::vector<std::string>& notes, std::string* crc_kep
   std::snprintf(crc, sizeof crc, "%08x", own::crc32(0, reinterpret_cast<const uint8_t*>(all.data()), all.size()));
   if (notes.empty() || *crc_kept == crc) return false;
   *crc_kept = crc;
-  own::save_config_value(o_.write_dir, key, crc);
+  keep(key, crc);
   notes_ = notes;
   std::printf("mw3: launcher: %s's notes shown\n", pm_after_notes_ ? "Pirate's Moon" : "MechWarrior 3");
   play_after_notes_ = true, status_.clear();
@@ -302,7 +308,7 @@ void App::start_game(bool pm) {
   const std::string other_wd = pm ? o_.write_dir : pm_wd(), other_install = pm ? (install_.ok ? install_.dir : "") : pm_dir_;
   if (!other_wd.empty() && !other_install.empty())
     args.insert(args.end(), {"--other-write-dir", other_wd, "--other-install", other_install});
-  if (!pm && !served) own::save_install(o_.write_dir, install_.dir);
+  if (!pm && !served) save([dir = o_.write_dir, at = install_.dir] { own::save_install(dir, at); });
   run.log = ((fs::path(pm ? pm_wd() : o_.write_dir)) / "mw3.log").string();
   // A game the launcher installed runs from its own folder: nothing to wait for (sdl_games.h).
   run.in_our_mount = sdlfe::games::in_own_mount(args.front());
@@ -316,6 +322,7 @@ void App::game_ended(const core::RunEnd& e) {
   const int i = e.ask.game;
   const bool kit = e.ask.kind != core::RunAsk::kSignals;
   const std::string name = e.ask.name;
+  plays_[i].reset();
   status_ = e.words, status_good_ = e.code == 0 || e.again;
   if (e.again) {
     if (o_.quit_after_game && !runs_.any()) done_ = true;
@@ -375,7 +382,7 @@ void App::mw3_notes_seen() {
   std::snprintf(crc, sizeof crc, "%08x", own::crc32(0, reinterpret_cast<const uint8_t*>(all.data()), all.size()));
   if (mw3_check_notes_.empty() || o_.cfg_mw3_notes == crc) return;
   o_.cfg_mw3_notes = crc;
-  own::save_config_value(o_.write_dir, "mw3_notes", crc);
+  keep("mw3_notes", crc);
 }
 
 // MechWarrior 3 started as the game's own program, else (no game_bin) the

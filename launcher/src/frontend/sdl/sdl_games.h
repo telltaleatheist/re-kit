@@ -142,9 +142,11 @@ FileCheck check_file(const std::string& file);
 // put in place of that game's folder: `folder_of(g)`'s L (2026-11-28), unpacked in `root` and moved there; `root`'s
 // <key> only for an older launcher's copy there while L can't take it (or when folder_of names none). `sha256` is the
 // file's (check_file's).
+// `may_put`: asked once the game is known, before any of its folder is touched: why it can't be now, "" it can.
 // `stage_in`: the folder it is unpacked in when not `root` (BT-117: the picked folder, so the move stays on one disk).
 Done install_file(const std::string& root, const std::function<std::string(u::Game)>& folder_of, const std::string& file,
-                  const std::string& sha256, const Progress& progress, const std::string& stage_in = "");
+                  const std::string& sha256, const Progress& progress, const std::string& stage_in = "",
+                  const std::function<std::string(u::Game)>& may_put = {});
 
 // The player's own folder for a game (2026-11-22: "everything can be installed in the same location the user
 // picks"): its program (installed under it as under the games folder) and its game files (install/); pilots, saves,

@@ -13,17 +13,21 @@
 #include <optional>
 #include <regex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "app/app.h"
 #include "check.h"
+#include "frontend/sdl/settings_list.h"
 #include "json.h"
+#include "rekit/game_folder.h"
 
 namespace fs = std::filesystem;
 
 namespace {
 
 using rekit::detail::Json;
+namespace core = sdlfe::core;
 
 std::string read(const fs::path& p) {
   std::ifstream in(p, std::ios::binary);
@@ -55,6 +59,10 @@ class Desk : public sdlfe::app::App {
   bool folder = false, full = false;
   void picks(const std::string& path) { picked(std::exchange(pick, 0), path); }
   void picks_none() { pick = 0; }
+  bool files_after_install(const char* key) {  // as an install's end goes on
+    upgrades::update::Game g{};
+    return upgrades::update::game_of_key(key, &g) && get_original(static_cast<int>(g));
+  }
 
  protected:
   void pick_file(int what, Picks) override { pick = what, folder = false; }
@@ -193,6 +201,7 @@ struct World {
   }
 };
 
+const char kMark[] = "game=kite\n";
 const char kKite[] = "{\"game\": \"kite\"}";
 const char kOak[] = "{\"game\": \"mw3\"}";
 const char kLark[] = "{\"game\": \"lark\"}";
@@ -616,6 +625,28 @@ TEST(app_files_download) {
   EXPECT(std::any_of(g.can.begin(), g.can.end(), [](const auto& c) { return c.action == "files_download" && c.can; }));  // and again
 }
 
+// After an install: its program is asked first, on a thread.
+TEST(app_files_download_after_an_install) {
+  World w("download_after");
+  w.game("moth", World::status("moth", "missing"));
+  w.start();
+  SAID(w.act("message_close", "{\"id\": 1}"), "ok");  // by name from here on
+  w.until([] { return false; }, 50);
+  w.put("moth", "hold-status", "x");
+  const auto began = std::chrono::steady_clock::now();
+  EXPECT(w.desk->files_after_install("moth") && std::chrono::steady_clock::now() - began < std::chrono::seconds(1));
+  EXPECT(w.quiet());
+  w.free("moth", "hold-status");
+  EXPECT(w.until([&] { return !w.desk->fill().jobs.empty(); }));
+  EXPECT(w.quiet() && has(w.asked("moth"), "--setup"));
+  // One that gives no answer: left, and asked once more only.
+  w.free("moth", "status");
+  w.until([] { return false; }, 50);
+  EXPECT(w.desk->files_after_install("moth") && w.quiet());
+  w.until([] { return false; }, 500);
+  EXPECT(w.desk->fill().jobs.empty());
+}
+
 TEST(app_notes) {
   World w("notes");
   w.installed(World::status("kite", "ready"), "kite-v1.0.0"), w.release("kite", "kite-v2.0.0", "Kite");
@@ -693,6 +724,165 @@ TEST(app_data_move) {
   EXPECT(has(w.desk->fill().data_folders.at(0).folder, "away"));
   EXPECT(w.desk->answer("remove_old_data", "no"));
   EXPECT(fs::exists(w.root / "usual" / "Launcher" / "pilot.sav") && w.question().empty());
+}
+
+// Pirate's Moon's own.
+TEST(app_data_move_of_the_other_game) {
+  World w("data_pine");
+  w.game("pm", World::status("pm", "ready"));
+  write(w.root / "usual" / "Pine" / "pilot.sav", "x");
+  w.start();
+  SAID(w.act("data_move", "{\"to\": \"usual\", \"game\": \"kite\"}"), "bad_input");
+  auto a = w.ask("data_move", "{\"to\": \"pick\", \"game\": \"pm\"}");
+  fs::create_directories(w.root / "away_pine");
+  w.desk->picks((w.root / "away_pine").string());
+  SAID(w.question(), "move_data");
+  EXPECT(w.desk->answer("move_data", "yes"));
+  SAID(w.of(a), "ok j");
+  EXPECT(w.until([&] { return w.question() == "remove_old_data"; }));
+  EXPECT(has(w.desk->fill().data_folders.at(1).folder, "away_pine") && !has(w.desk->fill().data_folders.at(0).folder, "away_pine"));
+  EXPECT(w.desk->answer("remove_old_data", "no"));
+  EXPECT(read(w.root / "away_pine" / "pilot.sav") == "x");
+}
+
+// Another launcher on the same data folder.
+TEST(app_another_launcher) {
+  World w("another");
+  using core::Locks;
+  Locks other;
+  EXPECT(other.open(w.o.write_dir));
+  w.installed(World::status("kite", "ready"), "kite-v1.0.0");
+  w.release("kite", "kite-v2.0.0", "Kite"), w.release("moth", "moth-v1.0.0", "Moth");
+  write(w.root / "games" / "Red Kite" / rekit::kGameFolderMark, kMark);
+  write(w.root / "games" / "Red Kite" / ".rebuild-part" / ".rebuild-staging", "");  // an install under way there
+  auto theirs = other.change("kite", Locks::kUpdated);
+  w.start();
+  EXPECT(fs::exists(w.root / "games" / "Red Kite" / ".rebuild-part"));  // not tidied away under it
+  const auto can = [&](const char* game, const char* action) {
+    for (const auto& c : w.game_state(game).can)
+      if (c.action == action) return c.can ? std::string("can") : c.code;
+    return std::string("none");
+  };
+  SAID(can("kite", "play"), "busy_elsewhere"), SAID(can("kite", "update"), "busy_elsewhere"), SAID(can("moth", "install"), "can");
+  SAID(w.act("play", kKite), "busy_elsewhere"), SAID(w.act("uninstall", kKite), "busy_elsewhere");
+  SAID(w.last_message(), "busy_elsewhere: Red Kite is being updated by another launcher. Try again when it has ended.");
+  theirs = {};
+  EXPECT(w.until([&] { return can("kite", "play") == "can"; }));
+  EXPECT(!fs::exists(w.root / "games" / "Red Kite" / ".rebuild-part"));  // left behind: put right by who comes next
+  // Installed there while this one is open: it appears by itself.
+  theirs = other.change("moth", Locks::kInstalled);
+  EXPECT(w.until([&] { return can("moth", "install") == "busy_elsewhere"; }));
+  w.installed(World::status("moth", "ready"), "moth-v1.0.0", "moth", "Moth");
+  theirs = {};
+  EXPECT(w.until([&] { return w.game_state("moth").installed.has_value() && w.game_state("moth").status == "ready"; }));
+  // Seen at once, not only a second later.
+  theirs = other.change("kite", Locks::kRemoved);
+  SAID(w.act("play", kKite), "busy_elsewhere");
+  theirs = {};
+  EXPECT(w.until([&] { return can("kite", "play") == "can"; }));
+  // It runs there: this one plays it too, but does not change it.
+  theirs = other.play("kite");
+  SAID(w.act("play", kKite), "ok");
+  w.put("kite", "stop", "x"), write(w.root / "games" / "Red Kite" / "stop", "x");
+  EXPECT(w.until([&] { return w.game_state("kite").running.empty(); }));
+  SAID(w.act("update", kKite), "running");
+  SAID(w.act("update_all", "{\"games\": [\"kite\"], \"launcher\": false}"), "ok");
+  EXPECT(w.until([&] {
+    const auto jobs = w.desk->fill().jobs;
+    return jobs.size() == 1 && jobs[0].status == "skipped" && has(jobs[0].words, "running");
+  }));
+}
+
+// A launcher killed half way through an update or an uninstall: the copy's own files are put aside, its lock is gone.
+TEST(app_another_launcher_killed_half_way) {
+  World w("another_killed");
+  core::Locks other;
+  EXPECT(other.open(w.o.write_dir));
+  w.installed(World::status("kite", "ready"), "kite-v1.0.0");
+  const fs::path in = w.root / "games" / "Red Kite", aside = in / ".rebuild-old";
+  write(in / rekit::kGameFolderMark, kMark), write(aside / ".rebuild-staging", "");
+  for (const std::string& n : {std::string("rebuild-game.txt"), World::program("kite")}) fs::rename(in / n, aside / n);
+  auto theirs = other.change("kite", core::Locks::kUpdated);
+  w.start();
+  EXPECT(!w.game_state("kite").installed && fs::exists(aside / "rebuild-game.txt"));  // left alone: it may be at it still
+  w.until([] { return false; }, 1500);
+  EXPECT(fs::exists(aside / "rebuild-game.txt"));
+  theirs = {};
+  EXPECT(w.until([&] { return w.game_state("kite").installed && w.game_state("kite").status == "ready"; }));
+  EXPECT(fs::exists(in / "rebuild-game.txt") && !fs::exists(aside));
+}
+
+// An update asked for while its game is still being asked how it is: answered then, and nothing stands still meanwhile.
+TEST(app_update_waits_for_its_games_answer) {
+  World w("answer_first");
+  w.installed(World::status("kite", "ready"), "kite-v1.0.0"), w.release("kite", "kite-v2.0.0", "Kite");
+  const fs::path in = w.root / "games" / "Red Kite";
+  w.start();
+  write(in / "hold-status", "x");
+  core::Locks other;
+  EXPECT(other.open(w.o.write_dir));
+  { const auto theirs = other.change("kite", core::Locks::kUpdated); }
+  w.installed(World::status("kite", "ready"), "kite-v1.5.0");
+  EXPECT(w.until([&] { return w.game_state("kite").status == "checking"; }));
+  const auto began = std::chrono::steady_clock::now();
+  auto a = w.ask("update", kKite);
+  w.until([] { return false; }, 300);
+  EXPECT(a->times == 0 && std::chrono::steady_clock::now() - began < std::chrono::seconds(2));
+  fs::remove(in / "hold-status");
+  SAID(w.of(a), "ok j");
+  EXPECT(w.quiet());
+}
+
+// A game that runs on after its launcher closed holds nothing, and is still not changed under the player.
+TEST(app_a_game_outlives_its_launcher) {
+  World w("outlives");
+  w.installed(World::status("kite", "ready"), "kite-v1.0.0"), w.release("kite", "kite-v2.0.0", "Kite");
+  const fs::path in = w.root / "games" / "Red Kite";
+  w.start();
+  SAID(w.act("play", kKite), "ok");
+  EXPECT(w.until([&] { return has(read(in / "asked"), "PLAY"); }));
+  core::Locks other;
+  EXPECT(other.open(w.o.write_dir) && other.change("kite", core::Locks::kUpdated).shared && other.everything().refused);
+  w.desk->leave([] {}), w.desk.reset();
+  EXPECT(other.change("kite", core::Locks::kUpdated).hold && other.everything().hold);  // the game has none of them
+  w.start();
+  EXPECT(w.game_state("kite").running.empty() && w.game_state("kite").update.has_value());
+  SAID(w.act("update", kKite), "ok j");
+  EXPECT(w.quiet());
+  EXPECT(has(w.last_message(), "Red Kite is running. Close it and try again."));
+  auto a = w.ask("uninstall", kKite);
+  EXPECT(w.desk->answer("uninstall", "yes"));
+  SAID(w.of(a), "ok j");
+  EXPECT(w.quiet() && has(w.last_message(), "Red Kite is running. Close it and try again."));
+  EXPECT(fs::exists(in / World::program("kite")));
+  write(in / "stop", "x");
+  std::this_thread::sleep_for(std::chrono::milliseconds(300));
+  a = w.ask("uninstall", kKite);
+  EXPECT(w.desk->answer("uninstall", "yes"));
+  SAID(w.of(a), "ok j");
+  EXPECT(w.quiet() && !fs::exists(in / World::program("kite")));
+}
+
+TEST(app_settings_while_another_launcher_saves) {
+  World w("saves");
+  w.start();
+  core::Locks other;
+  EXPECT(other.open(w.o.write_dir));
+  const auto key = sdlfe::settings_list::rows().at(0);
+  const bool was = sdlfe::settings::on(key.id);
+  std::string name;
+  for (const auto& k : sdlfe::settings::keys())
+    if (k.id == key.id) name = k.name;
+  const fs::path file = fs::path(w.o.write_dir) / sdlfe::settings::kFileName;
+  other.save([&] {
+    SAID(w.act("setting_set", "{\"key\": \"" + name + "\", \"value\": " + (was ? "false" : "true") + "}"), "ok");
+    EXPECT(sdlfe::settings::on(key.id) == !was && !has(read(file), name));  // in use, not written
+    SAID(w.act("store_set", "{\"key\": \"a\", \"value\": 1}"), "busy_elsewhere");
+    EXPECT(w.until([&] { return has(w.last_message(), "not saved yet"); }));
+  });
+  EXPECT(w.until([&] { return has(read(file), name); }) && sdlfe::settings::on(key.id) == !was);
+  EXPECT(w.until([&] { return has(w.last_message(), "Your changes are saved."); }));
+  SAID(w.act("store_set", "{\"key\": \"a\", \"value\": 1}"), "ok");
 }
 
 TEST(app_updates) {

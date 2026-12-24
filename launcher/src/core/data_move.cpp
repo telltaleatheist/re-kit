@@ -40,7 +40,16 @@ std::optional<Refused> DataMove::move(int game, const std::string& to) {
   if (auto no = unfit(game)) return no;
   const DataFolder d = on_.about(game);
   auto copied = std::make_shared<std::vector<std::string>>();
+  std::vector<LockHold> held;
+  if (Locks* l = jobs_->locks(); l && l->folder() == d.at) {  // the launchers' own folder: this one alone may be open in it
+    LockGot all = l->everything();
+    if (all.refused) return Refused{"busy_elsewhere", "Another launcher is open. Close it and try again."};
+    held.push_back(std::move(all.hold));
+  } else if (auto no = jobs_->claim(game, Locks::kMoved, &held)) {
+    return no;
+  }
   Job& job = jobs_->begin(Job::kMoveData, game);
+  job.locks = std::move(held);
   job.end = [this, m = DataMoved{game, d.at, to, ""}, copied](const Job::Ended& e) mutable {
     if (!e.r.ok) return on_.not_moved(m.game, e.r);
     m.words = e.r.summary;
@@ -67,6 +76,10 @@ std::optional<Refused> DataMove::remove_old() {
   if (old_.from.empty()) return Refused{"bad_input", "There is no old copy to remove."};
   if (jobs_->now()) return Refused{"busy", "Wait until the work under way has ended."};
   const DataFolder d = on_.about(old_.game);
+  if (Locks* l = jobs_->locks(); l && l->folder() == d.at) {  // one started on the old folder by its name
+    Locks old;
+    if (!old.open(old_.from) || old.everything().refused) return Refused{"busy_elsewhere", "Another launcher is open in the old folder. Close it and try again."};
+  }
   Job& job = jobs_->begin(Job::kRemoveData, old_.game);
   job.end = [this](const Job::Ended& e) {
     if (!e.closing) on_.removed(e.r);

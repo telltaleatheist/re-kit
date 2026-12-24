@@ -21,7 +21,8 @@ void App::resolve_games() {
   if (!games_[0].family.empty())  // any game's: the first listed
     std::printf("mw3: launcher: games: the family folder: %s%s\n", fs::path(games_[0].family).parent_path().string().c_str(),
                 games_[0].family_why.empty() ? "" : (" (" + games_[0].family_why + ")").c_str());
-  for (const std::string& wd : {o_.write_dir, pm_wd()}) rekit::finish_install_removals(wd, sdlfe::games::kInstallMark);  // one a stop left
+  for (const auto& [i, wd] : {std::pair<int, std::string>{kMw3At, o_.write_dir}, {kPmAt, pm_wd()}})  // one a stop left
+    if (i < 0 || !locks_->mend(game_key(i)).refused) rekit::finish_install_removals(wd, sdlfe::games::kInstallMark);
   for (int i = 0; i < upgrades::update::game_count(); ++i) {
     games_.set_beside(i, i < static_cast<int>(o_.bins.size()) ? o_.bins[static_cast<size_t>(i)] : std::string());
     resolve_game(i, false);
@@ -35,14 +36,22 @@ void App::read_places(int i) {
   games_.set_files_place(i, cfg_path(o_.write_dir, "files_" + key));
 }
 
+// What a stop left part way, put right: only with the game's lock, else another launcher is in the middle of it.
+void App::mend_game(int i) {
+  const upgrades::update::Game g = upgrades::update::game_at(i);
+  const core::LockGot alone = locks_->mend(game_key(i));
+  if (alone.refused) return void(std::printf("mw3: launcher: games: %s: passed over: %s\n", game_key(i).c_str(), jobs_.taken(i, alone).words.c_str()));
+  sdlfe::games::mend(new_place(i), g);  // a swap a stop left part way (2026-11-28)
+  if (games_root_ != new_place(i)) sdlfe::games::mend(games_root_, g);  // an older launcher's <key> there (BT-174)
+}
+
 // Which copy of game i PLAY starts, decided again (at the start, and after a link, an unlink or an uninstall:
 // `refresh` then reads its version, files and status again, and its card's DOWNLOAD/UPDATE answer).
 void App::resolve_game(int i, bool refresh) {
   const upgrades::update::Game g = upgrades::update::game_at(i);
   if (refresh) original_state_changed(i);  // installed, updated, linked: its original files looked at again (auto_original)
   std::string prog;
-  if (!refresh) sdlfe::games::mend(new_place(i), g);  // a swap a stop left part way (2026-11-28)
-  if (!refresh && games_root_ != new_place(i)) sdlfe::games::mend(games_root_, g);  // an older launcher's <key> there (BT-174)
+  if (!refresh) mend_game(i);
   upgrades::update::InstalledGame record;
   const bool has_own = sdlfe::games::installed(game_root(i), g, &record, &prog);
   // A move into L a stop left half done (2026-11-28): the copy in L, an older launcher's copy still beside it.
@@ -51,7 +60,9 @@ void App::resolve_game(int i, bool refresh) {
     const std::string older = sdlfe::games::installed(in_l, g, nullptr, nullptr) ? in_l
                               : games_[i].place.empty() && sdlfe::games::copy_dir(games_root_, g) != games_root_ ? sdlfe::games::copy_dir(games_root_, g)
                                                                                                        : std::string();
-    if (!older.empty()) move_older(i, at, older);
+    // Asked for by name, at the next start: this waits for the game's status on this thread, and a page would stand still.
+    if (!older.empty() && !(refresh && by_name_))
+      if (const core::LockGot alone = locks_->mend(game_key(i)); !alone.refused) move_older(i, at, older);
   }
   core::FoundCopy link;
   if (!games_[i].beside) link = find_link(i);
@@ -107,13 +118,13 @@ core::FoundCopy App::find_link(int i) {
   for (const sdlfe::games::Found& f : all) found.push_back({f.program, f.version});
   const core::FoundCopy use = core::choose_link(kept, found, skip);
   if (use.program == kept.program) return use;
-  own::save_config_value(o_.write_dir, "link_" + key, use.program);
+  keep("link_" + key, use.program);
   if (!kept.program.empty()) {
     std::printf("mw3: launcher: games: %s: found %s (%s), newer than the linked %s (%s): linked\n", key.c_str(), use.program.c_str(),
                 use.version.c_str(), prog.c_str(), kept.version.c_str());
     return use;
   }
-  catalog::keep(o_.write_dir, key);
+  save([dir = o_.write_dir, key = std::string(key)] { catalog::keep(dir, key); });
   const auto how = std::find_if(all.begin(), all.end(), [&](const sdlfe::games::Found& f) { return f.program == use.program; });
   std::printf("mw3: launcher: games: %s: found %s (%s), linked\n", key.c_str(), use.program.c_str(), how->how.c_str());
   return use;
@@ -144,7 +155,7 @@ void App::open_game_page(int i) {
   const std::string key = game_key(i), now = tag_of(i), was = whats_new_.seen(o_.write_dir, key);
   page_notes_ = upgrades::update::land_on_whats_new(was, now);
   if (page_notes_) std::printf("mw3: launcher: page %s: WHAT'S NEW, updated from %s to %s\n", key.c_str(), was.c_str(), now.c_str());
-  whats_new_.mark_seen(o_.write_dir, key, now);
+  mark_seen(i);
   start_notes_ask(i);
   changed();
 }

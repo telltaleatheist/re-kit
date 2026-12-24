@@ -137,7 +137,8 @@ struct Install {
 
 class App {
  public:
-  explicit App(const LauncherOptions& o) : o_(o) {
+  explicit App(const LauncherOptions& o) : o_(o), locks_(o.locks ? o.locks : std::make_shared<core::Locks>()) {
+    jobs_.share(locks_.get(), [](int i) { return core::Jobs::Named{game_key(i), upgrades::update::game_info(upgrades::update::game_at(i)).name}; });
     o_.bins.resize(std::max(o_.bins.size(), sdlfe::family::known_games().size()));  // one a known game, by place
     sdlfe::stop_asking(false);  // an earlier one's quit set it
     for (const std::string& n : installs_.missing()) std::printf("mw3: launcher: games: nothing can be installed or removed: %s is not set\n", n.c_str());
@@ -149,6 +150,7 @@ class App {
     // isn't sent: a quit never waits on the network. The window is gone: a Setup's end may take a while.
     finder_.end(), controllers_.end();
     jobs_.close();
+    locks_->write_kept_at_end();
   }
   App(const App&) = delete;
   App& operator=(const App&) = delete;
@@ -313,6 +315,7 @@ class App {
     std::string status;        // the status line then
     bool picks = false;        // the system's file window is open for it
     bool said_no = false, held = false;
+    bool asks_first = false;   // its game's answer is needed before it begins
   };
   std::optional<Wanted> wanted_;
   std::vector<Give> checks_wanted_, quits_wanted_;
@@ -443,6 +446,8 @@ class App {
   core::PerGame<bool> original_tried_;
   core::PerGame<std::string> original_failed_;
   bool original_auto_ = false;  // the kOriginal work is shown on its card (no DOWNLOAD screen around it)
+  std::optional<core::Refused> original_no_;  // another launcher was at it
+  bool original_asked_ = false;  // get_original goes on with the answer it asked for (by name)
   int original_panel_ = -1;     // that card's place in panels_ (its progress line, model())
   bool can_fetch_original(int i) const;  // its catalog lists a source for the version it is
   void original_state_changed(int i);   // a link, an update, an install: tried again
@@ -491,6 +496,20 @@ class App {
   // The games here, and what each program says of itself (core/games.h): MechWarrior 3's and Pirate's Moon's too, for
   // their panels (b2, docs/launcher-split.md). Always asked on a thread; asks_collect takes the answers each frame. At
   // the start (starting_) all at once, waited for before the first frame.
+  // Another launcher or a command on this data folder (core/locks.h). What this one saves goes through save(): written at
+  // once, or kept and written when the other lets go.
+  static constexpr const char* kMovingElsewhere = "Another launcher is moving your data folder. Open this one again when that has ended.";
+  std::shared_ptr<core::Locks> locks_;
+  Uint64 others_at_ = 0;
+  std::set<int> others_did_;  // the games to read again, once nothing here is at them
+  bool kept_said_ = false;
+  void look_at_others();
+  void mend_game(int i);
+  void save(std::function<void()> write);
+  void keep(const std::string& key, const std::string& value, const std::string& in = {});  // in the settings file, `in` another folder's
+  void mark_seen(int i);
+  bool save_setting(settings::Id id, double value, std::vector<std::string>* lines);
+  core::PerGame<core::LockHold> plays_;  // each running game's, shared with the other launchers it runs from
   core::Games games_{[](const core::Question& q, const std::atomic<bool>& stop) {
     core::Answer a;
     a.ok = sdlfe::games::kit_status(q.bin, &a.said, q.args, q.seconds, &a.why, &stop, &a.see_out);
@@ -666,6 +685,7 @@ class App {
   // BT-136: one game's update downloaded in the background while PLAY stays live, put in place once the game isn't
   // running (core::Installs::update_by_itself). Tried once for each game, again after work that stopped it.
   core::PerGame<bool> auto_tried_;
+  Uint64 auto_at_ = 0;  // not before then: another launcher was at it
   void auto_update_games();
   // The launcher's own newer version, asked for at every start (core/own_update.h).
   void start_self_check();

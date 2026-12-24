@@ -208,7 +208,7 @@ void App::clear_old_files(const std::string& own, const char* what) {
 void App::use_pm(const std::string& dir, const std::string& summary) {
   const std::string before = pm_dir_;
   pm_dir_ = dir, o_.cfg_pm_install = dir, pm_found_.clear();
-  own::save_config_value(o_.write_dir, "pm_install", dir);
+  keep("pm_install", dir);
   status_ = summary, status_good_ = true;
   const fs::path own = fs::path(pm_wd()) / "install";
   std::error_code ec;
@@ -299,7 +299,7 @@ void App::moved(const core::DataMoved& m, bool closing) {
   const std::string &from = m.from, &to = m.to;
   if (m.game == kPmAt) {  // Pirate's Moon's: its install inside it follows; mw3pm finds the folder by its pointer
     const std::string dir = moved_path(pm_dir_, from, to);
-    if (dir != pm_dir_) pm_dir_ = o_.cfg_pm_install = dir, own::save_config_value(o_.write_dir, "pm_install", dir);
+    if (dir != pm_dir_) pm_dir_ = o_.cfg_pm_install = dir, keep("pm_install", dir);
     if (closing) return;
     o_.pm_write_dir = to;
     kit_ask(kPmAt, kReadNotes);
@@ -312,6 +312,7 @@ void App::moved(const core::DataMoved& m, bool closing) {
   o_.cfg_install = moved_path(o_.cfg_install, from, to);
   mw1_game_ = moved_path(mw1_game_, from, to);
   o_.write_dir = to;
+  locks_->open(to);
   bool named = false;
   for (size_t i = 0; i + 1 < o_.game_args.size(); ++i)
     if (o_.game_args[i] == "--write-dir") o_.game_args[i + 1] = to, named = true;
@@ -327,7 +328,7 @@ void App::moved(const core::DataMoved& m, bool closing) {
 void App::use_install(const std::string& dir, const std::string& version, const std::string& summary) {
   const std::string before = install_.ok ? install_.dir : std::string();
   install_ = {true, dir, version, summary};
-  own::save_install(o_.write_dir, dir);
+  save([dir = o_.write_dir, at = dir] { own::save_install(dir, at); });
   status_ = summary, status_good_ = true;
   // GAME FILES moved to a copy used where it is: the launcher's own earlier
   // copy (<write dir>/install) is no longer pointed at, so it goes (a disc
@@ -431,7 +432,8 @@ void App::served_installed(const core::Job::Ended& e, bool pm) {
   const own::Result& r = e.r;
   if (e.closing) {
     if (r.install_dir.empty()) return;
-    return void(pm ? own::save_config_value(o_.write_dir, "pm_install", r.install_dir) : own::save_install(o_.write_dir, r.install_dir));
+    if (pm) return keep("pm_install", r.install_dir);
+    return save([dir = o_.write_dir, at = r.install_dir] { own::save_install(dir, at); });
   }
   status_ = r.summary, status_good_ = r.ok;
   if (pm) {  // Pirate's Moon's own folder, never MW3's install=

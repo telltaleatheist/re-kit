@@ -7,6 +7,7 @@
 // (the movies, the music) from the disc, through the game's own --setup
 // (the games' find screen until d1: docs/launcher-split.md, b6). Its art and
 // sounds are ours (assets/launcher).
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -16,7 +17,12 @@ struct SDL_Window;
 
 namespace sdlfe {
 
+namespace core {
+class Locks;
+}
+
 struct LauncherOptions {
+  std::shared_ptr<core::Locks> locks;     // against another launcher, open in write_dir already; none given: App's own
   std::string write_dir;
   std::string cfg_install;                // mw3.cfg's install=
   std::string cfg_pm_install;             // mw3.cfg's pm_install= (Pirate's Moon's folder)

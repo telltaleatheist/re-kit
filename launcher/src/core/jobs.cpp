@@ -80,6 +80,34 @@ Job& Jobs::begin(Job::Kind kind, int game, Job::Line line) {
   return *now_[line];
 }
 
+Refused Jobs::taken(int game, const LockGot& got) const {
+  const std::string name = named_(game).name;
+  if (got.shared) return {"running", name + " is running. Close it and try again."};
+  return {"busy_elsewhere", name + " is being " + (got.doing.empty() ? "changed" : got.doing) + " by another launcher. Try again when it has ended."};
+}
+
+std::optional<Refused> Jobs::elsewhere(int game) const {
+  LockGot got;
+  if (!locks_ || game < 0 || !locks_->elsewhere(named_(game).key, &got.doing)) return {};
+  return taken(game, got);
+}
+
+std::optional<Refused> Jobs::claim(int game, const char* doing, std::vector<LockHold>* held, bool downloads) {
+  if (!locks_ || game < 0) return {};
+  const std::string key = named_(game).key;
+  std::vector<LockHold> all;
+  if (downloads) {
+    LockGot got = locks_->download(key);
+    if (got.refused) return got.shared = false, taken(game, got);
+    all.push_back(std::move(got.hold));
+  }
+  LockGot got = locks_->change(key, doing);
+  if (got.refused) return taken(game, got);
+  all.push_back(std::move(got.hold));
+  held->insert(held->end(), all.begin(), all.end());
+  return {};
+}
+
 void Jobs::let_go(Job::Line line) {
   const std::shared_ptr<Job> j = std::move(now_[line]);
   if (!j) return;
@@ -143,8 +171,11 @@ bool Jobs::changing(int game) const {
 void Jobs::give(const std::function<bool(int)>& running, const std::function<bool(int)>& spoken_for) {
   Job* j = now(Job::kBackground);
   if (!j || j->given_ || j->taken_by_) return;
-  j->busy_ = running(j->game);
+  const auto now = std::chrono::steady_clock::now();
+  j->busy_ = running(j->game) || now < j->again_;
   if (!j->wants_ || j->busy_ || j->cancel || spoken_for(j->game) || changing(j->game)) return;
+  // Another launcher is at it, or started the game: waited for as if it ran here.
+  if (claim(j->game, Locks::kUpdated, &j->locks)) return j->again_ = now + std::chrono::seconds(1), void(j->busy_ = true);
   j->ending_ = games_->hold(j->holds = j->game), j->given_ = true;
 }
 

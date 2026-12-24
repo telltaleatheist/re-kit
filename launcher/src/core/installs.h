@@ -34,13 +34,12 @@ struct FileWork {
   using Args = std::vector<std::string>;
   using Done = games::Done;
   using Progress = games::Progress;
-  std::function<Done(const std::string& root, Game, const Release&, const Progress&, const games::Meter*, bool folder)> install_release;
-  // In the game's folder, once `may_put` says so: its files downloaded and checked by then, nothing put in place.
-  std::function<Done(const std::string& root, Game, const Release&, const Progress&, const std::function<bool()>& may_put)> install_when;
+  // Put in place once `may_put` says so: its files downloaded and checked by then.
+  std::function<Done(const std::string& root, Game, const Release&, const Progress&, const games::Meter*, bool folder, const std::function<bool()>& may_put)> install_release;
   std::function<bool(const std::string& root, Game)> installed;  // a copy of the launcher's is there
   std::function<games::FileCheck(const std::string& file)> check_file;
   std::function<Done(const std::string& root, const std::function<std::string(Game)>& folder_of, const std::string& file, const std::string& sha256, const Progress&,
-                     const std::string& stage_in)> install_file;
+                     const std::string& stage_in, const std::function<std::string(Game)>& may_put)> install_file;
   std::function<Fetched(Game, const Release&, const Progress&, const games::Meter*, bool setup)> fetch_update_file;  // setup: its Setup's file
   std::function<Done(const std::string& bin, Game, const std::string& tag, const Args&, const Progress&, std::atomic<bool>* by_itself)> ask_update;
   std::function<Done(const Fetched&, Game, const std::string& tag, const std::string& bin, const games::SetupCopy&, const Progress&, std::atomic<bool>* by_itself)> run_setup;
@@ -59,12 +58,6 @@ struct FileWork {
   std::vector<std::string> missing() const;  // the names of those not set
 };
 
-// Why an action did not start: the interface's name for it (plan-launcher-pages.md, 2.3), which pages rely on, and
-// today's words, "" when today says nothing.
-struct Refused {
-  std::string code, words;
-  bool good = false;  // no error: it comes by itself, or there is nothing to do
-};
 struct Started {
   int job = 0;  // its id; 0: none
   std::optional<Refused> refused;

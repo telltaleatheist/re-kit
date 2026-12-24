@@ -226,7 +226,7 @@ in the hub); log lines stay.
 | 12 | **The launcher's own update and the data folder's move (BT-214).** The old update screen went (`kUpdateScreen`, `kSelfUpdate`, `kUpdateNotNow`, `show_update`, the "update" shot): no player reached it; an own update that fails outside UPDATE ALL's box ends on the main screen | `sdl_update_*`, updates_all | Medium: a broken own update strands players. sdl_update isn't changed | 3 |
 | 13 | **Controllers,** and A and B by their printed letter, with the kit's setup screen and in-game menu | `launcher_controllers_page_*`, `launcher_pad_*`. New: a virtual controller with a Switch Pro's numbers | Low; players with a Nintendo controller must be told in the release notes | 3 |
 | 14 | **The core stands alone (BT-215).** `launcher/src/app`, a library that links no RmlUi, actions by name, the windowless test program with a test for every action; launcher.cpp is only the RmlUi screens. Today's screens still press buttons (`activate()`); one table (`button_of`) says which button each question's choice is, for both | The new tests, all pictures | Medium: whatever still reaches across shows here, as link errors | 5 |
-| 15 | **Locks,** and an open launcher seeing what another changed | New: two copies at once, one killed while it holds a lock | Medium: on Windows and network folders | 3 |
+| 15 | **Locks (BT-215),** and an open launcher seeing what another changed: `core/locks.h`; what each is for, and what they can't see, in plan-launcher-pages.md 2.12 | New: `launcher_core_locks_*` with another launcher as a process of its own, killed while it holds a lock; `app_another_launcher`, `app_a_game_outlives_its_launcher`, `app_settings_while_another_launcher_saves` | Medium: on Windows and network folders | 3 |
 | | **Together** | | | **59** |
 
 This is more than twice BT-185's 21. That number took the logic for one move. It is a dozen parts that
@@ -335,5 +335,10 @@ folder of the player's picking was "Not installed" at the next start, and mw3.cf
   prototype or BT-186.
 - **Windows and the terminal.** The launcher is a window program, so the command prompt doesn't wait for it and its
   output arrives after the next prompt. A tiny second program beside it may be needed there. BT-192 has to settle it.
-- **Locks on network folders** (a data folder on a shared drive) may not hold. No worse than today, which has none.
+- **Locks on network folders** (a data folder on a shared drive) may not hold. No worse than today, which has none: where
+  the system says so, the log does too.
+- **What still waits for a program on the launcher's thread:** the start, for the games' statuses, before the first frame
+  (at most 10 seconds, a second as a rule), and for an older copy's move a stop left half done (at most 26). BT-187 decides
+  whether the window opens before that. Today's screens also wait after an install and in GAME FILES (10); by name nothing
+  does.
 - **Steps 8 and 9** are the ones most likely to grow: the order in 2.1 has to hold with two jobs at once.

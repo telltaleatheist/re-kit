@@ -143,7 +143,7 @@ const Sentence kSentences[] = {
     {"not_now", "Answer the open question first."},
     {"offline", "{name} can't be downloaded now: the server can't be reached. Check your connection."},
     {"running", "{name} is running. Close it first."},
-    {"not_saved", "That couldn't be saved."},
+    {"not_saved", "That couldn't be saved."}, {"store_busy", "Another launcher is saving something. Try again in a moment."},
     {"store_full", "There is no room left for this page's own settings."},
     {"too_late", "That has ended already, or can't be stopped any more."},
     {"too_old", "This {name} is older than the launcher: update it to set up its game files."},

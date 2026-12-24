@@ -52,6 +52,7 @@ const std::string& Notes::seen(const std::string& dir, const std::string& game) 
 
 void Notes::mark_seen(const std::string& dir, const std::string& game, const std::string& tag) {
   if (tag.empty() || seen(dir, game) == tag) return;
+  seen_read_ = false, seen(dir, game);  // again: another launcher may have written since
   seen_[game] = tag;
   std::error_code ec;
   fs::create_directories(folder(dir), ec);

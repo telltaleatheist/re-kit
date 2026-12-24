@@ -354,7 +354,7 @@ class Launcher : public App {
   double draw_ms_ = 0, present_ms_ = 0;
   static constexpr int kUpdateWidth = 500;
   int upd_focus_ = -1;           // the button focused after the next layout (a row just ticked)
-  bool settings_open_ = false;   // the top bar's gear's panel (BT-152, Owen's layout B): the launcher's switches
+  bool settings_open_ = false;   // the top bar's gear's panel (BT-152): the launcher's switches
   int settings_focus_ = -1;      // the button focused after the next layout (a row just flipped, the gear once shut)
   bool in_sight() const override;
   std::vector<UiPanel> rows_;    // the page's rows
@@ -873,7 +873,7 @@ void Launcher::layout() {
       // DOWNLOADED FILE are on a game's page (2026-11-24).
       // Every update on that button (2026-11-30, the owner: UPDATE ALL (N), pulsing while any waits; launcher_ui.h,
       // updates_button). It opens the box that asks which; the cards keep their own UPDATE.
-      // The launcher's settings (BT-152, Owen's layout B): a gear left of it in the top bar's flat style, unlike a game's.
+      // The launcher's settings (BT-152): a gear left of it in the top bar's flat style, unlike a game's.
       Button& gear = add(kSettings, "row", "");
       gear.kind = settings_open_ ? "gear top open" : "gear top", gear.name = "LAUNCHER SETTINGS";
       gear.tip = "The launcher's settings: its updates and the usage counts.";
@@ -1675,7 +1675,7 @@ void Launcher::activate(int id) {
   if (id >= kSettingsRow && id < kSettingsRow + static_cast<int>(settings_list::rows().size()) && settings_open_) {  // a switch (BT-152)
     std::vector<std::string> lines;
     const settings_list::Row r = settings_list::rows()[static_cast<size_t>(id - kSettingsRow)];
-    const bool saved = settings_list::flip(static_cast<size_t>(id - kSettingsRow), o_.write_dir, &lines);
+    const bool saved = save_setting(r.id, settings::on(r.id) ? 0 : 1, &lines);
     std::printf("mw3: launcher: setting %s: %s%s\n", r.name, settings::on(r.id) ? "on" : "off", saved ? ", saved" : ", not saved");
     for (const std::string& l : lines) std::printf("mw3: launcher: settings: %s\n", l.c_str());
     settings_focus_ = id;
@@ -2082,7 +2082,7 @@ LauncherChoice Launcher::run() {
     if (win_) SDL_HideWindow(win_);
   });
   if (choice_.kind == LauncherChoice::kPlay) {
-    own::save_install(o_.write_dir, choice_.install);
+    save([dir = o_.write_dir, at = choice_.install] { own::save_install(dir, at); });
     // The window goes on to the game, its renderer freed first (a window
     // drawn by an SDL renderer cannot be the GPU device's too).
     SDL_RemoveEventWatch(&Launcher::exposed, this);
