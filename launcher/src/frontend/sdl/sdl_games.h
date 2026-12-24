@@ -151,9 +151,18 @@ Done install_file(const std::string& root, const std::function<std::string(u::Ga
 // game's mark (rebuild-game-folder.txt), else a folder named for the game inside it ("MechWarrior 3", "Pirate's Moon",
 // "MechWarrior 1 Remake"), so a drive's top or someone's folder is never filled loose.
 std::string game_folder_in(const std::string& picked, u::Game g);
-// The game's folder name ("MechWarrior 3", "Pirate's Moon", "Revenge Rebuild"): its catalog name, as the kit's family
-// folder and every Setup name it.
+// The game's folder name ("MechWarrior 3", "Pirate's Moon", "Revenge Rebuild"), as the kit's family folder and every
+// Setup name it: its catalog "folder", else its catalog name made safe.
 std::string game_folder_name(u::Game g);
+// `name` as Windows can hold it, the same on every system: a ':' is " -", another character it refuses a '-', dots and
+// spaces at the end dropped ("MechWarrior 3: Pirate's Moon" is "MechWarrior 3 - Pirate's Moon").
+std::string folder_safe(const std::string& name);
+// g's folders directly in `root`: those whose `file` (the game's mark, a program's record) says game=<g's key>, the one
+// named game_folder_name first, the others by name. A game renamed in the catalog is found by it (BT-204).
+std::vector<std::string> folders_with(const std::string& root, const char* file, u::Game g);
+// g's folder in `root`: the marked one holding the launcher's newest copy; none, the first marked one a copy can go in;
+// none, <root>/<game_folder_name>. So a copy in a folder of an earlier name is used and updated where it is.
+std::string place_in(const std::string& root, u::Game g);
 // The folder made the game's before anything goes in: created when missing, marked as the launcher's games folder
 // (its program can go in) and as this game's. One holding anything else without the marks is never written to.
 bool claim_game_folder(const std::string& dir, u::Game g, std::string* error);

@@ -231,8 +231,8 @@ Catalog merged_catalog(const Catalog& builtin, const Catalog& fetched, std::vect
       continue;
     }
     auto at = std::find_if(out.games.begin(), out.games.end(), [&](const CatalogGame& o) { return o.key == g.key; });
-    if (at != out.games.end()) *at = g;
-    else out.games.push_back(g);
+    if (at == out.games.end()) out.games.push_back(g);
+    else if (const std::string folder = at->folder; (*at = g).folder.empty()) at->folder = folder;  // a list that gives none: this launcher's own (BT-204)
   }
   std::stable_sort(out.games.begin(), out.games.end(), [](const CatalogGame& a, const CatalogGame& b) { return a.order < b.order; });
   std::stable_sort(out.families.begin(), out.families.end(), [](const CatalogFamily& a, const CatalogFamily& b) { return a.order < b.order; });
