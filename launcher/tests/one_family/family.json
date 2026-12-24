@@ -1,0 +1,38 @@
+{
+  "family": 1,
+  "name": "Zephyr Works",
+  "title": "ZEPHYR WORKS",
+  "window_title": "Zephyr Works",
+  "launcher": "Zephyr launcher",
+  "program": "zephyr",
+  "program_words": "zephyr (launcher)",
+  "temp_stem": "Zephyr-",
+  "user_agent": "zephyr-launcher",
+  "env_prefix": "ZEPHYR_",
+  "owner_address": "github.com/zephyr-works",
+  "product": "Zephyr Works",
+  "app": "Zephyr Works",
+  "box_title": "Zephyr Works",
+  "own_folder": "Launcher",
+  "old_folder": "",
+  "root_record": "zephyr-root.txt",
+  "settings_file": "zephyr.cfg",
+  "counts_host": "example.invalid",
+  "report_name": "zephyr",
+  "saves_words": "saves",
+  "setup_app_id": "00000000-0000-4000-8000-00000000BEEF",
+  "self_repos": [
+    "zephyr"
+  ],
+  "self_stems": [
+    "Zephyr-Launcher-"
+  ],
+  "sources": {
+    "sources": 1,
+    "catalog": [
+      "https://example.invalid/catalog.json"
+    ],
+    "keys": [],
+    "unsigned_sums": []
+  }
+}

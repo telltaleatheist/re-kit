@@ -78,6 +78,7 @@ function(rekit_add_launcher target)
   foreach(key own_folder old_folder root_record settings_file)  # names on the player's disk: one forgotten stops here
     string(JSON name GET "${family}" ${key})
   endforeach()
+  string(JSON saves_words GET "${family}" saves_words)  # in the words every uninstall and update shows
   string(JSON report_name GET "${family}" report_name)  # its name in the usage report's address (sdl_report.h)
   if(NOT report_name MATCHES "^[a-z0-9-]+$")
     message(FATAL_ERROR "${A_FAMILY}: report_name \"${report_name}\": lowercase letters, digits and - only")

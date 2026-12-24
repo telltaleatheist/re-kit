@@ -25,11 +25,11 @@ Vulkan vulkan_check() {
 #endif
 }
 
-std::string vulkan_help(Vulkan v) {
+std::string vulkan_help(Vulkan v, const std::string& game) {
   if (v == Vulkan::kOk) return {};
   const std::string what = v == Vulkan::kNoLoader ? "no Vulkan library (libvulkan)"
                                                   : "no Vulkan driver for its graphics card";
-  return "MechWarrior 3 needs Vulkan graphics, and this computer has " + what +
+  return game + " needs Vulkan graphics, and this computer has " + what +
          ". Install your system's 64-bit Vulkan packages (not the lib32 ones), then start again:\n"
          "Arch: vulkan-icd-loader and vulkan-intel, vulkan-radeon or nvidia-utils\n"
          "Debian or Ubuntu: libvulkan1 and mesa-vulkan-drivers\n"

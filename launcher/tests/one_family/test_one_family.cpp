@@ -1,0 +1,229 @@
+// A launcher of a family with one game, on the setup kit's contract (CMakeLists.txt here): its own names, folders and
+// words, and none of BattleTech's, whose launcher this module was (BT-177). Every start is hidden and silent, in the
+// test's own folders.
+#include <SDL3/SDL.h>
+
+#include <algorithm>
+#include <cctype>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "check.h"
+#include "own_home.h"
+
+namespace fs = std::filesystem;
+
+namespace {
+
+std::string read(const fs::path& p) {
+  std::ifstream in(p, std::ios::binary);
+  return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+bool has(const std::string& t, const std::string& w) { return t.find(w) != std::string::npos; }
+int count(const std::string& t, const std::string& w) {
+  int n = 0;
+  for (size_t at = t.find(w); at != std::string::npos; at = t.find(w, at + w.size())) ++n;
+  return n;
+}
+
+using Vars = std::vector<std::pair<std::string, std::string>>;
+
+// One test's folder: a home, where the launcher keeps its own (pref/), its games (games/), and the game beside them.
+struct World {
+  fs::path root;
+  std::optional<rekit_test::UserFolders> home;
+  rekit_test::RealPlace real = rekit_test::look(fs::path(rekit_test::real_user_data_base()) / "Zephyr Works");
+  int starts = 0;
+
+  explicit World(const char* name) : root(fs::path(REKIT_TEST_TMP) / name) {
+    for (const char* d : {"home", "pref", "games", "kite"}) fs::create_directories(root / d);
+    home.emplace(root / "home");
+    EXPECT(home->ok());
+    fs::copy_file(KITE, game(), fs::copy_options::overwrite_existing);
+  }
+  ~World() { EXPECT(rekit_test::touched(real).empty()); }
+  fs::path game() const { return root / "kite" / fs::path(KITE).filename(); }
+  fs::path own() const { return root / "pref" / "Zephyr Works" / "Launcher"; }
+  void link() {  // the player's own copy of the game, as LINK A COPY leaves it
+    fs::create_directories(own());
+    std::ofstream(own() / "zephyr.cfg") << "link_kite=" << game().string() << "\n";
+  }
+  void put(const char* mark) { std::ofstream(root / "kite" / mark) << "x"; }
+  std::string asked() const { return read(root / "kite" / "asked"); }
+
+  struct Ran {
+    int code = -1;
+    std::string log, state;
+  };
+  Ran start(const Vars& more, const std::vector<std::string>& args = {}, bool placed = true, const char* program = ZEPHYR) {
+    const std::string n = std::to_string(++starts);
+    const fs::path log = root / ("log" + n), state = root / ("state" + n);
+    Vars vars{{"SDL_VIDEO_DRIVER", "dummy"}, {"SDL_AUDIO_DRIVER", "dummy"}, {"ZEPHYR_COUNTS_TO", "http://127.0.0.1:9"},
+              {"ZEPHYR_REPORT_TO", "http://127.0.0.1:9"}, {"ZEPHYR_GAMES_DIR", (root / "games").string()},
+              {"ZEPHYR_LAUNCHER_STATE", state.string()}, {"ZEPHYR_LAUNCHER_FRAMES", "60"}};
+    if (placed) vars.push_back({"ZEPHYR_PREF_ROOT", (root / "pref").string()});
+    vars.insert(vars.end(), more.begin(), more.end());
+    SDL_Environment* env = SDL_CreateEnvironment(true);
+    for (const auto& [k, v] : vars) SDL_SetEnvironmentVariable(env, k.c_str(), v.c_str(), true);
+    std::vector<const char*> argv{program, "--hidden"};
+    for (const std::string& a : args) argv.push_back(a.c_str());
+    argv.push_back(nullptr);
+    Ran r;
+    SDL_IOStream* io = SDL_IOFromFile(log.string().c_str(), "wb");
+    const SDL_PropertiesID props = SDL_CreateProperties();
+    SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, argv.data());
+    SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ENVIRONMENT_POINTER, env);
+    SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_REDIRECT);
+    SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_POINTER, io);
+    SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_TO_STDOUT_BOOLEAN, true);
+    if (SDL_Process* p = SDL_CreateProcessWithProperties(props)) {
+      bool ended = false;
+      for (int ms = 0; ms < 60000 && !(ended = SDL_WaitProcess(p, false, &r.code)); ms += 20) SDL_Delay(20);
+      if (!ended) SDL_KillProcess(p, true), r.code = -1000;
+      SDL_DestroyProcess(p);
+    } else {
+      std::printf("  %s did not start: %s\n", program, SDL_GetError());
+    }
+    SDL_DestroyProperties(props), SDL_CloseIO(io), SDL_DestroyEnvironment(env);
+    r.log = read(log), r.state = read(state);
+    EXPECT(!has(r.log, "AddressSanitizer"));
+    if (has(r.log, "AddressSanitizer")) std::printf("%s\n", r.log.c_str());
+    return r;
+  }
+};
+
+// BattleTech's words in `text`, each once: "" none. Its log lines still begin with "mw3: " (BT-178), and this checkout's
+// folders may be named anything.
+std::string foreign(std::string text) {
+  for (const std::string& ours : {std::string(REKIT_TEST_TMP_ROOT), std::string(ASSETS)})
+    for (size_t at = text.find(ours); at != std::string::npos; at = text.find(ours, at)) text.replace(at, ours.size(), "@");
+  std::string t, out;
+  size_t at = 0;
+  while (at < text.size()) {
+    size_t end = text.find('\n', at);
+    if (end == std::string::npos) end = text.size();
+    std::string line = text.substr(at, end - at);
+    if (line.rfind("mw3: ", 0) == 0) line.erase(0, 5);
+    t += line + "\n", at = end + 1;
+  }
+  std::transform(t.begin(), t.end(), t.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  for (const char* w : {"battletech", "microprose", "mechwarrior", "mech", "mw3", "mw1", "pirate", "inception", "revenge", "pilot", "remake"})
+    if (has(t, w)) {
+      const size_t found = t.find(w), from = found > 40 ? found - 40 : 0;
+      out += std::string(out.empty() ? "" : " | ") + w + ": ..." + t.substr(from, 100) + "...";
+    }
+  std::replace(out.begin(), out.end(), '\n', ' ');
+  return out;
+}
+
+}  // namespace
+
+// Every screen, option and answer it has: what it says, its log, and what it makes on the disk.
+TEST(one_family_launcher_has_its_own_names_folders_and_words) {
+  World w("words");
+  const auto clean = [&](const char* what, const World::Ran& r) {
+    const std::string said = foreign(r.log + "\n" + r.state);
+    const bool ok = r.code == 0 && said.empty() && !r.state.empty() && !has(r.log, "no window");
+    if (!ok) std::printf("  %s: exit %d, %zu bytes of state; %s\n%s\n", what, r.code, r.state.size(), said.c_str(), r.log.c_str());
+    EXPECT(ok);
+  };
+  const World::Ran first = w.start({});
+  clean("a first start", first);
+  EXPECT(has(first.log, "Zephyr launcher 0.1.0") && has(first.log, "entry KITE: Not installed") && !has(first.log, "entry KITE: Ready"));
+  EXPECT(has(first.log, "f=zephyr&"));
+  std::string made;
+  for (const auto& e : fs::directory_iterator(w.root / "pref")) made += e.path().filename().string() + "|";
+  for (const auto& e : fs::directory_iterator(w.root / "pref" / "Zephyr Works")) made += e.path().filename().string() + "|";
+  if (made != "Zephyr Works|Launcher|") std::printf("  a first start made %s\n", made.c_str());
+  EXPECT(made == "Zephyr Works|Launcher|" && fs::exists(w.own() / "zephyr.log"));
+
+  w.link(), w.put("ready");
+  clean("its game linked", w.start({}));
+  clean("its page", w.start({{"ZEPHYR_LAUNCHER_PRESS", "KITE SETTINGS"}}));
+  clean("--launcher-play", w.start({}, {"--launcher-play"}));
+  for (const char* o : {"--launcher-pm", "--launcher-mw1"}) {  // the older games' checks: nothing to press, then they quit
+    const World::Ran r = w.start({}, {o});
+    EXPECT(r.code == 0 && foreign(r.log).empty() && !has(w.asked(), "PLAY"));
+  }
+  for (const char* g : {"pm", "mw1"}) clean(g, w.start({{"ZEPHYR_LAUNCHER_FILES", g}}));
+  std::string all;
+  for (const char* s : {"main", "setup", "pick", "files", "notes", "disc", "data", "found", "place", "nomusic", "update", "updatebox", "settings", "copies",
+                        "work", "needs", "game:kite", "game:kite:uninstall", "game:kite:notes", "place:kite"}) {
+    const World::Ran r = w.start({}, {"--launcher-shot", (w.root / "shot.bmp").string(), "--launcher-screen", s});
+    clean(s, r), all += r.state;
+  }
+  EXPECT(has(all, "Your saves, settings and mods stay."));
+  EXPECT(has(all, "Your saves, settings and mods stay in your user folder."));
+  EXPECT(has(all, "INSTALLING KITE") && has(all, "An installed copy of Kite version 1.2."));
+  // Whatever the starts wrote: names and settings files.
+  std::string files;
+  for (const auto& e : fs::recursive_directory_iterator(w.root)) files += fs::relative(e.path(), w.root).generic_string() + "\n";
+  if (const std::string said = foreign(files); !said.empty()) std::printf("  on the disk: %s\n", said.c_str());
+  EXPECT(foreign(files).empty() && foreign(read(w.own() / "zephyr.cfg")).empty());
+}
+
+// The one game is a kit game like any other: found, set up and played on the launcher's screens.
+TEST(one_family_launcher_sets_its_game_up_and_plays_it) {
+  World w("play");
+  w.link();
+  const World::Ran r = w.start({{"ZEPHYR_LAUNCHER_PRESS", "KITE"}, {"ZEPHYR_LAUNCHER_PRESS_THEN", "FIND THE GAME"}, {"ZEPHYR_LAUNCHER_GO", "1"},
+                                {"ZEPHYR_LAUNCHER_FRAMES", "300"}});
+  if (!has(w.asked(), "PLAY")) std::printf("%s\nasked:\n%s\n", r.log.c_str(), w.asked().c_str());
+  EXPECT(r.code == 0 && has(w.asked(), "--setup --look /copy/K.zip\n--setup --install /copy/K.zip\n") && count(w.asked(), "PLAY\n") == 1);
+  EXPECT(foreign(r.log + "\n" + r.state).empty());
+}
+
+// The counts switch is there only when the catalog in use names an address its counts or its report go to.
+TEST(one_family_launcher_shows_the_counts_switch_only_with_an_address) {
+  World w("counts");
+  const std::vector<std::string> settings{"--launcher-shot", (w.root / "shot.bmp").string(), "--launcher-screen", "settings"};
+  const std::string words = "Send anonymous usage counts", other = "Update games automatically", catalog = read(CATALOG);
+  const World::Ran none = w.start({}, settings);
+  EXPECT(none.code == 0 && !has(none.state, words) && has(none.state, other));
+  for (const char* key : {"counts", "report"}) {
+    const fs::path with = w.root / (std::string(key) + ".json");
+    std::ofstream(with, std::ios::binary) << "{\"" << key << "\": \"https://example.invalid/hit\", " << catalog.substr(catalog.find('{') + 1);
+    const World::Ran r = w.start({{"ZEPHYR_BUILTIN_CATALOG_FILE", with.string()}}, settings);
+    EXPECT(r.code == 0 && has(r.state, words) && has(r.state, other));
+  }
+}
+
+// Vulkan missing stops only the PLAY of a game whose status says it needs it, in words that name that game.
+TEST(one_family_launcher_asks_for_vulkan_at_play_only) {
+  World w("vulkan");
+  w.link(), w.put("ready");
+  const Vars play{{"ZEPHYR_LAUNCHER_PRESS", "KITE"}, {"ZEPHYR_VULKAN_CHECK", "nodriver"}, {"ZEPHYR_LAUNCHER_FRAMES", "150"}};
+  const std::string help = "Kite needs Vulkan graphics, and this computer has no Vulkan driver", code = "\"graphics\"";
+  EXPECT(w.start(play).code == 0 && count(w.asked(), "PLAY\n") == 1);  // it doesn't say so: started
+  w.put("vulkan");
+  const World::Ran open = w.start({{"ZEPHYR_VULKAN_CHECK", "nodriver"}});
+  EXPECT(open.code == 0 && !has(open.log, "Vulkan") && !has(open.state, code));  // the launcher itself: nothing said
+  const World::Ran held = w.start(play);
+  if (!has(held.log, help)) std::printf("%s\n", held.log.c_str());
+  EXPECT(held.code == 0 && has(held.log, help) && has(held.state, help) && has(held.state, code) && has(held.log, "mesa-vulkan-drivers"));
+  EXPECT(count(w.asked(), "PLAY\n") == 1 && foreign(held.log + "\n" + held.state).empty());
+  Vars there = play;
+  there[1].second = "ok";
+  EXPECT(w.start(there).code == 0 && count(w.asked(), "PLAY\n") == 2);
+}
+
+// A check run without folders of its own refuses to start (BT-201), naming this family's variables.
+TEST(one_family_launcher_refuses_a_check_run_by_its_own_variables) {
+  World w("refuses");
+  const World::Ran r = w.start({}, {}, false);
+  if (r.code != 2) std::printf("  exit %d\n%s\n", r.code, r.log.c_str());
+  EXPECT(r.code == 2 && has(r.log, "ZEPHYR_USUAL_FOLDER") && has(r.log, "ZEPHYR_PREF_ROOT") && foreign(r.log).empty());
+}
+
+// A key forgotten in family.json that the build doesn't look at: named at the start, an error exit, no crash.
+TEST(one_family_launcher_names_a_forgotten_key) {
+  World w("forgot");
+  const World::Ran r = w.start({}, {}, true, ZEPHYR_FORGOT);
+  if (r.code != 1) std::printf("  exit %d\n%s\n", r.code, r.log.c_str());
+  EXPECT(r.code == 1 && has(r.log, "the built-in family.json: window_title\n") && !has(r.log, "crashed"));
+}

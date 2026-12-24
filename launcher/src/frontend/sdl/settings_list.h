@@ -17,7 +17,7 @@ struct Row {
   const char* brief;  // the same, shorter, where a row has less room
 };
 // The switches, in the order shown: the launcher's updates, the games' updates, the usage counts.
-const std::vector<Row>& rows();
+std::vector<Row> rows();  // the counts switch last, only where the catalog in use names an address to send to
 
 // Each row as a button numbered from `first` (kind "switch", with " set" while on), its line or its brief line under
 // the name, ON or OFF at its right end.

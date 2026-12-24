@@ -28,7 +28,7 @@ struct Status {
   // kIncomplete and `missing`.
   std::vector<std::string> lacks;
   std::vector<std::string> pending;  // first-run steps still to do ("movies")
-  std::vector<std::string> needs;    // other games' ids it needs
+  std::vector<std::string> needs;    // other games' ids it needs; kNeedsVulkan: graphics this system must have
   std::string note;     // one line for the player, may be ""
   int setup = 0;        // kServedSetup when the program answers `--setup --search` and the rest (rekit/sdl/setup_serve.h)
   // Optional, each left out when empty (2026-11-25, for a launcher that starts the game itself):
@@ -55,6 +55,9 @@ struct Status {
   int configure = 0;
 };
 constexpr int kServedSetup = 1;
+// In Status::needs: the game draws with Vulkan on this system and with nothing else (it says so where that is so: on
+// Linux, never on a Mac). A launcher looks for Vulkan at PLAY and says what to install; an older one ignores it.
+constexpr const char* kNeedsVulkan = "vulkan";
 // A game that also answers `--setup --shared` (its recipe lists Game::source_files; 2026-11-28) says 2: a launcher
 // asks a game only the verbs its status names, since every release before this one started the game on a verb it did
 // not know. >= kServedSetup still means the rest. A game fills it with rekit::sdl::served_setup (setup_serve.h).

@@ -194,7 +194,7 @@ int main(int argc, char** argv) {
   sdlfe::RunLog run_log;
   if (!hidden_log && !sdlfe::log_to_file(o.write_dir, sdlfe::family::get().program.c_str()) && !o.write_dir.empty())
     run_log.open(o.write_dir, sdlfe::family::get().program.c_str());
-  sdlfe::own::repair_old_names(o.write_dir);
+  if (sdlfe::kMw3At >= 0) sdlfe::own::repair_old_names(o.write_dir);  // its older builds' names
 #if defined(_WIN32)
   // The player's taskbar pins to a launcher copy that is gone, pointed here: only by the Setup's registered install,
   // so a portable or development copy never takes them (launcher_pins.h).

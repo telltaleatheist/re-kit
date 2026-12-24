@@ -86,7 +86,8 @@ lines, so **the log lines are part of what a step must not change.**
 
 ### 1.5 What still assumes BattleTech
 
-BT-177 and BT-178 own these. Step 3 and on should come after BT-177, so the core never contains them.
+BT-177 and BT-178 own these. BT-177's are done: gone, from family.json, or only in a family with the older games
+(`kMw3At` and the rest are -1 in another). `launcher/tests/one_family` builds and runs a family without them.
 
 | What | Where | Story |
 |---|---|---|

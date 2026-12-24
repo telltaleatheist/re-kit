@@ -70,6 +70,8 @@ A family's repo (mw3-re for BattleTech, retro-re for the retro family) holds onl
     for none), the root record (`root_record`) and the settings file (`settings_file`), all required;
   - its name in the usage report (`report_name`: `battletech`; BT-190), required: the counts' site takes only the names
     it knows, so a new family's is added there first;
+  - what its games keep of a player's (`saves_words`: `pilots, saves`; BT-177), required, for "Your pilots, saves, settings
+    and mods are kept.";
   - the look file (the theme, BT-85);
   - the catalog's addresses, the counts address and the download page;
   - the update's repos and asset name patterns, including old names still served;

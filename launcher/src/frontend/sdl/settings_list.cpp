@@ -1,5 +1,7 @@
 #include "frontend/sdl/settings_list.h"
 
+#include "upgrades/update/games.h"
+
 namespace sdlfe::settings_list {
 
 namespace {
@@ -17,12 +19,18 @@ const std::vector<Row> kRows = {
 };
 }  // namespace
 
-const std::vector<Row>& rows() { return kRows; }
+std::vector<Row> rows() {
+  std::vector<Row> out = kRows;
+  const upgrades::update::Catalog& c = upgrades::update::active_catalog();
+  if (c.counts.empty() && c.report.empty()) out.pop_back();
+  return out;
+}
 
 std::vector<UiButton> buttons(int first, bool brief) {
   std::vector<UiButton> out;
-  for (size_t i = 0; i < kRows.size(); ++i) {
-    const Row& r = kRows[i];
+  const std::vector<Row> shown = rows();
+  for (size_t i = 0; i < shown.size(); ++i) {
+    const Row& r = shown[i];
     UiButton b;
     b.i = first + static_cast<int>(i);
     const bool on = settings::on(r.id);
@@ -36,7 +44,7 @@ std::vector<UiButton> buttons(int first, bool brief) {
 }
 
 bool flip(size_t row, const std::string& data_dir, std::vector<std::string>* lines) {
-  if (row >= kRows.size()) return false;
+  if (row >= rows().size()) return false;
   const settings::Id id = kRows[row].id;
   return settings::save(id, settings::on(id) ? 0 : 1, data_dir, lines);
 }

@@ -15,6 +15,6 @@ enum class Vulkan { kOk, kNoLoader, kNoDriver };
 Vulkan vulkan_check();
 
 // What to install, in plain words ("" for kOk).
-std::string vulkan_help(Vulkan v);
+std::string vulkan_help(Vulkan v, const std::string& game);
 
 }  // namespace sdlfe

@@ -1,0 +1,48 @@
+{
+  "catalog": 1,
+  "revision": 1,
+  "homes": [
+    {
+      "key": "gh",
+      "releases": "https://example.invalid/{repo}?per_page={count}",
+      "order": 1
+    }
+  ],
+  "featured": [],
+  "catalog_sources": [],
+  "families": [
+    {
+      "key": "zephyr",
+      "name": "Zephyr",
+      "order": 1
+    }
+  ],
+  "games": [
+    {
+      "key": "kite",
+      "downloads": true,
+      "family": "zephyr",
+      "section": "KITES",
+      "series": "KITES",
+      "state": "released",
+      "name": "Kite",
+      "title": "KITE",
+      "heading": "KITE",
+      "button": "KITE",
+      "description": "Fly a kite.",
+      "files_title": "KITE",
+      "repo": "kite",
+      "report": "https://example.invalid/r",
+      "tag_prefix": "kite-v",
+      "program": "kite",
+      "assets": {
+        "windows": "Kite-{tag}-win64.zip",
+        "mac": "Kite-{tag}-mac.dmg",
+        "linux": "Kite-{tag}-x86_64.AppImage"
+      },
+      "min_launcher": "1.5.2",
+      "order": 1,
+      "badge": "emblem.png"
+    }
+  ]
+}

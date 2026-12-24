@@ -201,6 +201,7 @@ const char* const kFindWordsPm =
     "or a folder where it's installed. We copy what the game needs into its own user folder; your disc and any "
     "installed copy are left untouched.";
 
+const char* const kMw3Name = "MechWarrior 3";  // in the older path's words
 const char* const kFindSub = "A disc image, a download (.zip .iso), or Mech3.exe in an installed copy";
 
 // ---- the screens ----
@@ -496,7 +497,8 @@ class Launcher {
   void moved(const own::Result& r);
   void play();
   void convert_movies(std::function<void()> then);
-  void show_vulkan();  // ours: what to install for Vulkan, TRY AGAIN and BACK
+  void show_vulkan(const std::string& game);  // ours: what to install for Vulkan so `game` starts, TRY AGAIN and BACK
+  bool needs_vulkan(int i) const;             // a kit game whose status says it, on this computer
   void notes_refresh();
   void notes_refresh_older();
   std::string in_use() const;
@@ -1042,7 +1044,8 @@ class Launcher {
   std::vector<std::pair<std::string, std::string>> cover_names_;
   std::string status_;
   bool status_good_ = true;
-  Vulkan vulkan_ = Vulkan::kOk;  // ours (docs/linux.md, Vulkan): what the start found
+  Vulkan vulkan_ = Vulkan::kOk;  // ours (docs/linux.md, Vulkan): what the last check found
+  std::string vulkan_game_;      // the game its help is for
   std::unique_ptr<Work> work_;
   Pick pick_;
   bool asking_ = false;
@@ -1748,7 +1751,7 @@ void Launcher::uninstall_go(bool files) {
       sdlfe::games::drop_folder_if_bare(fs::path(fdir).parent_path().string());  // L with nothing left in it (2026-11-28)
     }
     res.ok = true;
-    res.summary = name + (fdir.empty() ? " was uninstalled." : " was uninstalled, with its game files.") + " Your pilots, saves, settings and mods are kept.";
+    res.summary = name + (fdir.empty() ? " was uninstalled." : " was uninstalled, with its game files.") + " Your " + sdlfe::family::get().saves_words + ", settings and mods are kept.";
     if (kept) res.summary += " Files that weren't the game's are in " + (fs::path(fdir).parent_path() / rekit::kKeptFolder).make_preferred().string();
     return res;
   });
@@ -3262,6 +3265,11 @@ bool Launcher::kit_set_up(int i) const {
   return kit_status_[i].state == rekit::Status::kReady && kit_status_[i].note != "found by the search, not set up yet";
 }
 
+bool Launcher::needs_vulkan(int i) const {
+  const std::vector<std::string>& needs = kit_status_[i].needs;
+  return kit_known_[i] && std::find(needs.begin(), needs.end(), rekit::kNeedsVulkan) != needs.end();
+}
+
 // PLAY on a game on the kit's contract: started plain (its own setup screen opens when its game files are missing),
 // this window hidden until it exits, as MechWarrior 1's are; its status read again after.
 // One that serves its setup has its game files found on the launcher's own screens first.
@@ -3273,6 +3281,7 @@ void Launcher::run_kit(int i, bool set_up) {
   if (!set_up && !kit_known_[i]) return not_answered(i, kKitPlay + i);
   if (!set_up && kit_serves(i) && !kit_set_up(i)) return open_kit_files(i, true);
   if (running(i)) return;
+  if (needs_vulkan(i) && (vulkan_ = vulkan_check()) != Vulkan::kOk) return show_vulkan(name);
   const char* args[] = {bin.c_str(), nullptr};
   // Its output to a file of ours (2026-11-28; until then it shared our log): its last lines said when it exits, the
   // last one on the status line when it fails at its start (game_exited). None opened: ours, as before.
@@ -3816,7 +3825,7 @@ bool Launcher::featured_new(const std::string& key) {  // one with an end date i
 // `width` (0: whole).
 std::string Launcher::kept_words(int width) const {
   const std::vector<std::string>& rest = own_rest_.others;
-  if (rest.empty()) return "Your pilots, saves, settings and mods still stay";
+  if (rest.empty()) return "Your " + sdlfe::family::get().saves_words + ", settings and mods still stay";
   const auto named = [&](size_t n) { return width ? text_.fit(rest[n], 13, width) : rest[n]; };
   std::string stay = "Not the game's, to \"kept files\": " + named(0);
   if (rest.size() > 1) stay += rest.size() == 2 ? " and " + named(1) : ", " + named(1) + " and " + std::to_string(rest.size() - 2) + " more";
@@ -4608,7 +4617,7 @@ UiModel Launcher::model() {
         if (!files.empty() && !own_rest_.listed) m.lines.push_back({"No list says which files are the game's, so these stay: " + text_.fit(files, 13, 200, 3), "dim"});
         else if (!files.empty()) m.lines.push_back({"Its game files: " + text_.fit(files, 13, 400, 3), "dim"});
         else if (own_path(i) && has(kMw1At)) m.lines.push_back({"MechWarrior 1 Remake plays these game files too, so they stay.", "dim"});
-        m.lines.push_back({std::string(has_installed_[i] && !linked_[i].empty() ? "Your other copy, p" : "Your p") + "ilots, saves, settings and mods stay.", "dim"});
+        m.lines.push_back({std::string(has_installed_[i] && !linked_[i].empty() ? "Your other copy, " : "Your ") + sdlfe::family::get().saves_words + ", settings and mods stay.", "dim"});
       }
       if (m.lines.size() > 3) m.lines.resize(3);
       for (UiLine& l : m.lines) l.text = text_.fit(l.text, 13, 480);
@@ -4646,7 +4655,7 @@ UiModel Launcher::model() {
                                     upper(fs::u8path(install_file_).filename().string()) + "?"
                               : "DOWNLOAD " + upper(upgrades::update::game_info(upgrades::update::game_at(place_game_)).name) + " " +
                                     upgrades::update::game_version(checks_[place_game_].release.tag) + "?";
-        m.words = "The game and its game files go into this folder. Your pilots, saves, settings and mods stay in your user folder.";
+        m.words = "The game and its game files go into this folder. Your " + sdlfe::family::get().saves_words + ", settings and mods stay in your user folder.";
         if (place_files_) {  // BT-117: a files row's DOWNLOAD
           const upgrades::update::CatalogGame& e = upgrades::update::catalog_game(upgrades::update::game_at(place_game_));
           m.title = "DOWNLOAD " + upper(e.files_title.empty() ? e.title : e.files_title) + "?";
@@ -4671,7 +4680,7 @@ UiModel Launcher::model() {
       const std::string version = update_ ? upgrades::update::plain_version(update_->release.tag) : std::string();
       m.title = sdlfe::family::get().title + " LAUNCHER " + version;
       m.notes = update_lines_;
-      m.words = !status_.empty() ? cut(status_, 13, 500, 2, "update") : "Update the launcher to " + version + "? Your games, mods, pilots, saves and settings are kept.";
+      m.words = !status_.empty() ? cut(status_, 13, 500, 2, "update") : "Update the launcher to " + version + "? Your games, mods, " + sdlfe::family::get().saves_words + " and settings are kept.";
       if (status_.empty()) m.status_kind = "good";
       break;
     }
@@ -5044,8 +5053,9 @@ void Launcher::read_update_notes() {
 
 // Ours (docs/linux.md, Vulkan): the game cannot draw without Vulkan on Linux; this screen says what
 // to install. TRY AGAIN checks again (the packages installed meanwhile), BACK to the main screen.
-void Launcher::show_vulkan() {
-  confirm_text_ = vulkan_help(vulkan_);
+void Launcher::show_vulkan(const std::string& game) {
+  vulkan_game_ = game;
+  confirm_text_ = vulkan_help(vulkan_, game);
   confirm_go_ = 4;
   std::printf("mw3: launcher: %s\n", confirm_text_.c_str());
   screen_ = kConfirm, layout();
@@ -5055,7 +5065,7 @@ void Launcher::show_vulkan() {
 // window handed on.
 void Launcher::play() {
   if (!mw3_ready()) return;
-  if (vulkan_ != Vulkan::kOk && (vulkan_ = vulkan_check()) != Vulkan::kOk) return show_vulkan();  // installed meanwhile: on
+  if (vulkan_ != Vulkan::kOk && (vulkan_ = vulkan_check()) != Vulkan::kOk) return show_vulkan(kMw3Name);  // installed meanwhile: on
   // The movies converted here first, with the bar (a first start sat
   // 44 s on "Starting MechWarrior 3..." while mw3 did it); mw3's own import
   // stays the fallback for a start without the launcher.
@@ -5566,7 +5576,7 @@ void Launcher::activate(int id) {
   }
   if (id >= kSettingsRow && id < kSettingsRow + static_cast<int>(settings_list::rows().size()) && settings_open_) {  // a switch (BT-152)
     std::vector<std::string> lines;
-    const settings_list::Row& r = settings_list::rows()[static_cast<size_t>(id - kSettingsRow)];
+    const settings_list::Row r = settings_list::rows()[static_cast<size_t>(id - kSettingsRow)];
     const bool saved = settings_list::flip(static_cast<size_t>(id - kSettingsRow), o_.write_dir, &lines);
     std::printf("mw3: launcher: setting %s: %s%s\n", r.name, settings::on(r.id) ? "on" : "off", saved ? ", saved" : ", not saved");
     for (const std::string& l : lines) std::printf("mw3: launcher: settings: %s\n", l.c_str());
@@ -5670,8 +5680,8 @@ void Launcher::activate(int id) {
     case kVulkanAgain:
       vulkan_ = vulkan_check();
       std::printf("mw3: launcher: Vulkan checked again: %s\n", vulkan_ == Vulkan::kOk ? "found" : "still missing");
-      if (vulkan_ != Vulkan::kOk) return show_vulkan();
-      status_ = "Vulkan found: MechWarrior 3 can start.", status_good_ = true;
+      if (vulkan_ != Vulkan::kOk) return show_vulkan(vulkan_game_);
+      status_ = "Vulkan found: " + vulkan_game_ + " can start.", status_good_ = true;
       screen_ = kMain, layout();
       break;
     case kKeepOld:
@@ -5700,7 +5710,7 @@ void Launcher::activate(int id) {
         const Downloaded d = download_update(release, dir, [&](double x, uint64_t got, bool checking) {
           w->got = got, w->phase = checking ? 2 : 1;
           return f(own::Progress{checking ? std::string("Checking the download")
-                                          : "Downloading MechWarrior 3 Rebuild " + upgrades::update::plain_version(release.tag),
+                                          : "Downloading " + sdlfe::family::get().product + " " + upgrades::update::plain_version(release.tag),
                                  x * 0.9, ""});
         });
         w->phase = 2;
@@ -6367,8 +6377,9 @@ LauncherChoice Launcher::run() {
   if (!ui_.init(dir, font, body_font)) std::fprintf(stderr, "mw3: launcher: its screens cannot be set up (RmlUi)\n");
   ui_.art_from(sdlfe::catalog::cache_dir(o_.write_dir));  // a fetched catalog's badges the package does not carry
   const Uint64 t_font = SDL_GetTicksNS();
-  // Ours: the game draws with Vulkan on Linux, this window does not; said here, before PLAY.
-  vulkan_ = vulkan_check();
+  // Ours: MechWarrior 3 draws with Vulkan on Linux, this window does not; said here, before PLAY. A kit game that needs
+  // it is asked about at its own PLAY (needs_vulkan).
+  if (kMw3At >= 0) vulkan_ = vulkan_check();
   const bool vulkan_said = vulkan_ != Vulkan::kOk;
   status_collect();
   find_install();
@@ -6424,10 +6435,13 @@ LauncherChoice Launcher::run() {
   notes_refresh();
   const bool first_start = o_.cfg_install.empty() && !notes_.empty();
   if (shot) {
-    if (vulkan_said && (o_.screen.empty() || o_.screen == "main")) show_vulkan();  // as the start below shows it
-    if (o_.screen == "setup" || o_.screen == "pick" || o_.screen == "files")
-      screen_ = kSetupScreen, from_files_ = o_.screen == "files";
-    if (o_.screen == "pick") status_ = "Not found on this computer or in a disc drive. Pick it: a disc image, a download, or Mech3.exe.";
+    const std::string shot_game = upgrades::update::game_info(upgrades::update::game_at(0)).name;  // whose the made-up ones are
+    if (vulkan_said && (o_.screen.empty() || o_.screen == "main")) show_vulkan(kMw3Name);  // as the start below shows it
+    if (o_.screen == "setup" || o_.screen == "pick" || o_.screen == "files") {
+      if (kMw3At < 0) open_kit_files(0, false);  // no older path: its first game's find screen
+      else screen_ = kSetupScreen, from_files_ = o_.screen == "files";
+    }
+    if (o_.screen == "pick" && kMw3At >= 0) status_ = "Not found on this computer or in a disc drive. Pick it: a disc image, a download, or Mech3.exe.";
     if (o_.screen == "notes" || o_.screen == "disc") screen_ = kNotes;
     // Pirate's Moon's notes as its start shows them (start_pm), and with ADD FROM MY DISC's answer.
     if (o_.screen == "pmnotes" || o_.screen == "pmdisc") {
@@ -6437,10 +6451,10 @@ LauncherChoice Launcher::run() {
       screen_ = kNotes;
     }
     if (o_.screen == "pmdisc") status_ = "No disc in a drive. Pick its image (.cue .iso), a download (.zip) or any file of the disc.";
-    if (o_.screen == "data") screen_ = kDataScreen;
+    if (o_.screen == "data" && kMw3At >= 0) screen_ = kDataScreen;
     if (o_.screen == "found") {  // a find offered: its plate (click: other files), INSTALL, BACK
-      screen_ = kConfirm, confirm_go_ = 1, found_name_ = "MechWarrior 3", found_sub_ = "Click to pick other files";
-      files_words_ = "An installed copy of MechWarrior 3 version 1.2.";
+      screen_ = kConfirm, confirm_go_ = 1, found_name_ = shot_game, found_sub_ = "Click to pick other files";
+      files_words_ = "An installed copy of " + shot_game + " version 1.2.";
       files_confirm_text();
     }
     if (o_.screen == "found") check_files_to();  // CHANGE FOLDER's pick, shown
@@ -6467,7 +6481,7 @@ LauncherChoice Launcher::run() {
       for (int i = 0; i < upgrades::update::game_count(); ++i)
         if (o_.screen.substr(5) == upgrades::update::game_info(upgrades::update::game_at(i)).key) open_game_page(i);
     if (upgrades::update::Game g; o_.screen == "chifiles" && upgrades::update::game_of_key("chi", &g)) open_kit_files(static_cast<int>(g), false);  // a kit game's find screen (MW3_CHI_BIN)
-    if (o_.screen == "copies" || o_.screen == "pmcopies")  // GAME FILES' list, MW3's or Pirate's Moon's
+    if (kMw3At >= 0 && (o_.screen == "copies" || o_.screen == "pmcopies"))  // GAME FILES' list, MW3's or Pirate's Moon's
       files_pm_ = o_.screen == "pmcopies", from_files_ = true, find_copies(), screen_ = kCopies;
     for (int i = 0; i < upgrades::update::game_count(); ++i)  // a game's page (its gear): game:<key>, game:<key>:uninstall
       if (const std::string k = std::string("game:") + upgrades::update::game_info(upgrades::update::game_at(i)).key;
@@ -6478,10 +6492,10 @@ LauncherChoice Launcher::run() {
     if (o_.screen == "work") {
       screen_ = kWorking;
       work_ = std::make_unique<Work>();
-      work_->title = "INSTALLING MECHWARRIOR 3";
+      work_->title = "INSTALLING " + caps(shot_game);
       work_->progress = {"Copying the movies", 0.62, "VIDEO\\C1M3.AVI"};
     }
-    if (o_.screen == "needs") {  // INSTALL's ask for what a game needs (MechWarrior 1 Remake's: both others)
+    if (o_.screen == "needs" && kMw1At >= 0) {  // INSTALL's ask for what a game needs (MechWarrior 1 Remake's: both others)
       needs_game_ = kMw1At, confirm_go_ = 9, screen_ = kConfirm;
       confirm_text_ = "MechWarrior 1 Remake needs MechWarrior 3 and Pirate's Moon. Install all three? Up to 1.4 GB.";
     }
@@ -6528,7 +6542,7 @@ LauncherChoice Launcher::run() {
   }
   // A game without its files opens the find screen only when it is chosen.
   if (install_.ok && !install_.elsewhere && first_start) screen_ = kNotes, mw3_notes_seen();  // a find elsewhere: after its copy
-  if (vulkan_said) show_vulkan();  // ours: before anything else, so PLAY never reaches the game's box
+  if (vulkan_said) show_vulkan(kMw3Name);  // ours: before anything else, so PLAY never reaches the game's box
   layout();
   SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
   if (o_.fullscreen) flags |= SDL_WINDOW_FULLSCREEN;

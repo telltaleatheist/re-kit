@@ -261,7 +261,7 @@ std::optional<state::Question> Launcher::question() {
     q.lines = {"Removes " + (fs::path(game_root(i)) / entry(i).key).make_preferred().string()};
     if (!own.empty()) q.lines.push_back((own_rest_.listed ? "Its game files: " : "No list says which files are the game's, so these stay: ") + own);
     else if (own_path(i) && has(kMw1At)) q.lines.push_back("MechWarrior 1 Remake plays these game files too, so they stay.");
-    q.lines.push_back(std::string(has_installed_[i] && !linked_[i].empty() ? "Your other copy, p" : "Your p") + "ilots, saves, settings and mods stay.");
+    q.lines.push_back(std::string(has_installed_[i] && !linked_[i].empty() ? "Your other copy, " : "Your ") + sdlfe::family::get().saves_words + ", settings and mods stay.");
     q.choices.push_back({"yes", "UNINSTALL", !own.empty() || !own_path(i) ? "Your game files stay" : "", true});
     if (own_rest_.listed) q.choices.push_back({"all", "UNINSTALL AND REMOVE GAME FILES", kept_words(0), true});
     q.choices.push_back({"no", "KEEP IT", "", false}), q.start_on = q.back = "no";
@@ -289,7 +289,7 @@ std::optional<state::Question> Launcher::question() {
                 : place_file_ ? "INSTALL " + caps(e.name) + " FROM " + caps(fs::u8path(install_file_).filename().string()) + "?"
                               : "DOWNLOAD " + caps(e.name) + " " + upgrades::update::game_version(checks_[place_game_].release.tag) + "?";
       q.lines = {place_files_ ? "The original game files go into the install folder inside this one. Beside the game unless you change it."
-                              : "The game and its game files go into this folder. Your pilots, saves, settings and mods stay in your user folder."};
+                              : "The game and its game files go into this folder. Your " + sdlfe::family::get().saves_words + ", settings and mods stay in your user folder."};
       if (std::string why = place_.empty() ? family_why_[place_game_] : std::string(); !why.empty())
         why[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(why[0]))), q.lines.push_back(why + ".");
       return q;
@@ -352,7 +352,7 @@ state::State Launcher::fill() {
     std::error_code ec;
     return !usual.empty() && in != usual && !fs::equivalent(in, usual, ec);
   };
-  s.data_folders.push_back({{}, o_.write_dir, !o_.write_dir_fixed, elsewhere(o_.write_dir, own::usual_folder())});
+  if (kMw3At >= 0) s.data_folders.push_back({{}, o_.write_dir, !o_.write_dir_fixed, elsewhere(o_.write_dir, own::usual_folder())});
   if (kPmAt >= 0 && !o_.pm_write_dir.empty()) s.data_folders.push_back({entry(kPmAt).key, o_.pm_write_dir, true, elsewhere(o_.pm_write_dir, pm_usual())});
   const SDL_WindowFlags window = win_ ? SDL_GetWindowFlags(win_) : 0;
   s.front = window & SDL_WINDOW_INPUT_FOCUS, s.full_screen = window & SDL_WINDOW_FULLSCREEN;
