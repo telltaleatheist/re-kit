@@ -12,6 +12,7 @@ struct Family {
   const char* example_root;  // the made-up root of the setup screen's example rows
   const char* theme = nullptr;  // its theme file's text (BT-85); nullptr: the one built into this program
   const char* saves = nullptr;  // what its games keep of a player's, in the menu: "Your <saves> stay as they are"; nullptr: "saves"
+  const char* report_name = nullptr;  // f= of the counts its games send (docs/counts.md); nullptr: none, as BattleTech's
 };
 
 inline constexpr Family kBattleTechFamily{"BattleTech", "MicroProse", "battletech-root.txt", "BattleTech launcher",

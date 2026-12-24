@@ -776,6 +776,7 @@ void send_count(const UpdateSource& src, const std::string& url, const std::func
   fs::remove(got, ec);
 }
 bool counts_allowed(const UpdateSource& src) { return !src.counts_on || src.counts_on(); }
+std::string count_family() { return family().report_name ? family().report_name : ""; }
 }  // namespace
 
 namespace {
@@ -837,7 +838,7 @@ std::string report_finished_update(const UpdateSource& src, const std::string& u
     std::printf("rekit: count: the update %s to %s not sent (the counts are off)\n", n.from.c_str(), n.to.c_str());
     return {};
   }
-  send_count(src, update_count_url(n.counts, src.recipe.key, n.from, n.to, n.github, n.agent.empty() ? kCountAgent : n.agent.c_str()), go_on);
+  send_count(src, update_count_url(n.counts, src.recipe.key, n.from, n.to, n.github, n.agent.empty() ? kCountAgent : n.agent.c_str(), count_family()), go_on);
   return {};
 }
 
@@ -862,8 +863,8 @@ StartCount count_start(const UpdateSource& src, const std::string& user_folder, 
   if (base.empty()) return std::printf("rekit: count: %s not sent (no counts address)\n", what), c;
   if (!counts_allowed(src)) return std::printf("rekit: count: %s not sent (the counts are off)\n", what), c;
   if (kit_test_mode()) return c;
-  send_count(src, c == StartCount::kInstall ? count_url(base, "install", src.recipe.key, "", version, kCountAgent, "game", "none")
-                                            : count_url(base, "update", src.recipe.key, last, version, kCountAgent, "hand", "none"),
+  send_count(src, c == StartCount::kInstall ? count_url(base, "install", src.recipe.key, "", version, kCountAgent, "game", "none", count_family())
+                                            : count_url(base, "update", src.recipe.key, last, version, kCountAgent, "hand", "none", count_family()),
              go_on);
   return c;
 }

@@ -13,6 +13,7 @@
 
 #include "check.h"
 #include "count_server.h"
+#include "rekit/family.h"
 #include "rekit/sdl/update.h"
 #include "rekit/update.h"
 #include "update_world.h"
@@ -109,6 +110,37 @@ TEST(counts_catalog_address_first) {
   rekit::note_first_setup(s.user.string());
   EXPECT(rekit::sdl::count_start(s.w.src, s.user.string(), catalog.url(), false) == StartCount::kInstall);
   EXPECT(catalog.asked().size() == 1 && game.asked().empty());
+}
+
+// A family with a report_name (BT-233): its games' own counts begin with f=, each of the three; one without it sends
+// what BattleTech's do.
+TEST(counts_name_the_games_family) {
+  static constexpr rekit::Family kNamed{"Other Works", nullptr, "other-root.txt", "Other launcher", "C:/Games/Other", nullptr, nullptr, "retro-re"};
+  static constexpr rekit::Family kUnnamed{"Other Works", nullptr, "other-root.txt", "Other launcher", "C:/Games/Other"};
+  EXPECT(!rekit::kBattleTechFamily.report_name);
+  struct Back {
+    ~Back() { rekit::use_family(rekit::kBattleTechFamily); }
+  } back;
+  for (const rekit::Family* f : {&kNamed, &kUnnamed}) {
+    rekit::use_family(*f);
+    const std::string name = f->report_name ? "f=retro-re&" : "";
+    Server site(Server::kAnswer);
+    Start s(f->report_name ? "counts-family" : "counts-family-none", site.url());
+    rekit::note_first_setup(s.user.string());
+    EXPECT(rekit::sdl::count_start(s.w.src, s.user.string(), "", false) == StartCount::kInstall);
+    s.set_last("1.1.0");
+    EXPECT(rekit::sdl::count_start(s.w.src, s.user.string(), "", false) == StartCount::kHand);
+    const auto asked = site.asked();
+    EXPECT(asked.size() == 2 &&
+           asked[0] == "GET /launcher/hit?" + name + "kind=install&game=demo&from=&to=1.2.0&launcher=game&via=game&src=none HTTP/1.1" &&
+           asked[1] == "GET /launcher/hit?" + name + "kind=update&game=demo&from=1.1.0&to=1.2.0&launcher=game&via=hand&src=none HTTP/1.1");
+    const fs::path args = s.w.root / "curl-args.txt";
+    s.env.set("REKIT_CURL_ARGS_TO", args.string().c_str());
+    rekit::write_update_note(s.user.string(), {"1.1.0", "1.2.0", "https://counts.example/count", true});
+    rekit::sdl::report_finished_update(s.w.src, s.user.string());
+    EXPECT(update_world::read(args).find("https://counts.example/count?" + name +
+                                         "kind=update&game=demo&from=1.1.0&to=1.2.0&launcher=game&via=game&src=github\n") != std::string::npos);
+  }
 }
 
 // Nothing sent with the player's switch off (installs, hand updates, and an update note's count), with no address,

@@ -593,8 +593,8 @@ bool own_traffic() {
 std::string kit_user_agent() { return std::string("re-setup-kit/") + REKIT_KIT_VERSION + (own_traffic() ? " own" : ""); }
 
 std::string update_count_url(const std::string& base, const std::string& game, const std::string& from, const std::string& to,
-                             bool github, const std::string& agent) {
-  return count_url(base, "update", game, from, to, agent, agent == "game" ? "game" : "launcher", github ? "github" : "mirror");
+                             bool github, const std::string& agent, const std::string& family) {
+  return count_url(base, "update", game, from, to, agent, agent == "game" ? "game" : "launcher", github ? "github" : "mirror", family);
 }
 
 StartCount start_count(const std::string& last, const std::string& version, bool first_setup, const std::string& launchers_tag) {

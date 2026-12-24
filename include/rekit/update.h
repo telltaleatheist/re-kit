@@ -169,7 +169,7 @@ bool start_check_due(const UpdatePrefs& prefs, int64_t now);
 // them (`from` "" for an install); `agent` the launcher= value (the launcher's version, "launcher" for a --update it
 // asked for, "game"); `via` launcher|game|hand (who did it); `src` github|mirror (where the file came from) or none
 // (nothing downloaded by the sender). Each value is cut to the site's [A-Za-z0-9._-]{1,40}. `family` the launcher's name
-// (its family.json's report_name, BT-218): f=, before the rest; "" none, which the site counts as BattleTech's.
+// (its family.json's report_name, BT-218) or a game's family's (Family::report_name): f=, before the rest; "" none, which the site counts as BattleTech's.
 std::string count_url(const std::string& base, const std::string& kind, const std::string& game, const std::string& from,
                       const std::string& to, const std::string& agent, const std::string& via, const std::string& src,
                       const std::string& family = "");
@@ -199,12 +199,12 @@ bool note_first_setup(const std::string& user_folder);
 bool take_first_setup(const std::string& user_folder);
 
 // The count of a finished update, as the launcher sends it: count_url with kind=update, via launcher when `agent` is
-// "launcher" (a --update it asked for) or the launcher's version, else game.
+// "launcher" (a --update it asked for) or the launcher's version, else game. `family` as count_url's.
 // A catalog home that is GitHub: keyed "gh" (the live catalog) or "github" (2026-11-28: the kit looked only for
 // "github", so every real update counted as the mirror's). The count's src and the update log follow it.
 bool github_home(const std::string& key);
 std::string update_count_url(const std::string& base, const std::string& game, const std::string& from, const std::string& to,
-                             bool github, const std::string& agent);
+                             bool github, const std::string& agent, const std::string& family = "");
 
 // An update's unpacked copy `fresh` keeps what `target` had for portable mode (rekit/portable.h), before the swap:
 // no portable.txt in `target`, none in `fresh` (a marked zip never turns a copy portable); one there, its text in

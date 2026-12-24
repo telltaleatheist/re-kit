@@ -960,6 +960,7 @@ BT-83) gets folders of its own from the same code:
 | `launcher` | `BattleTech launcher` | "for the BattleTech launcher" in the program record |
 | `example_root` | `C:/Games/BattleTech` | the setup screen's made-up example rows |
 | `saves` | `saves and pilots` | the menu's RESET SETTINGS: "Your saves and pilots stay as they are"; `nullptr` for "saves" |
+| `report_name` | unset | `f=` at the start of the counts its games send themselves (docs/counts.md); `nullptr` for none |
 
 `rekit::family()` is the process's family: `kBattleTechFamily` unless the game
 calls `rekit::use_family(f)` at the start, before any folder lookup, with a

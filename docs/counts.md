@@ -23,8 +23,10 @@ One `GET` to the counts address, its answer ignored, never retried, capped at `c
 Each value is cut to `[A-Za-z0-9._-]{1,40}`. Nothing else is sent: no name, no account, no machine id, no path.
 
 A launcher's own counts, the same request from `count_url`, begin with `f=<its report_name>` (`battletech`; BT-218), so
-the site counts each launcher's apart. A game's carry no `f=`: `rekit::Family` holds no such name. The site counts a
-request without one as BattleTech's.
+the site counts each launcher's apart. A game's own counts begin with it when its family names one
+(`rekit::Family::report_name`, rekit/family.h; BT-233): a `retro-re` game sends `f=retro-re&kind=...`. The BattleTech
+family leaves it unset, so its games' requests keep the form above; the site counts a request without `f=` as
+BattleTech's.
 
 ## When
 
