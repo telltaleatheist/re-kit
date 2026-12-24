@@ -2,6 +2,11 @@
 // words, and none of BattleTech's, whose launcher this module was (BT-177). Every start is hidden and silent, in the
 // test's own folders.
 #include <SDL3/SDL.h>
+#if defined(_WIN32)
+#define NOMINMAX
+#include <windows.h>
+#include <shellapi.h>
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -60,16 +65,19 @@ struct World {
     int code = -1;
     std::string log, state;
   };
+  Vars vars(const Vars& more, const fs::path& state, bool placed) const {
+    Vars all{{"SDL_VIDEO_DRIVER", "dummy"}, {"SDL_AUDIO_DRIVER", "dummy"}, {"ZEPHYR_COUNTS_TO", "http://127.0.0.1:9"},
+              {"ZEPHYR_REPORT_TO", "http://127.0.0.1:9"}, {"ZEPHYR_GAMES_DIR", (root / "games").string()},
+              {"ZEPHYR_LAUNCHER_STATE", state.string()}, {"ZEPHYR_LAUNCHER_FRAMES", "60"}};
+    if (placed) all.push_back({"ZEPHYR_PREF_ROOT", (root / "pref").string()});
+    all.insert(all.end(), more.begin(), more.end());
+    return all;
+  }
   Ran start(const Vars& more, const std::vector<std::string>& args = {}, bool placed = true, const char* program = ZEPHYR) {
     const std::string n = std::to_string(++starts);
     const fs::path log = root / ("log" + n), state = root / ("state" + n);
-    Vars vars{{"SDL_VIDEO_DRIVER", "dummy"}, {"SDL_AUDIO_DRIVER", "dummy"}, {"ZEPHYR_COUNTS_TO", "http://127.0.0.1:9"},
-              {"ZEPHYR_REPORT_TO", "http://127.0.0.1:9"}, {"ZEPHYR_GAMES_DIR", (root / "games").string()},
-              {"ZEPHYR_LAUNCHER_STATE", state.string()}, {"ZEPHYR_LAUNCHER_FRAMES", "60"}};
-    if (placed) vars.push_back({"ZEPHYR_PREF_ROOT", (root / "pref").string()});
-    vars.insert(vars.end(), more.begin(), more.end());
     SDL_Environment* env = SDL_CreateEnvironment(true);
-    for (const auto& [k, v] : vars) SDL_SetEnvironmentVariable(env, k.c_str(), v.c_str(), true);
+    for (const auto& [k, v] : vars(more, state, placed)) SDL_SetEnvironmentVariable(env, k.c_str(), v.c_str(), true);
     std::vector<const char*> argv{program, "--hidden"};
     for (const std::string& a : args) argv.push_back(a.c_str());
     argv.push_back(nullptr);
@@ -91,10 +99,31 @@ struct World {
     }
     SDL_DestroyProperties(props), SDL_CloseIO(io), SDL_DestroyEnvironment(env);
     r.log = read(log), r.state = read(state);
+#if defined(_WIN32)
+    if (r.log.empty()) r.log = read(own() / "zephyr.log");  // no console: all it says goes there
+#endif
     EXPECT(!has(r.log, "AddressSanitizer"));
     if (has(r.log, "AddressSanitizer")) std::printf("%s\n", r.log.c_str());
     return r;
   }
+#if defined(_WIN32)
+  // As a double click does it: no output of any kind to inherit.
+  int double_click(const Vars& more) {
+    const Vars all = vars(more, root / "state", true);
+    for (const auto& [k, v] : all) SetEnvironmentVariableA(k.c_str(), v.c_str());
+    SHELLEXECUTEINFOA x{};
+    x.cbSize = sizeof x, x.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI, x.lpFile = ZEPHYR, x.lpParameters = "--hidden", x.nShow = SW_HIDE;
+    DWORD code = 1000;
+    if (ShellExecuteExA(&x) && x.hProcess) {
+      if (WaitForSingleObject(x.hProcess, 60000) != WAIT_OBJECT_0) TerminateProcess(x.hProcess, 1000), WaitForSingleObject(x.hProcess, 5000);
+      GetExitCodeProcess(x.hProcess, &code), CloseHandle(x.hProcess);
+    }
+    for (const auto& [k, v] : all) SetEnvironmentVariableA(k.c_str(), nullptr);
+    return static_cast<int>(code);
+  }
+#else
+  int double_click(const Vars& more) { return start(more).code; }
+#endif
 };
 
 // BattleTech's words in `text`, each once: "" none. Its log lines still begin with "mw3: " (BT-178), and this checkout's
@@ -226,4 +255,15 @@ TEST(one_family_launcher_names_a_forgotten_key) {
   const World::Ran r = w.start({}, {}, true, ZEPHYR_FORGOT);
   if (r.code != 1) std::printf("  exit %d\n%s\n", r.code, r.log.c_str());
   EXPECT(r.code == 1 && has(r.log, "the built-in family.json: window_title\n") && !has(r.log, "crashed"));
+}
+
+// An error line is in the log a player sends, beside the others (BT-222: on Windows only a start with an output to inherit
+// had them there).
+TEST(one_family_launcher_log_has_its_error_lines) {
+  World w("errors");
+  EXPECT(w.double_click({{"SDL_RENDER_DRIVER", "none"}}) == 0);
+  const std::string log = read(w.own() / "zephyr.log");
+  const size_t first = log.find("write dir"), wrong = log.find("no window (");
+  if (wrong == std::string::npos) std::printf("%s\n", log.c_str());
+  EXPECT(first != std::string::npos && wrong != std::string::npos && first < wrong);
 }

@@ -28,6 +28,9 @@ file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/forgot.json CONTENT "@forgot@"
 rekit_add_launcher(zephyr_forgot FAMILY ${CMAKE_CURRENT_BINARY_DIR}/forgot.json CATALOG ${CMAKE_CURRENT_SOURCE_DIR}/games.json
                    VERSION v0.1.0 ASSETS_DIR ${assets} SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/family.cpp)
 add_executable(kite kite.cpp)
+if(MSVC)  # as a family's own: no console
+  target_link_options(zephyr PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)
+endif()
 
 add_executable(one_family_tests ${kit}/tests/main.cpp test_one_family.cpp)
 target_include_directories(one_family_tests PRIVATE ${kit}/tests)

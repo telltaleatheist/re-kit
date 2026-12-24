@@ -93,7 +93,10 @@ bool log_to_file(const std::string& write_dir, const std::string& name) {
       [&]() -> unsigned long { return MoveFileExW(log.c_str(), old.c_str(), MOVEFILE_REPLACE_EXISTING) ? 0 : GetLastError(); },
       [] { Sleep(50); });
   if (!_wfreopen(log.c_str(), s.append ? L"a" : L"w", stdout)) return false;
-  _dup2(_fileno(stdout), 2);  // stderr into the same file, in order
+  // stderr into the same file, in order. Started from Explorer it has no file at all (_fileno is -2), and what is put on
+  // number 2 never reaches it: first one of its own.
+  _dup2(_fileno(stdout), 2);
+  if (_fileno(stderr) >= 0 || _wfreopen(L"NUL", L"w", stderr)) _dup2(_fileno(stdout), _fileno(stderr));
   std::setvbuf(stdout, nullptr, _IONBF, 0);
   std::setvbuf(stderr, nullptr, _IONBF, 0);
   if (s.append) std::printf("\n%s\n", log_start_note(s, name + ".old.log").c_str());
