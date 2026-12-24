@@ -1,4 +1,5 @@
 // The web-page window, opened hidden against made-up data (tests/window/main.cpp).
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <filesystem>
@@ -277,6 +278,12 @@ TEST(window_says_what_is_wrong) {
   l.errors.clear();
   l.eval("(() => { for (let i = 0; i < 5000; ++i) console.error('again'); return 1; })()");
   EXPECT(l.errors.size() <= 101);
+  // Nor one that writes without end; how many were left out is said by itself.
+  l.log.clear();
+  EXPECT(l.eval("(() => { for (let i = 0; i < 10000; ++i) console.log('again ' + i); return 1; })()") == "1");
+  EXPECT(l.until([&] { return l.said(l.log, "window: page: and 9") && l.said(l.errors, "and 4"); }, 10));
+  EXPECT(std::count_if(l.log.begin(), l.log.end(), [](const std::string& w) { return w.find("page: again") != std::string::npos; }) <= 200);
+  EXPECT(l.eval("1 + 1") == "2");
   l.nothing_failed();
 }
 
@@ -382,6 +389,15 @@ TEST(window_that_cannot_open_says_why) {
   }
   EXPECT(why(self_as, "long") == "protocol");
   EXPECT(why(self_as, "unknown") == "protocol");
+  {  // a window that passes a page's wrong actions on: the launcher checks them itself
+    set_env("REKIT_WINDOW_STAND_IN", "wrong");
+    Launcher l;
+    Options o = l.options(kExample);
+    self_as(&o);
+    l.window.open(o);
+    EXPECT(l.until([&] { return l.actions.size() == 1; }));
+    EXPECT(l.actions[0].name == "quit" && l.said(l.errors, "there is no action format_disk") && l.said(l.errors, "it needs game"));
+  }
   // One that takes nothing: the launcher never waits for it, and says so once two thousand lines are waiting.
   {
     set_env("REKIT_WINDOW_STAND_IN", "stuck");

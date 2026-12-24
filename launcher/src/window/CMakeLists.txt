@@ -10,7 +10,7 @@ if(APPLE)
   enable_language(OBJCXX)
 endif()
 
-add_library(rekit_window STATIC lines.cpp window.cpp)
+add_library(rekit_window STATIC actions.cpp lines.cpp window.cpp)
 if(APPLE)
   target_sources(rekit_window PRIVATE link_library_mac.mm)
 elseif(WIN32)
@@ -42,7 +42,7 @@ file(READ base/text_only.js text_only)
 file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/gen/window_base.h
      CONTENT "// Written by the build from base/*.js: do not edit.\n#pragma once\ninline constexpr char kPageScript[] = R\"rekit(@page@)rekit\";\ninline constexpr char kTextOnlyScript[] = R\"rekit(@text_only@)rekit\";\n" @ONLY)
 
-set(CEF_SIDE lines.cpp cef/app.cc cef/host.cc cef/pages.cc cef/view.cc)
+set(CEF_SIDE actions.cpp lines.cpp cef/app.cc cef/host.cc cef/pages.cc cef/view.cc)
 if(REKIT_WINDOW_TEST)
   list(APPEND CEF_SIDE cef/test_tool.cc)
 else()

@@ -279,6 +279,7 @@ bool stand_in(int argc, char** argv, int* code) {
   if (kind == "version") say("hello 99 a stand-in\n");
   if (kind == "half") say(hello + "log whole\nfailed start half a li");
   if (kind == "unknown") say(hello + "sing a song\n");
+  if (kind == "wrong") say(hello + "action 1 format_disk {}\naction 2 play {}\naction 3 quit {}\n");
   if (kind == "long") say(hello + "log " + std::string(1 << 20, 'x'));
   if (kind == "flood" && say(hello)) while (say("log again\n")) {}
   if (kind != "half") std::this_thread::sleep_for(std::chrono::seconds(kind == "stuck" ? 30 : 5));

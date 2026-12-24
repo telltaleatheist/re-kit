@@ -72,7 +72,7 @@ A test build has `test` both ways (`cef/test_tool.h`). A package must be built w
 | What a page sends with an action | 128 KB | answered `bad_input` |
 | Actions without an answer | 64 | answered `too_many` |
 | Actions a second | 200 | answered `too_many` |
-| A page's errors | 100 in 10 seconds | counted, and the number is said |
+| A page's errors, and what it writes to the console | 100 of each in 5 seconds | counted, and the log says how many more |
 | The window's first answer | 20 seconds | `failed no_answer` |
 
 - A part of the state that is still waiting is replaced by a newer one: 20,000 changes in a row arrive as the last one.
@@ -129,6 +129,14 @@ The profile's form was tried on Ubuntu 24.04 with the prototype, also inside an 
 
 The window ends when its link does, whatever ended the launcher. On Windows a job object ends it as well, with all of
 Chromium's processes. Started by hand, the window program says what it is and ends.
+
+## Open
+
+- **A graphics process that can't run, on the Mac:** Chromium then ends the program it is in, which is the launcher. No
+  release before that has an answer.
+- **Memory given back while a game runs:** to be measured both ways, the page closed with its last picture kept, and the
+  window only hidden.
+- **Never seen yet:** the visible window on the Mac and on Windows, and the Ubuntu command on a real Ubuntu.
 
 ## Tests
 

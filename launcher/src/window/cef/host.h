@@ -49,7 +49,8 @@ class Host : public CefMessageRouterBrowserSide::Handler {
 
   // any thread
   static void say(std::string line);
-  static void page_error(const std::string& words);
+  static void page_error(const std::string& words);  // these two limited: a page may say them at every frame
+  static void page_log(const std::string& words);
   static void log(const char* format, ...);
   static void failed(const char* code, const std::string& words);
 

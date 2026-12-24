@@ -145,7 +145,7 @@ bool View::OnConsoleMessage(CefRefPtr<CefBrowser>, cef_log_severity_t severity, 
   const std::string from = source.ToString(), where = from.empty() ? "" : " (" + from.substr(from.rfind('/') + 1) + ":" + std::to_string(line) + ")";
   if (text.ToString().find("Permissions-Policy header: Unrecognized feature") != std::string::npos) return true;  // ours names some this Chromium lacks
   if (severity >= LOGSEVERITY_ERROR) Host::page_error(text.ToString() + where);
-  else Host::log("page: %s%s", text.ToString().c_str(), where.c_str());
+  else Host::page_log(text.ToString() + where);
   return true;
 }
 

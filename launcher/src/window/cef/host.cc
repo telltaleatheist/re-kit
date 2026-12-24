@@ -8,6 +8,7 @@
 #include <fstream>
 #include <iterator>
 #include <mutex>
+#include <utility>
 
 #include "include/base/cef_callback.h"
 #include "include/cef_task.h"
@@ -65,18 +66,39 @@ void Host::log(const char* format, ...) {
   say("log " + one_line(b, sizeof b));
 }
 
-// A page that fails at every frame would fill the launcher's log: a hundred in ten seconds, then how many more.
-void Host::page_error(const std::string& words) {
-  static std::mutex m;
-  static double since = 0;
-  static int said = 0;
-  std::lock_guard<std::mutex> l(m);
-  if (now() - since > 10) {
-    if (said > 100) say("error and " + std::to_string(said - 100) + " more like it");
-    since = now(), said = 0;
+// A page that says something at every frame would fill the launcher's log, and in a tight loop the queue: a hundred in
+// five seconds, then how many more there were.
+namespace {
+constexpr int kMostSaid = 100;
+constexpr int kSaidMs = 5000;
+class Some {
+ public:
+  explicit Some(const char* what) : what_(what) {}
+  void say(const std::string& words) {
+    {
+      std::lock_guard<std::mutex> l(m_);
+      if (said_++ == 0) CefPostDelayedTask(TID_UI, base::BindOnce(&Some::rest, base::Unretained(this)), kSaidMs);
+      if (said_ > kMostSaid) return;
+    }
+    Host::say(what_ + one_line(words, 500));
   }
-  if (++said <= 100) say("error " + one_line(words, 500));
-}
+  void rest() {
+    std::unique_lock<std::mutex> l(m_);
+    const int more = std::exchange(said_, 0) - kMostSaid;
+    l.unlock();
+    if (more > 0) Host::say(what_ + "and " + std::to_string(more) + " more");
+  }
+
+ private:
+  const std::string what_;
+  std::mutex m_;
+  int said_ = 0;
+};
+Some g_errors("error "), g_logs("log page: ");
+}  // namespace
+
+void Host::page_error(const std::string& words) { g_errors.say(words); }
+void Host::page_log(const std::string& words) { g_logs.say(words); }
 
 void Host::failed(const char* code, const std::string& words) { say(std::string("failed ") + code + " " + one_line(words, 1000)); }
 
@@ -202,11 +224,16 @@ bool Host::OnQuery(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, int64_t id,
     else if (too_much()) callback->Success(refused("too_many", "too much at once"));
     else if (!named) page_error("the page asked for something that isn't an action: " + one_line(name, 60)), callback->Success(refused("unknown_action", "there is no action of that name"));
     else {
-      const std::string n = std::to_string(++next_action_);
-      asked_[n] = {id, callback};
       std::string input(rest);
-      std::replace_if(input.begin(), input.end(), [](char c) { return c == '\n' || c == '\r'; }, ' ');  // the launcher reads it as JSON; inside a line it can't start another
-      say("action " + n + " " + name + " " + input);
+      std::replace_if(input.begin(), input.end(), [](char c) { return c == '\n' || c == '\r'; }, ' ');  // it is JSON; inside a line it can't start another
+      bool known = false;
+      if (const std::string wrong = check_action(name, input, &known); !wrong.empty()) {
+        page_error("the page asked for " + name + ": " + wrong), callback->Success(refused(known ? "bad_input" : "unknown_action", wrong));
+      } else {
+        const std::string n = std::to_string(++next_action_);
+        asked_[n] = {id, callback};
+        say("action " + n + " " + name + " " + input);
+      }
     }
   } else {
     page_error("the page sent something that isn't a request"), callback->Failure(400, "not a request");
@@ -230,6 +257,7 @@ void Host::ready() {
 void Host::end() {
   if (ending_) return;
   ending_ = true;
+  g_errors.rest(), g_logs.rest();
   if (view_) view_->close();
   else gone();
 }
