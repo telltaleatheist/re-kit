@@ -292,6 +292,61 @@ TEST(launcher_core_finder_ends_before_files_change) {
   EXPECT(over);
 }
 
+// A game's background update is being put in place: nothing runs its program until that is over, and what was asked then
+// goes on (open, search and list are refused). One still downloading is in nobody's way, and doesn't go in while the search is at the game.
+TEST(launcher_core_finder_waits_for_an_update_being_put_in) {
+  for (const char* verb : {"--describe", "--copies", "--search", "--look", "--install", "--add", "--first-run", "canceled"}) {
+    World w;
+    const std::string v = verb;
+    const int game = v == "--copies" || v == "--search" || v == "--add" || v == "--first-run" ? 0 : 1;
+    if (v != "--describe") {
+      game ? void(w.opened(1)) : w.finder.set_game(0);
+      if (v == "--install") {
+        EXPECT(!w.finder.pick("x"));
+        w.run();
+      }
+    }
+    std::atomic<bool> putting{false}, over{false}, let{false};
+    Job& bg = w.jobs.begin(Job::kGameInstall, game, Job::kBackground);
+    Job* b = &bg;
+    bg.start("Update", [&, b](const own::ProgressFn&) {
+      own::Result r;
+      if (b->wait_to_put([] { return Job::kClosed; }, [] {}) != Job::kGo) return r;
+      putting = true;
+      while (!let) nap(1);
+      over = true;
+      return r.ok = true, r;
+    });
+    const auto give = [&] { w.jobs.give([](int) { return false; }, [&](int i) { return w.finder.at_work(i); }); };
+    for (int k = 0; k < 3000 && !putting; ++k) give(), nap(1);
+    EXPECT(putting);
+    w.asked.clear();
+    const auto no = v == "--describe" ? w.finder.open(1, false) : v == "--copies" ? w.finder.list() : v == "--search" ? w.finder.search() : v == "--install" ? w.finder.install() : v == "--add" ? w.finder.add("disc")
+                    : v == "--first-run" ? w.finder.convert(0, nullptr) : w.finder.pick("x");
+    const bool waits = !(v == "--describe" || v == "--copies" || v == "--search");
+    EXPECT(waits ? !no : no && no->code == "busy");
+    nap(30), w.finder.frame(), w.jobs.finish();
+    {
+      std::lock_guard<std::mutex> l(w.m);
+      EXPECT(w.asked.empty() && !over);
+    }
+    if (v == "canceled") {
+      w.heard.clear(), w.jobs.now()->stop();
+      EXPECT(w.until([&] { return !w.jobs.now(); }) && (w.take() == Said{"refused (canceled: Stopped.) 1"}) && w.asked.empty() && !over);
+    }
+    let = true;
+    EXPECT(w.until([&] { return over && !w.finder.at_work(game) && !w.jobs.now(); }));
+    EXPECT(v == "canceled" || !waits ? w.asked.empty() : w.asked.size() == 1 && w.asked[0].find(v) != std::string::npos);
+  }
+  // Asked first: the update waits for it.
+  World w;
+  w.hang("--describe");
+  EXPECT(!w.finder.open(1, false) && w.until([&] { return w.running == 1; }) && w.finder.at_work(1) && !w.finder.at_work(0));
+  w.finder.close();
+  EXPECT(w.finder.at_work(1) || w.running == 0);  // given up, and not over yet
+  EXPECT(w.until([&] { return !w.finder.at_work(1); }) && w.running == 0);
+}
+
 // The page left while the files go in: they still do, and nothing is started after it.
 TEST(launcher_core_finder_an_install_outlives_its_page) {
   World w;

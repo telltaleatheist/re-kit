@@ -2243,7 +2243,7 @@ core::Where Launcher::where_for(core::Where::What what, int i, const std::string
 // one at a time, in the background; a copy elsewhere (an older launcher's, to be moved) keeps its UPDATE button.
 void Launcher::auto_update_games() {
   using namespace upgrades::update;
-  jobs_.give([this](int i) { return running(i); }, [this](int i) { return wait_.game() == i; });
+  jobs_.give([this](int i) { return running(i); }, [this](int i) { return wait_.game() == i || finder_.at_work(i); });
   if (jobs_.now(core::Job::kBackground)) return;
   if (!settings::on(settings::kAutoUpdateGames) || o_.write_dir.empty() || work()) return;
   if ((o_.hidden || !o_.shot.empty()) && !sdlfe::family::sdl_env("GAMES_AUTO_UPDATE")) return;  // checks: MW3_GAMES_AUTO_UPDATE

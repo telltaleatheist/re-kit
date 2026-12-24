@@ -89,6 +89,7 @@ class Finder {
   void close();
 
   // Each needs a search that is open. A refusal is why nothing began; what comes of the rest is told (FinderEvents).
+  // The game's own update being put in place: what has a job waits for it there; open, search and list are `busy`.
   std::optional<Refused> search();
   std::optional<Refused> pick(const std::string& path);
   std::optional<Refused> use(size_t copy);  // one of copies()
@@ -105,6 +106,9 @@ class Finder {
   // `game`'s files are about to change: its search closes. The function, run on the work's thread, returns once every
   // program given up on it has ended (false: canceled meanwhile). Null: none runs.
   std::function<bool(const own::ProgressFn&)> ends_first(int game);
+
+  // A program of its is asked now, given up or not: no update of it goes in meanwhile (Jobs::give).
+  bool at_work(int game) const;
 
   int game() const { return game_; }  // whose search is open; -1 none
   const rekit::SetupMessage& words() const { return words_; }
@@ -143,7 +147,11 @@ class Finder {
   void refuse(int game, Refused r);
   void drop_ask();
   void tell();
-  std::function<bool(const own::ProgressFn&)> given_up_end(int game);
+  using First = std::function<bool(const own::ProgressFn&)>;  // on the work's thread: false once canceled
+  First given_up_end(int game);
+  // Before a job runs the game's program: an update of it that is being put in place ends (never asked half
+  // swapped). `changes`: this work changes its files, so what was given up on it ends too.
+  First clear(int game, bool changes);
 
   Jobs* jobs_;
   SetupWork work_;

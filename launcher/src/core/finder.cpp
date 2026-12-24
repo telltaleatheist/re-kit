@@ -13,6 +13,10 @@ using rekit::SetupMessage;
 const char kNoAnswer[] = "its setup did not answer.";
 Refused too_old() { return {"too_old", ""}; }  // its update sets its files up
 Refused busy() { return {"busy", "Wait until the work under way has ended."}; }
+own::Result stopped() {
+  own::Result r;
+  return r.cancelled = true, r.summary = "Stopped.", r;
+}
 own::Progress progress_of(const SetupMessage& m) { return own::Progress{m.stage, m.fraction, m.message}; }
 std::string join(const std::vector<std::string>& v, const char* between) {
   std::string out;
@@ -63,8 +67,9 @@ std::optional<Refused> Finder::unfit(bool asked_right) const {
 
 std::optional<Refused> Finder::open(int game, bool play) {
   if (auto no = unfit(game >= 0)) return no;
-  close();
   const FinderGame g = on_.about(game);
+  if (!g.older && jobs_->being_put(game)) return busy();
+  close();
   if (g.older) {
     if (!g.serves) return too_old();
     set_game(game), play_ = play;
@@ -101,6 +106,7 @@ bool Finder::searching() const {
 std::optional<Refused> Finder::search() {
   if (auto no = unfit(game_ >= 0)) return no;
   const FinderGame g = on_.about(game_);
+  if (g.older && jobs_->being_put(game_)) return busy();
   refused_.reset();
   if (!g.older) return look(g, "", true);
   const int game = game_, open = open_;
@@ -129,9 +135,10 @@ std::optional<Refused> Finder::use(size_t copy) {
 
 std::optional<Refused> Finder::list() {
   if (auto no = unfit(game_ >= 0)) return no;
-  copies_.clear();
   const int game = game_;
   const FinderGame g = on_.about(game);
+  if (g.extras && jobs_->being_put(game)) return busy();
+  copies_.clear();
   if (!g.extras) return searched_ = true, on_.listed(game), std::nullopt;
   ask(game, g, {"--copies"}, 60, [this, game, key = g.key](const Ask& a) {
     copies_ = a.copies, searched_ = true;
@@ -159,10 +166,11 @@ std::optional<Refused> Finder::look(const FinderGame& g, const std::string& pick
   job.end = [this, game, open, g, pick, searched, said](const Job::Ended& e) {
     if (!e.closing && open == open_) looked(game, g, pick, searched, e, *said);
   };
-  job.start("LOOKING AT YOUR GAME", [setup = work_.setup, bin = g.bin, seconds = g.search_seconds, pick, said](const own::ProgressFn& f) {
+  job.start("LOOKING AT YOUR GAME", [setup = work_.setup, bin = g.bin, seconds = g.search_seconds, pick, said, first = clear(game, false)](const own::ProgressFn& f) {
     const auto step = [&f](const SetupMessage& m) { return f(progress_of(m)); };
     std::string at = pick;
     own::Result r;
+    if (first && !first(f)) return stopped();
     bool answered = true;
     if (at.empty()) {
       answered = setup(bin, {"--search"}, seconds, step, said.get(), nullptr, 0);
@@ -227,9 +235,10 @@ std::optional<Refused> Finder::install() {
     on_.installed(game, e, open == open_ && play_ && !e.alone);
   };
   work_.expect(folder_);  // the game claims it itself
-  job.start("INSTALLING " + g.title, [w = work_, bin = g.bin, args, said, into = folder_, first = given_up_end(game)](const own::ProgressFn& f) {
+  job.start("INSTALLING " + g.title, [w = work_, bin = g.bin, args, said, into = folder_, first = clear(game, true)](const own::ProgressFn& f) {
     own::Result r;
-    const bool answered = (!first || first(f)) && w.setup(bin, args, 0, [&f](const SetupMessage& m) { return f(progress_of(m)); }, said.get(), nullptr, 0);
+    if (first && !first(f)) return w.undo(into), stopped();
+    const bool answered = w.setup(bin, args, 0, [&f](const SetupMessage& m) { return f(progress_of(m)); }, said.get(), nullptr, 0);
     r.ok = answered && said->ok, r.cancelled = said->cancelled, r.summary = rekit::summary_alone(*said), r.warnings = said->warnings;
     r.ok ? w.keep(into) : w.undo(into);
     return r;
@@ -271,10 +280,11 @@ std::optional<Refused> Finder::serve(Job::Kind kind, int game, const FinderGame&
   std::printf("mw3: launcher: games: %s: --setup %s\n", g.key.c_str(), args.front().c_str());
   args.insert(args.end(), g.args.begin(), g.args.end());
   const bool look = kind == Job::kLook;
-  job.start(title, [w = work_, bin = g.bin, args, said, look, into, first = look ? nullptr : given_up_end(game)](const own::ProgressFn& f) {
+  job.start(title, [w = work_, bin = g.bin, args, said, look, into, first = clear(game, !look)](const own::ProgressFn& f) {
     own::Result r;
+    if (first && !first(f)) return w.undo(into), stopped();
     // Every step on the work screen (a quick one's come in one read).
-    const bool answered = (!first || first(f)) && w.setup(bin, args, 0, [&f](const SetupMessage& m) { return f(progress_of(m)); }, said.get(),
+    const bool answered = w.setup(bin, args, 0, [&f](const SetupMessage& m) { return f(progress_of(m)); }, said.get(),
                                                           [&f](const SetupMessage& m) {
                                                             if (m.copy.empty()) f(progress_of(m));
                                                           },
@@ -340,7 +350,25 @@ std::function<bool(const own::ProgressFn&)> Finder::ends_first(int game) {
   return given_up_end(game);
 }
 
-std::function<bool(const own::ProgressFn&)> Finder::given_up_end(int game) {
+bool Finder::at_work(int game) const {
+  const auto on = [game](const auto& a) { return a->game == game && !a->done; };
+  return (ask_ && on(ask_)) || std::any_of(given_up_.begin(), given_up_.end(), on) || !jobs_->given_up(game).empty();
+}
+
+Finder::First Finder::clear(int game, bool changes) {
+  const std::shared_ptr<Job> update = jobs_->being_put(game);
+  const First given_up = changes ? given_up_end(game) : nullptr;
+  if (!update) return given_up;
+  return [update, given_up](const own::ProgressFn& f) {
+    while (!update->done) {
+      if (!f(own::Progress{"Waiting for its update", 0, ""})) return false;
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return !given_up || given_up(f);
+  };
+}
+
+Finder::First Finder::given_up_end(int game) {
   std::vector<std::shared_ptr<Ask>> asks;
   for (const auto& a : given_up_)
     if (!a->done && (game < 0 || a->game == game)) asks.push_back(a);

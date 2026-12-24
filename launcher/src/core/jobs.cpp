@@ -157,6 +157,11 @@ std::shared_ptr<Job> Jobs::take(int game) {
   return j;
 }
 
+std::shared_ptr<Job> Jobs::being_put(int game) const {
+  const std::shared_ptr<Job>& j = now_[Job::kBackground];
+  return j && j->game == game && j->given_ && !j->done ? j : nullptr;
+}
+
 const Job* Jobs::updating(int game) const {
   const Job* j = now(Job::kBackground);
   return j && j->game == game && !j->taken_by_ ? j : nullptr;

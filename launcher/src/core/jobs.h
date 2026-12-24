@@ -112,6 +112,7 @@ class Jobs {
   // calls end_first before it touches a file. The taken one may have gone in all the same: its end (Ended::taken) runs
   // once the player's job has ended, however that went. Null: none.
   std::shared_ptr<Job> take(int game);
+  std::shared_ptr<Job> being_put(int game) const;  // the background's update of it whose files are going in; null: none
   const Job* updating(int game) const;  // the background's job on it, not taken over; null: none
 
  private:
