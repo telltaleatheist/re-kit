@@ -70,7 +70,7 @@ state::Game Launcher::fill_game(int i, const std::string& featured) {
   const state::Values name = {{"name", e.name}};
   const bool needs = b.id >= kFixGet && b.id < kFixFiles;
   if (!here) {
-    g.status = check.kind == GC::kAsking ? "checking" : check.kind == GC::kFailed ? "unavailable" : check.kind != GC::kNoRelease ? "available"
+    g.status = no_downloads(i) ? "unavailable" : check.kind == GC::kAsking ? "checking" : check.kind == GC::kFailed ? "unavailable" : check.kind != GC::kNoRelease ? "available"
                : e.state == upgrades::update::CatalogGame::kComingSoon ? "coming" : "unavailable";
     if (g.status == "unavailable") g.problem = state::error(check.kind == GC::kFailed ? "offline" : "no_build", name);
   } else {

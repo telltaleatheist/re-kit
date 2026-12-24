@@ -1095,6 +1095,7 @@ std::string program_version(const std::string& bin) {
 namespace {
 // Both homes (2026-11-22): git.owenmorgan.com, then GitHub; the newest on either (release_lists).
 std::vector<u::Answer> game_answers(u::Game g, const char* log) {
+  if (u::no_downloads(u::catalog_game(g))) return {};  // never asked, whoever wants it
   return ask_lists(release_lists(sdlfe::family::env("GAMES_API"), u::game_info(g).repo, sdlfe::settings::whole(sdlfe::settings::kReleasesCount)),
                    sdlfe::settings::whole(sdlfe::settings::kReleasesSeconds), allow_file(), std::string(log) + u::game_info(g).key);
 }

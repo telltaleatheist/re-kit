@@ -138,11 +138,24 @@ std::optional<FetchedList> FetchedList::read(const SignedList& l, const ListRule
   return f;
 }
 
-std::optional<KeptEntry> KeptEntry::from_disk_without_a_signature(const std::string& key, const std::string& text, const ListRules& r,
-                                                                  std::vector<std::string>* ignored, std::string* why) {
+std::optional<KeptEntry> KeptEntry::from(const FetchedList& l, const std::string& key) { return of(l.catalog(), key); }
+
+std::optional<KeptEntry> KeptEntry::without_downloads(const std::string& key, const std::string& text, const ListRules& r,
+                                                      std::vector<std::string>* ignored, std::string* why) {
   Catalog c;
   why->clear();
   if (!read_entries(text, r, &c, ignored, why)) return std::nullopt;
+  std::optional<KeptEntry> k = of(c, key);
+  if (!k) return k;
+  CatalogGame& g = k->game_;
+  g.repo.clear();  // no releases to ask (upgrades::update::no_downloads)
+  g.latest = {}, g.original.clear(), g.compact.clear(), g.windows_setup.clear(), g.credit_url.clear();
+  for (int p = 0; p < 3; ++p) g.asset[p].clear(), g.file[p].clear();
+  g.state = CatalogGame::kRemoved;
+  return k;
+}
+
+std::optional<KeptEntry> KeptEntry::of(const Catalog& c, const std::string& key) {
   const auto g = std::find_if(c.games.begin(), c.games.end(), [&](const CatalogGame& x) { return x.key == key; });
   if (g == c.games.end()) return std::nullopt;
   KeptEntry k;

@@ -193,19 +193,20 @@ bool plain_key(const std::string& key) {
   });
 }
 
-// `l` (a fetched catalog that holds `key`) as <kept>/<key>.json, when not so already: its text alone (core::KeptEntry).
+// `l` (a fetched catalog that holds `key`) as <kept>/<key>.json and .json.sig, when not so already.
 void write_kept(const std::string& write_dir, const std::string& key, const core::SignedList& l) {
   if (!plain_key(key)) return;
-  const std::string& text = l.text();
-  const fs::path dir = kept_dir(write_dir), file = dir / (key + ".json");
-  if (read_file(file) == text) return;
+  const fs::path dir = kept_dir(write_dir), file = dir / (key + ".json"), sig = dir / (key + ".json.sig");
+  if (read_file(file) == l.text() && read_file(sig) == l.signature()) return;
   std::error_code ec;
   fs::create_directories(dir, ec);
-  const fs::path part = dir / (key + ".json.part");
-  { std::ofstream(part, std::ios::binary) << text; }
-  fs::rename(part, file, ec);
-  if (ec) fs::remove(part, ec);
-  else std::printf("mw3: launcher: catalog: %s's entry kept beside the cache\n", key.c_str());
+  for (const auto& [to, body] : {std::pair<const fs::path*, const std::string*>{&sig, &l.signature()}, {&file, &l.text()}}) {
+    const fs::path part = to->string() + ".part";
+    { std::ofstream(part, std::ios::binary) << *body; }
+    fs::rename(part, *to, ec);
+    if (ec) return (void)fs::remove(part, ec);
+  }
+  std::printf("mw3: launcher: catalog: %s's entry kept beside the cache\n", key.c_str());
 }
 
 // The kept entries of games still here put back in `c` where it lacks their key (their family too, when missing);
@@ -224,21 +225,27 @@ bool put_back_kept(const Here& h, core::UsableCatalog* c) {
     if (c->holds(key)) continue;
     const std::string why = h.here ? h.here(key) : std::string();
     if (why.empty()) {
-      fs::remove(f, ec);
+      fs::remove(f, ec), fs::remove(f.string() + ".sig", ec);
       std::printf("mw3: launcher: catalog: %s forgotten: not in the catalog, and not installed or linked here\n", key.c_str());
       continue;
     }
-    std::vector<std::string> ignored;
-    std::string bad;
-    const auto k = core::KeptEntry::from_disk_without_a_signature(key, read_file(f), u::list_rules(h.version), &ignored, &bad);
-    if (!bad.empty()) {
-      say_not_used("kept " + key, bad);
-      continue;
+    const std::string text = read_file(f), sig = read_file(f.string() + ".sig");
+    std::optional<core::KeptEntry> k;
+    const std::optional<core::SignedList> l = core::signed_list(text, sig, u::signing_keys());
+    if (l) {
+      if (const std::optional<core::FetchedList> list = read(*l, h.version, "kept " + key)) k = core::KeptEntry::from(*list, key);
+    } else {
+      std::vector<std::string> ignored;
+      std::string bad;
+      k = core::KeptEntry::without_downloads(key, text, u::list_rules(h.version), &ignored, &bad);
+      if (!bad.empty()) say_not_used("kept " + key, bad);
+      else say_left_out("kept " + key, ignored);
     }
-    say_left_out("kept " + key, ignored);
     if (!k || !c->put_back(*k)) continue;
     added = true;
     std::printf("mw3: launcher: catalog: %s kept: %s\n", key.c_str(), why.c_str());
+    if (!l) std::printf("mw3: launcher: catalog: %s kept: %s: it plays and uninstalls, and nothing is downloaded or updated from it\n", key.c_str(),
+                        sig.empty() ? "saved without a signature" : "its signature does not check against the launcher's keys");
   }
   return added;
 }

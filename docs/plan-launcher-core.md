@@ -68,9 +68,11 @@ games list (`core/catalog.h`) and the newest versions (`core/newest.h`).
 
 **Which games list may be used since step 5 (BT-211):** the types say it, so an unchecked one doesn't compile.
 `signed_list` is the one place a list's signature is checked, and the only one that makes a `SignedList`. What is put in
-use is a `UsableCatalog`, made of the launcher's own list and signed ones. The one exception has its name in the code:
-`KeptEntry::from_disk_without_a_signature`, the entry of a game still on this computer that later lists dropped. Test
-programs alone (`REKIT_TEST_BUILD`) can put any list in use. There is no fixed number of games.
+use is a `UsableCatalog`, made of the launcher's own list, signed ones, and the entries of games still on this computer
+that later lists dropped (`KeptEntry`). Such an entry comes from the signed list kept for it. When that list's signature
+isn't good, the entry comes without its repo and every other thing that could be fetched (BT-230), so the game is shown,
+played and uninstalled, and there is nothing to download it from. Test programs alone (`REKIT_TEST_BUILD`) can put any
+list in use. There is no fixed number of games.
 
 ### 1.3 Threads
 

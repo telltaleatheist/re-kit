@@ -66,6 +66,8 @@ int game_count();
 Game game_at(int i);
 // The catalog's entry of a game this run; every one of game_count()'s has one.
 const CatalogGame& catalog_game(Game g);
+// Its entry names nothing to fetch: kept from a list whose signature isn't good (core::KeptEntry::without_downloads).
+inline bool no_downloads(const CatalogGame& g) { return g.repo.empty(); }
 // The Game an entry's key names this run; false for a key the catalog in use does not hold.
 bool game_of_key(const std::string& key, Game* g);
 

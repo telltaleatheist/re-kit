@@ -673,6 +673,7 @@ class Launcher {
   bool removed_away(int i) {
     return upgrades::update::catalog_game(upgrades::update::game_at(i)).state == upgrades::update::CatalogGame::kRemoved && game_bin(i).empty();
   }
+  static bool no_downloads(int i) { return upgrades::update::no_downloads(upgrades::update::catalog_game(upgrades::update::game_at(i))); }
   void run_kit(int i, bool set_up = false);
   void kit_unreadable(int i);
   // The setup of one that serves it (rekit/sdl/setup_serve.h), on the find screens as MW3's: its words, its search, its
@@ -1407,7 +1408,7 @@ std::vector<upgrades::update::Notes> Launcher::notes_shown(int i, std::string* n
   if (show.empty() && installed.empty() && !all.empty()) show = {all.front()};  // offline: the newest cached
   if (!show.empty()) none->clear();
   else if (!all.empty()) *none = "No notes for version " + game_version(installed) + ".";
-  else *none = !known && c.kind != GameCheck::kNoRelease ? "Notes need a connection." : "No release notes yet.";
+  else *none = !known && c.kind != GameCheck::kNoRelease && !no_downloads(i) ? "Notes need a connection." : "No release notes yet.";
   return show;
 }
 
@@ -1721,7 +1722,7 @@ void Launcher::start_games_check() {
   }
   std::vector<core::Newest::Ask> asks;
   for (int i = 0; i < upgrades::update::game_count(); ++i)
-    if (!games_[i].beside) asks.push_back({i, tag_of(i), !removed_away(i)});
+    if (!games_[i].beside) asks.push_back({i, tag_of(i), !removed_away(i) && !no_downloads(i)});
   checks_.ask(std::move(asks), [](int i, const std::string& tag) { return sdlfe::games::check(upgrades::update::game_at(i), tag); });
 }
 
@@ -1969,7 +1970,8 @@ void Launcher::take_games_check() {
   const bool was = checks_.offline();
   if (!checks_.take([this](int i) { return tag_of(i); }, [this](int i, const upgrades::update::GameCheck& c) {
         keep_notes(i, c.notes, c.from_catalog);
-        std::printf("mw3: launcher: games: %s: %s\n", upgrades::update::game_info(upgrades::update::game_at(i)).key, c.words.c_str());
+        std::printf("mw3: launcher: games: %s: %s\n", upgrades::update::game_info(upgrades::update::game_at(i)).key,
+                    no_downloads(i) ? "not asked: its kept entry is not signed" : c.words.c_str());
       }))
     return;
   if (checks_.offline() != was) std::printf("mw3: launcher: %s\n", was ? "online again: every game listed" : "offline: only the installed games listed");
@@ -4308,7 +4310,8 @@ void Launcher::layout() {
           return fs::path(f).make_preferred().string();
         };
         const bool update = !game_bin(i).empty() && c.kind == GC::kNewer;
-        const std::string waiting = update ? " Update " + upgrades::update::game_version(c.release.tag) + " is ready." : std::string(", up to date.");
+        const std::string waiting = update ? " Update " + upgrades::update::game_version(c.release.tag) + " is ready."
+                                    : no_downloads(i) ? std::string(". No updates: it is no longer in the games list.") : std::string(", up to date.");
         if (games_[i].source == kBeside) {
           state = sentence(ver(REKIT_LAUNCHER_VERSION) + "part of this package."), at = fs::path(folder_of(game_bin(i))).parent_path().string();
         } else if (games_[i].source == kOwnCopy) {
@@ -4323,6 +4326,7 @@ void Launcher::layout() {
           at = "Linked: " + folder_of(games_[i].linked);
         } else {
           state = c.kind == GC::kNewer ? "Not installed. Version " + upgrades::update::game_version(c.release.tag) + " is on GitHub."
+                                       : no_downloads(i)        ? std::string("Not installed. It is no longer in the games list.")
                                        : c.kind == GC::kAsking  ? std::string("Not installed. Checking GitHub for the newest version...")
                                        : c.kind == GC::kFailed  ? std::string("Not installed. GitHub can't be reached right now.")
                                        : c.kind == GC::kNoRelease ? std::string("Not installed. No download for this computer yet.")

@@ -1,7 +1,8 @@
 // The games list (docs/plan-launcher-core.md, 1.1): which ones may be put in use, and the one in use.
 //
 // Only a UsableCatalog can be put in use, and it is made of three things: the launcher's own list, lists whose signature
-// checked, and the entries kept for games still here. Nothing else makes one, so an unchecked list does not compile.
+// checked, and the entries kept for games still here (without their downloads when unsigned). Nothing else makes one, so
+// an unchecked list does not compile.
 #pragma once
 #include <atomic>
 #include <memory>
@@ -70,15 +71,19 @@ class FetchedList {
   rekit::Catalog c_;
 };
 
-// The one exception: what puts a game in use that no signature vouches for. A game on this computer that later lists
-// dropped keeps its last entry from <cache>/kept/<key>.json, where its text was saved without its signature.
+// The last entry of a game on this computer that later lists dropped, from the list kept for it (<cache>/kept/<key>.json
+// and .sig; BT-230). Each is nothing when the list names no such game.
 class KeptEntry {
  public:
-  // Nothing when it can't be read (`why`) or lists no such game.
-  static std::optional<KeptEntry> from_disk_without_a_signature(const std::string& key, const std::string& text, const ListRules& r,
-                                                                std::vector<std::string>* ignored, std::string* why);
+  static std::optional<KeptEntry> from(const FetchedList& l, const std::string& key);
+  // The list's signature isn't good: saved without one by an earlier launcher, by a key since revoked, or changed.
+  // The game is still shown, played and uninstalled, but its entry comes without all that names something to fetch, and
+  // as one removed from the list (not shown once it is gone from here). `why`: the text is no list.
+  static std::optional<KeptEntry> without_downloads(const std::string& key, const std::string& text, const ListRules& r,
+                                                    std::vector<std::string>* ignored, std::string* why);
 
  private:
+  static std::optional<KeptEntry> of(const rekit::Catalog& c, const std::string& key);
   friend class UsableCatalog;
   KeptEntry() = default;
   rekit::CatalogGame game_;

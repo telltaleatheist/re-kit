@@ -103,7 +103,7 @@ TEST(launcher_core_catalog_a_kept_entry_only_fills_a_gap) {
   std::vector<std::string> ignored;
   std::string why;
   const std::string had = list(4, {game("kite", 1, "Old Kite"), game("balloon", 0, "Balloon", "hot air"), game("theirs", 3, "Theirs", "zephyr", "someone/theirs")}, {"zephyr", "hot air"});
-  const auto kept = [&](const std::string& key, const std::string& text) { return KeptEntry::from_disk_without_a_signature(key, text, kRules, &ignored, &why); };
+  const auto kept = [&](const std::string& key, const std::string& text) { return KeptEntry::without_downloads(key, text, kRules, &ignored, &why); };
   UsableCatalog c(own());
   const auto balloon = kept("balloon", had);
   EXPECT(balloon && c.put_back(*balloon) && !c.put_back(*balloon));
@@ -115,6 +115,42 @@ TEST(launcher_core_catalog_a_kept_entry_only_fills_a_gap) {
   EXPECT(!kept("theirs", had) && why.empty() && ignored.size() == 1);
   EXPECT(!kept("plane", had) && why.empty());
   EXPECT(!kept("balloon", "{}") && !why.empty());
+}
+
+// BT-230: signed, a kept entry is whole; without a good signature its game stays and nothing can be fetched for it.
+TEST(launcher_core_catalog_an_unsigned_kept_entry_has_no_downloads) {
+  std::string entry = game("balloon", 0, "Balloon");
+  const std::string sum(64, 'a');
+  const std::string source = "[{\"url\": \"https://example.invalid/b.zip\", \"sha256\": \"" + sum + "\", \"size\": 5, \"name\": \"b.zip\", \"note\": \"n\"}]";
+  entry.insert(entry.size() - 1, ", \"files\": {\"windows\": \"B-{version}.zip\", \"mac\": \"B-{version}.dmg\", \"linux\": \"B-{version}.AppImage\", \"windows_setup\": \"B-Setup-{version}.exe\"}, "
+               "\"original\": " + source + ", \"compact\": " + source + ", \"credit\": \"By a friend\", \"credit_url\": \"https://example.invalid/\", \"latest\": {\"tag\": \"balloon-v2.0.0\", "
+               "\"files\": [{\"name\": \"B-2.0.0.zip\", \"size\": 5, \"sha256\": \"" + sum + "\"}]}");
+  const std::string had = list(4, {entry});
+  std::vector<std::string> ignored;
+  std::string why;
+  const auto whole = KeptEntry::from(fetched(had), "balloon");
+  const auto bare = KeptEntry::without_downloads("balloon", had, kRules, &ignored, &why);
+  EXPECT(whole && bare && ignored.empty() && !KeptEntry::from(fetched(had), "plane"));
+  UsableCatalog a(own()), b(own());
+  EXPECT(a.put_back(*whole) && b.put_back(*bare));
+  const auto names_something = [](const CatalogGame& g) {
+    std::string s = g.repo + g.windows_setup + g.credit_url + g.latest.tag;
+    for (int p = 0; p < 3; ++p) s += g.asset[p] + g.file[p];
+    for (const auto& o : g.original) s += o.url;
+    for (const auto& o : g.compact) s += o.url;
+    return !s.empty() || !g.latest.files.empty();
+  };
+  const CatalogGame &w = a.catalog().games[0], &n = b.catalog().games[0];
+  EXPECT(w.repo == "balloon" && !w.windows_setup.empty() && !w.credit_url.empty() && w.latest.files.size() == 1 && w.original.size() == 1 && w.compact.size() == 1 && !w.file[0].empty());
+  EXPECT(w.state == CatalogGame::kReleased && !upgrades::update::no_downloads(w));
+  EXPECT(!names_something(n) && upgrades::update::no_downloads(n) && n.state == CatalogGame::kRemoved);
+  EXPECT(n.key == w.key && n.name == w.name && n.program == w.program && n.tag_prefix == w.tag_prefix);  // what plays and uninstalls it
+
+  // A later list without it leaves it so; one that names it again gives it back whole.
+  CatalogInUse use;
+  EXPECT(use.start(b, {"kite", "glider"}) && use.replace(UsableCatalog(own(), fetched(list(6, {}))), {"kite", "glider"}));
+  EXPECT(use.now()->by_game.size() == 3 && !names_something(*use.now()->by_game[2]) && std::string(use.now()->info[2].repo).empty());
+  EXPECT(use.replace(UsableCatalog(own(), fetched(list(7, {entry}))), {"kite", "glider"}) && std::string(use.now()->info[2].repo) == "balloon");
 }
 
 TEST(launcher_core_catalog_a_list_is_taken_by_its_revision) {
