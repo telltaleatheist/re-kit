@@ -19,8 +19,61 @@
   };
   const put = parts => (state = {...state, ...parts}, tell("change", Object.keys(parts)));
 
+  // Keys, mouse and controller (docs/plan-launcher-pages.md, 2.7). The page hears of a move or a press first, and has done
+  // it itself when it returns true; else the focus goes to the nearest thing that way, by the rule the launcher always had.
+  const kThings = "button, a[href], input, select, textarea, [tabindex]:not([tabindex='-1'])";
+  const things = () => [...document.querySelectorAll(kThings)].filter(e => !e.disabled && !e.closest("[inert]") && e.checkVisibility({visibilityProperty: true}));
+  const step = by => {
+    const all = things(), at = all.indexOf(document.activeElement);
+    if (all.length) all[at < 0 ? (by > 0 ? 0 : all.length - 1) : (at + by + all.length) % all.length].focus();
+  };
+  const move = (way, again) => {
+    if (tell("move", way)) return;
+    const all = things(), from = document.activeElement, back = way === "up" || way === "left", across = way === "up" || way === "down";
+    if (!all.includes(from)) return step(back ? -1 : 1);
+    const middle = e => { const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; };
+    const [x, y] = middle(from);
+    let best = null, least = Infinity;
+    for (const e of all) {
+      if (e === from) continue;
+      const [ex, ey] = middle(e), along = (across ? ey - y : ex - x) * (back ? -1 : 1), aside = Math.abs(across ? ex - x : ey - y);
+      if (along < 1 || aside > along) continue;  // within 45 degrees of the way pressed
+      if (along + 2 * aside < least) least = along + 2 * aside, best = e;
+    }
+    if (best) best.focus();
+    else if (!again) step(back ? -1 : 1);  // held: it stops at the last one
+  };
+  const press = () => { if (!tell("press") && things().includes(document.activeElement)) document.activeElement.click(); };
+  const scroll = by => {
+    let e = document.activeElement;
+    while (e && !(e.scrollHeight > e.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(e).overflowY))) e = e.parentElement;
+    (e || document.scrollingElement).scrollBy({top: by});
+  };
+  let using = "";
+  const touched = what => { if (using !== what) using = what, send(`using ${what}`); };
+  const pad = (name, again) => {
+    using = "controller";  // the launcher knows: it read it
+    const does = {press, back: () => tell("back"), tab_left: () => tell("tab", -1), tab_right: () => tell("tab", 1), more: () => tell("more"), extra: () => tell("extra"),
+                  scroll_up: () => scroll(-60), scroll_down: () => scroll(60)}[name];
+    does ? does() : move(name, again);
+  };
+  addEventListener("mousemove", e => (e.movementX || e.movementY) && touched("mouse"), true);
+  addEventListener("mousedown", () => touched("mouse"), true);
+  addEventListener("keydown", e => {
+    touched("keys");
+    if (e.defaultPrevented) return;
+    const at = document.activeElement, field = at.isContentEditable || at.matches("textarea, select, input:not([type=button], [type=checkbox], [type=radio], [type=submit])");
+    if (field && e.key !== "Escape") return;  // a field's keys are its own
+    const way = {ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right"}[e.key];
+    const does = way ? () => move(way, e.repeat) : e.ctrlKey ? {PageUp: () => tell("tab", -1), PageDown: () => tell("tab", 1)}[e.key]
+      : {Escape: () => e.repeat || tell("back"), F1: () => e.repeat || tell("more"), F2: () => e.repeat || tell("extra")}[e.key];
+    if (does) return does(), e.preventDefault();
+    if ((e.key === "Enter" || e.key === " ") && (e.repeat || tell("press"))) e.preventDefault();  // else the button's own click
+  });
+
   let asking = false;
   const take = message => {
+    if (message.input) return pad(message.input, message.again);
     if (message.event) return tell(message.event, message.data);
     if (message.all) return at = message.n, put(message.all);
     if (message.n === at + 1) return at = message.n, put(message.parts);

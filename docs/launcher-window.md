@@ -34,7 +34,7 @@ for (;;) { window.wait(ms); window.tick(); /* its own work */ }
   turns once in three seconds of `wait(3000)`.
 - **On the Mac** Chromium's own work is done inside `wait()`. Chromium says when it has some, and a timer does it, also
   while a menu is open or the window is being sized. It doesn't always say when it stops with work left over, so the
-  timer also comes 30 times a second: about 1% of one processor when nothing moves.
+  timer also comes 30 times a second (once a second while the page is away): about 1% of one processor when nothing moves.
 
 ## The lines
 
@@ -48,6 +48,8 @@ for (;;) { window.wait(ms); window.tick(); /* its own work */ }
 | `begin` | every part has been given: open the page |
 | `answer <id> <JSON>`, `event <name> <JSON>` | to the page |
 | `ask <n> <question>`, `unask <n>` | a question over the page; taken back |
+| `input <name> <again>` | the controller: `up`, `down`, `left`, `right`, `press`, `back`, `tab_left`, `tab_right`, `more`, `extra`, `scroll_up`, `scroll_down`; `again`: it is held |
+| `rest <true or false>` | a game runs |
 | `front`, `close` | |
 
 | To the launcher | |
@@ -57,6 +59,9 @@ for (;;) { window.wait(ms); window.tick(); /* its own work */ }
 | `error <words>` | the page's mistake, or what it was refused |
 | `answered <n> <choice>` | the question's answer; no choice: it couldn't be shown |
 | `dropped <JSON>`, `front <true or false>`, `close` | the player |
+| `using <keys or mouse>` | what was touched last, when it changes |
+| `handle <number>` | the system's own handle of the window, for a file window to be over |
+| `drawn` | the page has drawn for the first time |
 | `failed <code> <words>` | it can't go on |
 | `log <words>` | |
 
@@ -84,7 +89,7 @@ A test build has `test` both ways (`cef/test_tool.h`). A package must be built w
 - A window that failed is ended at once. One that is well gets 3 seconds to close.
 
 `failed` is one of: `missing` (a file of it isn't there), `version`, `no_answer`, `ended`, `sandbox`, `start`, `pages`
-(no `page.json`, one that can't be read, or for another interface), `protocol`, `stuck`.
+(no `page.json`, one that can't be read, or for another interface), `graphics`, `last_time` (both below), `protocol`, `stuck`.
 
 ## What a page can't do
 
@@ -121,6 +126,53 @@ What a player and a launcher's stylesheet can expect is in plan-launcher-pages.m
 - **What a style can break without being caught:** words in the color of what is behind them.
 
 A question's stylesheet can use only fonts and pictures of its launcher's own folder.
+
+## Mouse, keys and controller
+
+What a page is told is in plan-launcher-pages.md, 2.5 and 2.7. Keys are the page's, read by `base/page.js`. A controller is
+read by the launcher: `sdlfe::PadInput` (`launcher/src/frontend/sdl/pad_input.h`) turns SDL's events into `Window::input`'s
+words, A and B by the kit's `pad_press()`, with the repeat the launcher always had. An open question gets them, and the page
+doesn't. `listen(false)` while a game starts, a file window is open or the window isn't in front.
+
+## While a game runs
+
+`window.rest(true)`: the page is closed and its last picture stays in the window. It comes back, with all that changed
+meanwhile, when the window comes to the front, is pressed, or gets a controller's press (which does nothing else) or a
+question. That takes 0.1 to 0.2 seconds. After a look it goes again 5 seconds after the player has left the window, and
+under a question only when that is answered and the window left. `rest(false)` when the game has ended.
+
+Measured with a page that never keeps still, all of Chromium's processes together, on the Mac with the launcher's own:
+
+| | Shown | Window only hidden | Page closed, picture kept |
+|---|---|---|---|
+| Mac (no visible window) | 173 MB, 24% of one processor | 166 MB, 1% | 117 MB, 1% |
+| Windows (no visible window) | 94 MB, 37% | 94 MB, 1% | 65 MB, 2% |
+| Linux (a real window) | 379 MB, 29% | 376 MB, 0% | 329 MB, 0% |
+
+The systems count memory differently, so compare along a row: the Mac's footprint, Windows' private bytes, Linux' share of
+all that is mapped. Below 3% the processor time is the measuring's own noise. All were drawn without a graphics card: that
+costs more processor time than with one, and the memory a card's driver takes isn't in it.
+
+What stays is Chromium itself. Only ending the window's program gives that back; on the Mac there is none to end.
+
+A page behind another program's window is slowed down by Chromium on Windows and the Mac, as in a browser. Slice 3 had
+switched that off for the questions' sake (`disable-backgrounding-occluded-windows`). It is on again: Chromium stops
+drawing a page that is covered whole, so the box over it leaves one line of pixels at the bottom free.
+
+## When the graphics process can't run
+
+Chromium starts it again when it fails, first with the graphics card, then without. After the last try it ends the program
+it is in: on the Mac that is the launcher. So the window counts the tries (`GraphicsTries` in lines.h) and gives up before
+the last: `failed graphics`. On the Mac Chromium is then left as it is, its work stopped, and the launcher goes on. A new
+window needs a new start of the launcher.
+
+Should the launcher end with its window all the same, a file says so: `window-opening` in `Options.data`, there from
+`open()` until the page has drawn. Found at the next start, `open()` is refused once with `failed last_time`.
+
+For both, and any other `failed`, `sdlfe::window_failed` and `ask_plainly` (`launcher/src/frontend/sdl/plain_box.h`) ask in
+the system's own box: UPDATE, TRY AGAIN or QUIT. It needs no Chromium, so an update can put it right.
+
+A page that hangs is ended after Chromium's 15 seconds with a key or click unanswered, and loaded again.
 
 ## Dropped files
 
@@ -161,16 +213,19 @@ Chromium's processes. Started by hand, the window program says what it is and en
 
 ## Open
 
-- **A graphics process that can't run, on the Mac:** Chromium then ends the program it is in, which is the launcher. No
-  release before that has an answer.
-- **Memory given back while a game runs:** to be measured both ways, the page closed with its last picture kept, and the
-  window only hidden.
+- **The launcher doesn't use any of this yet.** Its update without a window has to be joined to `ask_plainly`, and a second
+  start has to call `front()` in the first.
+- **A real graphics driver that fails** hasn't been seen: the test ends the graphics process again and again instead, and
+  the order of tries with a card is from one run on the Mac.
 - **Never seen yet:** the visible window on the Mac and on Windows, with a question over the page (does the page show
-  through, are the keys the question's) and a file dropped on it; and the Ubuntu command on a real Ubuntu.
+  through, are the keys the question's), a file dropped on it and the picture kept while a game runs; and the Ubuntu command on a real Ubuntu.
 
 ## Tests
 
 `rekit_window_tests` (built with `-DREKIT_WINDOW=ON -DCEF_ROOT=<CEF>`; on the Mac also the target `rekit_window_tests_app`).
 Hidden and silent, without the graphics card, each test in a process of its own. `REKIT_TEST=a,b` picks some.
 `REKIT_WINDOW_PICTURES=<folder>` saves pictures of the questions.
-`window_shown` opens the real window, with a question over it and files dragged from another program, and only on a screen given to it: `REKIT_WINDOW_TEST_SCREEN=:97`, an Xvfb's.
+`window_shown` opens the real window, with a question over it and files dragged from another program, and only on a screen
+given to it: `REKIT_WINDOW_TEST_SCREEN=:97`, an Xvfb's. With one, `window_rests` and `window_without_graphics` use a real window
+too, and need it: in slice 3 a question's browser stayed behind after its answer, which no hidden run could show.
+`window_controller_words` and `window_plain_box` are there when the build has SDL, with virtual controllers alone.

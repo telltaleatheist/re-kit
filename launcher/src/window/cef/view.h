@@ -35,6 +35,8 @@ class View : public CefClient,
   void show();  // the first page is drawn
   void come_to_front();
   void close();
+  void rest();  // the page is closed; the window stays, with the page's last picture
+  void back();
   void covered(bool yes);  // something is over it: the keyboard isn't its own
   void focus();            // the keyboard is its own
   void sized();            // the window was: what is over it follows
@@ -88,12 +90,16 @@ class View : public CefClient,
 
   void OnAfterCreated(CefRefPtr<CefBrowser> b) override;
   void OnBeforeClose(CefRefPtr<CefBrowser> b) override;
+  // The page takes no key or click for 15 seconds: its process is ended, and it is loaded again.
+  bool OnRenderProcessUnresponsive(CefRefPtr<CefBrowser>, CefRefPtr<CefUnresponsiveProcessCallback> callback) override;
   void OnRenderProcessTerminated(CefRefPtr<CefBrowser>, TerminationStatus, int code, const CefString& text) override;
 
   void GetViewRect(CefRefPtr<CefBrowser>, CefRect& r) override { r.Set(0, 0, host_->width(), host_->height()); }
   void OnPaint(CefRefPtr<CefBrowser>, PaintElementType, const RectList&, const void*, int, int) override;
 
  private:
+  void put_page();  // a browser into the window
+  void picture(const std::string& png);  // instead of it
   bool own(const std::string& url) const { return url.rfind(site_, 0) == 0; }
 
   Host* const host_;
@@ -106,6 +112,9 @@ class View : public CefClient,
   CefRefPtr<CefBrowserView> view_;
   CefRefPtr<CefWindow> window_;
   CefRefPtr<CefOverlayController> overlay_;
+  CefRefPtr<CefView> picture_;
+  CefRefPtr<CefRegistration> taking_;  // of the picture
+  bool away_ = false;
   bool closing_ = false;
   Pixels pixels_;
   std::vector<double> ended_;  // when its page's process ended

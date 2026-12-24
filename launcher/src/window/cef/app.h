@@ -1,9 +1,13 @@
 #pragma once
 // CEF's application object, the same class in every process: Chromium's settings and switches, the pages' addresses, and
 // in the page's process what a page has and hasn't.
+#include <cstdlib>
 #include <functional>
 
+#include "include/base/cef_callback.h"
 #include "include/cef_app.h"
+#include "include/cef_task.h"
+#include "include/wrapper/cef_closure_task.h"
 #include "window/cef/host.h"
 
 namespace rekit::window {
@@ -24,6 +28,12 @@ class App : public CefApp, public CefBrowserProcessHandler, public CefRenderProc
   void OnContextInitialized() override;
   void OnScheduleMessagePumpWork(int64_t ms) override {
     if (on_work) on_work(ms);
+  }
+  void OnBeforeChildProcessLaunch(CefRefPtr<CefCommandLine> line) override {
+    if (!host_ || line->GetSwitchValue("type") != "gpu-process") return;
+    CefPostTask(TID_UI, base::BindOnce([](int failed) {
+      if (Host::get()) Host::get()->graphics(failed);
+    }, std::atoi(line->GetSwitchValue("gpu-recent-crash-count").ToString().c_str())));
   }
   bool OnAlreadyRunningAppRelaunch(CefRefPtr<CefCommandLine>, const CefString&) override { return true; }
 

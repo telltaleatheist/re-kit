@@ -71,7 +71,10 @@ class ProgramLink : public Link {
     return true;
   }
 
-  bool send(std::string line, const std::string& key) override { return out_.push(std::move(line) + "\n", key); }
+  bool send(std::string line, const std::string& key) override {
+    if (key == "front") AllowSetForegroundWindow(GetProcessId(process_));  // Windows lets only the program in front hand that on
+    return out_.push(std::move(line) + "\n", key);
+  }
   void wait(int ms) override { in_->wait(ms); }
 
  private:

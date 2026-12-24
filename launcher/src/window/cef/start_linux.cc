@@ -76,6 +76,7 @@ int main(int argc, char** argv) {
   CefRefPtr<App> app = new App(&host);
   app->settings(&settings, !refused.empty());
   char* only[] = {argv[0], nullptr};
+  host.on_broken = [] { _exit(1); };
   if (!CefInitialize(CefMainArgs(1, only), settings, app, nullptr)) return Host::failed("start", "Chromium didn't start (" + std::to_string(CefGetExitCode()) + ")"), 1;
   host.on_gone = [] { CefQuitMessageLoop(); };
   host.started();

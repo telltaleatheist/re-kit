@@ -8,6 +8,7 @@
 #include <fstream>
 #include <iterator>
 #include <mutex>
+#include <sstream>
 #include <thread>
 
 #if defined(_WIN32)
@@ -15,6 +16,7 @@
 #include <winsock2.h>
 #include <windows.h>
 #include <process.h>
+#include <psapi.h>
 #include <tlhelp32.h>
 #include <winternl.h>
 #else
@@ -29,6 +31,7 @@ extern char** environ;
 #endif
 #if defined(__APPLE__)
 #include <libproc.h>
+#include <mach/mach_time.h>
 #include <mach-o/dyld.h>
 #include <sys/clonefile.h>
 #include <sys/sysctl.h>
@@ -133,7 +136,8 @@ std::vector<Process> processes_of(const std::string& window_program) {
       ULONG got = 0;
       const bool line = query(p, 60 /* ProcessCommandLineInformation */, b.data(), static_cast<ULONG>(b.size()), &got) >= 0;
       const UNICODE_STRING* s = reinterpret_cast<const UNICODE_STRING*>(b.data());
-      out.push_back({static_cast<long>(e.th32ProcessID), line && std::wstring(s->Buffer, s->Length / 2).find(L"--type=renderer") != std::wstring::npos});
+      const std::wstring words = line ? std::wstring(s->Buffer, s->Length / 2) : std::wstring();
+      out.push_back({static_cast<long>(e.th32ProcessID), words.find(L"--type=renderer") != std::wstring::npos, words.find(L"--type=gpu-process") != std::wstring::npos});
     }
     CloseHandle(p);
   }
@@ -148,7 +152,8 @@ std::vector<Process> processes_of(const std::string& window_program) {
     std::vector<char> b(1 << 18);
     size_t n = b.size();
     if (sysctl(want, 3, b.data(), &n, nullptr, 0)) n = 0;
-    out.push_back({p, std::string(b.data(), n).find("--type=renderer") != std::string::npos});
+    const std::string words(b.data(), n);
+    out.push_back({p, words.find("--type=renderer") != std::string::npos, words.find("--type=gpu-process") != std::string::npos});
   }
 #else
   for (const fs::directory_entry& d : fs::directory_iterator("/proc", ec)) {
@@ -158,10 +163,45 @@ std::vector<Process> processes_of(const std::string& window_program) {
     if (ec || exe.rfind(folder.string() + "/", 0) != 0) continue;
     std::ifstream in(d.path() / "cmdline", std::ios::binary);
     const std::string line((std::istreambuf_iterator<char>(in)), {});
-    out.push_back({pid, line.find("--type=renderer") != std::string::npos});
+    out.push_back({pid, line.find("--type=renderer") != std::string::npos, line.find("--type=gpu-process") != std::string::npos});
   }
 #endif
   return out;
+}
+
+Used used_by(const std::vector<Process>& all) {
+  Used u;
+  for (const Process& one : all) {
+#if defined(_WIN32)
+    const HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, FALSE, static_cast<DWORD>(one.pid));
+    if (!p) continue;
+    PROCESS_MEMORY_COUNTERS_EX m{};
+    FILETIME made, ended, kernel, user;
+    if (GetProcessMemoryInfo(p, reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&m), sizeof m)) u.megabytes += static_cast<double>(m.PrivateUsage) / 1048576;
+    if (GetProcessTimes(p, &made, &ended, &kernel, &user)) u.seconds += static_cast<double>(kernel.dwLowDateTime + static_cast<uint64_t>(user.dwLowDateTime)) / 1e7;
+    CloseHandle(p);
+#elif defined(__APPLE__)
+    rusage_info_v4 r{};
+    static const double tick = [] { mach_timebase_info_data_t t; mach_timebase_info(&t); return static_cast<double>(t.numer) / t.denom / 1e9; }();
+    if (proc_pid_rusage(static_cast<pid_t>(one.pid), RUSAGE_INFO_V4, reinterpret_cast<rusage_info_t*>(&r))) continue;
+    u.megabytes += static_cast<double>(r.ri_phys_footprint) / 1048576, u.seconds += static_cast<double>(r.ri_user_time + r.ri_system_time) * tick;
+#else
+    const std::string of = "/proc/" + std::to_string(one.pid);
+    std::ifstream in(of + "/smaps_rollup"), stat(of + "/stat");
+    for (std::string l; std::getline(in, l);)
+      if (l.rfind("Pss:", 0) == 0) u.megabytes += std::atof(l.c_str() + 4) / 1024;
+    std::string l;
+    std::getline(stat, l);
+    l = l.substr(std::min(l.size(), l.rfind(')') + 1));  // from the third field on
+    std::istringstream fields(l);
+    std::string skip;
+    double user = 0, kernel = 0;
+    for (int i = 3; i < 14; ++i) fields >> skip;
+    fields >> user >> kernel;
+    u.seconds += (user + kernel) / static_cast<double>(sysconf(_SC_CLK_TCK));
+#endif
+  }
+  return u;
 }
 
 void end_process(long pid) {

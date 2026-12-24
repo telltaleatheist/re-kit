@@ -50,6 +50,9 @@ class Host : public CefMessageRouterBrowserSide::Handler {
   void opened() { ++browsers_; }
   void closed();  // a browser
   std::function<void()> on_gone;
+  bool resting() const { return resting_; }
+  void graphics(int failed);          // Chromium starts its graphics process, which has failed so often lately
+  std::function<void()> on_broken;    // the next one that fails would end the program: Chromium has to stop now
 
   // any thread
   static void say(std::string line);
@@ -62,6 +65,7 @@ class Host : public CefMessageRouterBrowserSide::Handler {
   void front(bool yes);
   void ready(bool over);  // it has been drawn
   void sized();
+  void look();  // the player looks at the window
   CefRefPtr<View> view() const;
   Over* over() const { return over_.get(); }
   int width() const { return size_[0] ? size_[0] : o_.width; }  // a hidden run's
@@ -76,6 +80,8 @@ class Host : public CefMessageRouterBrowserSide::Handler {
   void flush();
   void put_over(const std::string& json, std::function<void(const std::string& answer)> then);
   void take_over();
+  void rest(bool yes);
+  void try_rest();
   void files_over(const std::vector<std::string>& files);
   void later();
   bool too_much();
@@ -94,6 +100,9 @@ class Host : public CefMessageRouterBrowserSide::Handler {
   int next_action_ = 0, lose_ = 0, lately_ = 0;
   double since_ = 0;
   bool posted_ = false, ending_ = false, told_much_ = false;
+  bool front_ = false, rest_ = false, resting_ = false;  // a game runs; the page is away
+  int ready_ = 0;
+  GraphicsTries graphics_;
   std::unique_ptr<TestTool> test_;
 };
 

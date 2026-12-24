@@ -81,6 +81,7 @@ int run(void* sandbox) {
   CefSettings settings;
   CefRefPtr<App> app = new App(&host);
   app->settings(&settings);
+  host.on_broken = [] { TerminateProcess(GetCurrentProcess(), 1); };
   if (!CefInitialize(args, settings, app, sandbox)) return Host::failed("start", "Chromium didn't start (" + std::to_string(CefGetExitCode()) + ")"), 1;
   Host::log("Chromium's sandbox: on");
   host.on_gone = [] { CefQuitMessageLoop(); };

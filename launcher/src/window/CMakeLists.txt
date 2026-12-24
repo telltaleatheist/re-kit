@@ -121,6 +121,10 @@ if(PROJECT_IS_TOP_LEVEL AND REKIT_WINDOW_TEST)
     target_link_libraries(rekit_window_tests PRIVATE ws2_32)
   endif()
   target_compile_definitions(rekit_window_tests PRIVATE REKIT_SOURCE_DIR="${HERE}/../../.." REKIT_TEST_TMP_ROOT="${CMAKE_BINARY_DIR}" REKIT_WINDOW_DIR="${REKIT_WINDOW_DIR}" REKIT_WINDOW_CHROMIUM="${REKIT_WINDOW_CHROMIUM}")
+  if(TARGET rekit_sdl)  # controllers, and the box for a launcher without its window
+    target_sources(rekit_window_tests PRIVATE ${T}/window/test_window_sdl.cpp ${HERE}/../frontend/sdl/pad_input.cpp ${HERE}/../frontend/sdl/plain_box.cpp)
+    target_link_libraries(rekit_window_tests PRIVATE rekit_sdl)
+  endif()
   add_dependencies(rekit_window_tests rekit_window_files)
   if(APPLE)  # Chromium wants to be in an app: the tests are one
     set(APP ${CMAKE_BINARY_DIR}/rekit_window_tests.app/Contents)

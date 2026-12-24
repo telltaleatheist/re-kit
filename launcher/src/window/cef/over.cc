@@ -24,7 +24,8 @@ Over::Over(Host* host, Done done) : host_(host), done_(std::move(done)) {
 
 Over::~Over() { view_->on_dead = nullptr, view_->close(); }
 
-bool Over::OnQuery(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, int64_t, const CefString& request, bool, CefRefPtr<Callback> callback) {
+bool Over::OnQuery(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, int64_t, const CefString& request, bool persistent, CefRefPtr<Callback> callback) {
+  if (persistent) return ear_ = callback, true;
   const std::string all = request;
   std::string_view rest = all;
   const std::string_view what = word(&rest);

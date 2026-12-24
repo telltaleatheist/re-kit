@@ -38,15 +38,17 @@
   const early = () => !shown || performance.now() - shown < 400;
   const answer = id => answered || early() || (answered = true, send(`answer ${id}`));
   for (const b of buttons) b.addEventListener("click", () => answer(b.dataset.choice));
+  const move = by => (buttons[Math.min(Math.max(buttons.indexOf(document.activeElement) + by, 0), buttons.length - 1)] || first)?.focus();
+  const page = by => text.scrollHeight > text.clientHeight + 1 && (text.scrollBy({top: by * text.clientHeight * .8}), true);  // false: nothing to scroll
   addEventListener("keydown", e => {
-    const at = buttons.indexOf(document.activeElement), long = text.scrollHeight > text.clientHeight + 1;
-    const move = by => (buttons[Math.min(Math.max(at + by, 0), buttons.length - 1)] || first)?.focus();
-    const page = by => text.scrollBy({top: by * text.clientHeight * .8});
-    const does = {ArrowLeft: () => move(-1), ArrowRight: () => move(1), ArrowUp: () => long ? page(-.3) : move(-1), ArrowDown: () => long ? page(.3) : move(1),
+    const does = {ArrowLeft: () => move(-1), ArrowRight: () => move(1), ArrowUp: () => page(-.3) || move(-1), ArrowDown: () => page(.3) || move(1),
                   PageUp: () => page(-1), PageDown: () => page(1), Escape: () => q.drop ? send("answer leave") : e.repeat || answer(q.back)}[e.key];
     if (does) does();
     if (does || (e.repeat && ["Enter", " "].includes(e.key))) e.preventDefault();
   });
+  const pad = name => ({left: () => move(-1), right: () => move(1), up: () => page(-.3) || move(-1), down: () => page(.3) || move(1), press: () => document.activeElement.click?.(),
+                        back: () => q.drop ? send("answer leave") : answer(q.back), scroll_up: () => page(-.2), scroll_down: () => page(.2)}[name] || (() => {}))();
+  window.launcherQuery({request: "listen", persistent: true, onSuccess: pad, onFailure() {}});
   if (q.drop) {
     ask.dataset.drop = "";
     // A drag can be over before the box is there to hear of it: none in two seconds, or a mouse that moves by itself.

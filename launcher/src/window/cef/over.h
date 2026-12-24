@@ -18,6 +18,7 @@ class Over : public CefMessageRouterBrowserSide::Handler {
   ~Over() override;  // it is taken away, answered or not
 
   CefRefPtr<View> view() const { return view_; }
+  void input(const std::string& name) { if (ear_) ear_->Success(name); }  // a controller's press
   bool OnQuery(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, int64_t, const CefString& request, bool persistent, CefRefPtr<Callback> callback) override;
 
  private:
@@ -26,6 +27,7 @@ class Over : public CefMessageRouterBrowserSide::Handler {
   Host* const host_;
   Done done_;
   CefRefPtr<View> view_;
+  CefRefPtr<Callback> ear_;
   bool drawn_ = false;
 };
 

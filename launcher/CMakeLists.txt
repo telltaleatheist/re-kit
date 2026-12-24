@@ -36,6 +36,8 @@ add_library(rekit_launcher STATIC
   src/frontend/sdl/settings_list.cpp
   src/frontend/sdl/launcher_folder.cpp
   src/frontend/sdl/launcher_pins.cpp
+  src/frontend/sdl/pad_input.cpp
+  src/frontend/sdl/plain_box.cpp
   src/frontend/sdl/launcher_pick_start.cpp
   src/frontend/sdl/sdl_update.cpp
   src/frontend/sdl/sdl_games.cpp

@@ -582,8 +582,8 @@ The base's script gives a page all three, so a page only needs ordinary `<button
     same release, or the launcher and the games would disagree.
   - It can't be right for a Nintendo-style controller switched to its Xbox mode: it says it is an Xbox one.
 - `input.using` changes with the last thing touched, and `input.hints` has the names on the player's own controller.
-- The C++ reads the controller and passes it on only while the window is in front, no game is starting, no file window
-  or question is open. The browser's own gamepad access is off, so there is one path.
+- The C++ reads the controller and passes it on only while the window is in front, no game is starting and no file window
+  is open. While a question is open it gets the presses, not the page. The browser's own gamepad access is off, so there is one path.
 - While a controller is being set up (`controls.setting_up`), its presses go to the C++ alone.
 - **Reduced motion:** the system's setting reaches a page the web's own way, CSS's `prefers-reduced-motion`. The
   questions' default style follows it too. `launcher.quiet` is something else: a page stops for that whatever is set.

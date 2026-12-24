@@ -7,10 +7,15 @@
 #include <chrono>
 #include <fstream>
 #include <iterator>
+#include <utility>
 
 #include "include/base/cef_callback.h"
+#include "include/cef_devtools_message_observer.h"
 #include "include/cef_image.h"
+#include "include/cef_parser.h"
 #include "include/cef_task.h"
+#include "include/views/cef_display.h"
+#include "include/views/cef_label_button.h"
 #include "include/wrapper/cef_closure_task.h"
 
 namespace rekit::window {
@@ -22,9 +27,9 @@ double now() { return std::chrono::duration<double>(std::chrono::steady_clock::n
 
 class WindowDelegate : public CefWindowDelegate {
  public:
-  WindowDelegate(Host* host, CefRefPtr<CefBrowserView> view) : host_(host), view_(view) {}
+  explicit WindowDelegate(Host* host) : host_(host) {}
   void OnWindowCreated(CefRefPtr<CefWindow> w) override {
-    w->AddChildView(view_);
+    host_->opened();
     w->SetTitle(host_->options().title);
     w->SetBackgroundColor(kGround);
     w->CenterWindow(CefSize(host_->options().width, host_->options().height));
@@ -32,13 +37,18 @@ class WindowDelegate : public CefWindowDelegate {
     const std::string png((std::istreambuf_iterator<char>(in)), {});
     CefRefPtr<CefImage> icon = CefImage::CreateImage();
     if (!png.empty() && icon->AddPNG(1.0f, png.data(), png.size())) w->SetWindowIcon(icon), w->SetWindowAppIcon(icon);
+    Host::say("handle " + std::to_string((unsigned long long)w->GetWindowHandle()));
   }
   void OnWindowActivationChanged(CefRefPtr<CefWindow>, bool active) override { host_->front(active); }
   void OnWindowBoundsChanged(CefRefPtr<CefWindow>, const CefRect&) override { host_->sized(); }
-  void OnWindowDestroyed(CefRefPtr<CefWindow>) override { view_ = nullptr; }
+  void OnWindowDestroyed(CefRefPtr<CefWindow>) override {
+    CefPostTask(TID_UI, base::BindOnce([] {
+      if (Host::get()) Host::get()->closed();
+    }));
+  }
   bool CanClose(CefRefPtr<CefWindow>) override {  // the launcher decides: a job may be running
     if (!host_->ending()) return Host::say("close"), false;
-    CefRefPtr<CefBrowser> b = view_ ? view_->GetBrowser() : nullptr;
+    CefRefPtr<CefBrowser> b = host_->view() ? host_->view()->browser() : nullptr;  // none: the page is away
     return !b || b->GetHost()->TryCloseBrowser();
   }
   CefSize GetPreferredSize(CefRefPtr<CefView>) override { return CefSize(host_->options().width, host_->options().height); }
@@ -52,8 +62,33 @@ class WindowDelegate : public CefWindowDelegate {
 
  private:
   Host* const host_;
-  CefRefPtr<CefBrowserView> view_;
   IMPLEMENT_REFCOUNTING(WindowDelegate);
+};
+
+// The page's last picture, while it is away: a press on it is a look at the window.
+class PictureDelegate : public CefButtonDelegate {
+ public:
+  void OnButtonPressed(CefRefPtr<CefButton>) override { Host::get()->look(); }
+
+ private:
+  IMPLEMENT_REFCOUNTING(PictureDelegate);
+};
+
+// Page.captureScreenshot's answer.
+class Taken : public CefDevToolsMessageObserver {
+ public:
+  explicit Taken(std::function<void(const std::string& png)> then) : then_(std::move(then)) {}
+  void OnDevToolsMethodResult(CefRefPtr<CefBrowser>, int, bool success, const void* result, size_t n) override {
+    CefRefPtr<CefValue> v = success ? CefParseJSON(result, n, JSON_PARSER_RFC) : nullptr;
+    CefRefPtr<CefBinaryValue> b = v && v->GetType() == VTYPE_DICTIONARY ? CefBase64Decode(v->GetDictionary()->GetString("data")) : nullptr;
+    std::string png(b ? b->GetSize() : 0, '\0');
+    if (b) b->GetData(png.data(), png.size(), 0);
+    CefPostTask(TID_UI, base::BindOnce([](std::function<void(const std::string&)> then, std::string png) { then(png); }, then_, png));
+  }
+
+ private:
+  const std::function<void(const std::string& png)> then_;
+  IMPLEMENT_REFCOUNTING(Taken);
 };
 
 class ViewDelegate : public CefBrowserViewDelegate {
@@ -73,6 +108,13 @@ View::View(Host* host, std::string site, std::string first, CefMessageRouterBrow
 }
 
 void View::open(CefRefPtr<View> under) {
+  if (over_) window_ = under->window_;
+  else if (!host_->options().hidden) window_ = CefWindow::CreateTopLevelWindow(new WindowDelegate(host_));
+  put_page();
+  if (!over_) CefPostDelayedTask(TID_UI, base::BindOnce(&View::show, this), 1500);  // a page that is slow to draw: its ground meanwhile
+}
+
+void View::put_page() {
   host_->opened();
   CefBrowserSettings s;
   s.windowless_frame_rate = 60;
@@ -87,31 +129,61 @@ void View::open(CefRefPtr<View> under) {
   }
   view_ = CefBrowserView::CreateBrowserView(this, first_, s, nullptr, nullptr, new ViewDelegate);
   if (over_) {
-    window_ = under->window_;
     overlay_ = window_->AddOverlayView(view_, CEF_DOCKING_MODE_CUSTOM, true);
     sized(), overlay_->SetVisible(true);  // the keyboard once it has drawn: before that it can't take it
     return;
   }
-  window_ = CefWindow::CreateTopLevelWindow(new WindowDelegate(host_, view_));
-  CefPostDelayedTask(TID_UI, base::BindOnce(&View::show, this), 1500);  // a page that is slow to draw: its ground meanwhile
+  window_->AddChildView(view_), window_->Layout();
+}
+
+void View::rest() {
+  if (away_) return;
+  away_ = true;
+  if (!browser_) return;  // being made: OnAfterCreated
+  if (host_->options().hidden) return static_cast<void>(browser_->GetHost()->CloseBrowser(true));
+  taking_ = browser_->GetHost()->AddDevToolsMessageObserver(new Taken([me = CefRefPtr<View>(this)](const std::string& png) { me->picture(png); }));
+  browser_->GetHost()->ExecuteDevToolsMethod(0, "Page.captureScreenshot", nullptr);
+  CefPostDelayedTask(TID_UI, base::BindOnce(&View::picture, this, std::string()), 2000);  // no picture: the ground
+}
+
+void View::picture(const std::string& png) {
+  if (!away_ || !taking_ || closing_) return;
+  taking_ = nullptr;
+  CefRefPtr<CefLabelButton> b = CefLabelButton::CreateLabelButton(new PictureDelegate, "");
+  CefRefPtr<CefImage> image = CefImage::CreateImage();
+  if (!png.empty() && image->AddPNG(window_->GetDisplay()->GetDeviceScaleFactor(), png.data(), png.size())) b->SetImage(CEF_BUTTON_STATE_NORMAL, image);
+  b->SetHorizontalAlignment(CEF_HORIZONTAL_ALIGNMENT_CENTER), b->SetInkDropEnabled(false), b->SetFocusable(false);
+  b->SetInsets(CefInsets(0, 0, 0, 0)), b->SetBackgroundColor(kGround);  // else a button's margins, white, show at its sides
+  window_->RemoveChildView(view_), view_ = nullptr;  // its browser ends with it
+  picture_ = b, window_->AddChildView(b), window_->Layout();
+}
+
+void View::back() {
+  if (!away_) return;
+  away_ = false;
+  if (std::exchange(taking_, nullptr)) return;  // it was still there
+  if (picture_) window_->RemoveChildView(picture_), picture_ = nullptr;
+  put_page();
+  if (view_) view_->RequestFocus();
 }
 
 void View::show() {
-  if (window_ && !window_->IsVisible() && !host_->ending()) window_->Show(), view_->RequestFocus();
+  if (window_ && !window_->IsVisible() && !host_->ending()) window_->Show(), view_ ? view_->RequestFocus() : void();
 }
 
 void View::come_to_front() {
   if (!window_) return;
   if (window_->IsMinimized()) window_->Restore();
-  window_->Show(), window_->Activate(), view_->RequestFocus();
+  window_->Show(), window_->Activate(), view_ ? view_->RequestFocus() : void();
 }
 
 void View::close() {
   if (closing_) return;
   closing_ = true;
   if (over_) router_->RemoveHandler(handler_), handler_ = nullptr;
-  if (overlay_) overlay_->SetVisible(false), overlay_->Destroy(), overlay_ = nullptr;  // its browser ends with it
+  if (overlay_) overlay_->SetVisible(false), overlay_->Destroy(), overlay_ = nullptr, view_ = nullptr;  // its browser ends with the last hold on the view
   else if (browser_) browser_->GetHost()->CloseBrowser(true);
+  else if (window_) window_->Close();
 }
 
 void View::covered(bool yes) {
@@ -126,10 +198,12 @@ void View::focus() {
   if (browser_) browser_->GetHost()->SetFocus(true);
 }
 
+// A line of one point is left free at the bottom. Chromium takes the view over the page for a solid one, and stops drawing
+// a page that is covered whole.
 void View::sized() {
   if (!overlay_ || !window_) return;
   const CefRect r = window_->GetClientAreaBoundsInScreen();
-  overlay_->SetBounds(CefRect(0, 0, r.width, r.height));
+  overlay_->SetBounds(CefRect(0, 0, r.width, r.height - 1));
 }
 
 bool View::OnBeforeBrowse(CefRefPtr<CefBrowser> b, CefRefPtr<CefFrame> f, CefRefPtr<CefRequest> request, bool, bool) {
@@ -191,22 +265,32 @@ bool View::OnConsoleMessage(CefRefPtr<CefBrowser>, cef_log_severity_t severity, 
 void View::OnAfterCreated(CefRefPtr<CefBrowser> b) {
   browser_ = b;
   if (host_->options().hidden) b->GetHost()->SetAudioMuted(true), b->GetHost()->SetFocus(true);  // the page's own focus: no window's
-  if (closing_) b->GetHost()->CloseBrowser(true);
-  else if (host_->ending()) close();
+  if (closing_ || away_ || host_->ending())  // not wanted any more; closed after its own calls
+    CefPostTask(TID_UI, base::BindOnce([](CefRefPtr<View> me, CefRefPtr<CefBrowser> b) {
+      if (me->closing_ || (me->away_ && me->host_->options().hidden)) b->GetHost()->CloseBrowser(true);
+      else if (me->host_->ending()) me->close();
+      else if (std::exchange(me->away_, false)) me->rest();
+    }, CefRefPtr<View>(this), b));
 }
 
 void View::OnBeforeClose(CefRefPtr<CefBrowser> b) {
   router_->OnBeforeClose(b);
-  browser_ = nullptr, window_ = nullptr, view_ = nullptr, overlay_ = nullptr;
+  if (browser_ && browser_->IsSame(b)) browser_ = nullptr;
+  if (over_ || host_->ending()) window_ = nullptr, view_ = nullptr, overlay_ = nullptr;
   CefPostTask(TID_UI, base::BindOnce([](CefRefPtr<View> me) {  // after the browser's own calls
-    if (me->handler_) me->router_->RemoveHandler(me->handler_);
+    if (me->handler_ && (me->over_ || me->host_->ending())) me->router_->RemoveHandler(me->handler_);
     me->host_->closed();
   }, CefRefPtr<View>(this)));
 }
 
+bool View::OnRenderProcessUnresponsive(CefRefPtr<CefBrowser>, CefRefPtr<CefUnresponsiveProcessCallback> callback) {
+  Host::page_error("the page hangs: its process is ended");
+  return callback->Terminate(), true;
+}
+
 void View::OnRenderProcessTerminated(CefRefPtr<CefBrowser> b, TerminationStatus, int code, const CefString& text) {
   router_->OnRenderProcessTerminated(b);
-  if (host_->ending() || closing_) return;
+  if (host_->ending() || closing_ || away_) return;
 #if !defined(OS_WIN)
   if (WIFEXITED(code)) code = WEXITSTATUS(code);  // as waitpid() has it
 #endif

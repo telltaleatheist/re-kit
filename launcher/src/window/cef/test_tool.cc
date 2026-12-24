@@ -21,7 +21,7 @@ namespace rekit::window {
 
 // "eval ID JS" -> "ID <JSON>" (or "ID threw ..."), "click ID SELECTOR" -> "ID true", "lose": the next piece of the state
 // isn't told, "ready ID" -> "ID true" once the page has drawn, "ready-over ID" once what is over it has. "at over" and
-// "at page": where the next ones go. "key ID NAME", "drag ID FILE[|FILE...]", "drop ID", "leave ID", "size ID W H", "slow ID MS",
+// "at page": where the next ones go. "hang". "key ID NAME", "drag ID FILE[|FILE...]", "drop ID", "leave ID", "hide ID true|false", "size ID W H", "slow ID MS",
 // "picture ID FILE.png": of both together. Through DevTools' own protocol in the process: no port.
 class Tool : public TestTool, public CefDevToolsMessageObserver {
  public:
@@ -30,11 +30,12 @@ class Tool : public TestTool, public CefDevToolsMessageObserver {
   void line(std::string_view l) override {
     const std::string_view what = word(&l);
     if (what == "lose") return static_cast<void>(lose(h_));
+    if (what == "hang") return browser(h_)->GetMainFrame()->ExecuteJavaScript("for (;;) {}", "", 0);  // not by DevTools: a page they are on may hang
     if (what == "at") return static_cast<void>(at_over_ = l == "over");
     const std::string id(word(&l));
     if (what == "slow") slow(h_, std::atoi(std::string(l).c_str())), later(id, 0);
     if (what == "ready-over") return std::exchange(over_ready_, false) ? Host::say("test " + id + " true") : static_cast<void>(waits_over_ = id);  // each once
-    if (what == "ready") return ready_ ? Host::say("test " + id + " true") : static_cast<void>(waits_ = id);
+    if (what == "ready") return std::exchange(ready_, false) ? Host::say("test " + id + " true") : static_cast<void>(waits_ = id);
     if (!browser(h_)) return Host::say("test " + id + " threw no page");
     if (what == "eval") evaluate(std::string(l), [id](const std::string& answer) { Host::say("test " + id + " " + answer); });
     if (what == "click") click(id, std::string(l));
@@ -52,6 +53,11 @@ class Tool : public TestTool, public CefDevToolsMessageObserver {
       b->DragTargetDragEnter(drag_, middle(), DRAG_OPERATION_COPY), b->DragTargetDragOver(middle(), DRAG_OPERATION_COPY);
       CefPostDelayedTask(TID_UI, base::BindOnce([](CefRefPtr<CefBrowserHost> b, CefMouseEvent e) { b->DragTargetDrop(e); }, b, middle()), 150);
       later(id, 300);
+    }
+    if (what == "hide") {  // the window hidden with its page still there: the other way to rest
+      if (h_->options().hidden) browser(h_)->GetHost()->WasHidden(l == "true");
+      else if (CefRefPtr<CefWindow> w = CefBrowserView::GetForBrowser(browser(h_))->GetWindow()) l == "true" ? w->Hide() : w->Show();
+      later(id, 0);
     }
     if (what == "leave" && drag_) {
       const CefRefPtr<CefBrowserHost> b = browser(h_)->GetHost();
@@ -77,8 +83,8 @@ class Tool : public TestTool, public CefDevToolsMessageObserver {
       else Host::say("test " + std::exchange(waits_over_, {}) + " true");
       return;
     }
-    ready_ = true;
-    if (!waits_.empty()) Host::say("test " + std::exchange(waits_, {}) + " true");
+    if (waits_.empty()) ready_ = true;
+    else Host::say("test " + std::exchange(waits_, {}) + " true");
   }
 
   void OnDevToolsMethodResult(CefRefPtr<CefBrowser>, int id, bool, const void* result, size_t size) override {
@@ -109,7 +115,7 @@ class Tool : public TestTool, public CefDevToolsMessageObserver {
   void key(const std::string& name) {
     struct Key { const char* name; int windows, mac; char16_t character; };
     static constexpr Key kKeys[] = {{"Up", 0x26, 126, 0xF700}, {"Down", 0x28, 125, 0xF701}, {"Left", 0x25, 123, 0xF702}, {"Right", 0x27, 124, 0xF703},
-                                    {"PageDown", 0x22, 121, 0xF72D}, {"Enter", 0x0D, 36, 13}, {"Escape", 0x1B, 53, 27}, {"Tab", 0x09, 48, 9}, {"Space", 0x20, 49, 32}};
+                                    {"PageDown", 0x22, 121, 0xF72D}, {"F1", 0x70, 122, 0xF704}, {"Enter", 0x0D, 36, 13}, {"Escape", 0x1B, 53, 27}, {"Tab", 0x09, 48, 9}, {"Space", 0x20, 49, 32}};
     CefKeyEvent e;
     e.size = sizeof e;
     for (const Key& k : kKeys)

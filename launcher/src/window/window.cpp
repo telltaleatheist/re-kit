@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <utility>
 
 #include "json.h"
@@ -33,9 +35,12 @@ bool Window::open(const Options& o) {
   failed_code_.clear(), failed_words_.clear();
   std::error_code ec;
   if (!std::filesystem::exists(std::filesystem::path(std::u8string(o.program.begin(), o.program.end())), ec)) return fail("missing", "a part of the launcher is missing: " + o.program), false;
+  opening_ = o.data + "/window-opening";
+  if (std::filesystem::exists(std::filesystem::u8path(opening_), ec)) return fail("last_time", "the launcher ended while its window was opening, the last time"), opening(false), false;
+  opening(true);
   std::string words;
   link_ = make_link();
-  if (!link_->start(o, in_.get(), &words)) return link_.reset(), in_->reset(), fail("start", words), false;
+  if (!link_->start(o, in_.get(), &words)) return link_.reset(), in_->reset(), opening(false), fail("start", words), false;
   hello_by_ = now() + kHelloSeconds;
   link_->send("hello " + std::to_string(kFace) + " {\"pages\":" + text_of(o.pages) + ",\"data\":" + text_of(o.data) + ",\"title\":" + text_of(o.title) + ",\"app_id\":" + text_of(o.app_id) +
                   ",\"icon\":" + text_of(o.icon) + ",\"drop\":" + text_of(o.drop_words) + ",\"width\":" + std::to_string(o.width) + ",\"height\":" + std::to_string(o.height) + ",\"hidden\":" + (o.hidden ? "true" : "false") + "}",
@@ -46,7 +51,16 @@ bool Window::open(const Options& o) {
 void Window::close() {
   link_.reset();  // its threads are done before the queue is emptied
   in_->reset();
-  hello_by_ = 0;
+  hello_by_ = 0, handle_ = 0;
+  opening(false);
+}
+
+void Window::opening(bool yes) {
+  std::error_code ec;
+  const std::filesystem::path file = std::filesystem::u8path(opening_);
+  if (opening_.empty()) return;
+  if (yes) std::filesystem::create_directories(file.parent_path(), ec), std::ofstream(file) << "\n";
+  else std::filesystem::remove(file, ec), opening_.clear();
 }
 
 void Window::begin() {
@@ -93,6 +107,12 @@ void Window::answered(const std::string& choice) {
 
 void Window::front() {
   if (link_) link_->send("front", "front");
+}
+void Window::input(std::string_view name, bool again) {
+  if (link_) link_->send("input " + std::string(name) + (again ? " again" : ""), {});
+}
+void Window::rest(bool yes) {
+  if (link_) link_->send(yes ? "rest true" : "rest false", "rest");
 }
 void Window::test(std::string line) {
   if (link_) link_->send("test " + flat(std::move(line)), {});
@@ -156,6 +176,12 @@ void Window::line(const std::string& whole) {
     if (handlers_.log) handlers_.log("window: " + std::string(rest));
   } else if (what == "front") {
     if (handlers_.front) handlers_.front(rest == "true");
+  } else if (what == "using") {
+    if (handlers_.using_ && (rest == "keys" || rest == "mouse")) handlers_.using_(std::string(rest));
+  } else if (what == "drawn") {
+    opening(false);
+  } else if (what == "handle") {
+    handle_ = std::strtoull(std::string(rest).c_str(), nullptr, 10);
   } else if (what == "close") {
     if (handlers_.close) handlers_.close();
   } else if (what == "dropped") {

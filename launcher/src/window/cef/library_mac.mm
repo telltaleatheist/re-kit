@@ -34,7 +34,7 @@ struct Library {
   CefRefPtr<App> app;
   std::unique_ptr<CefScopedLibraryLoader> loader;
   NSTimer* timer = nil;
-  bool running = false, working = false, again = false, gone = false;
+  bool running = false, working = false, again = false, gone = false, broken = false;
 };
 Library* g = nullptr;
 constexpr double kLongest = 1 / 30.0;
@@ -42,7 +42,7 @@ constexpr double kLongest = 1 / 30.0;
 void work();
 
 void after(double seconds) {
-  seconds = std::min(seconds, kLongest);
+  seconds = std::min(seconds, g->host->resting() ? 1 : kLongest);  // the page away: next to nothing to do
   if (g->timer && g->timer.fireDate.timeIntervalSinceNow <= seconds) return;  // sooner already
   [g->timer invalidate];
   g->timer = [NSTimer timerWithTimeInterval:seconds repeats:NO block:^(NSTimer*) { work(); }];
@@ -50,14 +50,14 @@ void after(double seconds) {
 }
 
 void work() {
-  if (!g || !g->running) return;
+  if (!g || !g->running || g->broken) return;
   if (g->working) return static_cast<void>(g->again = true);  // asked for from inside itself
   g->working = true;
   [g->timer invalidate], g->timer = nil;  // one that fires is still valid in here
   CefDoMessageLoopWork();
   g->working = false;
   if (g->again) g->again = false, after(0);
-  else if (!g->timer) after(kLongest);  // it doesn't say when it stops with work left for later
+  else if (!g->timer) after(1);  // it doesn't say when it stops with work left for later
 }
 
 void wake() {
@@ -81,6 +81,7 @@ void begin(const std::string& hello) {
     });
   };
   g->host->on_gone = [] { g->gone = true, wake(); };
+  g->host->on_broken = [] { g->broken = true; };
   CefSettings settings;
   g->app->settings(&settings);
   CefString(&settings.browser_subprocess_path) = std::string(NSBundle.mainBundle.privateFrameworksPath.UTF8String) + "/Launcher Window Helper.app/Contents/MacOS/Launcher Window Helper";
@@ -125,6 +126,11 @@ extern "C" __attribute__((visibility("default"))) void rekit_window_wake() {
 
 extern "C" __attribute__((visibility("default"))) void rekit_window_stop() {
   if (!g || !g->running) return;
+  if (g->broken) {  // Chromium isn't given another turn: with it the program would end
+    [g->timer invalidate], g->running = false;
+    for (NSWindow* w in NSApp.windows) [w orderOut:nil];
+    return;
+  }
   g->host->end();
   for (NSDate* until = [NSDate dateWithTimeIntervalSinceNow:3]; !g->gone && until.timeIntervalSinceNow > 0;) rekit_window_wait(100);
   [g->timer invalidate];

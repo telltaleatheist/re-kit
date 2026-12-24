@@ -16,8 +16,10 @@ std::string command_output(const std::string& command);
 std::string output_of(const std::string& program);  // started by hand: what it says
 double processor_seconds();                         // this process has used
 
-struct Process { long pid; bool renderer; };
+struct Process { long pid; bool renderer, graphics; };
 std::vector<Process> processes_of(const std::string& window_program);  // the window's and Chromium's own, from its folder
+struct Used { double megabytes = 0, seconds = 0; };
+Used used_by(const std::vector<Process>& all);  // memory that is theirs alone or their share of it, and processor time so far
 bool sandboxed(long pid);
 void end_process(long pid);  // one of processes_of()'s
 

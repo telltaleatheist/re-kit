@@ -28,6 +28,8 @@ Host* g_host = nullptr;
 constexpr size_t kLongestRequest = 128u << 10;  // the page's: its store (64 KB) and room
 constexpr size_t kMostAsked = 64;               // actions without an answer
 constexpr int kMostASecond = 200;               // whatever it asks
+constexpr int kReadySeconds = 10;
+constexpr int kRestAgainSeconds = 5;            // after the player looked away again
 
 double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 std::string field(const detail::Json& v, const char* key) {
@@ -153,6 +155,9 @@ void Host::line(const std::string& whole) {
       view_ = new View(this, kPages, kPages + o_.start, this, false);
       view_->on_files = [this](const std::vector<std::string>& files) { files_over(files); };
       view_->open();
+      CefPostDelayedTask(TID_UI, base::BindOnce([] {
+        if (get() && !get()->ready_ && !get()->ending_) page_error("the page isn't ready after " + std::to_string(kReadySeconds) + " seconds");
+      }), kReadySeconds * 1000);
     }
   } else if (what == "picture") {
     const std::string name(word(&rest));
@@ -173,10 +178,18 @@ void Host::line(const std::string& whole) {
   } else if (what == "ask") {
     question_ = std::string(word(&rest));
     if (!view_ || ending_) return say("answered " + question_ + " ");
+    look();
     const std::string n = question_;
     put_over(std::string(rest), [n](const std::string& answer) { say("answered " + n + " " + answer), get()->take_over(); });
   } else if (what == "unask") {
     if (!question_.empty() && word(&rest) == question_) take_over();
+  } else if (what == "input") {
+    const std::string name(word(&rest));
+    if (resting_) look();  // that press only brings the page back
+    else if (over_) over_->input(name);
+    else if (listening_.second) listening_.second->Success("{\"input\":" + text_of(name) + ",\"again\":" + (rest == "again" ? "true" : "false") + "}");
+  } else if (what == "rest") {
+    this->rest(rest == "true");
   } else if (what == "front") {
     if (view_) view_->come_to_front();
   } else if (what == "close") {
@@ -226,6 +239,9 @@ bool Host::OnQuery(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, int64_t id,
     if (std::atoi(std::string(rest).c_str()) != pages_->number()) callback->Success(pages_->all());  // something changed since it was served
   } else if (persistent) {
     callback->Failure(400, "only listening goes on");
+  } else if (what == "using") {
+    if (rest == "keys" || rest == "mouse") say("using " + std::string(rest));
+    callback->Success("true");
   } else if (what == "all") {
     callback->Success(pages_->all());
   } else if (what == "ready") {
@@ -260,10 +276,41 @@ void Host::OnQueryCanceled(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, int64_t i
   for (auto i = asked_.begin(); i != asked_.end();) i = i->second.query == id ? asked_.erase(i) : std::next(i);
 }
 
-void Host::front(bool yes) { say(yes ? "front true" : "front false"); }
+void Host::front(bool yes) {
+  front_ = yes;
+  say(yes ? "front true" : "front false");
+  if (yes) return look();
+  if (rest_ && !resting_)
+    CefPostDelayedTask(TID_UI, base::BindOnce([] {
+      if (get() && !get()->front_) get()->try_rest();
+    }), kRestAgainSeconds * 1000);
+}
+
+void Host::rest(bool yes) {
+  rest_ = yes;
+  yes ? try_rest() : look();
+}
+
+void Host::try_rest() {
+  if (!rest_ || resting_ || !view_ || over_ || ending_) return;
+  resting_ = true, view_->rest();
+}
+
+void Host::look() {
+  if (!resting_ || ending_) return;
+  resting_ = false, view_->back();
+}
+
+// Chromium starts its graphics process again when it fails, and at last ends the program it is in: on the Mac the launcher.
+void Host::graphics(int failed_) {
+  if (!graphics_.last(failed_, !o_.hidden, now())) return;
+  failed("graphics", "the part of the launcher that draws its window keeps stopping");
+  if (on_broken) on_broken();
+}
 
 void Host::ready(bool over) {
   if (view_ && !over) view_->show();
+  if (!over && ++ready_ == 1) say("drawn");
   if (test_) test_->ready(over);
 }
 
@@ -285,6 +332,7 @@ void Host::put_over(const std::string& json, std::function<void(const std::strin
 void Host::take_over() {
   over_ = nullptr, question_.clear();
   if (view_) view_->covered(false);
+  if (!front_) try_rest();  // it waited for the answer; looked at, it waits on
 }
 
 // Files dragged over the page: the box that takes them, over it. A question that is open keeps its place.

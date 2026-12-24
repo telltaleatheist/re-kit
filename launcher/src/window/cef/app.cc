@@ -39,7 +39,6 @@ void App::settings(CefSettings* s, bool no_sandbox) const {
 void App::OnBeforeCommandLineProcessing(const CefString& process_type, CefRefPtr<CefCommandLine> line) {
   if (!host_ || !process_type.empty()) return;
   for (const char* s : kOff) line->AppendSwitch(s);
-  line->AppendSwitch("disable-backgrounding-occluded-windows");  // the page under a question: it takes the view over it for a solid one
   line->AppendSwitchWithValue("disable-features", kFeaturesOff);
   line->AppendSwitchWithValue("disable-blink-features", "SanitizerAPI");  // setHTML, parseHTML: markup from a text; the latter comes after text_only.js has run
   line->AppendSwitchWithValue("component-updater", "url-source=http://127.0.0.1:1/");  // it asks on even with the preference off

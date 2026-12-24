@@ -40,10 +40,11 @@ struct Handlers {  // called inside tick() alone
   // window has ended (before failed()). Each question gets one answer, or unask() takes it back.
   // "change_folder" is the button beside a question's folder: pick one, then ask again.
   std::function<void(const std::string& question, const std::string& choice)> answered;
+  std::function<void(const std::string& what)> using_;  // "keys" or "mouse": the last thing the player touched
   std::function<void(bool)> front;  // the window came to the front or left it
   std::function<void()> close;      // its close button: the launcher asks its question, then calls close()
   // The window can't be opened, or ended by itself. missing | version | no_answer | ended | sandbox | start | pages |
-  // protocol | stuck; after it the window is closed.
+  // graphics | last_time | protocol | stuck; after it the window is closed.
   std::function<void(const std::string& code, const std::string& words)> failed;
   std::function<void(const std::string& line)> log;
   std::function<void(const std::string& reply)> test;  // a test build's window alone
@@ -76,6 +77,13 @@ class Window {
   bool ask(const std::string& question);
   void unask();
   void front();
+  // A controller's press: up, down, left, right, press, back, tab_left, tab_right, more, extra, scroll_up, scroll_down
+  // (frontend/sdl/pad_input.h). An open question gets it, else the page. again: it is held.
+  void input(std::string_view name, bool again = false);
+  // A game runs: the page is closed, its memory given back, and the window keeps its last picture. The page is back when
+  // the player looks at the window, or with rest(false).
+  void rest(bool yes);
+  unsigned long long handle() const { return handle_; }  // the system's window, for a file window to be over: HWND, X11's number; 0 none
   void test(std::string line);
 
   // Sleeps until something comes for tick(), wake() is called or the time is over. On the Mac the window's own work is
@@ -95,7 +103,10 @@ class Window {
   void answered(const std::string& choice);
   Asked asked_;  // the open question; id "": none
   int question_ = 0;
+  unsigned long long handle_ = 0;
   std::string failed_code_, failed_words_;
+  void opening(bool yes);
+  std::string opening_;   // a file that is there until the page has been drawn: the launcher may end with its window (Mac)
   double hello_by_ = 0;  // when it has to have answered by; 0: it has
 };
 

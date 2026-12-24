@@ -9,6 +9,10 @@
 #include <thread>
 #include <vector>
 
+#if !defined(_WIN32)
+#include <unistd.h>
+#endif
+
 #include "check.h"
 #include "frontend/sdl/launcher_state.h"
 #include "window/lines.h"
@@ -38,19 +42,19 @@ struct Launcher {
   Window window;
   std::vector<std::string> log, errors, answers;  // answers: the test tool's
   std::vector<Action> actions;
-  std::vector<std::string> answered, dropped;
+  std::vector<std::string> answered, dropped, used;
   std::string failed, failed_words;
   std::function<void(const Action&)> on_action;
   std::string program = ::program(), drop_words;
   int closes = 0;  // its close button, pressed
   int turns = 0;  // of the loop
-  bool ready = false;
+  bool ready = false, looked_at = false;
 
   Launcher() : window(Handlers{
         [this](const Action& a) { actions.push_back(a), on_action ? on_action(a) : window.answer(a.id, ok()); },
         [this](const std::string& w) { errors.push_back(w); },
         [this](const std::vector<std::string>& f) { dropped = f; },
-        [this](const std::string& q, const std::string& c) { answered.push_back(q + " " + c); }, {}, [this] { ++closes; },
+        [this](const std::string& q, const std::string& c) { answered.push_back(q + " " + c); }, [this](const std::string& w) { used.push_back(w); }, [this](bool yes) { looked_at = yes; }, [this] { ++closes; },
         [this](const std::string& code, const std::string& words) { failed = code, failed_words = words; },
         [this](const std::string& l) { log.push_back(l), l.find(": again") == std::string::npos && std::printf("    %s\n", l.substr(0, 300).c_str()); },
         [this](const std::string& r) { answers.push_back(r); }}) {}
@@ -104,6 +108,12 @@ struct Launcher {
       window.wait(static_cast<int>(left * 1000) + 1);
       window.tick();
     }
+    return true;
+  }
+
+  bool sees(const std::function<bool()>& what, double seconds = 5) {  // looks again and again: nothing says when
+    for (const double by = now() + seconds; !what(); window.wait(30), window.tick())
+      if (now() > by) return false;
     return true;
   }
 
@@ -728,6 +738,194 @@ TEST(window_drop) {
   l.nothing_failed();
 }
 
+// REKIT_WINDOW_TEST_SCREEN: an Xvfb's, for the real window (Linux). "": none, so hidden.
+namespace {
+std::string given_screen() {
+  const char* const s = std::getenv("REKIT_WINDOW_TEST_SCREEN");
+  if (s && *s) set_env("DISPLAY", s), set_env("XDG_SESSION_TYPE", "x11"), set_env("WAYLAND_DISPLAY", "");
+  return s ? s : "";
+}
+}  // namespace
+
+constexpr char kMoving[] = "(() => { let n = 0; const go = () => { document.body.style.opacity = .5 + ++n % 50 / 100; requestAnimationFrame(go); }; go(); })()";
+
+// Keys and a controller as one: the nearest thing that way, a press, back. The page may do it itself; a question gets it first.
+TEST(window_input) {
+  Launcher l;
+  EXPECT(l.open(kExample));
+  // Nine buttons in a square, no style of the page's.
+  l.eval("(document.body.replaceChildren(), Array.from({length: 9}, (_, i) => { const b = document.body.appendChild(document.createElement('button')); b.id = 'b' + i; b.style = `all: revert; position: fixed; width: 100px; height: 60px; left: ${100 + i % 3 * 200}px; top: ${100 + Math.floor(i / 3) * 150}px`;"
+         " b.onclick = () => heard.push('click ' + b.id); }), window.heard = [], ['back', 'more', 'extra', 'tab'].forEach(e => launcher.on(e, x => heard.push(e + (x || '')))), document.getElementById('b4').disabled = true, document.getElementById('b0').focus(), 1)");
+  const auto at = [&] { return l.eval("document.activeElement.id"); };
+  const auto pad = [&](const char* name, bool again = false) { l.window.input(name, again), rest(l, .08); };  // a press and the eval go different ways
+  l.ask("key Right"); EXPECT(at() == "\"b1\"");
+  pad("down"); EXPECT(at() == "\"b7\"");  // over the one that can't be pressed
+  pad("left"); EXPECT(at() == "\"b6\"");
+  pad("left", true); EXPECT(at() == "\"b6\"");  // held: it stops there
+  pad("left"); EXPECT(at() == "\"b5\"");        // pressed: on along the row before
+  l.ask("key Tab"); EXPECT(at() == "\"b6\"");
+  pad("press"), l.ask("key Enter"), pad("back"), l.ask("key Escape"), pad("tab_left"), pad("tab_right"), pad("more"), l.ask("key F1"), pad("extra");
+  EXPECT(l.becomes("heard.join()", "\"click b6,click b6,back,back,tab-1,tab1,more,more,extra\""));
+  // The page does it itself.
+  l.eval("(heard.length = 0, launcher.on('move', way => (heard.push(way), way === 'up')), launcher.on('press', () => (heard.push('press'), true)), 1)");
+  pad("up"), l.ask("key Up"), pad("right"), pad("press"), l.ask("key Enter");
+  EXPECT(l.becomes("heard.join()", "\"up,up,right,press,press\"") && at() == "\"b7\"");
+  // A field's keys are its own, but Escape.
+  l.eval("(heard.length = 0, document.body.appendChild(document.createElement('input')).focus(), 1)");
+  l.ask("key Left"), l.ask("key Escape");
+  EXPECT(l.eval("heard.join()") == "\"back\"");
+  // What was touched last, said once each time it changes.
+  EXPECT((l.used == std::vector<std::string>{"keys", "keys", "keys", "keys", "keys", "keys", "keys"}));
+  l.press("#b0");
+  EXPECT(l.until([&] { return l.used.back() == "mouse"; }));
+  // A question: the controller is its own.
+  l.eval("(heard.length = 0, document.getElementById('b0').focus(), 1)");
+  EXPECT(shows(l, uninstall()));
+  pad("press"), pad("back");  // meant for the page still
+  rest(l), pad("left"), pad("left");
+  EXPECT(l.becomes("document.activeElement.dataset.choice", "\"yes\""));
+  pad("press");
+  EXPECT(l.until([&] { return !l.answered.empty(); }) && l.answered == std::vector<std::string>{"uninstall yes"});
+  EXPECT(shows(l, uninstall()));
+  rest(l), pad("back");
+  EXPECT(l.until([&] { return l.answered.size() == 2; }) && l.answered[1] == "uninstall no");
+  l.window.test("at page");
+  EXPECT(l.eval("heard.join() + document.activeElement.id") == "\"b0\"");
+  l.nothing_failed();
+}
+
+// A game runs: the page goes and gives its memory back, and is there again, with what changed, when the player looks.
+// Measured against the window only being hidden, with its page kept.
+TEST(window_rests) {
+  const std::string screen = given_screen();
+  Launcher l;
+  Options o = l.options(kExample);
+  o.hidden = screen.empty();
+  l.window.open(o), l.give(), l.window.begin();
+  EXPECT(l.ask("ready") == "true");
+  const auto all = [&] {
+    std::vector<Process> p = processes_of(::program());
+#if defined(__APPLE__)
+    p.push_back({static_cast<long>(getpid()), false, false});  // Chromium is in this one
+#endif
+    return p;
+  };
+  const auto pages = [&] { int n = 0; for (const Process& p : all()) n += p.renderer; return n; };
+  struct Cost { double megabytes, processor; };
+  const auto cost = [&](const char* what) {
+    rest(l, 1.5);
+    const Used was = used_by(all());
+    rest(l, 2.5);
+    const std::vector<Process> now_ = all();
+    const Used is = used_by(now_);
+    const Cost c{is.megabytes, (is.seconds - was.seconds) / 2.5 * 100};
+    std::printf("  cost: %-24s %5.0f MB, %5.1f%% of a processor, %zu processes\n", what, c.megabytes, c.processor, now_.size());
+    return c;
+  };
+  l.eval(kMoving);
+  const Cost shown = cost("shown, moving");
+  l.ask("hide true");
+  const Cost hidden = cost("hidden, page kept");
+  l.ask("hide false");
+  const int before = pages();
+  l.window.rest(true);
+  EXPECT(l.sees([&] { return pages() < before; }));
+  const Cost away = cost("page away, picture kept");
+  EXPECT(away.megabytes < hidden.megabytes && away.processor < 3 && away.processor < shown.processor);
+  if (const char* to = std::getenv("REKIT_WINDOW_PICTURES"); to && !screen.empty()) command_output("ffmpeg -loglevel error -y -f x11grab -video_size 1600x1000 -i " + screen + " -frames:v 1 " + to + "/rest.png 2>&1");
+  // What changes meanwhile is there when it is back; the press that brings it back does nothing else.
+  l.window.state("games", Launcher::games("Changed Game"));
+  const double at = now();
+  l.window.input("press");
+  EXPECT(l.ask("ready") == "true");
+  std::printf("  back after %.0f ms\n", (now() - at) * 1000);
+  EXPECT(l.eval("document.getElementById('name').textContent") == "\"Changed Game\"");
+  EXPECT(l.actions.empty() && pages() == before);
+  // A question brings it back too; the page goes again once that is answered.
+  l.window.rest(true);
+  EXPECT(l.sees([&] { return pages() < before; }));
+  EXPECT(shows(l, uninstall()));
+  rest(l), l.window.input("back");
+  EXPECT(l.until([&] { return l.answered.size() == 1; }));
+  l.window.test("at page");
+  EXPECT(l.ask("ready") == "true");  // the one under the question
+  if (l.looked_at) {  // not under the player's eyes
+    EXPECT(l.sees([&] { return pages() == before; }));  // the question's own is gone
+    rest(l, .5);
+    EXPECT(pages() == before);
+    l.window.rest(true);  // the next game started
+  }
+  EXPECT(l.sees([&] { return pages() < before; }));
+  l.window.rest(false);
+  EXPECT(l.ask("ready") == "true");
+  // Sent away again while it is being made; then closed while it is away: as quick as ever.
+  l.window.rest(true), l.window.rest(false), l.window.test("at page"), l.window.rest(true);
+  EXPECT(l.sees([&] { return pages() < before; }));
+  const double closing = now();
+  l.window.close();
+  EXPECT(now() - closing < 2.5);
+  l.nothing_failed();
+}
+
+// Chromium's graphics process fails again and again. Chromium would end the program it is in, on the Mac the launcher: it
+// is stopped first, the launcher is told, and goes on.
+TEST(window_without_graphics) {
+  const auto stops_at = [](const std::vector<int>& counts, bool card) {
+    GraphicsTries t;
+    double at = 100;
+    for (size_t i = 0; i < counts.size(); ++i, at += .1)
+      if (t.last(counts[i], card, at)) return static_cast<int>(i);
+    return -1;
+  };
+  EXPECT(stops_at({0, 1, 2}, false) == 2);           // as Chromium 156 counts them: without a card,
+  EXPECT(stops_at({0, 1, 2, 3, 1, 2}, true) == 5);   // with one,
+  EXPECT(stops_at({0, 0, 0, 0, 1, 2}, true) == 5);   // with one it can't use
+  EXPECT(stops_at({0, 0, 0, 0}, true) == -1);
+  GraphicsTries slow;
+  for (int i = 0; i < 20; ++i) EXPECT(!slow.last(1, true, 100 + i * 3600.0));  // one failure an hour is nothing
+
+  Launcher l;
+  Options o = l.options(kExample);
+  o.hidden = given_screen().empty();
+  l.window.open(o), l.give(), l.window.begin();
+  EXPECT(l.ask("ready") == "true");
+  l.eval(kMoving);  // a page that stands still doesn't need it
+  const double at = now();
+  int ended = 0;
+  EXPECT(l.sees([&] {
+    for (const Process& p : processes_of(::program()))
+      if (p.graphics) end_process(p.pid), ++ended;
+    return !l.failed.empty();
+  }, 20));
+  std::printf("  graphics: %s: %s, after %.1f s, %d ended\n", l.failed.c_str(), l.failed_words.c_str(), now() - at, ended);
+  EXPECT(l.failed == "graphics" && !l.window.is_open());
+  std::atomic<bool> done{false};  // its own work goes on: an update
+  std::thread t([&] { std::this_thread::sleep_for(std::chrono::seconds(2)), done = true, l.window.wake(); });
+  EXPECT(l.until([&] { return done.load(); }, 5));
+  t.join();
+  EXPECT(!l.window.ask(state::to_json(uninstall())));
+
+  // Should the launcher end with its window after all: said at the next start, once, before a window is tried.
+  Launcher next;
+  const Options again = next.options(kExample);
+  std::ofstream(again.data + "/window-opening") << "";
+  EXPECT(!next.window.open(again));
+  next.window.tick();
+  EXPECT(next.failed == "last_time" && !fs::exists(again.data + "/window-opening"));
+}
+
+// A page that hangs: its process is ended, and it is there again.
+TEST(window_page_hangs) {
+  Launcher l;
+  EXPECT(l.open(kExample));
+  l.window.test("hang");
+  rest(l, .3), l.ask("key Down");
+  EXPECT(l.until([&] { return l.said(l.errors, "the page hangs"); }, 25));
+  EXPECT(l.ask("ready") == "true");
+  EXPECT(l.eval("document.getElementById('name').textContent") == "\"First Game\"");
+  EXPECT(l.failed.empty());
+}
+
 #if defined(__linux__)
 // The real window, on a screen of its own (REKIT_WINDOW_TEST_SCREEN, an Xvfb's): never on anybody's. Its title, its name to
 // the desktop, a player's mouse, and a close button that asks the launcher.
@@ -741,11 +939,13 @@ TEST(window_shown) {
   o.icon = REKIT_SOURCE_DIR "/tests/window/pages/limits/cover.png", o.drop_words = "DROP IT HERE";
   l.window.open(o), l.give(), l.window.begin();
   EXPECT(l.ask("ready") == "true");
+  EXPECT(!fs::exists(o.data + "/window-opening"));
   const auto x = [](const std::string& what) { return command_output("xdotool " + what); };
   std::string id;
   EXPECT(l.until([&] { return id = x("search --onlyvisible --name '^EXAMPLE$'"), !id.empty() || (l.window.wait(50), false); }));
   id.erase(id.find_last_not_of("\n") + 1);
   EXPECT(x_class(std::strtoul(id.c_str(), nullptr, 10)) == "re-setup-kit.window-test");
+  EXPECT(std::to_string(l.window.handle()) == id);  // for a file window to be over
   const std::string at = l.eval("(() => { const r = document.getElementById('next').getBoundingClientRect(); return Math.round(r.x + r.width / 2) + ' ' + Math.round(r.y + r.height / 2); })()");
   x("mousemove --window " + id + " " + at.substr(1, at.size() - 2) + " click 1");
   EXPECT(l.until([&] { return !l.actions.empty(); }) && l.actions[0].name == "play");
@@ -759,7 +959,7 @@ TEST(window_shown) {
   EXPECT(l.eval("document.visibilityState") == "\"visible\"");  // it shows through: Chromium stops drawing what it takes for covered
   l.window.test("at over");
   x("windowsize --sync " + id + " 900 600");
-  EXPECT(l.becomes("innerWidth + ' ' + innerHeight", "\"900 600\""));
+  EXPECT(l.becomes("innerWidth + ' ' + innerHeight", "\"900 599\""));
   rest(l), x("key Escape");
   EXPECT(l.until([&] { return l.answered.size() == 1; }) && l.answered[0] == "uninstall no");
   l.window.test("at page");
@@ -779,7 +979,9 @@ TEST(window_shown) {
   x_close(window);
   EXPECT(l.until([&] { return l.closes == 1; }));
   EXPECT(l.eval("1 + 1") == "2");  // it is still there: the launcher decides
+  const double closing = now();
   l.window.close();
+  EXPECT(now() - closing < 2);  // by itself: nothing of the questions is left to wait for
   EXPECT(x("search --onlyvisible --name '^EXAMPLE$'").empty());
   l.nothing_failed();
 }

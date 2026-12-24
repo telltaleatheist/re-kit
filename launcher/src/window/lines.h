@@ -1,7 +1,7 @@
 #pragma once
 // What goes between the launcher and its window: lines of text, "<what> <name> <JSON>". A newline ends a line and is
-// never inside one. Launcher to window: hello, begin, state, picture, answer, event, ask, unask, front, close, test. Window to launcher:
-// hello, action, error, answered, dropped, front, close, failed, log, test.
+// never inside one. Launcher to window: hello, begin, state, picture, answer, event, ask, unask, input, rest, front, close, test. Window to launcher:
+// hello, action, error, answered, dropped, using, handle, drawn, front, close, failed, log, test.
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -47,6 +47,23 @@ class Lines {
  private:
   const size_t longest_;
   std::string half_;
+};
+
+// The starts of Chromium's graphics process, with how often it has failed lately by Chromium's own count. With a graphics
+// card the count goes 0, 1, 2, 3, then without it 1, 2; or it is 0 again and again where the card can't be used at all.
+// After a third failure without the card Chromium ends the program it is in.
+class GraphicsTries {
+ public:
+  bool last(int failed, bool card, double now) {  // true: this one must not be waited for
+    without_ = without_ || !card || (at_ > 0 && now - at_ < 10 && failed <= was_);
+    was_ = failed, at_ = now;
+    return without_ && failed >= 2;
+  }
+
+ private:
+  bool without_ = false;
+  int was_ = 0;
+  double at_ = 0;
 };
 
 // Lines waiting for another thread. A line with a key takes the place of one with the same key still waiting: a state's
