@@ -236,6 +236,8 @@ bool PageLauncher::open_window() {
   w.program = window_program(o_.program_dir);
   w.pages = pages();
   w.data = window_data(o_);
+  w.icon = assets_ + "/icon.png";
+  w.app_id = sdlfe::family::get().program;
   w.title = sdlfe::family::get().window_title;
   w.width = o_.win_w, w.height = o_.win_h;
   w.hidden = o_.hidden;
