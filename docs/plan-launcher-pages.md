@@ -760,7 +760,7 @@ it needs) comes as a finished sentence, code `game_says`. The contract would hav
 ### 2.12 The same actions from a terminal
 
 The same program, asked with a word instead of a window (BT-192). It opens no window and loads no Chromium; only a game
-needs a display.
+needs a display. This is the plan; the building waits until 3.0.0 is out.
 
 | Command | Action |
 |---|---|
@@ -772,17 +772,51 @@ needs a display.
 | `uninstall mw3 [--game-files]` | `uninstall` |
 | `help`, `--version` | |
 
-- **Questions** are printed with their choices, and the answer is typed. `--yes` gives the ordinary answer to all of
-  them. It never picks a dangerous one: removing the game files too has to be asked for by name. Without a terminal to
-  type in and without `--yes`, a question ends the command.
+- **Questions** are App's own (2.4), printed with their choices, and the answer is typed. `--yes` gives the ordinary answer
+  to all of them. It never picks a dangerous one: `uninstall --yes` keeps the game files, which go only with
+  `--game-files`. Without a terminal to type in and without `--yes`, the question goes to the error output, nothing is
+  changed, and the command ends with 4.
 - **Progress** is one line rewritten in place, or a line every few seconds when the output goes to a file.
 - **Errors** are the same sentences, on the error output.
-- **Ctrl+C** is `cancel`: it undoes, then ends.
-- **`--json`** prints the interface's own shapes, one object a line: jobs, then the answer.
+- **Ctrl+C** is `cancel`: it undoes, then ends. Once a game's files go in they go in to the end, and the command says so.
+  With `play` it ends the command, and the game goes on.
+- **`--json`** prints the interface's own shapes, one object a line: the state's `games` for `list`; else the job each time
+  it changes, then the action's answer.
 - **Exit codes:** 0 done, 1 failed, 2 not a command it knows, 3 canceled or declined, 4 a question nobody could answer,
   5 the game is being changed by something else.
 - `--status`, `--setup` and `--ready-file` stay as they are: the launcher in MechWarrior 3's own Linux package passes
-  those on to the game beside it. Bare words don't collide with them.
+  those on to the game beside it. Only a bare word as the first argument is a command, so they don't collide.
+- **`setup`** passes the pick, the answers and `cancel` on to the game, whose recipe it is (`--setup --search`, `--look`,
+  `--install`; DESIGN.md). A game too old to serve its setup is refused as `too_old`.
+
+**How it runs without a screen**
+- A third class on App, `TerminalLauncher`, beside today's screens and the pages. `setup mw3 FILE` answers App's own "pick
+  a file" with that file.
+- App already runs without SDL's video. What needs a screen is `launcher_main`: `SDL_Init`, the boxes about a data folder
+  that can't be used or is being moved, and the crash box. A command skips the first and prints the others.
+- A command starts no quiet updates, doesn't prepare the launcher's own, isn't counted as a start of the launcher, and
+  doesn't mark a finished update as seen.
+- It has a log file of its own. Every start puts the last log aside and begins a new one, so with the same name a command
+  would take the log of an open launcher. The log's lines, which go to standard output today, stay out of the terminal.
+- On the Mac and Linux, Ctrl+C reaches every program in the terminal's group: curl, a game's setup, the game. A setup ended
+  that way can't undo its copy. So a command starts its programs in a group of their own.
+
+**Windows: a small console program** beside the launcher, with a name of its own from the family's `family.json`
+(`battletech`, still to be settled). A window program's prompt comes back before its output, and its exit code is lost
+(tried in the command prompt and in PowerShell). The small one starts the launcher with the same words, waits, and gives
+its exit code; typed answers, Ctrl+C and output into a variable work through it (tried with one named `.com`). It is not a
+`.com` beside an `.exe` of the same name: an old virus trick, which virus scanners look for. Double-clicked, it opens the
+launcher. The launcher itself keeps its name.
+
+**Linux without FUSE** (a container, say): the AppImage's own start program ends with 127 before the launcher runs, unless
+`APPIMAGE_EXTRACT_AND_RUN=1` is set. It then unpacks everything at each start. The download page gives that line. The time
+with Chromium inside is to be measured with the real package. There is no second download for it.
+
+**The commits:** 1. `launcher_main` split, so both ways find the data folder, locks and settings in one place. 2.
+`TerminalLauncher`, its log, `list`, `help`, `--json`, the exit codes. 3. `install`, `update`, `uninstall`, with questions,
+progress and Ctrl+C. 4. `setup` and `play`. 5. Windows' small program, in the zip, the Setup and the updater's lists. 6. The
+launcher's own update from a command, which opens no window. 7. The docs, the page's commands, and the whole way on a Linux
+with no desktop and no FUSE, from curl to an updated game.
 
 **One changer at a time** (BT-215, `launcher/src/core/locks.h`). The files are in `<data folder>/locks`, and the system
 locks them. A file there means nothing by itself: it stays for good, and nobody ever has to remove one. When a program
