@@ -21,6 +21,7 @@
 #include <thread>
 
 #include "narrow.h"
+#include "search_stop.h"
 #include "source_modules.h"
 
 #if defined(_WIN32)
@@ -138,12 +139,16 @@ int known_rank(const SearchHints& h, const std::string& lname, uint64_t size) {
   return best;
 }
 
+constexpr std::chrono::hours kNoLimit{24};
+
 // REKIT_SEARCH_STALL (checks): this folder and those in it answer nothing for a minute.
 void stall_at(const fs::path& place) {
   const char* s = std::getenv("RE_KIT_TEST") ? std::getenv("REKIT_SEARCH_STALL") : nullptr;
   if (s && *s && (place == fs::path(s) || place.parent_path() == fs::path(s))) std::this_thread::sleep_for(std::chrono::minutes(1));
 }
-void say_left(const std::string& place) { std::fprintf(stderr, "rekit: %s didn't answer in time: the search went on without it\n", place.c_str()); }
+void say_left(const std::string& place) {
+  if (!detail::search_stopped()) std::fprintf(stderr, "rekit: %s didn't answer in time: the search went on without it\n", place.c_str());
+}
 
 // `ask` on a thread of its own, waited for `ms` at most: false (nothing given) when it took longer.
 template <class T, class Ask>
@@ -155,7 +160,8 @@ bool in_time(int ms, Ask ask, T* out) {
     T value;
   };
   auto a = std::make_shared<Answer>();
-  std::thread([a, ask] {
+  std::thread([a, ask, stop = detail::search_stop()] {
+    detail::search_stop() = stop;
     T value;
     try {
       value = ask();
@@ -166,15 +172,15 @@ bool in_time(int ms, Ask ask, T* out) {
     a->cv.notify_all();
   }).detach();
   std::unique_lock<std::mutex> g(a->m);
-  if (!a->cv.wait_for(g, std::chrono::milliseconds(ms), [&] { return a->done; })) return false;
+  if (!detail::wait_search(a->cv, g, std::chrono::steady_clock::now() + std::chrono::milliseconds(ms), [&] { return a->done; })) return false;
   *out = std::move(a->value);
   return true;
 }
 
-// The game's rules for looks on threads that may be left behind: its judges run one at a time, and none once this is gone.
+// The game's rules for looks on threads that may be left behind: its judges and readers run one at a time, and none once this is gone.
 struct Judges {
   struct Gate {
-    std::mutex m;
+    std::recursive_mutex m;  // a reader asks the judges itself
     std::atomic<bool> shut{false};
   };
   std::shared_ptr<Gate> gate = std::make_shared<Gate>();
@@ -182,15 +188,20 @@ struct Judges {
   explicit Judges(const SourceRules& r) : rules(r) {
     for (Clue& c : rules.clues)
       c.judge = [gate = gate, judge = c.judge](const std::vector<uint8_t>& b) {
-        std::lock_guard<std::mutex> g(gate->m);
+        std::lock_guard<std::recursive_mutex> g(gate->m);
         return gate->shut ? Identity{} : judge(b);
+      };
+    for (auto& read : rules.readers)
+      read = [gate = gate, read](const std::string& path, const SourceRules& r, Found* f, std::string* refused) {
+        std::lock_guard<std::recursive_mutex> g(gate->m);
+        return !gate->shut && read(path, r, f, refused);
       };
   }
   Judges(const Judges&) = delete;
   Judges& operator=(const Judges&) = delete;
   ~Judges() {
     gate->shut = true;
-    std::lock_guard<std::mutex> g(gate->m);  // one at work ends first
+    std::lock_guard<std::recursive_mutex> g(gate->m);  // one at work ends first
   }
 };
 
@@ -200,6 +211,7 @@ struct DriveLook {
   std::string game, place;
   std::vector<std::string> others;  // the drives, not looked at again as a folder of this one
   bool disc = false;
+  detail::SearchStop stop = detail::search_stop();
   std::mutex m;
   std::condition_variable cv;
   bool done = false;
@@ -223,6 +235,7 @@ struct DriveLook {
     return out;
   }
   void run() {
+    detail::search_stop() = stop;
 #if defined(_WIN32)
     SetThreadErrorMode(SEM_FAILCRITICALERRORS, nullptr);
 #endif
@@ -255,10 +268,11 @@ struct PlaceLook {
   std::vector<Candidate> found;
   bool opened = false, done = false, cut = false;
   Clock::time_point until;  // from the place's opening (`opened`)
+  detail::SearchStop stop = detail::search_stop();
 
   bool late() {
     std::lock_guard<std::mutex> g(m);
-    return opened && Clock::now() >= until;
+    return (opened && Clock::now() >= until) || (stop && *stop);
   }
   // Every entry's name is looked at; only an image's, an archive's or a file with one of the game's endings is asked for
   // its size. No links, no hidden folders. `subs` gets the folders. False: out of time (what was read is kept).
@@ -398,13 +412,13 @@ std::vector<std::string> download_candidates(const SearchHints& h, const std::st
   for (const auto& look : looks) {
     std::unique_lock<std::mutex> g(look->m);
 #if defined(__APPLE__)
-    look->cv.wait(g, [&] { return look->opened; });  // macOS asks the player about Downloads: their answer has no limit
+    detail::wait_search(look->cv, g, PlaceLook::Clock::now() + kNoLimit, [&] { return look->opened; });  // macOS asks the player about Downloads: their answer has no limit
 #else
-    look->cv.wait_until(g, began + time + grace, [&] { return look->opened; });
+    detail::wait_search(look->cv, g, began + time + grace, [&] { return look->opened; });
 #endif
     // The thread stops by itself at `until` and keeps what it read; one that hangs is left behind.
-    look->cv.wait_until(g, look->opened ? look->until + grace : began + time + grace, [&] { return look->done; });
-    if (!look->done || look->cut) {
+    detail::wait_search(look->cv, g, look->opened ? look->until + grace : began + time + grace, [&] { return look->done; });
+    if ((!look->done || look->cut) && !detail::search_stopped()) {
       std::string at;
       narrow(look->place, &at);
       std::fprintf(stderr, "rekit: %s took over %d ms to look through: not all of it was\n", at.c_str(), h.place_ms);
@@ -428,6 +442,7 @@ std::string find_download(const SearchHints& h, const std::function<bool(const s
   if (!archives_supported() && !h.known_files.empty() && std::none_of(h.endings.begin(), h.endings.end(), other) && std::all_of(h.known_files.begin(), h.known_files.end(), zipped))
     return {};
   for (const std::string& place : download_candidates(h)) {
+    if (detail::search_stopped()) break;
     try {
       if (accept(place)) return place;
     } catch (const std::exception& e) {
@@ -510,7 +525,7 @@ std::string find_on_drives(const SourceRules& rules, const std::string& game, in
   std::string below;
   for (const auto& look : looks) {
     std::unique_lock<std::mutex> g(look->m);
-    if (!look->cv.wait_until(g, began + std::chrono::milliseconds(place_ms) * (look->disc ? 4 : 1), [&] { return look->done; })) say_left(look->place);
+    if (!detail::wait_search(look->cv, g, began + std::chrono::milliseconds(place_ms) * (look->disc ? 4 : 1), [&] { return look->done; })) say_left(look->place);
     if (!look->top.empty()) return look->top;
     if (below.empty()) below = look->below;
   }
@@ -531,9 +546,11 @@ std::string find_in_places(const std::vector<std::string>& places, const SourceR
   };
   std::set<fs::path> dead;
   for (const std::string& place : places) {
+    if (detail::search_stopped()) break;
     if (dead.count(beside(place))) continue;
     auto look = std::make_shared<Look>();
-    std::thread([look, place, game, ours = judges.rules] {
+    std::thread([look, place, game, ours = judges.rules, stop = detail::search_stop()] {
+      detail::search_stop() = stop;
 #if defined(_WIN32)
       SetThreadErrorMode(SEM_FAILCRITICALERRORS, nullptr);
 #endif
@@ -556,9 +573,12 @@ std::string find_in_places(const std::vector<std::string>& places, const SourceR
       look->cv.notify_all();
     }).detach();
     std::unique_lock<std::mutex> g(look->m);
-    bool in = look->cv.wait_for(g, std::chrono::milliseconds(place_ms), [&] { return look->answered; });
-    if (in && !rules.readers.empty()) look->cv.wait(g, [&] { return look->done; });  // a reader may read a whole dump
-    else if (in) in = look->cv.wait_for(g, std::chrono::milliseconds(place_ms) * 4, [&] { return look->done; });
+    using Clock = std::chrono::steady_clock;
+    const auto done = [&] { return look->done; };
+    const auto time = std::chrono::milliseconds(place_ms);
+    bool in = detail::wait_search(look->cv, g, Clock::now() + time, [&] { return look->answered; });
+    // A reader may read a whole dump: no limit.
+    if (in) in = detail::wait_search(look->cv, g, rules.readers.empty() ? Clock::now() + time * 4 : Clock::now() + kNoLimit, done);
     if (!in) dead.insert(beside(place)), say_left(place);
     else if (look->ours) return place;
   }

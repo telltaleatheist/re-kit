@@ -183,6 +183,11 @@ SetupResult go(Run& run, const Game& g, const Theme& t, const SetupOptions& o) {
   return r;
 }
 
+// A game's own search that takes its time.
+std::function<std::string()> slow(const std::string& answer, int ms = 900) {
+  return [answer, ms] { return std::this_thread::sleep_for(std::chrono::milliseconds(ms)), answer; };
+}
+
 std::string a_copy(const std::string& name, const std::string& bytes = "DEMO v2") {
   const std::string d = tmp(name);
   put(fs::path(d) / "demo.dat", bytes);
@@ -861,7 +866,7 @@ TEST(setup_screen_review_shots) {
   Theme t;
   if (const char* font = SDL_getenv("REKIT_SETUP_TEST_FONT")) t.font = font;
   if (const char* badge = SDL_getenv("REKIT_SETUP_TEST_BADGE")) t.badge = badge;
-  for (const char* what : {"download", "copy", "asking", "said"}) {
+  for (const char* what : {"download", "copy", "looking", "asking", "said"}) {
     Run run;
     Env env;
     env.set("REKIT_SETUP_SHOT", std::string(dir) + "/small-" + what + ".bmp");
@@ -896,6 +901,15 @@ TEST(setup_screen_review_shots) {
       SetupOptions o = options(run, tmp("u-review-none"));
       o.width = 960 * scale, o.height = 540 * scale;
       EXPECT(go(run, demo(run), t, o).exit == rekit::kSetupCancelled);
+    }
+    {
+      Run run;
+      Env env;
+      env.set("REKIT_SETUP_SHOT", std::string(dir) + "/looking" + tag + ".bmp");
+      env.set("REKIT_SETUP_PREVIEW", "looking-full");
+      SetupOptions o = options(run, tmp("u-review-looking"));
+      o.width = 960 * scale, o.height = 540 * scale;
+      go(run, downloads(run), t, o);
     }
     {
       Run run;
@@ -982,6 +996,129 @@ TEST(setup_screen_first_start_uses_a_copy_or_downloads) {
       if (r.exit != rekit::kSetupReady) run.dump();
     }
   }
+}
+
+// A search that takes its time (BT-281): the window is there meanwhile, says so, and PICK A FILE and QUIT work. One that
+// ends in under a third of a second is not seen.
+TEST(setup_screen_is_there_while_a_drive_does_not_answer) {
+  using Clock = std::chrono::steady_clock;
+  fs::create_directories(fs::path(tmp("looking-drives")) / "dead");
+  ProcessEnv places;
+  places.set("RE_KIT_TEST", "1");
+  places.set("REKIT_DISC_DRIVES", tmp("looking-drives"));
+  places.set("REKIT_SEARCH_STALL", (fs::path(tmp("looking-drives")) / "dead").string());
+  for (const char* what : {"the first start", "SEARCH AGAIN", "a game's own search that can't be told to end"}) {
+    const bool again = what[0] == 'S', held = what[0] == 'a';
+    std::printf("  %s\n", what);
+    Run run;
+    Env env;
+    env.set("REKIT_SETUP_FRAMES", "3");
+    env.set("REKIT_SETUP_NAV_LOOK", again ? "back" : "next,next,press");
+    if (again) env.set("REKIT_SETUP_NAV", "next,next,next,press");
+    Game g = demo(run);
+    g.search = held ? slow("", 6000) : nullptr;
+    g.rules.clues.push_back(g.rules.clues[0]), g.rules.clues.back().kind = rekit::Clue::kDisc;
+    SetupOptions o = options(run, tmp("u-looking-dead"));
+    if (again) o.in_use = a_copy("looking-in-use");
+    const auto began = Clock::now();
+    double window = 99, looking = 99;
+    o.log = [&](const std::string& l) {
+      const double at = std::chrono::duration<double>(Clock::now() - began).count();
+      if (l.rfind("window ", 0) == 0) window = std::min(window, at);
+      if (l == "search: looking") looking = at;
+      run.log.push_back(l);
+    };
+    const SetupResult r = go(run, g, Theme{}, o);
+    const double took = std::chrono::duration<double>(Clock::now() - began).count();
+    std::printf("  the window after %.2f s, looking after %.2f s, over after %.2f s\n", window, looking, took);
+    EXPECT(r.exit == rekit::kSetupCancelled && window < 1 && looking >= 0.33 && looking < 2 && took < 3);  // the drive has five
+    EXPECT(run.has("screen looking: PICK A FILE, QUIT") == !again && !run.starts("start: ") && !run.starts("search: none"));
+    EXPECT(!run.starts("frames "));  // its QUIT ended it
+    if (again) EXPECT(run.has("window full") && !run.has("window small"));
+  }
+}
+
+TEST(setup_screen_a_slow_search_goes_on_as_a_quick_one) {
+  const std::string copy = a_copy("looking-copy");
+  for (const bool here : {true, false}) {
+    for (const int ms : {0, 900}) {
+      std::printf("  %s, %d ms\n", here ? "a copy here" : "none here", ms);
+      Run run;
+      Env env;
+      env.set("REKIT_SETUP_FRAMES", "5");
+      if (!here) env.set("REKIT_SETUP_NAV", "next");  // waits for the search
+      Game g = demo(run);
+      g.search = slow(here ? copy : "", ms);
+      const SetupResult r = go(run, g, Theme{}, options(run, tmp(std::string("u-looking-") + (here ? "here" : "none") + std::to_string(ms))));
+      EXPECT(run.has("screen looking: PICK A FILE, QUIT") == (ms != 0) && run.has("search: looking") == (ms != 0));
+      if (here) {
+        EXPECT(r.exit == rekit::kSetupReady && run.installs == 1 && run.has("start: a copy found at " + copy));
+        EXPECT(run.has("window small") && !run.has("window full"));  // the one window
+      } else {
+        EXPECT(r.exit == rekit::kSetupCancelled && run.has("start: no copy found on this computer") && run.has("window full"));
+        EXPECT(run.has("window small") == (ms != 0) && run.has("status No copy of Demo Game was found on this computer."));
+        EXPECT(run.has("screen files: PICK A FILE, PICK A FOLDER, SEARCH AGAIN, QUIT") && run.log[run.log.size() - 2] == "focus PICK A FILE");
+      }
+    }
+  }
+}
+
+TEST(setup_screen_a_pick_while_it_looks) {
+  const std::string copy = a_copy("looking-late"), mine = a_copy("looking-mine"), junk = a_copy("looking-junk", "JUNK");
+  for (const char* what : {"a pick", "the picker cancelled", "a pick that isn't the game"}) {
+    const bool cancelled = what[0] == 't', refused = std::string(what).size() > 20 && !cancelled;
+    std::printf("  %s\n", what);
+    Run run;
+    Env env;
+    env.set("REKIT_SETUP_FRAMES", "5");
+    env.set("REKIT_SETUP_NAV_LOOK", "next,press");
+    env.set("REKIT_SETUP_PICKER", cancelled ? "cancel" : "path:" + (fs::path(refused ? junk : mine) / "DEMO.EXE").string());
+    if (!cancelled) env.set("REKIT_SETUP_GO", "1");
+    Game g = demo(run);
+    g.search = slow(copy, 1500);
+    const SetupResult r = go(run, g, Theme{}, options(run, tmp(cancelled ? "u-looking-cancel" : refused ? "u-looking-refused" : "u-looking-pick")));
+    EXPECT(run.has("search: looking") && run.has("window full") && !run.starts("start: a copy"));
+    if (cancelled) {  // the search went on, its find only offered
+      EXPECT(r.exit == rekit::kSetupCancelled && run.installs == 0 && run.has("search: " + copy));
+      EXPECT(run.has("screen files: USE THIS, PICK A FILE, PICK A FOLDER, SEARCH AGAIN, QUIT"));
+    } else if (refused) {  // the reason stays: the search was over with the pick
+      EXPECT(r.exit == rekit::kSetupCancelled && run.installs == 0 && !run.starts("search: " + copy));
+      EXPECT(run.has("status No copy of Demo Game was found in DEMO.EXE. demo.dat: not the demo's."));
+    } else {
+      EXPECT(r.exit == rekit::kSetupReady && run.installs == 1 && !run.starts("search: " + copy));
+      EXPECT(run.starts("found plate: looking-mine ") && !run.starts("found plate: looking-late "));
+    }
+  }
+}
+
+TEST(setup_screen_search_again_goes_on_beside_the_window) {
+  const std::string copy = a_copy("looking-again");
+  for (const int ms : {0, 900}) {
+    std::printf("  %d ms\n", ms);
+    Run run;
+    Env env;
+    env.set("REKIT_SETUP_FRAMES", "5");
+    env.set("REKIT_SETUP_NAV", "next,next,next,press,next,press");  // SEARCH AGAIN, then USE THIS once it is there
+    Game g = demo(run);
+    g.search = slow(copy, ms);
+    SetupOptions o = options(run, tmp("u-looking-again" + std::to_string(ms)));
+    o.in_use = a_copy("looking-in-use");
+    const SetupResult r = go(run, g, Theme{}, o);
+    EXPECT(run.has("search: looking") == (ms != 0) && run.has("search: " + copy) && !run.has("screen looking: PICK A FILE, QUIT"));
+    EXPECT(run.has("focus USE THIS") && run.installs == 1 && r.exit == rekit::kSetupReady && !run.has("window small"));
+  }
+  // A button gone to meanwhile keeps the focus when the search ends.
+  Run run;
+  Env env;
+  env.set("REKIT_SETUP_FRAMES", "5");
+  env.set("REKIT_SETUP_NAV", "next,next,next,press,press");
+  env.set("REKIT_SETUP_NAV_LOOK", "next");
+  Game g = demo(run);
+  g.search = slow(copy);
+  SetupOptions o = options(run, tmp("u-looking-again-focus"));
+  o.in_use = a_copy("looking-in-use");
+  EXPECT(go(run, g, Theme{}, o).exit == rekit::kSetupCancelled && run.has("search: " + copy) && !run.starts("frames "));
+  EXPECT(run.has("focus QUIT") && run.installs == 0);
 }
 
 // The first start's copy with something to say (its files missing or damaged, an unknown edition; 2026-11-27): not

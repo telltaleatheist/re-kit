@@ -349,6 +349,21 @@ Nothing is fetched unless the catalog lists a source and the player asks.
   FOUND ON THIS COMPUTER (USE THIS), USE MY OWN COPY (PICK A FILE, PICK A
   FOLDER, SEARCH AGAIN) and DOWNLOAD THEM (for a game that names one). A
   game that already has its files never opens the setup at all.
+- **The window is there before the search ends (BT-281).** The search runs on a
+  thread of its own (`Search`, setup_screen.cpp). At a first start it has a third
+  of a second before the window opens: ended by then, the window opens on what
+  comes next, as if the search took no time. Else the small window opens and says
+  that it is looking, with PICK A FILE and QUIT, for half a second at least so
+  that it never blinks; the search's end goes on in that same window. After PICK A
+  FILE the search goes on too, but what it finds is only offered (USE THIS), and a
+  pick being used ends it. SEARCH AGAIN is the same: nothing changes for a third
+  of a second, then the status line says so, and every button works. A search
+  let go of (a pick, QUIT) is told to end (`search_stop.h`: the kit's own waits,
+  walks and lists look at it); one that a drive holds is left behind, so
+  `Game::search` may be running after `run_setup` has returned and must own what it
+  uses. Still waited for: a start that needs only other games' files
+  (`needs_only`), which may end with no window at all, and SEARCH AGAIN on those
+  games' rows. The launcher's setup (`--search`) has no window and is as it was.
 - **No source is offered no button (BT-63).** When the signed catalog has no
   `original` or `compact` for a game's entry (its `"downloads"` switched off),
   the first start goes straight to its pickers, and the Needs screen's row for
@@ -684,9 +699,8 @@ asked for by name: no folder is walked, neither here nor when a folder is picked
 (`disc_source.cpp`), so a drive of millions of files costs a few listings. Each drive has a
 thread and five seconds, a disc twenty (it may have to spin up). The folders a game may be
 installed in are asked the same way, one after another (`find_in_places`): one that doesn't
-answer is passed over with those beside it. The look is still made before the window opens
-and at SEARCH AGAIN, so a drive that never answers is five seconds without a window, or
-with one that stands still. A folder on the drive is found one level down, not deeper;
+answer is passed over with those beside it. The setup's window doesn't wait for any of
+it (BT-281, under The setup screen). A folder on the drive is found one level down, not deeper;
 deeper ones are picked by hand.
 
 **Checks.** `REKIT_PLACES=<folder>` stands in for every place and drive, and a test

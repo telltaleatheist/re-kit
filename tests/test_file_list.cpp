@@ -268,6 +268,28 @@ TEST(file_list_from_nothing_to_ready_with_only_a_controller) {
   EXPECT(line(in / "The game", "DEMO.EXE") >= 1);      // readme.txt isn't shown
 }
 
+// The first start's search still at work: the controller opens the list from the small window, and the search's end is
+// shown once the list is closed.
+TEST(file_list_opens_while_the_search_goes_on) {
+  const fs::path root = tmp("looking");
+  put(root / "places" / "downloads" / "The game" / "DEMO.EXE", "MZ");
+  ProcessEnv places("REKIT_PLACES", (root / "places").string());
+  Hands h;
+  Game g = demo(h);
+  g.search = [] { return std::this_thread::sleep_for(1500ms), std::string(); };
+  const SetupResult r = go(h, g, root / "user", [&h] {
+    h.wait("screen looking: PICK A FILE, QUIT"), h.wait("search: looking");
+    h.pad(kDown), h.wait("focus PICK A FILE"), h.pad(kA);
+    h.wait("screen list: BACK, CLOSE");
+    std::this_thread::sleep_for(2000ms);
+    if (h.count("search: none") != 0) h.ok = false;
+    h.pad(kB), h.wait("search: none"), h.wait("status No copy of Demo Game was found on this computer.");
+    h.pad(kB);
+    for (int i = 0; i < 1000 && !h.over; ++i) std::this_thread::sleep_for(2ms);
+  });
+  EXPECT(h.ok && r.exit == rekit::kSetupCancelled && h.installs == 0 && h.pickers == 0);
+}
+
 // When it opens: never for a game that didn't turn it on; else after a controller, after a window that failed, and with
 // no desktop. The keyboard on a desktop gets the system's window.
 TEST(file_list_opens_only_where_the_systems_window_is_no_use) {

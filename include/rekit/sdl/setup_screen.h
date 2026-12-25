@@ -12,6 +12,10 @@
 // once. A setup that worked and has warnings ends on them, with OK. It is always an ordinary window, never fullscreen,
 // so the system's pickers behave.
 //
+// The search is not waited for (BT-281): one that takes longer than a third of a second is said in the small window, with
+// PICK A FILE and QUIT; at SEARCH AGAIN in the status line. Game::search is then asked on a thread of its own, which may
+// outlive run_setup when a drive holds it: it must keep copies of what it uses, or things that last as long as the program.
+//
 // In a run no player is at (unattended(), pickers.h) no picker opens. The checks drive it through REKIT_SETUP_*:
 //   REKIT_SETUP_FRAMES=n        end (cancelled) after n frames
 //   REKIT_SETUP_PICKER=cancel   the picker answered as cancelled; =path:<file> answered with that file; =fail: as one that
@@ -24,11 +28,12 @@
 //   REKIT_SETUP_NAV=next,prev,press,back   keys, in order, at the start (with the kit's own file list, one at a time,
 //                               each once nothing is at work; its places: REKIT_PLACES, rekit/places.h)
 //   REKIT_SETUP_NAV_INSTALL=... the same keys when the first install or download starts (CANCEL, the link)
+//   REKIT_SETUP_NAV_LOOK=...    the same keys once the window says that it is looking (REKIT_SETUP_NAV's wait for the search)
 //   REKIT_SETUP_SHOT=<file.bmp> the frame saved at REKIT_SETUP_FRAMES' end (else the first), then the end (cancelled)
 //   REKIT_SETUP_DOWNLOAD=1      DOWNLOAD pressed once it is offered (a fresh setup with none found starts it anyway)
 //   REKIT_SETUP_ALLOW_FILE=1    file:/// addresses taken for the catalog and its sources (checks only)
-//   REKIT_SETUP_PREVIEW=download|copy|asking|files|needs-ask|needs-get|needs|said|said-full   a review's picture: the small window downloading, copying a
-//                               found copy or asking the catalog, a finished setup's warnings (either window), or the setup window with a find and (a game
+//   REKIT_SETUP_PREVIEW=download|copy|looking|looking-full|asking|files|needs-ask|needs-get|needs|said|said-full   a review's picture: the small window downloading, copying a
+//                               found copy, the search at work (either window) or asking the catalog, a finished setup's warnings (either window), or the setup window with a find and (a game
 //                               that names one) a download offered, held with made-up numbers until REKIT_SETUP_FRAMES (nothing read or fetched)
 //   REKIT_SETUP_NEEDS=a,b,...  the needs' presses in order: download or later at the question; on the rows,
 //                               row<i>:get|search|folder|file and play (a folder or file through REKIT_SETUP_PICKER)
@@ -104,7 +109,7 @@ struct Game {
   std::string program;      // the file a player picks in an installed copy: "BTECH.EXE"
   SourceRules rules;        // what find_source looks for
   // The automatic search (the first start, SEARCH AGAIN): a copy found on this computer, or "". Null: the
-  // kit's install_candidates(hints, program_dir), each looked at with find_source.
+  // kit's install_candidates(hints, program_dir), each looked at with find_source. Asked on a thread of its own (above).
   std::function<std::string()> search;
   SearchHints hints;
   // A copy find_source can't read (a disk image of another machine): called when find_source found no copy of the game

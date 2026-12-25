@@ -18,6 +18,7 @@
 #include "rekit/archive.h"
 #include "rekit/files.h"
 #include "narrow.h"
+#include "search_stop.h"
 #include "source_modules.h"
 #if defined(_WIN32)
 #include <fcntl.h>
@@ -485,9 +486,16 @@ bool disc_name(const std::string& lower_name) {
 
 Found find_source(const std::string& path, const SourceRules& rules, const SourceProgress& progress) {
   detail::default_modules();
+  if (detail::search_stopped()) {
+    Found f;
+    f.path = path, f.cancelled = true;
+    return f;
+  }
   Walk w;
   w.rules = &rules;
   w.progress = progress;
+  if (const detail::SearchStop stop = detail::search_stop())
+    w.progress = [stop, progress](double at, const std::string& entry) { return !*stop && (!progress || progress(at, entry)); };
   std::error_code ec;
   fs::path p(path);
   if (fs::is_regular_file(p, ec)) {

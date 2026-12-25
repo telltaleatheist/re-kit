@@ -5,10 +5,13 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <filesystem>
 #include <memory>
 #include <mutex>
@@ -25,6 +28,7 @@
 #include "rekit/sdl/setup_original.h"
 #include "rekit/update.h"
 #include "../narrow.h"
+#include "../search_stop.h"
 #include "file_list.h"
 #include "setup_ops.h"
 #include "setup_text.h"
@@ -41,6 +45,9 @@ constexpr int W = 960, H = 540, kSmallW = 600, kSmallH = 270;
 constexpr int kHeadH = 72, kNavW = 180, kCx = 204, kCw = W - 24 - kCx;
 // The kit's own file list: its panel's rows.
 constexpr int kListY = 184, kRowH = 28, kListRows = 10;
+// A search is shown only once it has taken this long, and then for this long at least: nothing blinks.
+constexpr Uint64 kLookQuiet = 330000000, kLookShown = 500000000;
+constexpr const char* kLookingWords = "Looking on this computer. You can pick your own copy meanwhile.";
 constexpr Uint64 kHoldFirst = 400000000, kHoldNext = 70000000;  // a direction held: its second move, then each next
 
 enum Id { kFind = 10, kDownload, kBack, kUseFound, kPickFile, kPickFolder, kSearch, kOwnCopy, kGo = 30, kCancel, kPickOther = 33, kInstallTo, kListClose, kCopyIt,
@@ -93,6 +100,41 @@ struct Work {
   }
 };
 
+// The search of this computer, on a thread of its own. Nothing has to wait for its end: one held by a drive that doesn't
+// answer is left behind, so it works on copies of what the caller has.
+struct Search {
+  struct State {
+    std::mutex m;
+    std::condition_variable cv;
+    bool done = false;
+    std::string at;
+    Found found;  // search_copy's
+  };
+  std::shared_ptr<State> s = std::make_shared<State>();
+  rekit::detail::SearchStop stop = std::make_shared<std::atomic<bool>>(false);
+
+  Search(const Game& g, const std::string& program_dir, const std::string& user_folder) {
+    std::thread([s = s, stop = stop, g, program_dir, user_folder] {
+      rekit::detail::search_stop() = stop;
+      std::string at;
+      Found found;
+      try {
+        at = detail::search_copy(g, program_dir, user_folder, &found);
+      } catch (const std::exception& e) {
+        std::fprintf(stderr, "setup: the search ended: %s\n", e.what());
+      }
+      std::lock_guard<std::mutex> l(s->m);
+      s->at = std::move(at), s->found = std::move(found), s->done = true;
+      s->cv.notify_all();
+    }).detach();
+  }
+  ~Search() { *stop = true; }
+  bool wait(int ms) const {
+    std::unique_lock<std::mutex> l(s->m);
+    return s->cv.wait_for(l, std::chrono::milliseconds(ms), [&] { return s->done; });
+  }
+};
+
 // A picked file or folder (SDL's dialogs answer through a callback, on another thread on some systems).
 struct Pick {
   std::mutex m;
@@ -127,8 +169,9 @@ class Screen {
   // kFiles: GAME FILES (the setup window's section); kAsking: the small window while the catalog is asked; kNeedAsk: the
   // small window asking the needs' catalog, then the one question; kNeeds: WHAT <GAME> NEEDS, a row each.
   // kList: the kit's own file list, over the screen it was opened from.
+  // kLooking: the small window while the first start's search goes on.
   // kSaid: the setup worked and has warnings (SetupResult::warnings), in either window.
-  enum Kind { kFiles, kConfirm, kWorking, kAsking, kNeedAsk, kNeeds, kList, kSaid } screen_ = kFiles;
+  enum Kind { kFiles, kConfirm, kWorking, kAsking, kNeedAsk, kNeeds, kList, kSaid, kLooking } screen_ = kFiles;
 
   void say(const char* fmt, const std::string& a = {}, const std::string& b = {});
   void layout();
@@ -150,6 +193,14 @@ class Screen {
   void search();
   void look_here();
   void search_here();
+  void start_search();
+  void take_search();
+  void stop_search();
+  void step_search();
+  void first_start();
+  void nav_batch();
+  void nav_step(const std::string& s);
+  static std::vector<std::string> steps(const std::string& all);
   void look_at(const std::string& path, const std::string& file = {});
   std::function<InstallResult(const ProgressFn&)> settled(std::function<InstallResult(const ProgressFn&)> op) const;
   void picked(int what, const std::string& path);
@@ -238,6 +289,12 @@ class Screen {
   bool copy_it_ = false;           // COPY IT INSTEAD: a single file copied, not read where it is
   std::string own_at_;              // the notice's path (own_file.h), shortened to fit
   bool confirm_in_place_ = false;  // the confirm's copy is played where it is (Game::in_place)
+  // The search at work, when it began and when the window said so (0 not yet); the first start's own; one let go of,
+  // which the next work gives a moment to end.
+  std::unique_ptr<Search> look_;
+  Uint64 look_at_ = 0, look_shown_ = 0;
+  bool look_first_ = false;
+  std::unique_ptr<Search> look_left_;
   Pick pick_;
   bool asking_ = false, ask_pending_ = false, ask_folder_ = false;
   Uint64 ask_at_ = 0;
@@ -252,7 +309,9 @@ class Screen {
   int held_ = 0;                            // a direction held on the controller, as nav's action
   bool held_stick_ = false;
   Uint64 held_next_ = 0;
-  std::vector<std::string> nav_left_;       // REKIT_SETUP_NAV's steps not taken yet
+  std::vector<std::string> nav_left_;       // REKIT_SETUP_NAV's steps not taken yet, one at a time
+  std::vector<std::string> nav_batch_;      // the same, all at once but for a search between them
+  std::string nav_look_;                    // REKIT_SETUP_NAV_LOOK
   bool auto_go_ = false, pick_other_ = false;
   bool done_ = false;
   SetupResult result_;
@@ -265,6 +324,7 @@ class Screen {
   std::thread catalog_th_;
   std::mutex catalog_m_;
   std::atomic<bool> catalog_done_{false}, stop_{false};
+  bool catalog_tried_ = false;  // ask_catalog was here
   bool catalog_asked_ = false, auto_download_ = false, allow_file_ = false;
   bool download_at_once_ = false;  // the first start with none found: the offer downloads as it comes
   std::vector<OriginalSource> catalog_answer_, offer_;  // the thread's answer; the sources offered
@@ -293,6 +353,8 @@ class Screen {
 
 Screen::~Screen() {
   stop_ = true;
+  if (look_) stop_search();
+  if (look_left_) look_left_->wait(200);
   work_.reset();
   if (catalog_th_.joinable()) catalog_th_.join();
   if (needs_th_.joinable()) needs_th_.join();
@@ -349,6 +411,10 @@ void Screen::layout() {
     name = needs_asked_ ? "needs-asking" : "needs-ask";
     add(kNeedLater, {kSmallW - 24 - 140 - 12 - 120, 212, 120, 36}, "NOT NOW");
     if (!needs_asked_) add(kNeedGet, {kSmallW - 24 - 140, 212, 140, 36}, "DOWNLOAD", kPrimary);
+  } else if (small_ && screen_ == kLooking) {
+    name = "looking";
+    add(kPickFile, {24, 212, 160, 36}, "PICK A FILE");
+    add(kBack, {kSmallW - 24 - 120, 212, 120, 36}, "QUIT");
   } else if (small_) {  // the small window: the link at the left, CANCEL at the right
     name = screen_ == kAsking ? "asking" : "work";
     add(kOwnCopy, {24, 212, 250, 36}, needs_on_ ? "PICK THEM MYSELF" : "USE MY OWN COPY INSTEAD", kLink);
@@ -356,6 +422,7 @@ void Screen::layout() {
   } else {
     switch (screen_) {
       case kFiles:
+      case kLooking:
       case kAsking:
         screen_ = kFiles;
         rooms_ = file_rooms();
@@ -539,7 +606,7 @@ void Screen::draw_files() {
     title_.draw(ren_, "A COPY OF " + upper(g_.title), 15, t_.ready, kCx + 16, rooms_.found_in + 36, -1);
     body_.draw(ren_, body_.fit(found_here_, 14, kCw - 200, 3), 14, t_.dim, kCx + 16, rooms_.found_in + 60, -1);
   } else {
-    body_.draw(ren_, searched_ ? "No copy was found on this computer." : "SEARCH AGAIN looks on this computer.", 15, t_.dim,
+    body_.draw(ren_, look_shown_ ? "Looking on this computer..." : searched_ ? "No copy was found on this computer." : "SEARCH AGAIN looks on this computer.", 15, t_.dim,
                kCx + 16, rooms_.found_in + 48, -1);
   }
   panel(rooms_.own, rooms_.own_h, "USE MY OWN COPY");
@@ -578,9 +645,11 @@ void Screen::draw_progress(int x, int y, int w, bool small) {
   } else if (screen_ == kNeedAsk) {
     title = "GETTING READY", sub = "Asking the game's catalog for the other games' files...";
   }
+  if (screen_ == kLooking) title = "LOOKING FOR THE GAME FILES", sub = "On this computer and its drives.";
   title_.draw(ren_, title_.fit(title, small ? 20 : 26, w), small ? 20 : 26, t_.accent, x, y, -1);
   body_.draw(ren_, body_.fit(sub, 14, w, 3), 14, t_.dim, x, y + 26, -1);
   const float f = static_cast<float>(std::clamp(p.fraction, 0.0, 1.0));
+  if (screen_ == kLooking) return void(body_.draw_wrapped(ren_, "A drive that is slow to answer can take a few seconds. Or pick your own copy now.", 15, t_.text, x, y + 56, w, -1));
   const int bw = w - 56;
   const SDL_FRect bar{static_cast<float>(x), y + 46.0f, static_cast<float>(bw), 14}, in{x + 1.0f, y + 47.0f, (bw - 2) * f, 12};
   SDL_SetRenderDrawColor(ren_, t_.bg.r, t_.bg.g, t_.bg.b, 255);
@@ -646,6 +715,7 @@ void Screen::draw() {
     title_.draw(ren_, "GAME FILES", 16, t_.text, 20, kHeadH + 33, -1);
     switch (screen_) {
       case kFiles:
+      case kLooking:
       case kAsking: draw_files(); break;
       case kList: draw_list(); break;
       case kSaid: draw_said(true); break;
@@ -882,10 +952,30 @@ void Screen::pad_event(const SDL_Event& e) {
 
 // REKIT_SETUP_NAV's next step, once nothing is at work.
 void Screen::step_nav() {
-  if (nav_left_.empty() || asking_ || work_ || (screen_ == kList && list_.waiting())) return;
+  if (nav_left_.empty() || asking_ || work_ || look_ || (screen_ == kList && list_.waiting())) return;
   const std::string s = nav_left_.front();
   nav_left_.erase(nav_left_.begin());
-  nav(s == "next" ? 1 : s == "prev" ? -1 : s == "press" ? 2 : s == "back" ? 3 : 0);
+  nav_step(s);
+}
+
+void Screen::nav_step(const std::string& s) { nav(s == "next" ? 1 : s == "prev" ? -1 : s == "press" ? 2 : s == "back" ? 3 : 0); }
+
+std::vector<std::string> Screen::steps(const std::string& all) {
+  std::vector<std::string> out;
+  for (size_t at = 0; at <= all.size();) {
+    const size_t comma = std::min(all.find(',', at), all.size());
+    out.push_back(all.substr(at, comma - at)), at = comma + 1;
+  }
+  return out;
+}
+
+// REKIT_SETUP_NAV's steps with no wait between them, but for a search's end.
+void Screen::nav_batch() {
+  while (!nav_batch_.empty() && !look_ && !done_) {
+    const std::string s = nav_batch_.front();
+    nav_batch_.erase(nav_batch_.begin());
+    nav_step(s);
+  }
 }
 
 // REKIT_SETUP_FIND's way (the screen before 2026-11-27): the search's copy looked at and confirmed, else the picker.
@@ -897,37 +987,111 @@ void Screen::search() {
   ask_file(kFind);
 }
 
-// The search, its find kept for the look.
+// The search, waited for: its find kept for the look.
 void Screen::look_here() {
-  searched_found_ = Found();
-  found_here_ = detail::search_copy(g_, o_.program_dir, o_.user_folder, &searched_found_), searched_ = true;
+  start_search();
+  while (!look_->wait(1000)) {}
+  take_search();
+}
+
+void Screen::start_search() {
+  if (look_) stop_search();
+  SDL_GetBasePath();  // SDL keeps it from its first call, which the search's thread shouldn't be
+  look_at_ = SDL_GetTicksNS(), look_shown_ = 0;
+  look_ = std::make_unique<Search>(g_, o_.program_dir, o_.user_folder);
+}
+
+void Screen::take_search() {
+  {
+    std::lock_guard<std::mutex> l(look_->s->m);
+    found_here_ = look_->s->at, searched_found_ = std::move(look_->s->found);
+  }
+  look_.reset(), look_shown_ = 0, searched_ = true;
   searched_stamp_ = searched_found_.unpacked ? detail::stamp(found_here_) : std::string();
 }
 
-// SEARCH AGAIN: FOUND ON THIS COMPUTER filled in, nothing else.
+// The player chose something else, or quits: what the search finds from here on is not used.
+void Screen::stop_search() {
+  *look_->stop = true;
+  look_left_ = std::move(look_);
+  look_shown_ = 0, look_first_ = false;
+}
+
+// SEARCH AGAIN: FOUND ON THIS COMPUTER filled in once it ends (step_search), nothing else.
 void Screen::search_here() {
-  look_here();
-  say("search: %s", found_here_.empty() ? "none" : found_here_);
-  status_ = found_here_.empty() ? "No copy of " + g_.title + " was found on this computer."
-                                : "A copy was found on this computer. USE THIS to use it.";
-  status_good_ = true;
-  layout();
+  if (!look_) start_search();
+}
+
+// Each frame: a search that takes its time is said, and one that ended is used, once the screen it is for is there
+// (the picker or the kit's own list may be open over it).
+void Screen::step_search() {
+  if (!look_) return;
+  const Uint64 now = SDL_GetTicksNS();
+  const bool there = !asking_ && (screen_ == kFiles || screen_ == kLooking);
+  if (!look_shown_ && there && now - look_at_ >= kLookQuiet) {
+    look_shown_ = now;
+    say("%s", "search: looking");
+    if (screen_ == kFiles) status_ = kLookingWords, status_good_ = true;
+    std::string all;
+    all.swap(nav_look_);
+    for (const std::string& step : steps(all))
+      if (!done_) nav_step(step);
+    return;
+  }
+  if (!there || (look_shown_ && now - look_shown_ < kLookShown) || !look_->wait(0)) return;
+  const bool first = look_first_;
+  look_first_ = false;
+  take_search();
+  if (first) {
+    first_start();
+  } else {
+    say("search: %s", found_here_.empty() ? "none" : found_here_);
+    status_ = found_here_.empty() ? "No copy of " + g_.title + " was found on this computer."
+                                  : "A copy was found on this computer. USE THIS to use it.";
+    status_good_ = true;
+    // The button under the pointer or in focus stays so: a press may be on its way.
+    const auto id = [&](int at) { return at >= 0 && at < static_cast<int>(buttons_.size()) ? buttons_[at].id : 0; };
+    const int hot = id(hot_), focus = id(focus_);
+    layout();
+    for (int i = 0; i < static_cast<int>(buttons_.size()); ++i) {
+      if (buttons_[i].id == hot) hot_ = i;
+      if (buttons_[i].id == focus && focus != kSearch) focus_ = i;
+    }
+  }
+}
+
+// The first start's search has ended and the player chose nothing meanwhile: the copy found used at once, else the
+// catalog's download once it answers, else the setup window.
+void Screen::first_start() {
+  say(found_here_.empty() ? "start: no copy found on this computer" : "start: a copy found at %s", found_here_);
+  if (!catalog_tried_) ask_catalog();
+  if (!found_here_.empty()) {
+    use_found_ = looking_found_ = true;
+    look_at(found_here_);
+  } else if (catalog_asked_) {
+    download_at_once_ = true;
+    screen_ = kAsking, layout();
+  } else {
+    to_full("No copy of " + g_.title + " was found on this computer.", true);
+  }
 }
 
 void Screen::start_work(std::unique_ptr<Work> w, std::function<InstallResult(const ProgressFn&)> op) {
+  if (look_) stop_search();
+  if (std::shared_ptr<Search> left = std::move(look_left_))  // the two would ask the game's hooks side by side
+    op = [left, op = std::move(op)](const ProgressFn& f) {
+      for (int i = 0; i < 20 && !left->wait(50) && f({}); ++i) {}
+      return op(f);
+    };
   work_ = std::move(w);
   say("work: %s", work_->title);
   work_->start(std::move(op));
   screen_ = kWorking, layout();
   if (!nav_install_.empty() && work_->kind != Work::kLook) {  // REKIT_SETUP_NAV_INSTALL: once an install or download runs
-    const std::string all = nav_install_;
-    nav_install_.clear();
-    for (size_t at = 0; at <= all.size() && !done_;) {
-      const size_t comma = std::min(all.find(',', at), all.size());
-      const std::string s = all.substr(at, comma - at);
-      nav(s == "next" ? 1 : s == "prev" ? -1 : s == "press" ? 2 : s == "back" ? 3 : 0);
-      at = comma + 1;
-    }
+    std::string all;
+    all.swap(nav_install_);
+    for (const std::string& step : steps(all))
+      if (!done_) nav_step(step);
   }
 }
 
@@ -1008,6 +1172,7 @@ void Screen::picked(int what, const std::string& path) {
 
 // The game's catalog asked for its original sources, on a thread of its own (the screen is usable meanwhile).
 void Screen::ask_catalog() {
+  catalog_tried_ = true;
   if (!detail::offers_download(g_)) return;
   std::vector<std::string> catalogs = g_.original_catalogs;
   if (kit_test_mode()) {  // a game's test run: no network (only a check's file:/// catalog)
@@ -1572,6 +1737,11 @@ void Screen::activate(int id) {
       break;
     case kPickFile:
     case kPickFolder:
+      if (screen_ == kLooking) {  // the search goes on, its find only offered from here on
+        look_first_ = false;
+        to_full("", true);
+        if (!catalog_tried_) ask_catalog();
+      }
       status_ = "Pick it: " + what_to_pick() + ".", status_good_ = true;
       if (id == kPickFile) ask_file(kFind);
       else ask_folder(kFind);
@@ -1641,6 +1811,8 @@ void Screen::activate(int id) {
         drop_download();
         if (found_) found_->unpacked.reset();
         into_.clear(), copy_it_ = false, status_.clear(), screen_ = kFiles, layout();
+      } else if (screen_ == kLooking) {
+        done_ = true;
       } else if (screen_ == kFiles) {
         if (o_.play_button && !o_.in_use.empty()) return ready(o_.in_use);
         done_ = true;
@@ -1791,6 +1963,7 @@ void Screen::preview(const std::string& what) {
     status_good_ = true;
     return layout();
   }
+  if (what == "looking-full") return look_shown_ = 1, status_ = kLookingWords, layout();
   if (what.rfind("needs", 0) == 0 && !g_.needs.empty()) {  // needs-ask, needs-get, needs: made-up rows
     needs_on_ = true;
     rows_.assign(g_.needs.size(), NeedRow{});
@@ -1829,6 +2002,7 @@ void Screen::preview(const std::string& what) {
     return finish();
   }
   to_small();
+  if (what == "looking") return screen_ = kLooking, layout();
   if (what == "asking") return screen_ = kAsking, layout();
   auto w = std::make_unique<Work>();
   const bool copy = what == "copy";
@@ -1854,6 +2028,7 @@ SetupResult Screen::run() {  // SDL's video is started (run_setup)
   auto_download_ = SDL_getenv("REKIT_SETUP_DOWNLOAD") != nullptr;
   allow_file_ = SDL_getenv("REKIT_SETUP_ALLOW_FILE") != nullptr;
   if (const char* k = SDL_getenv("REKIT_SETUP_NAV_INSTALL")) nav_install_ = k;
+  if (const char* k = SDL_getenv("REKIT_SETUP_NAV_LOOK")) nav_look_ = k;
   if (const char* p = SDL_getenv("REKIT_SETUP_PREVIEW")) preview_ = p;
   if (const char* a = SDL_getenv("REKIT_SETUP_NEEDS"))
     for (std::string all = a, step; !all.empty();) {
@@ -1870,9 +2045,12 @@ SetupResult Screen::run() {  // SDL's video is started (run_setup)
     if (const OwnFile f = own_file(o_.user_folder); !f.words.empty()) o_.notice = f.words, own_at_ = fs::path(f.path).make_preferred().string();
   // A fresh setup (no files in use, nothing to look at first, nothing to say about them): the automatic first start.
   const bool fresh = o_.in_use.empty() && o_.look_first.empty() && o_.notice.empty() && !find && preview_.empty();
+  // Its search has kLookQuiet to end before the window opens: then the window opens on what comes next.
   if (fresh) {
-    look_here();
-    say(found_here_.empty() ? "start: no copy found on this computer" : "start: a copy found at %s", found_here_);
+    if (o_.needs_only) look_here();  // it may end with no window
+    else start_search(), look_first_ = true;
+    if (look_ && look_->wait(static_cast<int>(kLookQuiet / 1000000))) take_search(), look_first_ = false;
+    if (!look_) say(found_here_.empty() ? "start: no copy found on this computer" : "start: a copy found at %s", found_here_);
   }
   // Only the needs (the game's own files in use and whole): none missing ends here, with no window.
   if (o_.needs_only && preview_.empty() && !g_.needs.empty()) {
@@ -1880,8 +2058,8 @@ SetupResult Screen::run() {  // SDL's video is started (run_setup)
     start_needs();
     if (done_) return result_;
   }
-  if (preview_.empty() && !needs_on_) ask_catalog();
-  if (!needs_on_) small_ = fresh && (!found_here_.empty() || catalog_asked_);
+  if (preview_.empty() && !needs_on_ && !look_) ask_catalog();
+  if (!needs_on_) small_ = fresh && (look_ || !found_here_.empty() || catalog_asked_);
   SDL_WindowFlags flags = SDL_WINDOW_HIGH_PIXEL_DENSITY | (small_ ? 0 : SDL_WINDOW_RESIZABLE);
   if (o_.hidden) flags |= SDL_WINDOW_HIDDEN;
   win_ = SDL_CreateWindow(g_.title.c_str(), small_ ? kSmallW : std::max(o_.width, 640), small_ ? kSmallH : std::max(o_.height, 360), flags);
@@ -1912,6 +2090,8 @@ SetupResult Screen::run() {  // SDL's video is started (run_setup)
   } else if (find) {
     layout();
     activate(kFind);
+  } else if (look_) {  // step_search has the rest
+    screen_ = kLooking, layout();
   } else if (small_ && !found_here_.empty()) {  // the first start: the copy found used at once
     use_found_ = looking_found_ = true;
     look_at(found_here_);
@@ -1922,15 +2102,9 @@ SetupResult Screen::run() {  // SDL's video is started (run_setup)
     if (fresh) status_ = "No copy of " + g_.title + " was found on this computer.", status_good_ = true;
     layout();
   }
-  if (const char* steps = SDL_getenv("REKIT_SETUP_NAV")) {
-    std::string all = steps;
-    for (size_t at = 0; at <= all.size() && !done_;) {
-      const size_t comma = std::min(all.find(',', at), all.size());
-      const std::string s = all.substr(at, comma - at);
-      if (g_.file_list.on) nav_left_.push_back(s);
-      else nav(s == "next" ? 1 : s == "prev" ? -1 : s == "press" ? 2 : s == "back" ? 3 : 0);
-      at = comma + 1;
-    }
+  if (const char* nav = SDL_getenv("REKIT_SETUP_NAV")) {
+    (g_.file_list.on ? nav_left_ : nav_batch_) = steps(nav);
+    nav_batch();
   }
   long frames = 0;
   const bool nobody = o_.hidden && !pads && frames_max <= 0;  // a hidden run nothing presses in: the warnings are drawn once
@@ -2001,6 +2175,9 @@ SetupResult Screen::run() {  // SDL's video is started (run_setup)
       if (list_.tick()) list_shown();
       if (held_ != 0 && SDL_GetTicksNS() >= held_next_) held_next_ = SDL_GetTicksNS() + kHoldNext, nav(held_);
     }
+    step_search();
+    nav_batch();
+    if (done_) break;
     if (asking_ && !ask_pending_) {
       int what = 0;
       std::string path;
@@ -2024,8 +2201,8 @@ SetupResult Screen::run() {  // SDL's video is started (run_setup)
     if (done_) break;
     draw();
     // A preview's frames count while its made-up work holds; else only those drawn with nothing at work.
-    const bool counting = !preview_.empty() || (!work_ && !catalog_asked_ && !needs_asked_ && nav_left_.empty() && !(screen_ == kList && list_.waiting()));
-    const bool last = frames_max <= 0 || (counting && frames + 1 >= frames_max);
+    const bool counting = !preview_.empty() || (!work_ && !look_ && !catalog_asked_ && !needs_asked_ && nav_left_.empty() && !(screen_ == kList && list_.waiting()));
+    const bool last = (frames_max <= 0 && !look_) || (counting && frames + 1 >= frames_max);
     if (shot && *shot && last) {  // the frame as drawn, then the end (a review's picture; never committed)
       if (SDL_Surface* s = SDL_RenderReadPixels(ren_, nullptr)) {
         SDL_SaveBMP(s, shot);
@@ -2046,7 +2223,7 @@ SetupResult Screen::run() {  // SDL's video is started (run_setup)
       if (work_) work_->cancel = true;
       done_ = true;
     }
-    if (!o_.hidden && !work_ && !asking_ && !catalog_asked_ && !needs_asked_) SDL_WaitEventTimeout(nullptr, 16);
+    if (!o_.hidden && !work_ && !look_ && !asking_ && !catalog_asked_ && !needs_asked_) SDL_WaitEventTimeout(nullptr, 16);
     else if (!o_.hidden) SDL_Delay(16);
   }
   work_.reset();

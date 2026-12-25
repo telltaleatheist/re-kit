@@ -22,6 +22,7 @@
 #include "rekit/archive.h"
 #include "rekit/places.h"
 #include "rekit/sdl/setup_screen.h"
+#include "../src/search_stop.h"
 #include "../src/sdl/setup_ops.h"
 #include <fstream>
 #if REKIT_HAVE_LIBARCHIVE
@@ -345,6 +346,33 @@ TEST(search_drives_does_not_walk_a_huge_drive) {
   EXPECT(read_at(deep) == 1000000000);
 #endif
   fs::remove_all(root);
+}
+
+// The setup window's search, let go of (BT-281): it ends soon, on a drive that doesn't answer and before a next look.
+TEST(search_ends_when_it_is_let_go_of) {
+  const fs::path root = fs::path(REKIT_TEST_TMP) / "drives-let-go";
+  fs::remove_all(root);
+  put_text(root / "dead" / "x.txt", "x");
+  put_text(root / "disc" / "DEMO.EXE", "the game");
+  const EnvIs env("RE_KIT_TEST", "1");
+  const EnvIs stall("REKIT_SEARCH_STALL", (root / "dead").string());
+  const auto stop = std::make_shared<std::atomic<bool>>(false);
+  std::string at = "x";
+  bool cancelled = false, before = false;
+  const double took = seconds_of([&] {
+    std::thread t([&] {
+      rekit::detail::search_stop() = stop;
+      before = rekit::find_source((root / "disc").string(), drive_rules()).kind != rekit::Found::kNothing;
+      at = rekit::find_in_places({(root / "dead").string(), (root / "disc").string()}, drive_rules(), "demo", 20000);
+      cancelled = rekit::find_source((root / "disc").string(), drive_rules()).cancelled;
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    *stop = true;
+    t.join();
+  });
+  std::printf("  before %d, found \"%s\", cancelled %d, %.2f s\n", before, at.c_str(), cancelled, took);
+  EXPECT(before && at.empty() && cancelled && took < 5);
+  EXPECT(rekit::find_source((root / "disc").string(), drive_rules()).kind != rekit::Found::kNothing);  // only that search
 }
 
 TEST(search_leaves_a_drive_and_a_folder_that_never_answer) {
