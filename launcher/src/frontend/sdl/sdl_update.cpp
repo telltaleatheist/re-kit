@@ -202,7 +202,7 @@ std::string write_failure(const fs::path& file, uint64_t needs) {
 }  // namespace
 
 bool curl_get(const std::string& url, int seconds, std::string* out, std::string* error, bool allow_file, bool fresh,
-              const std::atomic<bool>* stop) {
+              const std::atomic<bool>* stop, uint64_t most) {
   out->clear();
   if (g_stop_asking) return *error = "not asked: the launcher is closing", false;
   if (stop && *stop) return *error = "not waited for", false;
@@ -240,7 +240,8 @@ bool curl_get(const std::string& url, int seconds, std::string* out, std::string
   bool ended = false;
   const Uint64 until = SDL_GetTicks() + static_cast<Uint64>(seconds + 5) * 1000;
   SDL_IOStream* io = SDL_GetProcessOutput(p);
-  while (!(ended = wait_quiet(p, false, &code)) && SDL_GetTicks() < until && !g_stop_asking && !(stop && *stop)) {
+  const auto too_much = [&] { return most && fs::file_size(body, ec) > most && !ec; };
+  while (!(ended = wait_quiet(p, false, &code)) && SDL_GetTicks() < until && !g_stop_asking && !(stop && *stop) && !too_much()) {
     char buf[kPipeRead];
     if (io) {
       const size_t n = SDL_ReadIO(io, buf, sizeof buf);
@@ -254,12 +255,14 @@ bool curl_get(const std::string& url, int seconds, std::string* out, std::string
     SDL_KillProcess(p, true);
     wait_quiet(p, true, &code);
     SDL_DestroyProcess(p);
+    const bool large = too_much();
     fs::remove(body, ec);
-    return *error = g_stop_asking ? "stopped: the launcher is closing" : stop && *stop ? "not waited for" : "the server did not answer in time", false;
+    return *error = g_stop_asking ? "stopped: the launcher is closing" : stop && *stop ? "not waited for" : large ? "larger than it should be" : "the server did not answer in time", false;
   }
   if (io)
     for (char buf[kPipeRead]; const size_t n = SDL_ReadIO(io, buf, sizeof buf);) said.append(buf, n);
   SDL_DestroyProcess(p);
+  if (too_much()) return fs::remove(body, ec), *error = "larger than it should be", false;
   {
     std::ifstream f(body, std::ios::binary);
     out->assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
@@ -275,6 +278,12 @@ bool curl_get(const std::string& url, int seconds, std::string* out, std::string
     return *error = said.empty() ? "curl stopped (" + std::to_string(code) + ")" : said, false;
   }
   return true;
+}
+
+bool curl_get_pages(const std::string& url, int seconds, uint64_t most, const std::atomic<bool>* stop, std::string* out, std::string* error) {
+  const bool got = curl_get(url, seconds, out, error, false, false, stop, most);
+  SDL_CleanupTLS();
+  return got;
 }
 
 bool curl_download(const std::string& url, const std::string& to, uint64_t size, const DownloadFn& progress,

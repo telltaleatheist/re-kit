@@ -170,8 +170,8 @@ void Keeper::tidy() {
   std::error_code ec;
   if (!fs::is_directory(s_.dir, ec)) return;
   bool busy = false;
-  const auto lock = FolderLock::take(s_.dir, &busy);
-  if (!lock) return;  // another launcher is at it
+  const auto lock = held_ ? nullptr : FolderLock::take(s_.dir, &busy);
+  if (!lock && !held_) return;  // another launcher is at it
   std::vector<std::string> stay;
   for (const Kept& k : kept_) stay.push_back(k.at), stay.push_back(k.at + ".sig");
   std::vector<fs::path> go;
@@ -272,9 +272,27 @@ std::optional<LauncherPages> Keeper::wanted(const std::vector<LauncherPages>& en
   return best ? std::optional(*best) : std::nullopt;
 }
 
+std::string Keeper::hold(const LauncherPages& e) {
+  const std::lock_guard l(m_);
+  load();
+  std::error_code ec;
+  fs::create_directories(s_.dir, ec);
+  bool busy = false;
+  if (!held_) held_ = FolderLock::take(s_.dir, &busy);
+  if (!held_) return busy ? "another launcher is at it" : "the folder can't be written: " + s_.dir;
+  if (!has_room(s_.dir, static_cast<int64_t>(e.size))) return held_.reset(), "no room on the disk";
+  kept_ = read_kept();
+  return {};
+}
+
+void Keeper::let_go() {
+  const std::lock_guard l(m_);
+  held_.reset();
+}
+
 std::string Keeper::take(const LauncherPages& e, const std::string& zip) {
   const std::string sum = sha256_hex(reinterpret_cast<const uint8_t*>(zip.data()), zip.size());
-  if (zip.size() != e.size || sum != e.sha256) return "not the file the list names";
+  if (zip.size() != e.size || sum != e.sha256) return kNotTheFile;
   std::string lines, why;
   for (const std::string& s : e.sig) lines += s + "\n";
   const std::lock_guard l(m_);
@@ -293,8 +311,8 @@ std::string Keeper::take(const LauncherPages& e, const std::string& zip) {
   if (!has_room(s_.dir, static_cast<int64_t>(zip.size()))) return "no room on the disk";
   {
     bool busy = false;
-    const auto lock = FolderLock::take(s_.dir, &busy);
-    if (!lock) return busy ? "another launcher is at it" : "the folder can't be written: " + s_.dir;
+    const auto lock = held_ ? nullptr : FolderLock::take(s_.dir, &busy);
+    if (!lock && !held_) return busy ? "another launcher is at it" : "the folder can't be written: " + s_.dir;
     if (!write_file(k.at + ".sig", lines) || !write_file(k.at, zip)) return fs::remove(k.at + ".sig", ec), "the folder can't be written: " + s_.dir;
   }
   kept_.erase(std::remove_if(kept_.begin(), kept_.end(), [&](const Kept& o) { return o.number == k.number; }), kept_.end());

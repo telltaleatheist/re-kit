@@ -21,8 +21,11 @@ namespace sdlfe {
 // catalog and its .sig: the site's server marks its static files as good for years).
 // `stop`: set by another thread, this curl is stopped at once and the call fails ("not waited for"): the catalog's
 // other addresses once one has answered well enough (BT-96).
+// `most` (BT-258): a body of more bytes is stopped as it comes, and the call fails; 0 no limit.
 bool curl_get(const std::string& url, int seconds, std::string* out, std::string* error, bool allow_file = false, bool fresh = false,
-              const std::atomic<bool>* stop = nullptr);
+              const std::atomic<bool>* stop = nullptr, uint64_t most = 0);
+// For pages::Fetch, on its own thread: curl_get, and what SDL keeps for a thread that isn't one of its own given back.
+bool curl_get_pages(const std::string& url, int seconds, uint64_t most, const std::atomic<bool>* stop, std::string* out, std::string* error);
 
 // MW3_LIVE_CHECK=1: a check run (hidden, a shot) asks the real addresses, the catalog's, the games' and the
 // launcher's own releases, as a player's start does, so a release is checked without a window. Only that rule is

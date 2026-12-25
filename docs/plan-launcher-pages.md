@@ -982,13 +982,14 @@ copy it is where `catalog/` is.
 | | |
 |---|---|
 | No connection, or blocked for good | The kept pages, else the app's own, which every launcher ships with. Nothing waits for the network (below) |
-| A full disk | The room is looked at first. A failed write removes its own part, changes nothing else, and is tried again when the list is next fetched |
+| A full disk | The room is looked at first. A failed write removes its own part, changes nothing else, and is tried again an hour later |
+| No address has it now | The next one is asked at once; when none has it, all again an hour later, or as soon as a newer list is in use. An address that sends more than the list says is left as it comes |
 | A damaged zip | Removed; the last good or the app's own; fetched again |
 | `pages.json` lost or damaged | Every kept package counts as untried |
 | The data folder can't be written | Nothing is fetched, and the app's own pages are used, as `trying` can't be written |
 | The data folder is moved, or its drive goes away | The open window has its pages in memory. A move first stops a fetch, and the kept zips are copied with the rest |
 | Two launchers | Each reads into memory, so neither can take pages from the other. A lock covers fetching and removing: the second does without. `trying` is a folder with the note and a lock, so an open launcher isn't taken for a crash; the second one then takes only what has come up before |
-| The launcher closes during a fetch | The fetch stops at once, as every other does |
+| The launcher closes during a fetch, the data folder is about to move, or the switch is turned off | The fetch stops at once, as every other does, and lets go of the folder |
 
 **With no internet at all,** also when a player has blocked the launcher for good: the window comes up at once with the pages it
 has, with no error box and no wait, installed games can be played, and the state says `online: false`. No answer at all takes longer to
@@ -1004,7 +1005,7 @@ notice than a refusal, so the start may not depend on either. Named tests, on th
   To do better: with no connection an installed game always has PLAY. The two tests look for it.
 - How it keeps its pages isn't documented anywhere I found, so nothing here is taken from it.
 
-**The switch "update the launcher by itself"** (decided): when it is off, no pages are fetched either. They are offered with UPDATE
+**The switch "update the launcher by itself"** (decided): when it is off, no pages are fetched either, and no address is asked for them. They are offered with UPDATE
 ALL. Pages are code, and a player who said no to updates means that too.
 
 ### 3.6 How the window serves them

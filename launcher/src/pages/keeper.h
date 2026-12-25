@@ -45,7 +45,12 @@ class Keeper {
 
   // Of a list's entries, the one to fetch now, if any: better than all there is here.
   std::optional<LauncherPages> wanted(const std::vector<LauncherPages>& entries);
+  // Before it is fetched, until let_go(): the folder is this launcher's to write, and has room. "" or why not. What
+  // another launcher put there meanwhile is then known.
+  std::string hold(const LauncherPages& entry);
+  void let_go();
   // Its bytes as they came, whoever sent them: checked, and kept for the next start. "" or why not.
+  static constexpr char kNotTheFile[] = "not the file the list names";
   std::string take(const LauncherPages& entry, const std::string& zip);
 
   struct Passed {
@@ -90,7 +95,7 @@ class Keeper {
   int good_ = 0, before_ = 0;  // came up last, and before that
   std::vector<int> late_;      // once
   std::vector<Passed> passed_;
-  std::unique_ptr<FolderLock> trying_;
+  std::unique_ptr<FolderLock> trying_, held_;  // held_: the folder, from hold() to let_go()
 };
 
 }  // namespace rekit::pages
