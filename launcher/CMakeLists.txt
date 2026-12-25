@@ -99,6 +99,26 @@ function(rekit_add_launcher target)
     if(NOT A_PACKAGE)
       target_compile_definitions(rekit_launcher PRIVATE REKIT_LAUNCHER_WINDOW_DIR="${REKIT_WINDOW_DIR}")
     endif()
+    if(APPLE AND NOT A_PACKAGE)  # Chromium wants to be in an app: ${target}_app, a development build's
+      set(app ${CMAKE_BINARY_DIR}/${program}.app/Contents)
+      file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${target}_family/Info.plist @ONLY CONTENT [=[<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>@program@</string>
+<key>CFBundleIdentifier</key><string>re-kit.development.@program@</string>
+<key>CFBundleName</key><string>@program@</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>LSMinimumSystemVersion</key><string>13.0</string>
+<key>NSHighResolutionCapable</key><true/>
+</dict></plist>
+]=])
+      add_custom_target(${target}_app DEPENDS ${target} rekit_window_files
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${app}/MacOS
+        COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:${target}> ${app}/MacOS/
+        COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_BINARY_DIR}/${target}_family/Info.plist ${app}/
+        COMMAND ${CMAKE_COMMAND} -E rm -rf ${app}/Frameworks
+        COMMAND ditto ${REKIT_WINDOW_DIR} ${app}/Frameworks VERBATIM)
+    endif()
   endif()
   if(A_PACKAGE)
     target_compile_definitions(rekit_launcher PRIVATE REKIT_LAUNCHER_PACKAGE)

@@ -4,6 +4,7 @@
 #include "window/cef/library_mac.h"
 
 #import <Cocoa/Cocoa.h>
+#import <objc/runtime.h>
 #include <signal.h>
 
 #include <algorithm>
@@ -41,6 +42,25 @@ struct Library {
 Library* g = nullptr;
 constexpr double kLongest = 1 / 30.0;
 
+// Chromium asks the program's application object whether it is in sendEvent:. One that is there already (SDL's, with its
+// menu and the way it quits) is taught to say so.
+bool g_sending = false;
+void (*g_send)(id, SEL, NSEvent*) = nullptr;
+void send_event(id app, SEL s, NSEvent* e) {
+  CefScopedSendingEvent scope;
+  g_send(app, s, e);
+}
+void teach(NSApplication* app) {
+  const Class c = app.class;
+  if (class_conformsToProtocol(c, @protocol(CrAppControlProtocol))) return;
+  class_addMethod(c, @selector(isHandlingSendEvent), imp_implementationWithBlock(^BOOL(id) { return g_sending; }), "c@:");
+  class_addMethod(c, @selector(setHandlingSendEvent:), imp_implementationWithBlock(^(id, BOOL yes) { g_sending = yes; }), "v@:c");
+  const Method m = class_getInstanceMethod(c, @selector(sendEvent:));
+  g_send = reinterpret_cast<decltype(g_send)>(method_getImplementation(m));
+  class_replaceMethod(c, @selector(sendEvent:), reinterpret_cast<IMP>(send_event), method_getTypeEncoding(m));  // its class's own alone
+  class_addProtocol(c, @protocol(CrAppControlProtocol)), class_addProtocol(c, @protocol(CefAppProtocol));
+}
+
 void work();
 
 void after(double seconds) {
@@ -72,10 +92,13 @@ void begin(const std::string& hello) {
   g->loader = std::make_unique<CefScopedLibraryLoader>();
   if (!g->loader->LoadInMain()) return Host::failed("missing", "a part of the launcher is missing: Chromium");
   const bool hidden = g->host->options().hidden;
-  [RekitWindowApplication sharedApplication];
-  if (![NSApp isKindOfClass:RekitWindowApplication.class]) return Host::failed("start", "the launcher made its application object before the window's");
-  if (!hidden) NSApp.activationPolicy = NSApplicationActivationPolicyRegular;
-  [NSApp finishLaunching];
+  if (NSApp) {
+    teach(NSApp);
+  } else {
+    [RekitWindowApplication sharedApplication];
+    if (!hidden) NSApp.activationPolicy = NSApplicationActivationPolicyRegular;
+    [NSApp finishLaunching];
+  }
   g->app = new App(g->host.get());
   g->app->on_work = [](int64_t ms) {
     dispatch_async(dispatch_get_main_queue(), ^{

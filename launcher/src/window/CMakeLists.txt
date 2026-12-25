@@ -49,6 +49,9 @@ endif()
 list(APPEND CMAKE_MODULE_PATH "${CEF_ROOT}/cmake")
 find_package(CEF REQUIRED)
 add_subdirectory(${CEF_LIBCEF_DLL_WRAPPER_PATH} libcef_dll_wrapper)
+if(APPLE)  # a family's build may ask for warnings that CEF's own code has, and CEF makes them errors
+  target_compile_options(libcef_dll_wrapper PRIVATE -w)
+endif()
 
 # The base's scripts, built in: a page's folder can't lack them or change them.
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS base/page.js base/text_only.js base/ask.html base/ask.css base/ask.js)
@@ -87,7 +90,7 @@ if(APPLE)
   foreach(t rekit_window_side rekit_window_helper)
     SET_LIBRARY_TARGET_PROPERTIES(${t})
     cef_side(${t})
-    target_compile_options(${t} PRIVATE -Wno-deprecated-declarations)
+    target_compile_options(${t} PRIVATE -Wno-deprecated-declarations -Wno-gnu-zero-variadic-macro-arguments -Wno-error)
   endforeach()
   target_compile_options(rekit_window_side PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
   add_custom_target(rekit_window_files ALL DEPENDS rekit_window_side rekit_window_helper
