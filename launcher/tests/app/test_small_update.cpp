@@ -155,6 +155,21 @@ TEST(small_update_or_the_whole_one_in_the_same_try) {
   EXPECT(read(fs::path(REKIT_TEST_TMP) / "small-wrong3" / fs::u8path("h\xC3\xA9re") / fs::u8path(kFolder + "mine/notes.txt")) == "mine");
 }
 
+// A small Setup that was started and isn't in (it refused, or was stopped): the whole one, for that release and that copy.
+TEST(small_update_started_before_is_the_whole_one) {
+  int n = 0;
+  for (const char* what : {"this release, this copy", "another release", "another copy"}) {
+    std::printf("  %s\n", what), ++n;
+    World w("before" + std::to_string(n));
+    fs::create_directories(w.data);
+    write(w.data / sdlfe::kSmallStarted, std::string(n == 2 ? "v8.0.0" : "v9.0.0") + "\n" + (n == 3 ? "/elsewhere" : u8(w.here)) + "\n");
+    const std::string& want = n == 1 ? w.whole_zip : w.small_zip;
+    EXPECT(sdlfe::self_size(w.r, w.data.string()) == want.size());
+    const sdlfe::Downloaded d = w.get();
+    EXPECT(d.ok && read(fs::path(d.path)) == want && w.as_it_was());
+  }
+}
+
 TEST(small_update_stopped_at_every_point) {
   int asks = 0;
   for (int stop_at = 1;; ++stop_at) {  // each time the launcher asks whether to go on, once "no"

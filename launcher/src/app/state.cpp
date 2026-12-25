@@ -390,7 +390,7 @@ state::State App::fill() {
   s.checking = rechecking_ || checks_.asking() || own_update_.checking();
   if (own_update_.newer()) {
     s.update = state::Game::Update{upgrades::update::plain_version(own_update_.newer()->release.tag), false};
-    if (const uint64_t bytes = sdlfe::self_size(own_update_.newer()->release)) s.update->bytes = static_cast<double>(bytes);
+    if (const uint64_t bytes = sdlfe::self_size(own_update_.newer()->release, o_.write_dir)) s.update->bytes = static_cast<double>(bytes);
     s.update_status = own_update_.status();
   }
   const auto elsewhere = [](const std::string& in, const std::string& usual) {  // data_elsewhere's rule

@@ -339,6 +339,9 @@ line with the length instead of the path). It is written from `chromium.py`'s li
 **The list in a small package is never what a join is measured by:** `keeps` and `whole` come from the signed catalog alone.
 
 - **Anything wrong with any of it:** the whole package follows in the same try, and for the rest of that start. The log says why.
+- **A small Setup that refuses what the launcher found right** (it may run as another user, or a file changed since) can't
+  come round again: `launcher-update-small.txt` notes the release and the copy it was started for. A launcher still older than
+  that release takes the whole Setup from then on, after an update by itself and after UPDATE.
 - **Stopped at any moment:** the join is made in the update's temporary folder, and the running copy is only read. What is
   put in place then goes the way a whole download does (staging, its marks and its way back).
 - **What each system joins.** Portable copy: Chromium's files stay where they are, untouched, and the others are replaced.

@@ -183,7 +183,7 @@ bool portable_copy_in(const std::string& dir);
 const upgrades::update::Asset* self_asset(const upgrades::update::Release& r);
 // The bytes it downloads: the small package's (small_update.h) when this copy looks fit for it and none has failed
 // since the launcher started, else that file's. 0: not known.
-uint64_t self_size(const upgrades::update::Release& r);
+uint64_t self_size(const upgrades::update::Release& r, const std::string& data = "");
 // The same for a copy in dir, MW3_UPDATE_PORTABLE aside (checks).
 const upgrades::update::Asset* self_asset_in(const upgrades::update::Release& r, const std::string& dir);
 // A portable copy's files replaced from a checked zip: each one there moved aside (*.update-old: Windows lets a running
@@ -253,10 +253,14 @@ struct Stage {
   std::string tag, way, staged, target, program, sha256;
   std::string next;      // Release::next: staged only while the catalog names it
   bool started = false;  // Windows: its Setup started at the last exit
+  bool small_setup = false;  // Windows: the small Setup (small_update.h)
 };
 // A release that arrived whole and could not be staged or put in place (BT-199): its tag, the copy it was for, how often
 // and when. The same one is downloaded again after 1, 2, 4, then every 7 days; a newer one at once. UPDATE is not held.
 constexpr const char* kStageFailed = "launcher-update-failed.txt";
+// Windows: the release and the copy a small Setup was last started for. That Setup looks at Chromium's files itself and may
+// refuse what this launcher found right, so a launcher still older than the release takes the whole one from then on.
+constexpr const char* kSmallStarted = "launcher-update-small.txt";
 bool read_stage(const std::string& dir, Stage* s);
 void drop_stage(const std::string& dir, const std::string& why);
 // On a worker: `r` downloaded and checked, made ready for a rename (the Mac's app copied out of its image by ditto, an

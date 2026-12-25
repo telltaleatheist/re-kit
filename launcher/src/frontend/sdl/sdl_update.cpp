@@ -680,7 +680,17 @@ fs::path target_folder() {
 }
 
 std::mutex g_small_mutex;
-std::map<std::string, bool> g_small_fits;  // by `keeps`: whether this copy's list is that one; false once it went wrong
+std::map<std::string, bool> g_small_fits;  // by tag and `keeps`: whether this copy's list is that one; false once it went wrong
+std::string fits_key(const upgrades::update::Release& r, const upgrades::update::Asset& whole) { return r.tag + " " + whole.small_file.keeps; }
+std::string g_small_setup, g_small_tag;  // the small Setup downloaded last: its path, its release
+bool is_small_setup(const std::string& path) {
+  std::lock_guard<std::mutex> lock(g_small_mutex);
+  return !path.empty() && path == g_small_setup;
+}
+void set_small_setup(const std::string& path, const std::string& tag) {
+  std::lock_guard<std::mutex> lock(g_small_mutex);
+  g_small_setup = path, g_small_tag = tag;
+}
 
 // This copy, as a small package needs it. MW3_UPDATE_FILES (checks): where an AppImage's program is.
 small_update::Copy own_copy() {
@@ -700,16 +710,30 @@ small_update::Copy own_copy() {
 #endif
 }
 
+bool small_started(const std::string& data, const std::string& tag, const fs::path& target) {
+  std::ifstream f(fs::u8path(data) / kSmallStarted, std::ios::binary);
+  std::string t, at;
+  std::error_code ec;
+  return !data.empty() && std::getline(f, t) && std::getline(f, at) && t == tag && (fs::equivalent(fs::u8path(at), target, ec) || fs::u8path(at) == target);
+}
+[[maybe_unused]] void note_small_started(const std::string& data, const std::string& tag, const std::string& target) {
+  if (!data.empty()) std::ofstream(fs::u8path(data) / kSmallStarted, std::ios::binary | std::ios::trunc) << tag << "\n" << target << "\n";
+}
+
 // The small package's file for `whole`, when this copy looks fit for it; its files are read only as it is downloaded.
-const upgrades::update::Asset* small_for(const upgrades::update::Release& r, const upgrades::update::Asset& whole) {
+// `data`: where it is noted that a small Setup was started for this release already (kSmallStarted).
+const upgrades::update::Asset* small_for(const upgrades::update::Release& r, const upgrades::update::Asset& whole, const std::string& data) {
   if (r.next.empty() || whole.small_file.name.empty() || whole.sha256.empty()) return nullptr;
   const auto f = std::find_if(r.assets.begin(), r.assets.end(), [&](const upgrades::update::Asset& a) { return a.name == whole.small_file.name; });
   if (f == r.assets.end() || f->sha256.empty() || !f->size || f->size >= whole.size) return nullptr;
   std::lock_guard<std::mutex> lock(g_small_mutex);
-  auto fits = g_small_fits.find(whole.small_file.keeps);
+  auto fits = g_small_fits.find(fits_key(r, whole));
   if (fits == g_small_fits.end()) {
     small_update::List list;
-    fits = g_small_fits.emplace(whole.small_file.keeps, small_update::list_of(own_copy(), whole.small_file.keeps, &list)).first;
+    const small_update::Copy copy = own_copy();
+    const bool before = small_started(data, r.tag, copy.files);
+    if (before) std::printf(REKIT_LOG "launcher: update: %s's small Setup was started before and it isn't in: the whole one now\n", r.tag.c_str());
+    fits = g_small_fits.emplace(fits_key(r, whole), !before && small_update::list_of(copy, whole.small_file.keeps, &list)).first;
   }
   return fits->second ? &*f : nullptr;
 }
@@ -722,10 +746,10 @@ void drop_download(const fs::path& p) {
 }
 }  // namespace
 
-uint64_t self_size(const upgrades::update::Release& r) {
+uint64_t self_size(const upgrades::update::Release& r, const std::string& data) {
   const upgrades::update::Asset* a = self_asset(r);
   if (!a) return 0;
-  const upgrades::update::Asset* s = small_for(r, *a);
+  const upgrades::update::Asset* s = small_for(r, *a, data);
   return s ? s->size : a->size;
 }
 
@@ -844,6 +868,7 @@ Downloaded download_small(const upgrades::update::Release& r, const upgrades::up
   if (f.why != Fetched::kOk) return d.detail = f.why == Fetched::kMismatch ? "it is not the file the signed catalog names" : fetched_words(f, file.name) + " " + f.error, d;
   const small_update::Going checking = [&] { return on = on && !g_stop_asking && progress(1.0, file.size, true); };
   d.detail = small_update::join(copy, list, whole, path, dir, checking, &d.path);
+  if (d.detail.empty() && copy.kind == small_update::Kind::kSetup) set_small_setup(d.path, r.tag);
   if (d.detail.empty() && checking()) return d.ok = true, d.github = f.github, d.words = "Downloaded and checked: " + whole.name + ".", d;
   drop_download(d.path), fs::remove(path, ec), d.path.clear();
   return on ? d : stopped();
@@ -860,13 +885,14 @@ Downloaded download_update(const upgrades::update::Release& r, const std::string
     return d.words = std::string("This release has no ") + (portable_copy() ? "Windows zip" : u::platform_package_words(platform)) + " to download.", d;
   std::error_code ec;
   fs::create_directories(dir, ec);
-  if (const u::Asset* file = small_for(r, *package)) {
+  set_small_setup("", "");
+  if (const u::Asset* file = small_for(r, *package, data)) {
     Downloaded s = download_small(r, *package, *file, dir, asked, data);
     if (next_withdrawn(r)) return drop_download(s.path), forget_download(data), d.words = kWithdrawn, d;
     if (s.ok || s.cancelled) return s;
     std::printf(REKIT_LOG "launcher: update: %s left: %s: %s instead\n", file->name.c_str(), s.detail.c_str(), package->name.c_str());
     std::lock_guard<std::mutex> lock(g_small_mutex);
-    g_small_fits[package->small_file.keeps] = false;
+    g_small_fits[fits_key(r, *package)] = false;
   }
   const std::string path = (fs::path(dir) / package->name).string();
   const std::string keep = data.empty() ? "" : keep_folder(data).string();
@@ -1414,6 +1440,7 @@ Installed install_update(const std::string& download, bool sum_checked, const st
   // hive's registration gets the pages, as before.
   const bool silent = setup_args.empty() && silent_setup_args(&setup_args);
   if (!start_detached(download, setup_args)) return in.words = "The new Setup could not be started: run it yourself from " + download + ".", in;
+  if (is_small_setup(download)) note_small_started(dir, g_small_tag, own_folder());
   in.ok = true;
   in.words = silent ? "The update is installing: the " + sdlfe::family::get().launcher + " opens again when it is done."
                     : "The new Setup is running: follow it, and the " + sdlfe::family::get().launcher + " opens again at its end (its last page's Launch box).";
@@ -1617,7 +1644,7 @@ bool same_file(const std::string& a, const std::string& b) {
 void write_stage(const std::string& dir, const Stage& s) {
   std::ofstream f(stage_note(dir), std::ios::binary | std::ios::trunc);
   f << "tag=" << s.tag << "\nway=" << s.way << "\nstaged=" << s.staged << "\ntarget=" << s.target << "\nprogram=" << s.program
-    << "\nsha256=" << s.sha256 << (s.next.empty() ? "" : "\nnext=") << s.next << "\nstarted=" << (s.started ? 1 : 0) << "\n";
+    << "\nsha256=" << s.sha256 << (s.next.empty() ? "" : "\nnext=") << s.next << "\nstarted=" << (s.started ? 1 : 0) << (s.small_setup ? "\nsmall=1" : "") << "\n";
 }
 
 // A staged copy left by an earlier try, removed only when it is ours (an app with our program, a file, our staging).
@@ -1749,6 +1776,7 @@ bool read_stage(const std::string& dir, Stage* s) {
     else if (k == "sha256") s->sha256 = v;
     else if (k == "next") s->next = v;
     else if (k == "started") s->started = v == "1";
+    else if (k == "small") s->small_setup = v == "1";
   }
   return !s->tag.empty() && !s->way.empty() && !s->staged.empty();
 }
@@ -1776,7 +1804,7 @@ bool stage_update(const std::string& dir, const upgrades::update::Release& r, co
   if (d.damaged && !r.next.empty()) note_failed(dir, r.tag, stage_target(way));  // not the whole of it again at every start
   if (!d.ok) return *words = "not staged: " + (d.cancelled ? std::string("stopped") : d.words + (d.detail.empty() ? "" : " (" + d.detail + ")")), false;
   s = {};
-  s.tag = r.tag, s.way = auto_way_name(way), s.target = stage_target(way);
+  s.tag = r.tag, s.way = auto_way_name(way), s.target = stage_target(way), s.small_setup = is_small_setup(d.path);
   std::string error;
   const auto fail = [&](const std::string& w) {
     clear_staged_copy(s.staged);
@@ -1905,7 +1933,8 @@ bool apply_stage_at_start(const std::string& dir, int argc, char** argv) {
     fs::remove(reopen_note(dir), ec);
     fs::remove(stage_note(dir), ec);
     fs::remove_all(setup_stage_dir(dir), ec);
-    if (way == AutoWay::kSetup && same_file(s.target, stage_target(way)) && upgrades::update::compare_versions(s.tag, self_version()) > 0)
+    // A small one that isn't in was refused or stopped: the whole one comes next (kSmallStarted), without the wait.
+    if (!s.small_setup && way == AutoWay::kSetup && same_file(s.target, stage_target(way)) && upgrades::update::compare_versions(s.tag, self_version()) > 0)
       note_failed(dir, s.tag, s.target);
     return false;  // the new version, or the old one if the Setup failed
   }
@@ -2014,6 +2043,7 @@ void apply_stage_at_exit(const std::string& dir) {
   args.push_back("/AFTEREXIT");
   args.push_back("/REOPENIF=" + reopen_note(dir).u8string());
   if (!start_detached(s.staged, args)) return note_failed(dir, s.tag, s.target), drop_stage(dir, "its Setup could not be started");
+  if (s.small_setup) note_small_started(dir, s.tag, s.target);
   s.started = true;
   write_stage(dir, s);
   write_update_note(dir, own_version(), upgrades::update::plain_version(s.tag), true);
