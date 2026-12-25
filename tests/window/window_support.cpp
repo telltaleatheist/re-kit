@@ -423,4 +423,14 @@ bool refuse_namespaces(bool rights_only) {
 bool copy_app(const fs::path& from, const fs::path& to) { return clonefile(from.c_str(), to.c_str(), 0) == 0; }
 #endif
 
+#if defined(_WIN32)
+HeldLock::HeldLock(const char* name) : h_(CreateMutexA(nullptr, TRUE, name)) {}
+HeldLock::~HeldLock() { CloseHandle(h_); }
+bool HeldLock::wanted() const {
+  PUBLIC_OBJECT_BASIC_INFORMATION now{};
+  static const auto query = reinterpret_cast<decltype(&NtQueryObject)>(reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryObject")));
+  return !h_ || query(h_, ObjectBasicInformation, &now, sizeof now, nullptr) != 0 || now.HandleCount != 1;
+}
+#endif
+
 }  // namespace window_test

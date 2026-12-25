@@ -1257,6 +1257,41 @@ TEST(window_dialog) {
   l.nothing_failed();
 }
 
+#if defined(_WIN32) || defined(__APPLE__)
+// Google Chrome's own list (Google/RLZ, docs/launcher-window.md) is never opened. On the Mac that would make its folder; on
+// Windows it would only be read, so its lock is held here and nobody else may come to have a handle to it.
+TEST(window_leaves_chrome_alone) {
+#if defined(_WIN32)
+  const HeldLock lock("{A946A6A9-917E-4949-B9BC-6BADA8C7FD63}");
+  const auto opened = [&] { return lock.wanted(); };
+#else
+  const fs::path list = fs::path(std::getenv("CFFIXED_USER_HOME")) / "Library/Application Support/Google", ours = fs::path(REKIT_TEST_TMP) / "data/chromium/list/RlzStore.plist";
+  const auto opened = [&] { return fs::exists(list); };
+#endif
+  EXPECT(!opened());
+  {
+    Launcher l;
+    l.window.open(l.options(kExample)), l.give(), l.window.begin();
+    EXPECT(l.ask("ready") == "true");
+    const double from = now();
+    bool seen = false;
+    while (!(seen = opened()) && now() < from + 12) {
+      rest(l, .2);
+#if defined(__APPLE__)
+      if (fs::exists(ours)) break;  // what it asks for now is our own
+    }
+    EXPECT(fs::exists(ours));
+#else
+    }
+#endif
+    EXPECT(!seen);
+    if (seen) std::printf("  opened %.1f s after the page was there\n", now() - from);
+    l.nothing_failed();
+  }
+  EXPECT(!opened());
+}
+#endif
+
 #if !defined(_WIN32)
 // The launcher's handlers for a crash are still its own while the window is open: on the Mac Chromium is in its process.
 TEST(window_leaves_the_crash_handlers) {

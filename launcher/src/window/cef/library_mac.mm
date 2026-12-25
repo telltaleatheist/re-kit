@@ -5,10 +5,8 @@
 
 #import <Cocoa/Cocoa.h>
 #import <objc/runtime.h>
-#include <signal.h>
 
 #include <algorithm>
-#include <iterator>
 #include <memory>
 
 #include "include/cef_application_mac.h"
@@ -86,12 +84,40 @@ void wake() {
   [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0] atStart:NO];
 }
 
+// Chromium opens Google Chrome's own list at every start (Google/RLZ/RlzStore.plist: how Chrome was promoted), makes its
+// folder when there is none, and has no switch for it. It is in this process, so it is told that the list is in our data
+// folder, and that there is no file with Chrome's brand (docs/launcher-window.md).
+void keep_from_chrome(const std::string& data) {
+  NSString* const ours = [@(data.c_str()) stringByAppendingPathComponent:@"chromium/list"];
+  const auto swap = [](Class c, SEL name, id (^with)(IMP was)) {
+    const Method m = class_getInstanceMethod(c, name);
+    method_setImplementation(m, imp_implementationWithBlock(with(method_getImplementation(m))));
+  };
+  NSString* (^const where)(NSString*) = ^(NSString* at) { return [at hasSuffix:@"/Application Support/Google/RLZ"] ? ours : at; };
+  const SEL make = @selector(createDirectoryAtPath:withIntermediateDirectories:attributes:error:), url = @selector(fileURLWithPath:), there = @selector(fileExistsAtPath:);
+  swap(NSFileManager.class, make, ^id(IMP was) {
+    return ^BOOL(NSFileManager* me, NSString* at, BOOL all, NSDictionary* how, NSError** why) {
+      return reinterpret_cast<BOOL (*)(id, SEL, NSString*, BOOL, NSDictionary*, NSError**)>(was)(me, make, where(at), all, how, why);
+    };
+  });
+  swap(object_getClass(NSURL.class), url, ^id(IMP was) {
+    return ^NSURL*(Class me, NSString* at) { return reinterpret_cast<NSURL* (*)(id, SEL, NSString*)>(was)(me, url, where(at)); };
+  });
+  swap(NSFileManager.class, there, ^id(IMP was) {
+    return ^BOOL(NSFileManager* me, NSString* at) { return ![at hasSuffix:@"/Library/Google/Google Chrome Brand.plist"] && reinterpret_cast<BOOL (*)(id, SEL, NSString*)>(was)(me, there, at); };
+  });
+}
+
 // The first line: Chromium starts with what is in it.
 void begin(const std::string& hello) {
   if (!g->host->hello(hello)) return;
   g->loader = std::make_unique<CefScopedLibraryLoader>();
   if (!g->loader->LoadInMain()) return Host::failed("missing", "a part of the launcher is missing: Chromium");
   const bool hidden = g->host->options().hidden;
+#if defined(REKIT_WINDOW_TEST)
+  // What Chromium keeps goes to the player's own Library, whatever HOME says.
+  if (!getenv("CFFIXED_USER_HOME")) return Host::failed("start", "a test build's window needs a home of the test's own: CFFIXED_USER_HOME");
+#endif
   if (NSApp) {
     teach(NSApp);
   } else {
@@ -109,14 +135,12 @@ void begin(const std::string& hello) {
   g->host->on_broken = [] { g->broken = true; };
   CefSettings settings;
   g->app->settings(&settings);
+  keep_from_chrome(g->host->options().data);
   CefString(&settings.browser_subprocess_path) = std::string(NSBundle.mainBundle.privateFrameworksPath.UTF8String) + "/Launcher Window Helper.app/Contents/MacOS/Launcher Window Helper";
   char name[] = "launcher";
   char* argv[] = {name, nullptr};
-  const int crashes[] = {SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGABRT};  // Chromium drops the launcher's handlers for them, and its log would say nothing
-  struct sigaction was[std::size(crashes)];
-  for (size_t i = 0; i < std::size(crashes); ++i) sigaction(crashes[i], nullptr, &was[i]);
+  settings.disable_signal_handlers = true;  // or it drops the launcher's own, and its log would say nothing of a crash
   g->running = CefInitialize(CefMainArgs(1, argv), settings, g->app, nullptr);
-  for (size_t i = 0; i < std::size(crashes); ++i) sigaction(crashes[i], &was[i], nullptr);
   if (!g->running) return Host::failed("start", "Chromium didn't start (" + std::to_string(CefGetExitCode()) + ")");
   g->host->started();
 }

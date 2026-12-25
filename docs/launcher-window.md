@@ -30,8 +30,8 @@ for (;;) { window.wait(ms); window.tick(); /* its own work */ }
 ```
 
 - **Handlers are called inside `tick()` alone**, on the thread that calls it.
-- **A crash's handlers stay the launcher's.** On the Mac Chromium is in the launcher's process and drops them as it starts;
-  the library puts them back. Set yours before `open()`.
+- **A crash's handlers stay the launcher's.** On the Mac Chromium is in the launcher's process and would put its own in their
+  place; it is told not to (`disable_signal_handlers`).
 - **What wakes it:** `wait()` sleeps until the window says something, another thread calls `wake()` (a job that has
   finished, an answer from the network), or the time is over. Nothing looks again and again. A quiet launcher's loop
   turns once in three seconds of `wait(3000)`.
@@ -375,6 +375,25 @@ made again at the next start. Who takes it away:
 - **Nobody yet, on Windows:** the uninstaller has to remove every `%LOCALAPPDATA%\<program>\window-*`. It must do so before 3.0.0.
 - **A data folder that is moved** gets a new one; the old one stays under its old number.
 - **Mac and Linux** have no uninstaller: it stays, as other programs' caches do.
+
+### Google Chrome's own list
+
+CEF is built with a part of Google Chrome's that keeps a small list of how Chrome was promoted (RLZ; CEF needs one function
+of it for protected video). It opens the list a few seconds after every start, in Chrome's own place, and no switch,
+feature or setting turns it off. `--disable-best-effort-tasks` doesn't either: CEF ends that before its loop begins.
+
+| | Without our change | Now |
+|---|---|---|
+| Mac | Makes `~/Library/Application Support/Google/RLZ` when it isn't there, and writes `RlzStore.plist` back as it was read | The list is in `chromium/list` of the launcher's data folder, and stays empty. Chrome's brand file (`~/Library/Google`, `/Library/Google`) is said not to be there: with a brand, Chromium would also write what it saw and call Google after 90 seconds |
+| Windows | Reads one value under `HKCU\Software\Google\Common\Rlz`, and holds the lock Chrome uses for it. It writes nothing there: only a brand makes it, and it looks for one under Chromium's own key, not Chrome's | It can't have the lock, so it doesn't look |
+| Linux | Isn't built with it | |
+
+The Mac's change is in `library_mac.mm`, three calls of the system's that answer differently for exactly those paths. The
+one of Windows is in `start_win.cc`, one call of `libcef.dll`'s. `window_leaves_chrome_alone` shows both, so a newer
+Chromium that goes another way fails it.
+
+**In tests:** what Chromium keeps on the Mac goes to the player's Library whatever `HOME` says. Only `CFFIXED_USER_HOME`
+moves it, and a test build's window doesn't start without it.
 
 ## Open
 

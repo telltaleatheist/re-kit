@@ -47,6 +47,17 @@ bool x_drag(unsigned long window, const std::string& file, int x, int y, bool le
 int in_a_child(const std::function<int()>& f);
 bool refuse_namespaces(bool rights_only);  // for this process and all it starts: as a system does that refuses them, or Ubuntu's (no rights in them)
 #endif
+#if defined(_WIN32)
+class HeldLock {  // a named mutex, held by this process
+ public:
+  explicit HeldLock(const char* name);
+  ~HeldLock();
+  bool wanted() const;  // another process has it open, to wait for it
+
+ private:
+  void* h_;
+};
+#endif
 #if defined(__APPLE__)
 bool copy_app(const std::filesystem::path& from, const std::filesystem::path& to);
 #endif

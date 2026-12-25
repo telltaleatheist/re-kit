@@ -9,6 +9,8 @@
 
 #include <chrono>
 #include <cstdio>
+#include <cstring>
+#include <cwchar>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -54,6 +56,34 @@ std::wstring wide(const std::string& s) {
   return w;
 }
 
+// Chromium reads Google Chrome's own list at every start (HKCU, Software/Google/Common/Rlz: how Chrome was promoted) and
+// has no switch for it. Without the list's lock it leaves it alone, so it is told that there is none: its call goes
+// through its table of what it takes from Windows, changed here in our process alone (docs/launcher-window.md).
+HANDLE WINAPI no_lock_of_chrome(LPSECURITY_ATTRIBUTES how, BOOL mine, LPCWSTR name) {
+  if (name && std::wcscmp(name, L"{A946A6A9-917E-4949-B9BC-6BADA8C7FD63}") == 0) return SetLastError(ERROR_ACCESS_DENIED), nullptr;
+  return CreateMutexW(how, mine, name);
+}
+bool keep_from_chrome() {
+  auto* const at = reinterpret_cast<BYTE*>(GetModuleHandleW(L"libcef.dll"));
+  if (!at) return false;
+  const auto* const head = reinterpret_cast<const IMAGE_NT_HEADERS*>(at + reinterpret_cast<const IMAGE_DOS_HEADER*>(at)->e_lfanew);
+  const DWORD imports = head->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress;
+  bool found = false;
+  for (auto* from = reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR*>(at + imports); imports && from->Name; ++from) {
+    if (!from->OriginalFirstThunk) continue;
+    auto* name = reinterpret_cast<const IMAGE_THUNK_DATA*>(at + from->OriginalFirstThunk);
+    for (auto* to = reinterpret_cast<IMAGE_THUNK_DATA*>(at + from->FirstThunk); name->u1.AddressOfData; ++name, ++to) {
+      if (IMAGE_SNAP_BY_ORDINAL(name->u1.Ordinal) || std::strcmp(reinterpret_cast<const IMAGE_IMPORT_BY_NAME*>(at + name->u1.AddressOfData)->Name, "CreateMutexW")) continue;
+      DWORD was = 0;
+      if (!VirtualProtect(&to->u1.Function, sizeof to->u1.Function, PAGE_READWRITE, &was)) return false;
+      to->u1.Function = reinterpret_cast<ULONG_PTR>(&no_lock_of_chrome);
+      VirtualProtect(&to->u1.Function, sizeof to->u1.Function, was, &was);
+      found = true;
+    }
+  }
+  return found;
+}
+
 int run(void* sandbox) {
   const std::wstring line = GetCommandLineW();
   CefMainArgs args(GetModuleHandleW(nullptr));
@@ -82,6 +112,7 @@ int run(void* sandbox) {
   CefRefPtr<App> app = new App(&host);
   app->settings(&settings);
   host.on_broken = [] { TerminateProcess(GetCurrentProcess(), 1); };
+  if (!keep_from_chrome()) Host::log("Google Chrome's own list may be read");
   if (!CefInitialize(args, settings, app, sandbox)) return Host::failed("start", "Chromium didn't start (" + std::to_string(CefGetExitCode()) + ")"), 1;
   Host::log("Chromium's sandbox: on");
   host.on_gone = [] { CefQuitMessageLoop(); };
