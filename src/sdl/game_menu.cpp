@@ -2033,7 +2033,7 @@ struct GameMenu::Impl {
       uint8_t* row = static_cast<uint8_t*>(surf->pixels) + static_cast<size_t>(y) * surf->pitch;
       for (int x = std::max(0, x0); x < std::min(surf->w, x1 + static_cast<int>(gr)); ++x) {
         float add = 0;
-        if (lit && x < x1 && y >= y0) {
+        if (lit && x < x1 && y < y1) {  // the button alone: the rows below it are the glint's
           const float d = std::fabs(static_cast<float>(x) + static_cast<float>(y - y0) - centre);
           if (d < bandw) add = 0.55f * (1 - d / bandw);
         }

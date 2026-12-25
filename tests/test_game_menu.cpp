@@ -1428,6 +1428,10 @@ TEST(game_menu_splash_light_crosses_the_button_then_glints) {
   const int glint_3250 = brightest(r, 3250, w / 2.0f, bottom + 2, w / 2.0f + 400, bottom + 20);
   const int glint_3600 = brightest(r, 3600, w / 2.0f, bottom + 2, w / 2.0f + 400, bottom + 20);
   const int above_3250 = brightest(r, 3250, w / 2.0f, top - 20, w / 2.0f + 400, top - 2);
+  // The light stays on the button: below it, all along, the black stays black until the glint.
+  int below = 0;
+  for (uint64_t t = 250; t <= 2750; t += 250) below = std::max(below, brightest(r, t, w / 2.0f - 400, bottom + 1, w / 2.0f + 400, bottom + 24));
+  EXPECT(below == 0);
   std::printf("  mean 1 s: left %d right %d; 2 s: left %d right %d; 2.9 s: left %d right %d; glint 3.25 s %d, 3.6 s %d; above "
               "3.25 s %d\n", left_1s, right_1s, left_2s, right_2s, left_off, right_off, glint_3250, glint_3600, above_3250);
   EXPECT(left_1s > left_off + 8 && right_1s < right_off + 3 && right_2s > right_off + 8 && left_2s < left_off + 3);
