@@ -48,6 +48,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <mutex>
 #include <thread>
 #include <cstring>
@@ -424,11 +425,19 @@ std::string fetched_words(const Fetched& f, const std::string& name) {
   }
 }
 
+bool says_full(const std::string& detail) {
+  std::string d;
+  for (char c : detail) d += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  for (const char* w : {"no space", "space left", "free space", "disk full", "enospc"})
+    if (d.find(w) != std::string::npos) return true;
+  return false;
+}
+
 std::string failure_words(const std::string& detail) {
   std::string d;
   for (char c : detail) d += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
   auto has = [&](const char* w) { return d.find(w) != std::string::npos; };
-  if (has("no space") || has("space left") || has("free space") || has("disk full") || has("enospc")) return "There is no room for it on the disk";
+  if (says_full(d)) return "There is no room for it on the disk";
   if (has("could not be written") || has("permission") || has("denied") || has("read-only")) return "Its folder can't be written";
   // Ours alone, never curl's words: a site's certificate for another name says "matches" too (BT-176).
   if (has("does not match its sha-256") || has("bytes, not") || has("damaged") || has("checksum")) return "The file arrived damaged";
@@ -674,11 +683,42 @@ void forget_download(const std::string& data) {
   if (!data.empty()) fs::remove_all(keep_folder(data), ec);  // ours alone
 }
 
-std::string no_room(const std::vector<std::pair<fs::path, uint64_t>>& wants) {
+namespace {
+struct Held {
+  Wants asked, left;  // left: yet to be written
+};
+std::recursive_mutex g_rooms_m;
+std::map<const Room*, Held> g_rooms;
+}  // namespace
+
+Room::~Room() { wrote_all(); }
+
+std::string Room::take(const Wants& wants, const std::string& what) {
+  std::lock_guard<std::recursive_mutex> l(g_rooms_m);  // looked at and held in one
+  g_rooms.erase(this);
+  std::string no = no_room(wants, what);
+  if (no.empty()) g_rooms[this] = {wants, wants};
+  return no;
+}
+
+void Room::wrote(size_t want, uint64_t bytes) {
+  std::lock_guard<std::recursive_mutex> l(g_rooms_m);
+  const auto r = g_rooms.find(this);
+  if (r == g_rooms.end() || want >= r->second.left.size()) return;
+  const uint64_t all = r->second.asked[want].second;
+  r->second.left[want].second = all - std::min(all, bytes);
+}
+
+void Room::wrote_all() {
+  std::lock_guard<std::recursive_mutex> l(g_rooms_m);
+  g_rooms.erase(this);
+}
+
+std::string no_room(const Wants& wants, const std::string& what) {
   struct Disk {
     std::string key;
     fs::path at;
-    uint64_t bytes;
+    uint64_t bytes, others = 0;
   };
   std::vector<Disk> disks;
   for (const auto& [folder, bytes] : wants) {
@@ -688,13 +728,23 @@ std::string no_room(const std::vector<std::pair<fs::path, uint64_t>>& wants) {
     if (d == disks.end()) disks.push_back({key, folder, bytes});
     else d->bytes += bytes;
   }
+  {
+    std::lock_guard<std::recursive_mutex> l(g_rooms_m);
+    for (const auto& [room, held] : g_rooms)
+      for (const auto& [folder, bytes] : held.left) {
+        fs::path at = folder;
+        const std::string key = disk_of(&at);
+        for (Disk& d : disks)
+          if (d.key == key) d.others += bytes;
+      }
+  }
   for (Disk& d : disks) {
     fs::path at = d.at;
     disk_of(&at);
     std::error_code ec;
     const char* const said = sdlfe::family::env("FREE_SPACE");
     const uint64_t left = said ? std::strtoull(said, nullptr, 10) : rekit::free_space(at, ec), needs = d.bytes + rekit::space_spare();
-    if (ec || left >= needs) continue;
+    if (ec || left >= needs + d.others) continue;
     using upgrades::update::size_words;
 #if defined(_WIN32)
     const std::string where = "drive " + d.key;
@@ -702,8 +752,10 @@ std::string no_room(const std::vector<std::pair<fs::path, uint64_t>>& wants) {
     std::string where = "your disk";
     if (auto p = d.at.begin(); std::distance(p, d.at.end()) > 2 && *++p == "Volumes") where = "the disk " + (++p)->string();  // the Mac's others
 #endif
-    std::printf("mw3: launcher: update: no room: %s: %llu bytes wanted, %llu free\n", d.at.string().c_str(), static_cast<unsigned long long>(needs), static_cast<unsigned long long>(left));
-    return "There isn't enough free space for this update. It needs " + size_words(needs) + " on " + where + ", which has " + size_words(left) + " free.";
+    std::printf("mw3: launcher: update: no room: %s: %llu bytes wanted, %llu free, %llu of them for other downloads\n", d.at.string().c_str(),
+                static_cast<unsigned long long>(needs), static_cast<unsigned long long>(left), static_cast<unsigned long long>(d.others));
+    return "There isn't enough free space for " + what + ". It needs " + size_words(needs) + " on " + where + ", which has " + size_words(left) + " free" +
+           (d.others ? ", and another download needs " + size_words(d.others) + " of that." : ".");
   }
   return {};
 }
@@ -720,16 +772,19 @@ Downloaded download_update(const upgrades::update::Release& r, const std::string
   fs::create_directories(dir, ec);
   const std::string path = (fs::path(dir) / package->name).string();
   const std::string keep = data.empty() ? "" : keep_folder(data).string();
+  Room room;
+  uint64_t kept = 0;
   if (package->size) {
     const fs::path part = fs::path(keep) / (package->name + ".part");
     const uint64_t have = !keep.empty() && fs::exists(part, ec) ? static_cast<uint64_t>(fs::file_size(part, ec)) : 0;
     fs::path first = fs::path(keep.empty() ? dir : keep), then = fs::path(dir);
-    std::vector<std::pair<fs::path, uint64_t>> wants{{first, package->size - std::min(have, package->size)}};
+    kept = have;
+    Wants wants{{first, package->size - std::min(have, package->size)}};
     if (disk_of(&first) != disk_of(&then)) wants.emplace_back(dir, package->size);
     if (const fs::path target = target_folder(); !target.empty()) wants.emplace_back(target, installed_size(*package));
-    if (d.words = no_room(wants); !d.words.empty()) return d;
+    if (d.words = room.take(wants); !d.words.empty()) return d;
   }
-  const DownloadFn progress = [&](double x, uint64_t got, bool checking) { return !next_withdrawn(r) && (!asked || asked(x, got, checking)); };
+  const DownloadFn progress = [&](double x, uint64_t got, bool checking) { return room.wrote(0, got - std::min(got, kept)), !next_withdrawn(r) && (!asked || asked(x, got, checking)); };
   const Fetched f = download_checked(r, package->name, path, progress, allow_file, "update download", keep);
   if (next_withdrawn(r)) return fs::remove(path, ec), forget_download(data), d.words = kWithdrawn, d;
   if (f.why == Fetched::kOk || f.why == Fetched::kMismatch) forget_download(data);

@@ -24,6 +24,7 @@ struct Result {
   bool cancelled = false;
   std::string summary;                // one or two sentences for the player
   std::string detail;                 // the technical reason (the log)
+  std::string code;                   // the interface's name for why it failed; "": the words alone
   std::vector<std::string> warnings;  // plain words, each a sentence
   std::string install_dir;            // the game's folder, where an operation names one
   std::string version;                // its data's version ("1.0", "1.2", ...)

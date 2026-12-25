@@ -28,8 +28,11 @@ Refused busy() { return {"busy", "Wait until the work under way has ended."}; }
 own::Result result_of(const games::Done& d) {
   own::Result r;
   r.ok = d.ok, r.cancelled = d.cancelled, r.summary = d.words;
+  if (!d.ok && !d.cancelled) r.code = d.code;
   return r;
 }
+
+std::string folder_with(const std::string& program) { return fs::u8path(program).parent_path().u8string(); }
 
 // On a job's thread, before files go into a game's folder. Another launcher is kept off by its lock; a game that runs all
 // the same (one whose launcher was closed, one started from its icon) and a game that updates itself know of none.
@@ -116,6 +119,7 @@ Started Installs::install(int game, const std::optional<Where>& given) {
   Job& job = jobs_->begin(Job::kGameInstall, game);
   job.locks = std::move(held);
   auto done = std::make_shared<games::Done>();
+  done->game = a.id;  // also when nothing got as far as its files
   std::optional<Where> placed = given;
   if (placed && placed->game != game) placed.reset();
   job.end = [this, w = Work{game, asks || setup, asks ? "" : update ? "update" : "install", update && !asks ? at.tag() : std::string(),
@@ -158,18 +162,19 @@ Started Installs::install(int game, const std::optional<Where>& given) {
     std::string no;
     if (runs_on(files, runs)) return done->words = "Nothing was changed: " + runs_words(a.name), result_of(*done);
     if (asks) {  // from the launcher's download (BT-151)
-      const auto got = files.fetch_update_file(a.id, a.release, [&](double x, const std::string& words) { return progress(x * 0.5, words); }, nullptr, false);
+      const auto got = files.fetch_update_file(a.id, a.release, [&](double x, const std::string& words) { return progress(x * 0.5, words); }, nullptr, false, folder_with(bin));
       std::vector<std::string> with = a.args;
       for (const std::string& arg : got.args) with.push_back(arg);
       if (got.cancelled) done->cancelled = true, done->words = "Canceled.";
+      else if (got.path.empty() && !got.code.empty()) done->words = got.words, done->code = got.code;  // the game's own download would only fill the disk
       else if (runs_on(files, runs)) done->words = "Nothing was changed: " + runs_words(a.name);
       else *done = files.ask_update(bin, a.id, a.release.tag, with, progress, &w->by_itself);
     } else if (!by_hand.empty()) {
       done->words = by_hand;
     } else if (setup) {
-      const auto got = files.fetch_update_file(a.id, a.release, progress, &m, true);
+      const auto got = files.fetch_update_file(a.id, a.release, progress, &m, true, folder_with(bin));
       if (got.cancelled) done->cancelled = true, done->words = "Canceled.";
-      else if (got.path.empty()) done->words = got.words;
+      else if (got.path.empty()) done->words = got.words, done->code = got.code;
       else if (runs_on(files, runs)) done->words = "Nothing was changed: " + runs_words(a.name);
       else *done = files.run_setup(got, a.id, a.release.tag, bin, a.setup, progress, &w->by_itself);
     } else {
@@ -236,12 +241,12 @@ Started Installs::update_by_itself(int game) {
     if (e.closing || (e.taken && !e.r.ok && !w->by_itself)) return;
     std::printf("mw3: launcher: games: %s: background update: %s\n", key.c_str(), e.r.summary.c_str());
     if (e.taken && !e.r.ok) return on_.look_again(game);  // its helper has it, and nobody waits for that
-    if (!e.r.ok) return e.r.cancelled ? void() : on_.ended_by_itself(game, false, from, to, e.r.summary);
+    if (!e.r.ok) return e.r.cancelled ? void() : on_.ended_by_itself(game, false, from, to, e.r);
     // Taken over, it went in all the same; the player's work may have changed the game since, so it is read again.
     if (asks || e.taken) on_.look_again(game);
     else on_.game_is_in(*done, std::nullopt, false, false);
     if (!asks) on_.counted({"update", key, from, to, done->github ? "github" : "mirror"});  // else the game counted itself
-    if (!e.taken) on_.ended_by_itself(game, true, from, to, e.r.summary);
+    if (!e.taken) on_.ended_by_itself(game, true, from, to, e.r);
   };
   std::printf("mw3: launcher: games: %s: %s downloads in the background (%s)\n", a.key.c_str(), a.release.tag.c_str(),
               asks ? "the game updates itself once it is closed" : "put in place once it is closed");
@@ -257,10 +262,11 @@ Started Installs::update_by_itself(int game) {
     };
     const auto progress = [&](double x, const std::string&) { return f(own::Progress{"", x, ""}); };
     if (asks) {
-      const Fetched got = files.fetch_update_file(a.id, a.release, progress, nullptr, false);
+      const Fetched got = files.fetch_update_file(a.id, a.release, progress, nullptr, false, folder_with(bin));
       std::vector<std::string> with = a.args;
       for (const std::string& arg : got.args) with.push_back(arg);
-      if (got.cancelled || !may_put()) done->cancelled = true, done->words = "the launcher closed first";
+      if (!got.cancelled && got.path.empty() && !got.code.empty()) done->words = got.words, done->code = got.code;
+      else if (got.cancelled || !may_put()) done->cancelled = true, done->words = "the launcher closed first";
       else *done = files.ask_update(bin, a.id, a.release.tag, with, [&](double, const std::string&) { return !w->cancel || w->see_out; }, &w->by_itself);
     } else {
       *done = files.install_release(a.place, a.id, a.release, progress, nullptr, true, may_put);

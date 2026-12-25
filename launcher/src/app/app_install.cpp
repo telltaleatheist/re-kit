@@ -534,12 +534,12 @@ core::InstallEvents App::install_events() {
   on.keep = [this](const std::string& key, const std::string& value) { keep(key, value); };
   on.keep_entry = [this](const std::string& key) { save([dir = o_.write_dir, key = std::string(key)] { catalog::keep(dir, key); }); };
   on.look_again = [this](int i) { resolve_game(i, true); };
-  on.install_ended = [this](const own::Result& r) { status_ = r.summary, status_good_ = r.ok || r.cancelled, screen_ = kMain; };
+  on.install_ended = [this](const own::Result& r) { status_ = r.summary, status_good_ = r.ok || r.cancelled, status_code_ = {r.summary, r.code}, screen_ = kMain; };
   on.list_may_be_newer = [this] { start_catalog_fetch("an install or update"); };  // put in use once the work is done (catalog_waits_for)
   on.counted = [this](const core::Count& c) { counts_.update(counts_to(), c); };
   on.game_is_in = [this](const sdlfe::games::Done& d, const std::optional<core::Where>& placed, bool from_file, bool closing) { game_installed(d, placed, from_file, closing); };
   on.new_game_goes_on = [this](int i) { return get_original(i); };
-  on.goes_on = [this](const own::Result& r) { changed(), group_.ended(r.ok, r.cancelled, r.summary); };
+  on.goes_on = [this](const own::Result& r) { changed(), group_.ended(r.ok, r.cancelled, r.summary, r.code); };
   on.file_checked = [this](const core::FilePicked& file, const sdlfe::games::FileCheck& check) { file_checked(file, check); };
   on.game_files_gone = [this](int i) {  // no longer named as the ones in use
     if (i == kMw3At) keep("install", "");
@@ -549,8 +549,8 @@ core::InstallEvents App::install_events() {
     status_ = r.summary, status_good_ = r.ok, page_confirm_ = false, screen_ = kGamePage;
     changed();
   };
-  on.ended_by_itself = [this](int i, bool ok, const std::string& from, const std::string& version, const std::string& words) {
-    auto_failed_[i] = ok ? NotIn{} : NotIn{version, words};
+  on.ended_by_itself = [this](int i, bool ok, const std::string& from, const std::string& version, const own::Result& r) {
+    auto_failed_[i] = ok ? NotIn{} : NotIn{version, r.summary, r.code};
     if (!ok) return changed();
     came_in_.add(o_.write_dir, game_key(i), from, version);
     save([this] { came_in_.write(o_.write_dir); });
@@ -713,7 +713,7 @@ bool App::get_original(int i) {
     done->game = g;
     done->ok ? sdlfe::games::keep_claim(folder) : sdlfe::games::undo_claim(folder);
     own::Result res;
-    res.ok = done->ok, res.cancelled = done->cancelled, res.summary = done->words;
+    res.ok = done->ok, res.cancelled = done->cancelled, res.summary = done->words, res.code = done->code;
     return res;
   });
   if (!original_auto_) screen_ = kWorking;
@@ -818,7 +818,7 @@ void App::got_original(const core::Job::Ended& e, int i, const sdlfe::games::Don
     status_ = name + " is installed. " +
               (r.cancelled ? std::string("Getting its original game files was canceled") : "Its original game files could not be fetched: " + said) +
               ". GET GAME FILES on its card tries again, or finds your own copy.";
-    status_good_ = r.cancelled;
+    status_good_ = r.cancelled, status_code_ = {status_, r.code};
     std::printf("mw3: launcher: %s\n", status_.c_str());
   } else {
     std::printf("mw3: launcher: original: %s: set up at %s\n", key.c_str(), where.c_str());

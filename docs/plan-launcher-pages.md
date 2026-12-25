@@ -444,6 +444,20 @@ Finished jobs stay in the list until the page closes them or ten newer ones have
   start that runs the new version. No message says it a second time.
 - `job_close` takes a `failed` or `done` one away.
 
+**No room on the disk** (BT-260). Before an install or an update asks for a byte, the launcher adds up what it needs: the
+download, and the new copy, unpacked beside the old one until the end. With too little free, nothing is downloaded. The code
+is `disk_full`, and the words give what is needed and what is there: "There isn't enough free space for Kite 2.0.0. It needs
+230 MB on your disk, which has 120 MB free." It is on the message, on the job in UPDATE ALL's list (`error`), and on a
+background update that `failed`.
+
+- What another download has yet to write (the background's beside the player's) counts as taken, and the words say so.
+- The catalog gives no unpacked size for a game yet (`unpacked`), so the least it can be is used: the download's own size.
+  Without a size, or when the disk doesn't say what is free, nothing is kept out.
+- A disk that fills up all the same, in the download or while it is unpacked, gives the same code: "There is no room for it on
+  the disk. Nothing was installed."
+- A game's original files are looked at the same way, with the smallest source. The game is installed by then, so the message
+  says that first.
+
 **Not there yet.** These are in the interface so pages can be written for them, and are empty until their own work is
 done: `system`, `year`, `look`, `banner.items` and `links` (new, optional catalog fields); `in_place` for a file set (a
 new field in the games' contract, DESIGN.md); a game's `settings` (today only the game's own window, `configure`; a game

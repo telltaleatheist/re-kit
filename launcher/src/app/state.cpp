@@ -169,7 +169,7 @@ void App::fill_jobs(state::State* s) {
     j.status = core::Group::name(i->state), j.title = r.name, j.words = update_words(r), j.can_cancel = i->state == core::Group::kWaiting || i->state == core::Group::kWorking;
     j.to = r.to;
     if (!r.from.empty()) j.from = r.from;
-    if (i->state == core::Group::kFailed) j.error = state::Error{"", {}, i->words, {}};
+    if (i->state == core::Group::kFailed) j.error = state::Error{i->code, {}, i->words, {}};
     s->jobs.push_back(std::move(j));
   }
   if (work() && !(rows && group_.group().any(core::Group::kWorking))) {
@@ -234,7 +234,7 @@ void App::fill_quiet_jobs(state::State* s) {
     if (!newer.empty()) {
       j.from = version, j.to = newer;
       if (by_hand) j.status = "waiting", j.code = by_hand->code, j.words = by_hand->words;
-      else if (failed.to == newer) j.status = "failed", j.words = failed.words, j.error = state::Error{"", {}, failed.words, {i >= 0 ? "update" : "update_launcher"}};
+      else if (failed.to == newer) j.status = "failed", j.words = failed.words, j.error = state::Error{failed.code, {}, failed.words, {i >= 0 ? "update" : "update_launcher"}};
       else if (other) j.status = "waiting", j.code = other->code, j.words = other->words;
       if (j.status != "working") return void(s->jobs.push_back(std::move(j)));
     }
@@ -311,7 +311,7 @@ std::optional<state::Controls> App::fill_controls() {
 void App::keep_message() {
   const auto* graphics = asked<core::Graphics>();  // Vulkan's help: an error, not a question (2.4)
   const std::string& said = graphics ? graphics->words : status_;
-  if (state_said_ != said && !said.empty()) add_message(!graphics && status_good_ ? "good" : "bad", graphics ? "graphics" : "", said);
+  if (state_said_ != said && !said.empty()) add_message(!graphics && status_good_ ? "good" : "bad", graphics ? "graphics" : !status_good_ && status_code_.first == said ? status_code_.second : "", said);
   state_said_ = said;
 }
 

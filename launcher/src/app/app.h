@@ -335,6 +335,7 @@ class App {
   void leave_screens();
   bool box_open() const { return upd_box_ != kNoBox && !(by_name_ && upd_box_ == kEndBox); }  // by name its rows stay, over nothing
   core::Store store_;
+  std::pair<std::string, std::string> status_code_;  // a status line and the interface's name for it
   std::string state_said_, state_saved_;  // the status line as last filled; the last line written
   int header_game() const;
   void dropped(const std::string& path);
@@ -697,7 +698,7 @@ class App {
   // What a page shows of them (BT-266, docs/plan-launcher-pages.md, "Updates by themselves"). One that failed, until it is
   // in or a newer one is known; what came in, until the player has seen it.
   struct NotIn {
-    std::string to, words;
+    std::string to, words, code;
   };
   core::PerGame<NotIn> auto_failed_;
   NotIn own_failed_;

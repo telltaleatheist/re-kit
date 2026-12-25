@@ -165,6 +165,31 @@ int run_in(const std::vector<std::string>& args, const std::string& cwd, int sec
 }
 #endif
 
+// Why a file could not be unpacked into `into`: a disk that is full by then is said to be, as a download that runs out
+// of room is (BT-260).
+std::string unpack_failure(const fs::path& into, const std::string& words) {
+  std::error_code ec;
+  const uint64_t left = rekit::free_space(into, ec);
+  return !ec && left < (1u << 20) ? "no space left on the disk for it (" + words + ")" : words;
+}
+
+// `error` as a job's end says it: nothing was installed, and why.
+std::string nothing_installed(const std::string& error, std::string* code) {
+  if (!says_full(error)) return "Nothing was installed: " + error + ".";
+  std::printf("mw3: launcher: games: nothing installed: %s\n", error.c_str());
+  return *code = kDiskFull, failure_words(error) + ". Nothing was installed.";
+}
+
+// The room `g`'s release takes (BT-260): its file where it is downloaded, and what comes out of it in `into`, beside the
+// copy there, which goes last. A catalog that doesn't say how much that is: the file's own size, which is the least it
+// can be; a guess could keep a game out.
+std::string take_room(Room* room, u::Game g, const u::Release& r, const u::Asset& file, const fs::path& dl_dir, const std::string& into) {
+  if (!file.size) return {};
+  Wants wants{{dl_dir, file.size}};
+  if (!into.empty()) wants.emplace_back(fs::u8path(into), std::max(file.unpacked, file.size) + (ends_with(lower(file.name), ".appimage") ? file.size : 0));  // it unpacks itself there
+  return room->take(wants, std::string(u::game_info(g).name) + " " + u::game_version(r.tag));
+}
+
 // A zip's files written under `into`; the folder every entry shares (the package's own top folder) left out.
 bool unzip(const std::string& file, const fs::path& into, const Progress& progress, std::string* error) {
   if (!rekit::archives_supported()) return *error = "this build cannot read zip files", false;
@@ -207,9 +232,11 @@ bool unzip(const std::string& file, const fs::path& into, const Progress& progre
     }
     fs::create_directories(to.parent_path(), ec);
     std::ofstream out(to, std::ios::binary | std::ios::trunc);
-    if (!out) return *error = "could not write " + to.string(), false;
-    for (int64_t n; (n = r.read(buf.data(), buf.size())) > 0;) out.write(reinterpret_cast<const char*>(buf.data()), n);
-    if (!out || !r.error().empty()) return *error = "could not unpack " + e.path + (r.error().empty() ? "" : " (" + r.error() + ")"), false;
+    if (!out) return *error = unpack_failure(into, "could not write " + to.string()), false;
+    for (int64_t n; out && (n = r.read(buf.data(), buf.size())) > 0;) out.write(reinterpret_cast<const char*>(buf.data()), n);
+    if (!r.error().empty()) return *error = "could not unpack " + e.path + " (" + r.error() + ")", false;
+    out.close();  // the last of it is only written now
+    if (!out) return *error = unpack_failure(into, "could not unpack " + e.path), false;
     if (progress && !progress(static_cast<double>(r.position()) / total, "Unpacking")) return *error = "canceled", false;
   }
   if (!r.error().empty()) return *error = "the zip could not be read (" + r.error() + ")", false;
@@ -261,8 +288,9 @@ bool from_dmg(const std::string& file, const fs::path& into, bool sum_checked, s
     fs::copy(p, into / p.filename(), fs::copy_options::recursive | fs::copy_options::copy_symlinks, cec);
     if (cec && why.empty()) why = p.filename().string() + ": " + cec.message();
   }
+  if (!why.empty()) why = unpack_failure(into, "the app could not be copied off the disk image (" + why + ")");
   detach_soon(mnt.string());  // copied: the install is done (2.0.1); the detach and the folder's removal go on behind
-  if (!why.empty()) return *error = "the app could not be copied off the disk image (" + why + ")", false;
+  if (!why.empty()) return *error = why, false;
   if (takes.empty()) return *error = none, false;
   return true;
 }
@@ -274,15 +302,16 @@ bool from_appimage(const std::string& file, const fs::path& into, std::string* e
   std::error_code ec;
   const fs::path copy = into / "package.AppImage";
   fs::copy_file(file, copy, fs::copy_options::overwrite_existing, ec);
-  if (ec) return *error = "the AppImage could not be copied (" + ec.message() + ")", false;
+  if (ec) return *error = unpack_failure(into, "the AppImage could not be copied (" + ec.message() + ")"), false;  // the system's own words for it say "space left"
   fs::permissions(copy, fs::perms::owner_exec | fs::perms::owner_read, fs::perm_options::add, ec);
   std::string said;
   const int code = run_in({copy.string(), "--appimage-extract"}, into.string(), sdlfe::settings::whole(sdlfe::settings::kAppImageSeconds), &said);
+  const std::string why = unpack_failure(into, "the AppImage could not be unpacked");  // while its copy is still there
   fs::remove(copy, ec);
   if (code != 0 || !fs::is_directory(into / "squashfs-root", ec)) {
     while (!said.empty() && (said.back() == '\n' || said.back() == '\r')) said.pop_back();
     std::printf("mw3: launcher: games: --appimage-extract said: %s\n", said.c_str());
-    return *error = "the AppImage could not be unpacked", false;
+    return *error = why, false;
   }
   return true;
 }
@@ -293,7 +322,7 @@ bool from_appimage(const std::string& file, const fs::path& into, std::string* e
 bool unpack(const std::string& file, const fs::path& into, const Progress& progress, bool sum_checked, std::string* error) {
   std::error_code ec;
   fs::create_directories(into, ec);
-  if (!write_text(into / kStagingMark, "being installed by the launcher\n")) return *error = "could not write in " + into.string(), false;
+  if (!write_text(into / kStagingMark, "being installed by the launcher\n")) return *error = unpack_failure(into, "could not write in " + into.string()), false;
   const std::string name = lower(fs::path(file).filename().string());
   if (ends_with(name, ".zip")) return unzip(file, into, progress, error);
 #if !defined(__APPLE__)
@@ -1185,11 +1214,14 @@ Done install_release(const std::string& root, u::Game g, const u::Release& r, co
     ~EmptyGoes() { std::error_code e; if (fs::is_empty(dir, e)) fs::remove(dir, e); }
   } empty_goes{dl_dir};
   const std::string path = (dl_dir / file->name).string();
+  Room room;  // looked at before a byte is asked for (BT-260)
+  if (d.words = take_room(&room, g, r, *file, dl_dir, root); !d.words.empty()) return d.code = kDiskFull, d;
   // GitHub first, git.owenmorgan.com when it fails (download_checked), each against its SHA256SUMS line.
   const Fetched f = download_checked(r, file->name, path,
                                      [&](double x, uint64_t got, bool checking) {
                                        if (meter && checking && meter->ended) meter->ended();
                                        else if (meter && !checking && meter->bytes) meter->bytes(got);
+                                       room.wrote(0, got);
                                        return !progress || progress(x * 0.8, checking ? std::string("Checking the download") : "Downloading " + name + " " + version);
                                      },
                                      allow_file(), "games download");
@@ -1197,7 +1229,7 @@ Done install_release(const std::string& root, u::Game g, const u::Release& r, co
   switch (f.why) {
     case Fetched::kOk: break;
     case Fetched::kCancelled: d.cancelled = true; return d.words = "The download was canceled. Nothing was installed.", d;
-    default: return d.words = fetched_words(f, file->name), d;
+    default: return d.words = fetched_words(f, file->name), d.code = says_full(f.error) ? kDiskFull : "", d;
   }
   const std::string got = f.sha256;
   const fs::path staged = fs::path(root) / (folder ? kPart : kIncoming);
@@ -1207,8 +1239,9 @@ Done install_release(const std::string& root, u::Game g, const u::Release& r, co
     fs::remove(path, ec);
     std::string e2;
     clear_ours(staged, kStagingMark, &e2);
-    return d.words = "Nothing was installed: " + error + ".", d;
+    return d.words = nothing_installed(error, &d.code), d;
   }
+  room.wrote_all();  // from here it may wait for its game to close
   fs::remove(path, ec);
   const std::string inside = program_in(staged.string(), g);
   if (inside.empty()) {
@@ -1280,7 +1313,7 @@ Done install_file(const std::string& root, const std::function<std::string(u::Ga
     return d;
   };
   if (!unpack(file, staged, [&](double x, const std::string& w) { return !progress || progress(0.1 + x * 0.8, w); }, false, &error))
-    return fail("Nothing was installed: " + error + ".");
+    return fail(nothing_installed(error, &d.code));
   // Which game: the one program of ours in it.
   std::vector<u::Game> found;
   for (int i = 0; i < u::game_count(); ++i)  // a fetched catalog's new games too (b7)
@@ -1317,7 +1350,7 @@ Done install_file(const std::string& root, const std::function<std::string(u::Ga
     fs::rename(staged, part, ec);  // one disk; else copied across
     if (ec) {
       const rekit::CopyResult c = rekit::copy_folder(staged.string(), part.string(), nullptr);
-      if (!c.ok) return remove_marked(part), fail("Nothing was installed: " + (c.no_space ? "there is not room for it in " + folder : c.error) + ".");
+      if (!c.ok) return remove_marked(part), d.code = c.no_space ? kDiskFull : "", fail("Nothing was installed: " + (c.no_space ? "there is not room for it in " + folder : c.error) + ".");
     }
     if (!put_in_folder(folder, g, &error)) {
       std::string e2;
@@ -1550,7 +1583,8 @@ UpdateFile::~UpdateFile() {
   if (fs::is_empty(dir, ec)) fs::remove(dir, ec);
 }
 
-std::unique_ptr<UpdateFile> fetch_update_file(u::Game g, const u::Release& r, const Progress& progress, const u::Asset* file, const Meter* meter) {
+std::unique_ptr<UpdateFile> fetch_update_file(u::Game g, const u::Release& r, const Progress& progress, const u::Asset* file, const Meter* meter,
+                                              const std::string& into) {
   auto out = std::make_unique<UpdateFile>();
   const bool setup = file != nullptr;
   if (!file) file = u::game_asset(g, r, u::this_platform());
@@ -1569,11 +1603,18 @@ std::unique_ptr<UpdateFile> fetch_update_file(u::Game g, const u::Release& r, co
   if (setup)  // an earlier one's file, left for it (run_setup); one still running stays
     for (const auto& e : fs::directory_iterator(dl_dir, ec))
       if (std::error_code e2; ends_with(lower(e.path().filename().string()), ".exe")) fs::remove(e.path(), e2);
+  Room room;
+  if (out->words = take_room(&room, g, r, *file, dl_dir, into); !out->words.empty()) {
+    if (fs::is_empty(dl_dir, ec)) fs::remove(dl_dir, ec);
+    out->code = kDiskFull;
+    return out;
+  }
   const std::string name = u::game_info(g).name, version = u::game_version(r.tag);
   const Fetched f = download_checked(r, file->name, path,
                                      [&](double x, uint64_t got, bool checking) {
                                        if (meter && checking && meter->ended) meter->ended();
                                        else if (meter && !checking && meter->bytes) meter->bytes(got);
+                                       room.wrote(0, got);
                                        return !progress || progress(x, checking ? std::string("Checking the download") : "Downloading " + name + " " + version);
                                      },
                                      allow_file(), "games update download");
@@ -1584,7 +1625,7 @@ std::unique_ptr<UpdateFile> fetch_update_file(u::Game g, const u::Release& r, co
     fs::remove(path, ec);
     if (fs::is_empty(dl_dir, ec)) fs::remove(dl_dir, ec);
     out->cancelled = f.why == Fetched::kCancelled;
-    out->words = fetched_words(f, file->name);
+    out->words = fetched_words(f, file->name), out->code = says_full(f.error) ? kDiskFull : "";
   }
   std::printf("mw3: launcher: games: %s %s: %s\n", u::game_info(g).key, r.tag.c_str(),
               setup ? (out->path.empty() ? "its Setup was not downloaded: " + out->words : std::string("its Setup is downloaded and checked")).c_str()
@@ -1755,8 +1796,11 @@ std::string fetch_sources(const std::vector<u::CatalogGame::Original>& sources, 
     bool stopped = false, switched = false;
     rekit::SlowWatch watch(rule, s.size, n + 1 == sources.size());
     const Uint64 started = SDL_GetTicks();
-    const bool fetched = curl_download(s.url, file.string(), s.size,
+    Room room;  // a smaller source may still fit (BT-260)
+    const bool fits = !s.size || room.take({{fs::path(dir), s.size}}, "the original game files").empty();
+    const bool fetched = fits && curl_download(s.url, file.string(), s.size,
                                        [&](double x, uint64_t bytes, bool) {
+                                         room.wrote(0, bytes);
                                          if (!step(x, bytes, "Getting the original game files")) return false;
                                          if (watch.sample(static_cast<int64_t>(SDL_GetTicks() - started), bytes)) return switched = true, false;
                                          return true;
@@ -1776,7 +1820,8 @@ std::string fetch_sources(const std::vector<u::CatalogGame::Original>& sources, 
       return *cancelled = true, "canceled";
     }
     std::string bad;
-    if (!fetched) bad = error.empty() ? "it could not be downloaded" : error;
+    if (!fits) bad = "no space left on the disk for it";
+    else if (!fetched) bad = error.empty() ? "it could not be downloaded" : error;
     else if (fs::file_size(file, ec) != s.size) bad = "it is " + std::to_string(fs::file_size(file, ec)) + " bytes, not " + std::to_string(s.size);
     else if (!step(1, 0, "Checking the original game files")) {
       fs::remove(file, ec);
@@ -1849,6 +1894,9 @@ Done get_original(const std::string& bin, const std::vector<u::CatalogGame::Orig
   const fs::path dir = originals_dir();
   if (fs::exists(dir, ec) && !fs::exists(dir / kOriginalMark, ec) && !fs::is_empty(dir, ec))
     return d.words = dir.string() + " is not the launcher's folder, so nothing was downloaded", d;
+  uint64_t least = sources.empty() ? 0 : sources.front().size;  // how much its setup makes of it nobody says
+  for (const u::CatalogGame::Original& s : sources) least = std::min<uint64_t>(least, s.size);
+  if (d.words = least ? no_room({{dir, least}}, "the original game files") : std::string(); !d.words.empty()) return d.code = kDiskFull, d;
   fs::create_directories(dir, ec);
   if (!write_text(dir / kOriginalMark, "the launcher's downloads of original game files, removed after each\n"))
     return d.words = "could not write in " + dir.string(), d;
@@ -1873,7 +1921,7 @@ Done get_original(const std::string& bin, const std::vector<u::CatalogGame::Orig
     for (const auto& e : fs::directory_iterator(dir, ec)) left += e.path().filename() != kOriginalMark;
     if (left == 0) fs::remove(dir / kOriginalMark, ec), fs::remove(dir, ec);
   };
-  if (got.empty()) return tidy(), d.words = failure_words(why), d;  // the details: logged above
+  if (got.empty()) return tidy(), d.code = says_full(why) ? kDiskFull : "", d.words = failure_words(why), d;  // the details: logged above
   const auto step = [&](double from, double span) {
     return [&progress, from, span](const rekit::SetupMessage& m) { return !progress || progress(from + span * m.fraction, m.stage); };
   };

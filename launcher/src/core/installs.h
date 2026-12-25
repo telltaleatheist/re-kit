@@ -25,6 +25,7 @@ struct Fetched {
   bool cancelled = false;
   std::vector<std::string> args;  // for its --update
   std::shared_ptr<void> keep;
+  std::string code;  // games::Done's
 };
 
 // The functions that touch the player's files (sdl_games.h, game_setup.h), each as there. All must be set.
@@ -40,7 +41,7 @@ struct FileWork {
   std::function<games::FileCheck(const std::string& file)> check_file;
   std::function<Done(const std::string& root, const std::function<std::string(Game)>& folder_of, const std::string& file, const std::string& sha256, const Progress&,
                      const std::string& stage_in, const std::function<std::string(Game)>& may_put)> install_file;
-  std::function<Fetched(Game, const Release&, const Progress&, const games::Meter*, bool setup)> fetch_update_file;  // setup: its Setup's file
+  std::function<Fetched(Game, const Release&, const Progress&, const games::Meter*, bool setup, const std::string& into)> fetch_update_file;  // setup: its Setup's file; into: the game's folder
   std::function<Done(const std::string& bin, Game, const std::string& tag, const Args&, const Progress&, std::atomic<bool>* by_itself)> ask_update;
   std::function<Done(const Fetched&, Game, const std::string& tag, const std::string& bin, const games::SetupCopy&, const Progress&, std::atomic<bool>* by_itself)> run_setup;
   std::function<Done(const std::string& bin, Game, const Args&, const Progress&, std::atomic<bool>* by_itself)> ask_uninstall;
@@ -108,7 +109,7 @@ struct InstallEvents {
   std::function<void(int)> game_files_gone;   // removed with the game
   std::function<void(int, const own::Result&)> uninstall_ended;
   // One in the background, no work of the player's in its way: in, or not, and why. None for one that was stopped.
-  std::function<void(int, bool ok, const std::string& from, const std::string& to, const std::string& words)> ended_by_itself;
+  std::function<void(int, bool ok, const std::string& from, const std::string& to, const own::Result& r)> ended_by_itself;
   std::vector<std::string> missing() const;
 };
 

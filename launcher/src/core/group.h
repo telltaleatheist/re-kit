@@ -18,6 +18,7 @@ class Group {
     int game = kLauncher;
     State state = kWaiting;
     std::string words;  // failed or skipped: why
+    std::string code;   // failed: the interface's name for that; "": the words alone
   };
 
   Group() = default;
@@ -28,7 +29,7 @@ class Group {
   Item* next();
   Item* at_work();
   void done();
-  void failed(const std::string& why);
+  void failed(const std::string& why, const std::string& code = "");
   void canceled();                      // with all that wait; what is done stays
   void skipped(const std::string& why);  // left out: nothing to do for it, or not now
   void again();                         // back in turn: what it waited for did not do its work
@@ -65,7 +66,7 @@ class GroupRun {
   explicit GroupRun(On on) : on_(std::move(on)) {}
 
   void begin(Group::Rule rule, const std::vector<int>& games);
-  void ended(bool ok, bool canceled, const std::string& why);  // the one at work's job; nothing without one
+  void ended(bool ok, bool canceled, const std::string& why, const std::string& code = "");  // the one at work's job; nothing without one
   void look();  // each time round the loop: the background's update that is waited for
   // CANCEL: the one at work's job is the caller's to stop; the rest are canceled as it ends, however it ends. True: it
   // only waited for the background's update, which goes on: over at once.

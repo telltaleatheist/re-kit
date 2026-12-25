@@ -19,8 +19,10 @@
 #include "app/app.h"
 #include "check.h"
 #include "core/catalog.h"
+#include "frontend/sdl/sdl_update.h"
 #include "frontend/sdl/settings_list.h"
 #include "json.h"
+#include "rekit/files.h"
 #include "rekit/game_folder.h"
 
 namespace fs = std::filesystem;
@@ -154,10 +156,10 @@ struct World {
     write(root / "rel" / "self.json", "[{\"tag_name\": \"" + tag + "\", \"draft\": false, \"prerelease\": false, \"body\": \"\", \"assets\": [" + files + "]}]");
   }
   // Its newest release: a file that isn't there, so an install begins and ends by itself.
-  void release(const std::string& key, const std::string& tag, const std::string& stem) {
+  void release(const std::string& key, const std::string& tag, const std::string& stem, int size = 1000) {
     std::string files;
     for (const char* tail : {"-win64.zip", "-mac.dmg", "-x86_64.AppImage", "-mac.zip"})
-      files += "{\"name\": \"" + stem + "-" + tag + tail + "\", \"size\": 1000, \"browser_download_url\": \"file://" + (root / "rel" / "none").generic_string() + "\"}, ";
+      files += "{\"name\": \"" + stem + "-" + tag + tail + "\", \"size\": " + std::to_string(size) + ", \"browser_download_url\": \"file://" + (root / "rel" / "none").generic_string() + "\"}, ";
     files += "{\"name\": \"SHA256SUMS\", \"size\": 10, \"browser_download_url\": \"file://" + (root / "rel" / "none").generic_string() + "\"}";
     write(root / "rel" / (key + ".json"), "[{\"tag_name\": \"" + tag + "\", \"draft\": false, \"prerelease\": false, \"body\": \"- Faster\", \"assets\": [" + files + "]}]");
   }
@@ -890,6 +892,57 @@ TEST(app_quiet_updates) {
   SAID(w.act("setting_set", "{\"key\": \"update_launcher_automatically\", \"value\": false}"), "ok");
   EXPECT(quiet("launcher").id.empty());
   SAID(w.act("setting_reset", "{\"key\": \"update_launcher_automatically\"}"), "ok"), SAID(w.act("setting_reset", "{\"key\": \"update_games_automatically\"}"), "ok");
+}
+
+// Too little room (BT-260): said before a byte is asked for, by its name, wherever a release comes from the launcher.
+TEST(app_says_there_is_no_room_first) {
+  World w("no_room");
+  struct Off {
+    ~Off() { set("MEADOW_FREE_SPACE", ""), set("MEADOW_GAMES_AUTO_UPDATE", ""); }
+  } off;
+  const auto room = [](uint64_t bytes) { set("MEADOW_FREE_SPACE", std::to_string(rekit::space_spare() + bytes)); };
+  const std::string none = "disk_full: There isn't enough free space for Red Kite 2.0.0. It needs ";
+  const auto install = [&] {
+    const auto a = w.ask("install", kKite);
+    EXPECT(w.until([&] { return w.question() == "where"; }) && w.desk->answer("where", "yes"));
+    SAID(w.of(a), "ok j");
+  };
+  w.release("kite", "kite-v2.0.0", "Kite");
+  w.start();
+  room(1000);  // the download alone would fit
+  install();
+  EXPECT(w.quiet() && has(w.last_message(), none) && w.last_message().back() == '.' && !has(w.last_message(), "another"));
+  EXPECT(!fs::exists(w.root / "games" / "Red Kite"));
+  room(4000);
+  install();
+  EXPECT(w.quiet() && !has(w.last_message(), "disk_full") && has(w.last_message(), "can't be downloaded"));  // it began: its file isn't there
+  {  // what another download has yet to write is not free
+    sdlfe::Room other;
+    EXPECT(other.take({{w.root, 3000}}).empty());
+    install();
+    EXPECT(w.quiet() && has(w.last_message(), none) && has(w.last_message(), ", and another download needs "));
+    other.wrote(0, 3000);
+    install();
+    EXPECT(w.quiet() && !has(w.last_message(), "disk_full"));
+  }
+  // A size nobody says keeps no game out.
+  w.release("kite", "kite-v2.0.0", "Kite", 0), w.start(), room(0);
+  install();
+  EXPECT(w.quiet() && has(w.last_message(), "can't be downloaded"));
+  // An update: UPDATE ALL's row and the background's say it the same way.
+  w.installed(World::status("kite", "ready"), "kite-v1.0.0"), w.release("kite", "kite-v2.0.0", "Kite");
+  write(w.root / "games" / "Red Kite" / rekit::kGameFolderMark, kMark), w.start();
+  const auto job = [&](const char* status) {
+    for (const state::Job& j : w.desk->fill().jobs)
+      if (j.status == status) return j;
+    return state::Job{};
+  };
+  SAID(w.act("update_all", "{\"games\": [\"kite\"], \"launcher\": false}"), "ok");
+  EXPECT(w.until([&] { return job("failed").error.has_value(); }) && job("failed").error->code == "disk_full" && has(job("failed").words, "enough free space for Red Kite 2.0.0"));
+  SAID(w.act("job_close", "{\"job\": \"" + job("failed").id + "\"}"), "ok");
+  set("MEADOW_GAMES_AUTO_UPDATE", "1");
+  w.start();
+  EXPECT(w.until([&] { return job("failed").error.has_value(); }) && job("failed").id == "b.kite" && job("failed").error->code == "disk_full");
 }
 
 // What came in is said until a window in front has shown it, over a restart too.

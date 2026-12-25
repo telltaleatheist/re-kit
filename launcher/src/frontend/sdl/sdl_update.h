@@ -129,8 +129,25 @@ struct Downloaded {
 Downloaded download_update(const upgrades::update::Release& r, const std::string& dir, const DownloadFn& progress, const std::string& data = "");
 void forget_download(const std::string& data);
 // Bytes wanted in each folder (one there yet or not): "", or what to tell the player when a disk lacks the room for
-// all of its folders' together and the kit's spare. MW3_FREE_SPACE (checks): the bytes free on every disk.
-std::string no_room(const std::vector<std::pair<std::filesystem::path, uint64_t>>& wants);
+// all of its folders' together and the kit's spare. MW3_FREE_SPACE (checks): the bytes free on every disk. `what`: what
+// there isn't room for, as the sentence names it. What every Room still holds on those disks counts too.
+using Wants = std::vector<std::pair<std::filesystem::path, uint64_t>>;
+std::string no_room(const Wants& wants, const std::string& what = "this update");
+// The room one download takes, held while this lives: another one meanwhile (the background's beside the player's) counts
+// what this one has yet to write.
+class Room {
+ public:
+  Room() = default;
+  ~Room();
+  Room(const Room&) = delete;
+  Room& operator=(const Room&) = delete;
+  std::string take(const Wants& wants, const std::string& what = "this update");  // no_room; "": held
+  void wrote(size_t want, uint64_t bytes);  // so much of take's nth is on the disk by now
+  void wrote_all();                         // nothing more to write
+};
+// The interface's name for a full disk (docs/plan-launcher-pages.md, 2.3), and whether `detail`, what went wrong, is one.
+constexpr const char* kDiskFull = "disk_full";
+bool says_full(const std::string& detail);
 // The catalog's "next" taken back (BT-206). `id` (next_id): what the newest signed catalog fetched names, noted by
 // catalog::fetch on its thread; a release offered from another one is withdrawn: its download stops, nothing of it is
 // installed, and a copy of it already staged is thrown away (apply_stage_at_start, apply_stage_at_exit).

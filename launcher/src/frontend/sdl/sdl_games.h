@@ -116,6 +116,7 @@ constexpr double kOriginalSetupFrom = 0.6;  // get_original's Progress: its setu
 struct Done {
   bool ok = false, cancelled = false;
   std::string words, program;  // program: the installed game's, when ok
+  std::string code;            // not ok: the interface's name for why (docs/plan-launcher-pages.md, 2.3); "": the words alone
   std::string where;           // get_original: the folder now holding the game's files, when ok
   std::string from;            // get_original: downloaded, from its source's note or host (BT-112); "" another way
   u::Game game{};  // the first known game
@@ -216,7 +217,7 @@ Done ask_update(const std::string& bin, u::Game g, const std::string& tag, const
 // SHA256SUMS line as install_release's is, for the game's `--update --from` (its args()); removed when this goes. No
 // file (`path` ""): the game downloads it itself (a game before BT-151 does anyway), `words` why, for the log.
 struct UpdateFile {
-  std::string path, words;
+  std::string path, words, code;  // code: as Done's
   bool github = false, cancelled = false;
   std::vector<std::string> args() const;
   UpdateFile() = default;
@@ -224,9 +225,10 @@ struct UpdateFile {
   UpdateFile& operator=(const UpdateFile&) = delete;
   ~UpdateFile();
 };
-// `file`: another of the release's files (its Setup, game_setup.h) instead; `meter`: the launcher's one bar.
+// `file`: another of the release's files (its Setup, game_setup.h) instead; `meter`: the launcher's one bar. `into`: the
+// game's folder, where what comes out of it goes: with too little room for both nothing is downloaded (code kDiskFull).
 std::unique_ptr<UpdateFile> fetch_update_file(u::Game g, const u::Release& r, const Progress& progress, const u::Asset* file = nullptr,
-                                              const Meter* meter = nullptr);
+                                              const Meter* meter = nullptr, const std::string& into = "");
 
 // Ours (2026-11-26, docs/launcher.md, Games on demand): a game's original files from its catalog entry's "original",
 // then its "compact" (u::original_sources, 2026-11-27), after its DOWNLOAD, when its status says they are missing. Each source in turn is downloaded into the launcher's own

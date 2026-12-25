@@ -51,6 +51,7 @@ struct World {
   bool coming = false;    // an update of it in the background
   bool hands_over = false;  // a copy that updates itself leaves the rest to its helper
   bool stops_update = true, has_background = false;
+  bool full = false;  // no room for a release's file
   Games games{[](const Question&, const std::atomic<bool>&) { return Answer(); }};
   Jobs jobs{&games, [](int) {}, [](const Job&, const own::Result&) {}};
 
@@ -95,9 +96,11 @@ struct World {
       }
       return work("file " + file + " (" + sha + ") into " + folder_of(u::Game{1}) + " by " + (stage.empty() ? root : stage), u::Game{1}, p);
     };
-    w.fetch_update_file = [this](u::Game, const u::Release& r, const games_ns::Progress& p, const games_ns::Meter*, bool setup) {
+    w.fetch_update_file = [this](u::Game, const u::Release& r, const games_ns::Progress& p, const games_ns::Meter*, bool setup, const std::string& into) {
       did.push_back(std::string("fetch ") + (setup ? "setup " : "") + r.tag);
       Fetched f;
+      if (full) EXPECT(into == "Family/In");
+      if (full) return f.words = "No room. ", f.code = "disk_full", f;
       f.cancelled = !p(0.5, "Downloading"), f.path = "file", f.args = {"--from", "file"};
       return f;
     };
@@ -165,8 +168,8 @@ struct World {
     on.file_checked = [this](const FilePicked& f, const games_ns::FileCheck&) { heard.push_back("checked " + f.path + " for " + std::to_string(f.game) + ": " + f.sha256); };
     on.game_files_gone = [this](int i) { heard.push_back("game files of " + std::to_string(i) + " gone"); };
     on.uninstall_ended = [this](int i, const own::Result& r) { heard.push_back("uninstall of " + std::to_string(i) + ": " + r.summary); };
-    on.ended_by_itself = [this](int i, bool ok, const std::string& from, const std::string& to, const std::string& words) {
-      heard.push_back(std::to_string(i) + (ok ? " is updated from " + from + " to " + to : " is not updated to " + to + ": " + words));
+    on.ended_by_itself = [this](int i, bool ok, const std::string& from, const std::string& to, const own::Result& r) {
+      heard.push_back(std::to_string(i) + (ok ? " is updated from " + from + " to " + to : " is not updated to " + to + ": " + r.summary + r.code));
     };
     return on;
   }
@@ -290,6 +293,19 @@ TEST(launcher_core_installs_an_update_goes_the_copys_own_way) {
   // A copy put there by hand is never written over.
   w.clear(), w.link(1, "kite", 0), w.games_now[1].setup = {}, w.games_now[1].in_place = true, w.games_now[1].place = "theirs", w.installs.update(1), w.finish();
   EXPECT(w.did.empty() && w.heard[1].rfind("ended: Nothing was changed: the launcher didn't install this copy of Kite.", 0) == 0 && w.heard.size() == 3);
+}
+
+// No room for the file (BT-260): the game isn't asked to download it itself, no Setup runs, and the end has its name.
+TEST(launcher_core_installs_without_room_go_no_further) {
+  World w;
+  w.full = true;
+  w.link(1, "Family/In/kite", 1), w.installs.update(1), w.finish();
+  EXPECT(w.did == Said{"fetch k-v2.0.0"} && w.heard == (Said{"update of 1 begins", "ended: No room. ", "look again at 1", "goes on after a failure"}));
+  w.clear(), w.link(1, "Family/In/kite", 0), w.games_now[1].setup.dir = "C:/Kite", w.installs.update(1), w.finish();
+  EXPECT(w.did == Said{"fetch setup k-v2.0.0"} && w.heard.size() == 4 && w.heard[1] == "ended: No room. ");
+  World b;
+  b.full = true, b.have(1, "Family/In/kite", 2), b.installs.update_by_itself(1);
+  EXPECT(b.finish_bg() && b.did == Said{"fetch k-v2.0.0"} && b.heard == Said{"1 is not updated to 2.0.0: No room. disk_full"});
 }
 
 TEST(launcher_core_installs_an_update_waits_for_its_game_to_close) {

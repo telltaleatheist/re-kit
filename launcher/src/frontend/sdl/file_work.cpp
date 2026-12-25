@@ -23,9 +23,9 @@ core::FileWork file_work() {
   w.installed = [](const std::string& root, u::Game g) { return installed(root, g, nullptr, nullptr); };
   w.check_file = check_file;
   w.install_file = install_file;
-  w.fetch_update_file = [](u::Game g, const u::Release& r, const Progress& p, const Meter* m, bool setup) {
-    std::shared_ptr<UpdateFile> file = fetch_update_file(g, r, p, setup ? setup_asset(g, r) : nullptr, m);
-    return core::Fetched{file->path, file->words, file->cancelled, file->args(), file};
+  w.fetch_update_file = [](u::Game g, const u::Release& r, const Progress& p, const Meter* m, bool setup, const std::string& into) {
+    std::shared_ptr<UpdateFile> file = fetch_update_file(g, r, p, setup ? setup_asset(g, r) : nullptr, m, into);
+    return core::Fetched{file->path, file->words, file->cancelled, file->args(), file, file->code};
   };
   w.ask_update = [](const std::string& bin, u::Game g, const std::string& tag, const std::vector<std::string>& more, const Progress& p, std::atomic<bool>* by_itself) {
     return ask_update(bin, g, tag, more, p, update_wait_seconds(), by_itself);

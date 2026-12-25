@@ -49,7 +49,8 @@ void Group::leave_out(State s, const std::string& why) {
 
 void Group::done() { end(kDone, ""); }
 
-void Group::failed(const std::string& why) {
+void Group::failed(const std::string& why, const std::string& code) {
+  if (Item* i = at_work()) i->code = code;
   end(kFailed, why);
   if (rule_ == kNeeded) leave_out(kSkipped, "a game it needs could not be installed");
 }
@@ -102,14 +103,14 @@ void GroupRun::go_on() {
   on_.over();
 }
 
-void GroupRun::ended(bool ok, bool canceled, const std::string& why) {
+void GroupRun::ended(bool ok, bool canceled, const std::string& why, const std::string& code) {
   Group::Item* i = group_.at_work();
   if (!i) return;
   std::string w = why;
   while (!w.empty() && (w.back() == '.' || w.back() == ' ')) w.pop_back();
   if (!w.empty()) w[0] = static_cast<char>(std::tolower(static_cast<unsigned char>(w[0])));
   if (ok) group_.done();
-  else if (!canceled) group_.failed(w.empty() ? "it did not finish" : w);
+  else if (!canceled) group_.failed(w.empty() ? "it did not finish" : w, code);
   if (canceled || canceled_) group_.canceled();
   background_ = canceled_ = false;
   on_.said(*i);
