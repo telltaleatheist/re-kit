@@ -97,7 +97,15 @@ void App::job_drop(int i, const std::string& why) {
 }
 
 // The bar brought up to date from the work under way, each frame; logged as its part changes and once a second.
+// Whether a CANCEL still stops something of the player's press: not one whose files go in or that goes on by itself, but
+// what waits behind the first of those (BT-255).
+bool App::can_cancel() const {
+  const core::Job* j = work();
+  return !j || j->can_stop() || (j->goes_in() && group_.group().any(core::Group::kWaiting));
+}
+
 void App::job_tick() {
+  if (const bool in = work() && work()->goes_in(); in != goes_in_) goes_in_ = in, changed();
   if (!job_) return;
   const double now = static_cast<double>(SDL_GetTicks()) / 1000.0;
   if (!work()) {

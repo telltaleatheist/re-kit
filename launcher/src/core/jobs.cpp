@@ -33,6 +33,12 @@ void Job::stop() {
   cancel = true;
 }
 
+bool Job::go_in() {
+  goes_in_ = true;  // said first: a page offers no CANCEL that would do nothing
+  if (cancel) goes_in_ = false;
+  return goes_in_;
+}
+
 own::Progress Job::progress() const {
   std::lock_guard<std::mutex> g(m_);
   return progress_;

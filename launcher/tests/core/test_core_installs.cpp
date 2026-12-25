@@ -51,6 +51,7 @@ struct World {
   bool coming = false;    // an update of it in the background
   bool hands_over = false;  // a copy that updates itself leaves the rest to its helper
   bool stops_update = true, has_background = false;
+  std::atomic<int> cancel_late{0};
   bool full = false;  // no room for a release's file
   Games games{[](const Question&, const std::atomic<bool>&) { return Answer(); }};
   Jobs jobs{&games, [](int) {}, [](const Job&, const own::Result&) {}};
@@ -72,7 +73,8 @@ struct World {
       if (m) {  // the player's
         Done d = work("install " + r.tag + " into " + root + (folder ? "" : " (games folder)"), g, p);
         if (d.ok && !may_put()) return d.ok = false, d.cancelled = true, d.words = "Not put in.", d;
-        return d;
+        for (putting = true; held_in; nap(1)) {}
+        return putting = false, d;
       }
       Done d = work("download " + r.tag, g, p);
       if (!d.ok) return d;
@@ -129,7 +131,10 @@ struct World {
     };
     w.copy_dir = [](const std::string& place, u::Game) { return place; };
     w.can_place = [](const std::string& folder, u::Game, std::string* why) { return folder.find("theirs") == std::string::npos || (*why = "it holds other files", false); };
-    w.program_running = [this](const std::string& bin) { return bin == "open" || outside; };
+    w.program_running = [this](const std::string& bin) {
+      if (cancel_late && (at_it || cancel_late == 2)) jobs.now()->stop();  // CANCEL just before the files go in
+      return bin == "open" || outside;
+    };
     w.program_of_pick = [](const std::string& pick, u::Game) { return pick; };
     w.identify = [](const std::string& program, u::Game) { return program == "letter" ? std::string() : std::string("k-v3.0.0"); };
     w.launchers_own = [](const std::string& program) { return program == "ours"; };
@@ -306,6 +311,21 @@ TEST(launcher_core_installs_without_room_go_no_further) {
   World b;
   b.full = true, b.have(1, "Family/In/kite", 2), b.installs.update_by_itself(1);
   EXPECT(b.finish_bg() && b.did == Said{"fetch k-v2.0.0"} && b.heard == Said{"1 is not updated to 2.0.0: No room. disk_full"});
+}
+
+// BT-255: a CANCEL works until the files go in; from there they go in to the end, and none is offered.
+TEST(launcher_core_installs_a_cancel_until_the_files_go_in) {
+  World w;
+  w.have(0, "otter"), w.held_in = true, w.installs.update(0);
+  EXPECT(w.until([&] { return w.putting.load(); }) && w.jobs.now()->goes_in() && !w.jobs.now()->can_stop());
+  w.jobs.now()->stop(), w.held_in = false, w.finish();
+  EXPECT(w.heard.size() == 6 && w.heard[1] == "ended: Done." && w.heard[4] == "in: 0");
+  World late;
+  late.have(0, "otter"), late.cancel_late = 1, late.installs.update(0), late.finish();
+  EXPECT(late.heard == (Said{"update of 0 begins", "ended: Canceled. Nothing was installed.", "goes on after a failure"}));
+  World file;
+  file.have(1, "kite"), file.cancel_late = 2, file.installs.install_file({"k.zip", "sum", 1}, {}, "games", {"Family/Otter", "Family/Kite"}), file.finish();
+  EXPECT(file.did.empty() && file.heard.size() == 3 && file.heard[1] == "ended: Canceled. Nothing was installed.");
 }
 
 TEST(launcher_core_installs_an_update_waits_for_its_game_to_close) {

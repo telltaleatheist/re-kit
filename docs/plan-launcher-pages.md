@@ -647,9 +647,11 @@ packages, and pressing PLAY again is the TRY AGAIN.
 
   A game the player unticked in UPDATE ALL is no job of the group.
 - **Games running** are not jobs. A game that runs can't be changed. Its update waits (`held`).
-- **Cancel** works until the new files are being put in place; then `can_cancel` is false for that second or two (*not
-  there yet:* it stays true). Canceling a group stops the job at work and cancels those that wait. What is done stays. A
-  cancel that comes too late for the one at work keeps that one, and nothing after it starts.
+- **Cancel** works until the new files are being put in place, while a game is unpacked too (BT-255). Then `can_cancel` is
+  false for that second or two on the job and its press, and `cancel` answers `too_late`. With other jobs of the press still
+  waiting it stays true: canceling a group stops the job at work, or lets it finish when it is too late for it, and cancels
+  those that wait. What is done stays. A canceled job is no error: its message is `good`,
+  "Canceled. Nothing was installed.", and the copy that was there is as it was.
 - **Quitting** stops jobs and undoes what was half done; games go on.
 
 ### 2.7 Mouse, keys and controller

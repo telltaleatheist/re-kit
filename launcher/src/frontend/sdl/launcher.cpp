@@ -844,7 +844,7 @@ void Launcher::layout() {
           first_focus = any ? static_cast<int>(buttons_.size()) - 1 : -1;
           add(kUpdateCancel, "box", "CANCEL").kind = "flat";
         } else if (upd_box_ == kRunBox) {
-          add(kUpdateCancel, "box", "CANCEL").kind = "flat", first_focus = static_cast<int>(buttons_.size()) - 1;
+          add(kUpdateCancel, "box", "CANCEL", "", !goes_in_ || can_cancel()).kind = "flat", first_focus = static_cast<int>(buttons_.size()) - 1;
         } else {
           bool waits = false;  // the launcher, after a failure: UPDATE LAUNCHER (it restarts) or CLOSE
           for (const UpdateRow& r : upd_rows_) waits = waits || (r.game < 0 && row_is(r, core::Group::kWaiting));
@@ -1057,7 +1057,7 @@ void Launcher::layout() {
       if (const std::optional<state::Question> q = confirm_question()) add_choices(*q);
       break;
     case kWorking:
-      add(kCancel, "foot", "CANCEL");
+      add(kCancel, "foot", "CANCEL", "", !goes_in_ || can_cancel());
       break;
     case kNotes: {
       // Placed after the notes' measured height (notes_layout): the status line and the buttons never land on them.

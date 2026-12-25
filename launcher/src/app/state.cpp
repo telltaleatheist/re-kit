@@ -158,7 +158,7 @@ void App::fill_jobs(state::State* s) {
   const std::string press = "g" + std::to_string(job_count_);
   if (job_) {
     const job::View v = job_->view(static_cast<double>(SDL_GetTicks()) / 1000.0);
-    s->groups.push_back({press, v.line, v.part, std::clamp(v.fraction, 0.0, 1.0), true});
+    s->groups.push_back({press, v.line, v.part, std::clamp(v.fraction, 0.0, 1.0), can_cancel()});
   }
   for (size_t k = 0; rows && k < upd_rows_.size(); ++k) {
     const UpdateRow& r = upd_rows_[k];
@@ -166,7 +166,7 @@ void App::fill_jobs(state::State* s) {
     if (!i) continue;  // unticked: nothing asked of it
     state::Job j;
     j.id = press + "." + std::to_string(k), j.kind = r.game < 0 ? "launcher_update" : "update", j.game = key(r.game), j.group = press;
-    j.status = core::Group::name(i->state), j.title = r.name, j.words = update_words(r), j.can_cancel = i->state == core::Group::kWaiting || i->state == core::Group::kWorking;
+    j.status = core::Group::name(i->state), j.title = r.name, j.words = update_words(r), j.can_cancel = i->state == core::Group::kWaiting || (i->state == core::Group::kWorking && can_cancel());
     j.to = r.to;
     if (!r.from.empty()) j.from = r.from;
     if (i->state == core::Group::kFailed) j.error = state::Error{i->code, {}, i->words, {}};
@@ -192,6 +192,7 @@ void App::fill_jobs(state::State* s) {
     }
     if (job_) j.group = press;
     const own::Progress p = work()->progress();
+    j.can_cancel = can_cancel();
     j.title = work()->title, j.words = p.stage, j.part = p.message, j.fraction = std::clamp(p.fraction, 0.0, 1.0);
     s->jobs.push_back(std::move(j));
   }

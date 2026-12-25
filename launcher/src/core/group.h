@@ -18,7 +18,7 @@ class Group {
     int game = kLauncher;
     State state = kWaiting;
     std::string words;  // failed or skipped: why
-    std::string code;   // failed: the interface's name for that; "": the words alone
+    std::string code = {};  // failed: the interface's name for that; "": the words alone
   };
 
   Group() = default;

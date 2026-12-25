@@ -254,6 +254,7 @@ class App {
   void start_job(const std::string& name, std::vector<job::Part> parts);
   void job_drop(int i, const std::string& why);
   void job_tick();
+  bool can_cancel() const;
   void take_catalog();
   const char* catalog_waits_for() const;
   void find_install();
@@ -691,6 +692,7 @@ class App {
   std::unique_ptr<job::Job> job_;
   int job_count_ = 0;        // the presses so far: its group's id in the state
   std::string job_said_;     // its last logged part line
+  bool goes_in_ = false;     // the work's files go in, as last seen (Job::goes_in)
   Uint64 job_logged_ms_ = 0;
   // BT-136: one game's update downloaded in the background while PLAY stays live, put in place once the game isn't
   // running (core::Installs::update_by_itself). Tried once for each game, again after work that stopped it.
@@ -698,7 +700,7 @@ class App {
   // What a page shows of them (BT-266, docs/plan-launcher-pages.md, "Updates by themselves"). One that failed, until it is
   // in or a newer one is known; what came in, until the player has seen it.
   struct NotIn {
-    std::string to, words, code;
+    std::string to, words, code = {};
   };
   core::PerGame<NotIn> auto_failed_;
   NotIn own_failed_;

@@ -4,6 +4,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -73,6 +74,18 @@ class Desk : public sdlfe::app::App {
   std::string used() const { return install_.dir; }
   void key(const char* name, bool down) { controllers_.input({rekit::Input::kKeyboard, name}, down, SDL_GetTicks()); }
   static std::string version() { return own_version(); }
+  // An update of `key` at its last step until `go`: its files go in.
+  void goes_in(const char* key, std::atomic<bool>* go) {
+    upgrades::update::Game g{};
+    if (!upgrades::update::game_of_key(key, &g)) return;
+    sdlfe::core::Job& job = jobs_.begin(sdlfe::core::Job::kGameInstall, static_cast<int>(g));
+    job.start("UPDATING", [&job, go](const sdlfe::own::ProgressFn&) {
+      sdlfe::own::Result r;
+      r.ok = job.go_in();
+      while (!*go) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      return r;
+    });
+  }
   bool files_after_install(const char* key) {  // as an install's end goes on
     upgrades::update::Game g{};
     return upgrades::update::game_of_key(key, &g) && get_original(static_cast<int>(g));
@@ -416,6 +429,22 @@ TEST(app_cancel) {
   EXPECT(w.quiet());
   SAID(w.act("cancel", "{\"job\": \"" + job + "\"}"), "too_late");
   EXPECT(w.desk->fill().finder.has_value());
+}
+
+// Once the files of an install go in, no CANCEL is offered, and one sent all the same is told so (BT-255).
+TEST(app_no_cancel_while_the_files_go_in) {
+  World w("goes_in");
+  w.installed(World::status("kite", "ready"), "kite-v1.0.0");
+  w.start();
+  std::atomic<bool> go{false};
+  w.desk->goes_in("kite", &go);
+  EXPECT(w.until([&] {
+    const auto jobs = w.desk->fill().jobs;
+    return jobs.size() == 1 && !jobs[0].can_cancel;
+  }));
+  SAID(w.act("cancel", "{\"job\": \"" + w.desk->fill().jobs.at(0).id + "\"}"), "too_late");
+  go = true;
+  EXPECT(w.quiet());
 }
 
 TEST(app_uninstall) {

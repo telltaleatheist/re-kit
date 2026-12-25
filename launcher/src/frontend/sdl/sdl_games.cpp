@@ -136,7 +136,8 @@ bool clear_ours(const fs::path& p, const char* mark, std::string* error) {
 
 #if !defined(_WIN32) && !defined(__APPLE__)
 // A program run to its end in `cwd` (an AppImage's --appimage-extract writes where it runs).
-int run_in(const std::vector<std::string>& args, const std::string& cwd, int seconds, std::string* said) {
+// `more`, asked meanwhile: false ends it.
+int run_in(const std::vector<std::string>& args, const std::string& cwd, int seconds, std::string* said, const std::function<bool()>& more) {
   std::vector<const char*> argv;
   for (const std::string& a : args) argv.push_back(a.c_str());
   argv.push_back(nullptr);
@@ -153,7 +154,7 @@ int run_in(const std::vector<std::string>& args, const std::string& cwd, int sec
   bool ended = false;
   SDL_IOStream* io = SDL_GetProcessOutput(p);
   const Uint64 until = SDL_GetTicks() + static_cast<Uint64>(seconds) * 1000;
-  while (!(ended = SDL_WaitProcess(p, false, &code)) && SDL_GetTicks() < until) {
+  while (!(ended = SDL_WaitProcess(p, false, &code)) && SDL_GetTicks() < until && more()) {
     char buf[4096];
     const size_t n = io ? SDL_ReadIO(io, buf, sizeof buf) : 0;
     if (said->size() < 4096) said->append(buf, n);  // its first lines; the rest read and dropped (a full pipe stalls it)
@@ -173,11 +174,14 @@ std::string unpack_failure(const fs::path& into, const std::string& words) {
   return !ec && left < (1u << 20) ? "no space left on the disk for it (" + words + ")" : words;
 }
 
-// `error` as a job's end says it: nothing was installed, and why.
-std::string nothing_installed(const std::string& error, std::string* code) {
+constexpr const char* kStopped = "canceled";  // unpack's error for a CANCEL or a launcher that closes
+
+// What `error` of unpack makes of an install: nothing was installed, and why. A CANCEL is no error (BT-255).
+std::string nothing_installed(const std::string& error, Done* d) {
+  if (error == kStopped) return d->cancelled = true, "Canceled. Nothing was installed.";
   if (!says_full(error)) return "Nothing was installed: " + error + ".";
   std::printf("mw3: launcher: games: nothing installed: %s\n", error.c_str());
-  return *code = kDiskFull, failure_words(error) + ". Nothing was installed.";
+  return d->code = kDiskFull, failure_words(error) + ". Nothing was installed.";
 }
 
 // The room `g`'s release takes (BT-260): its file where it is downloaded, and what comes out of it in `into`, beside the
@@ -233,11 +237,15 @@ bool unzip(const std::string& file, const fs::path& into, const Progress& progre
     fs::create_directories(to.parent_path(), ec);
     std::ofstream out(to, std::ios::binary | std::ios::trunc);
     if (!out) return *error = unpack_failure(into, "could not write " + to.string()), false;
-    for (int64_t n; out && (n = r.read(buf.data(), buf.size())) > 0;) out.write(reinterpret_cast<const char*>(buf.data()), n);
+    const auto more = [&] { return !progress || progress(static_cast<double>(r.position()) / total, "Unpacking"); };
+    for (int64_t n; out && (n = r.read(buf.data(), buf.size())) > 0;) {
+      out.write(reinterpret_cast<const char*>(buf.data()), n);
+      if (!more()) return *error = kStopped, false;
+    }
     if (!r.error().empty()) return *error = "could not unpack " + e.path + " (" + r.error() + ")", false;
     out.close();  // the last of it is only written now
     if (!out) return *error = unpack_failure(into, "could not unpack " + e.path), false;
-    if (progress && !progress(static_cast<double>(r.position()) / total, "Unpacking")) return *error = "canceled", false;
+    if (!more()) return *error = kStopped, false;
   }
   if (!r.error().empty()) return *error = "the zip could not be read (" + r.error() + ")", false;
   return true;
@@ -266,9 +274,21 @@ std::vector<fs::path> dmg_takes(const fs::path& root, std::string* why) {
   return out;
 }
 
+// fs::copy, recursive with links kept, that asks `more` before each file; false or `ec`: not all of it.
+bool copy_while(const fs::path& from, const fs::path& to, const std::function<bool()>& more, std::error_code& ec) {
+  if (!more()) return false;
+  const fs::file_status s = fs::symlink_status(from, ec);
+  if (ec) return false;
+  if (!fs::is_directory(s)) return fs::copy(from, to, fs::copy_options::copy_symlinks, ec), !ec;
+  fs::create_directory(to, from, ec);
+  for (fs::directory_iterator it(from, ec), end; !ec && it != end; it.increment(ec))
+    if (!copy_while(it->path(), to / it->path().filename(), more, ec)) return false;
+  return !ec;
+}
+
 // The disk image attached read-only where nothing shows it, what it holds for the install (dmg_takes) copied into
 // `into`, detached.
-bool from_dmg(const std::string& file, const fs::path& into, bool sum_checked, std::string* error) {
+bool from_dmg(const std::string& file, const fs::path& into, const std::function<bool()>& more, bool sum_checked, std::string* error) {
   std::error_code ec;
   const fs::path mnt = fs::temp_directory_path(ec) / (sdlfe::family::get().temp_stem + "game-mount-" + unique_part());
   fs::create_directories(mnt, ec);
@@ -282,14 +302,17 @@ bool from_dmg(const std::string& file, const fs::path& into, bool sum_checked, s
     return *error = "the disk image could not be opened", false;
   }
   std::string none, why;
+  bool stopped = false;
   const std::vector<fs::path> takes = dmg_takes(mnt, &none);
   for (const fs::path& p : takes) {
     std::error_code cec;
-    fs::copy(p, into / p.filename(), fs::copy_options::recursive | fs::copy_options::copy_symlinks, cec);
+    if (!copy_while(p, into / p.filename(), more, cec) && !cec) stopped = true;
+    if (stopped) break;
     if (cec && why.empty()) why = p.filename().string() + ": " + cec.message();
   }
   if (!why.empty()) why = unpack_failure(into, "the app could not be copied off the disk image (" + why + ")");
   detach_soon(mnt.string());  // copied: the install is done (2.0.1); the detach and the folder's removal go on behind
+  if (stopped) return *error = kStopped, false;
   if (!why.empty()) return *error = why, false;
   if (takes.empty()) return *error = none, false;
   return true;
@@ -298,16 +321,19 @@ bool from_dmg(const std::string& file, const fs::path& into, bool sum_checked, s
 
 #if !defined(_WIN32) && !defined(__APPLE__)
 // The AppImage unpacked by itself (squashfs-root in `into`), no FUSE needed; the copy run is removed after.
-bool from_appimage(const std::string& file, const fs::path& into, std::string* error) {
+bool from_appimage(const std::string& file, const fs::path& into, const std::function<bool()>& more, std::string* error) {
   std::error_code ec;
   const fs::path copy = into / "package.AppImage";
   fs::copy_file(file, copy, fs::copy_options::overwrite_existing, ec);
   if (ec) return *error = unpack_failure(into, "the AppImage could not be copied (" + ec.message() + ")"), false;  // the system's own words for it say "space left"
   fs::permissions(copy, fs::perms::owner_exec | fs::perms::owner_read, fs::perm_options::add, ec);
   std::string said;
-  const int code = run_in({copy.string(), "--appimage-extract"}, into.string(), sdlfe::settings::whole(sdlfe::settings::kAppImageSeconds), &said);
+  bool stopped = false;
+  const int code = run_in({copy.string(), "--appimage-extract"}, into.string(), sdlfe::settings::whole(sdlfe::settings::kAppImageSeconds), &said,
+                          [&] { return !(stopped = stopped || !more()); });
   const std::string why = unpack_failure(into, "the AppImage could not be unpacked");  // while its copy is still there
   fs::remove(copy, ec);
+  if (stopped) return *error = kStopped, false;
   if (code != 0 || !fs::is_directory(into / "squashfs-root", ec)) {
     while (!said.empty() && (said.back() == '\n' || said.back() == '\r')) said.pop_back();
     std::printf("mw3: launcher: games: --appimage-extract said: %s\n", said.c_str());
@@ -328,10 +354,13 @@ bool unpack(const std::string& file, const fs::path& into, const Progress& progr
 #if !defined(__APPLE__)
   (void)sum_checked;
 #endif
+#if !defined(_WIN32)  // neither says how far it is
+  const auto more = [&] { return !progress || progress(0, "Unpacking"); };
+#endif
 #if defined(__APPLE__)
-  if (ends_with(name, ".dmg")) return from_dmg(file, into, sum_checked, error);
+  if (ends_with(name, ".dmg")) return from_dmg(file, into, more, sum_checked, error);
 #elif !defined(_WIN32)
-  if (ends_with(name, ".appimage")) return from_appimage(file, into, error);
+  if (ends_with(name, ".appimage")) return from_appimage(file, into, more, error);
 #endif
 #if defined(_WIN32)
   return *error = "the launcher installs a game's .zip on Windows (not its Setup): " + fs::path(file).filename().string(), false;
@@ -1234,12 +1263,12 @@ Done install_release(const std::string& root, u::Game g, const u::Release& r, co
   const std::string got = f.sha256;
   const fs::path staged = fs::path(root) / (folder ? kPart : kIncoming);
   if (!clear_ours(staged, kStagingMark, &error)) return fs::remove(path, ec), d.words = "Nothing was installed: " + error + ".", d;
-  if (progress) progress(0.85, "Installing " + name + " " + version);
-  if (!unpack(path, staged, nullptr, true, &error)) {
+  const auto unpacking = [&](double x, const std::string&) { return !progress || progress(0.85 + x * 0.1, "Installing " + name + " " + version); };
+  if (!unpack(path, staged, unpacking, true, &error)) {
     fs::remove(path, ec);
     std::string e2;
     clear_ours(staged, kStagingMark, &e2);
-    return d.words = nothing_installed(error, &d.code), d;
+    return d.words = nothing_installed(error, &d), d;
   }
   room.wrote_all();  // from here it may wait for its game to close
   fs::remove(path, ec);
@@ -1313,7 +1342,7 @@ Done install_file(const std::string& root, const std::function<std::string(u::Ga
     return d;
   };
   if (!unpack(file, staged, [&](double x, const std::string& w) { return !progress || progress(0.1 + x * 0.8, w); }, false, &error))
-    return fail(nothing_installed(error, &d.code));
+    return fail(nothing_installed(error, &d));
   // Which game: the one program of ours in it.
   std::vector<u::Game> found;
   for (int i = 0; i < u::game_count(); ++i)  // a fetched catalog's new games too (b7)

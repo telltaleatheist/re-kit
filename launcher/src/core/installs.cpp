@@ -160,6 +160,7 @@ Started Installs::install(int game, const std::optional<Where>& given) {
     const auto progress = [&](double x, const std::string& words) { return f(own::Progress{words, x, ""}); };
     std::unique_ptr<rekit::FolderLock> own;
     std::string no;
+    bool late = false;  // a CANCEL once it was unpacked, before its files went in
     if (runs_on(files, runs)) return done->words = "Nothing was changed: " + runs_words(a.name), result_of(*done);
     if (asks) {  // from the launcher's download (BT-151)
       const auto got = files.fetch_update_file(a.id, a.release, [&](double x, const std::string& words) { return progress(x * 0.5, words); }, nullptr, false, folder_with(bin));
@@ -180,10 +181,11 @@ Started Installs::install(int game, const std::optional<Where>& given) {
     } else {
       *done = files.install_release(root, a.id, a.release, progress, &m, folder, [&] {
         no = runs_on(files, runs) ? runs_words(a.name) : own_update_words(folder ? root : (fs::path(root) / a.key).string(), a.name, true, &own);
-        return no.empty();
+        return no.empty() && !(late = !w->go_in());
       });
       own.reset();
       if (!no.empty()) done->ok = done->cancelled = false, done->words = "Nothing was changed: " + no;
+      if (late) done->words = "Canceled. Nothing was installed.";
     }
     if (done->ok && !older.empty()) done->moved = files.finish_move(root, a.id, older, a.repoint);
     return result_of(*done);
@@ -384,19 +386,22 @@ Started Installs::install_file(const FilePicked& file, const std::optional<Where
   };
   std::vector<Of> of;
   for (int i = 0; i < static_cast<int>(folders.size()); ++i) of.push_back({on_.about(i), (*games_)[i].source == Game::kOwnCopy ? (*games_)[i].bin : std::string()});
-  job.start("INSTALLING FROM A FILE", [files = files_, jobs = jobs_, of = std::move(of), held, done, games_root, file, folders = std::move(folders), stage, placed_at = placed ? placed->game : -1, stuck, stop, ending = hold(job, -1)](const own::ProgressFn& f) {
+  job.start("INSTALLING FROM A FILE", [w = &job, files = files_, jobs = jobs_, of = std::move(of), held, done, games_root, file, folders = std::move(folders), stage, placed_at = placed ? placed->game : -1, stuck, stop, ending = hold(job, -1)](const own::ProgressFn& f) {
     if (!ending.wait(kAskEndMs)) return done->words = stuck, result_of(*done);
     if (stop && !stop(f)) return done->cancelled = true, done->words = "Canceled. Nothing was installed.", result_of(*done);
+    bool late = false;
     const auto folder_of = [&](u::Game g) { return static_cast<size_t>(g) < folders.size() ? folders[static_cast<size_t>(g)] : std::string(); };
-    *done = files.install_file(games_root, folder_of, file.path, file.sha256, [&](double x, const std::string& w) { return f(own::Progress{w, x, ""}); }, stage, [&](u::Game g) -> std::string {
+    *done = files.install_file(games_root, folder_of, file.path, file.sha256, [&](double x, const std::string& say) { return f(own::Progress{say, x, ""}); }, stage, [&](u::Game g) -> std::string {
       const int i = static_cast<int>(g);
-      if (i < 0 || i >= static_cast<int>(of.size())) return {};
+      const auto stopped = [&] { return w->go_in() ? "" : (late = true, "Canceled. Nothing was installed."); };
+      if (i < 0 || i >= static_cast<int>(of.size())) return stopped();
       if (const auto no = jobs->claim(i, Locks::kInstalled, held.get())) return "Nothing was installed: " + no->words;
       if (runs_on(files, of[i].bin)) return "Nothing was installed: " + runs_words(of[i].about.name);
       std::unique_ptr<rekit::FolderLock> own;  // let go of again: the install takes it itself when there is one to put right
       const std::string no = own_update_words(folder_of(g), of[i].about.name, false, &own);
-      return no.empty() ? no : "Nothing was installed: " + no;
+      return no.empty() ? stopped() : "Nothing was installed: " + no;
     });
+    done->cancelled = done->cancelled || late;
     // An older launcher's copy in the games folder goes as an update's would.
     if (const int i = static_cast<int>(done->game); done->ok && i >= 0 && i < static_cast<int>(of.size()) && i != placed_at) {
       const std::string root = folder_of(done->game), older = files.copy_dir(games_root, done->game);

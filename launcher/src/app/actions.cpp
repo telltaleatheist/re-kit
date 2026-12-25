@@ -156,7 +156,7 @@ struct App::Actions {
     // A press's jobs stop together, as its CANCEL does.
     const bool pressed = (id == press || id.rfind(press + ".", 0) == 0) && (a.job_ || a.upd_box_ == kRunBox);
     if (pressed || (j && number_of(id, 'j') == j->id)) {
-      if (j && j->by_itself) return a.refused("too_late", words_of("too_late"));
+      if (!a.can_cancel()) return a.refused("too_late", words_of("too_late"));
       if (a.upd_box_ == kRunBox) a.activate(kUpdateCancel);
       else a.activate(kCancel);
       return ok();

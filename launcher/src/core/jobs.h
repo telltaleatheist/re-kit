@@ -45,6 +45,11 @@ struct Job {
 
   void start(std::string t, std::function<own::Result(const own::ProgressFn&)> op);
   void stop();                // CANCEL
+  // The player's: its game's files go in from here to their end, and a CANCEL comes too late (BT-255). On its thread.
+  // False: one came first, and nothing may go in.
+  bool go_in();
+  bool goes_in() const { return goes_in_; }
+  bool can_stop() const { return !goes_in_ && !by_itself; }
   own::Progress progress() const;  // its progress
   void show(const own::Progress& p);
 
@@ -91,6 +96,7 @@ struct Job {
   own::Progress progress_;
   own::Result result_;
   bool alone_ = false, settling_ = false;
+  std::atomic<bool> goes_in_{false};
   int asks_ = -1;
   std::atomic<bool> wants_{false}, busy_{false}, given_{false};  // given_: ending_ set before it
   int taken_by_ = 0;  // the player's job
