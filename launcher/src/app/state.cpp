@@ -420,8 +420,9 @@ state::State App::fill() {
     for (const settings::Key& k : settings::keys())
       if (k.id == r.id) s.settings.push_back({k.name, r.name, r.line, r.brief, settings::on(r.id), k.def != 0});
 
+  s.banner_hidden = banner_hidden_.has(o_.write_dir, core::BannerHidden::kAll);
   for (const rekit::LauncherBanner* b : banner_items()) {
-    state::BannerItem& to = s.banner.emplace_back(state::BannerItem{b->key, b->title, b->words, {}, !b->link.empty()});
+    state::BannerItem& to = s.banner.emplace_back(state::BannerItem{b->key, b->title, b->words, {}, !b->link.empty(), banner_hidden_.has(o_.write_dir, b->key)});
     for (const rekit::LauncherBanner::Picture& p : b->pictures)
       if (!sdlfe::catalog::banner_picture(o_.write_dir, p).empty()) to.art.push_back({p.name, "launcher://art/" + banner_art(*b, p)});
   }

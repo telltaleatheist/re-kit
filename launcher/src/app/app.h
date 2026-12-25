@@ -37,6 +37,7 @@
 #include "core/newest.h"
 #include "core/notes.h"
 #include "core/own_update.h"
+#include "core/banner_hidden.h"
 #include "core/played.h"
 #include "core/questions.h"
 #include "core/runs.h"
@@ -342,6 +343,7 @@ class App {
   void leave_screens();
   bool box_open() const { return upd_box_ != kNoBox && !(by_name_ && upd_box_ == kEndBox); }  // by name its rows stay, over nothing
   core::Store store_;
+  core::BannerHidden banner_hidden_;
   std::pair<std::string, std::string> status_code_;  // a status line and the interface's name for it
   std::string state_said_, state_saved_;  // the status line as last filled; the last line written
   int header_game() const;

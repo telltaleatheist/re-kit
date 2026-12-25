@@ -359,7 +359,7 @@ running and have an update at once.
   dim, with this as the reason).
 - **`system.key`** is what a page branches on, `system.name` what it shows. **`series`** is words to show or sort by (a
   cover's line). There is no group beside it: `tags` holds any other the catalog gives.
-- **`look`** is passed on unread: at most 4 KB for a game or banner item, else it is left out and the log says so. Only a
+- **`look`** is passed on unread: at most 4 KB for a game, else it is left out and the log says so. Only a
   page of the same family knows what is in it. It is data: a page never puts it in as HTML or code.
 - **Pictures** arrive exactly as the catalog has them. Scaling is the page's: whole steps for pixel art, say. A page may
   draw on a canvas. WebGL is allowed, but the page must work without it, as there may be no graphics card.
@@ -412,7 +412,7 @@ Setting = {key: "update_games", name: "Update games automatically", words: "Down
 
 BannerItem = {id: "mcg-out", title: "MechCommander Gold is out", words: "One line.",
   art: {wide: "launcher://art/banner/..."},                  // by the list's own names for them; one that isn't here, or isn't the list's, is left out
-  game?: "mcg", link?: "web", look: {}, hidden: false}       // link: for open_link; null: it has none. One past its last day isn't here
+  link?: "web", hidden: false}       // link: for open_link; null: it has none. One past its last day isn't here
 
 Message = {id: 41, kind: "good", code: "game_closed", values: {name: "MechWarrior 3"},
   words: "MechWarrior 3 closed.", game?: "mw3"}              // good | info | bad; the last five
@@ -475,7 +475,7 @@ background update that `failed`.
   says that first.
 
 **Not there yet.** These are in the interface so pages can be written for them, and are empty until their own work is
-done: `system`, `year`, `look`, a banner item's `game` and `links` (new, optional catalog fields); `in_place` for a file set (a
+done: `system`, `year`, `look` and `links` (new, optional catalog fields); `in_place` for a file set (a
 new field in the games' contract, DESIGN.md); a game's `settings` (today only the game's own window, `configure`; a game
 would have to list them through the contract); `can.repair`.
 
@@ -483,6 +483,8 @@ would have to list them through the contract); `can.repair`.
 and if wanted `words`, `link` (https), `until` (the last day, YYYY-MM-DD) and `pictures` (each `name`, `file` and `sha256`; a PNG
 in `art/` beside the list, as the games' art). At most eight, in the list's order. A bad item is left out alone and the log
 says why. The list built into a launcher has none, as nothing has signed it. The state never has the link's address.
+What the player put away with `banner_hide` stays in the state with `hidden: true`, kept in `banner-hidden.txt` in the data
+folder by the item's `key`: an item that should be seen again gets another key.
 
 **A job's `warnings`** (BT-244) are the served setup's (`SetupMessage::warnings`; `words` is then its `summary_alone`).
 The page only shows them, with the finished job, and the `play` action that had to set the game up first ends there,
@@ -534,7 +536,7 @@ so a page that only draws the state still shows it.
 | `check_updates` | | | `offline` |
 | `update_launcher` | | | `no_release` (nothing newer known, nor newer pages to ask for), `busy` |
 | `open_link` | item (a game, a banner item or "launcher"), link (its name: a game's `credit`, a banner item's `web`) | | `no_link`, `no_press` (below) |
-| `banner_hide` | hidden, item? (left out: all of it) | | |
+| `banner_hide` | hidden, item? (left out: all of it) | | `busy_elsewhere` (as `store_set`), `bad_input` (no such item) |
 | `message_close` | id | | |
 | `store_set` | key, value | | `store_full`, `busy_elsewhere` (another launcher is saving: ask again) |
 | `quit` | | `quit` while a job of the player's runs, as when the window is closed | |
@@ -548,7 +550,7 @@ moment it is given the game, just before its files go in, until it has ended. Wh
 game to close, both work. `no_release`: nothing newer than the copy here, or no release at all.
 
 **A page always gets an answer** (BT-214), so it never has to stop waiting by itself. An action this launcher doesn't have,
-though the interface names it (`repair` and `banner_hide`, until their state is there), gives `unknown_action`; one that was started and forgotten gives `failed`.
+though the interface names it (`repair`, until its state is there), gives `unknown_action`; one that was started and forgotten gives `failed`.
 
 **A link needs a press** (BT-247). `open_link` works for five seconds after a click, a key or a button of the controller, once
 for each. The page's own `click()` is none. It is refused as `no_press` else, and the browser isn't opened. The base's

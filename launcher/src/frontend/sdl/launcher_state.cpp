@@ -202,11 +202,11 @@ std::vector<std::pair<std::string, std::string>> parts(const State& s) {
          return json_object({{"key", t(e.key)}, {"name", t(e.name)}, {"words", t(e.words)}, {"brief", t(e.brief)}, {"kind", t(std::string("switch"))},
                              {"value", b(e.value)}, {"default", b(e.usual)}, {"choices", "[]"}});
        })},
-      {"banner", json_object({{"hidden", "false"}, {"items", all(s.banner, [](const BannerItem& i) {
+      {"banner", json_object({{"hidden", b(s.banner_hidden)}, {"items", all(s.banner, [](const BannerItem& i) {
          std::vector<std::pair<std::string, std::string>> art;
          for (const auto& [name, at] : i.art) art.push_back({name, t(at)});
-         return json_object({{"id", t(i.id)}, {"title", t(i.title)}, {"words", t(i.words)}, {"art", json_object(art)}, {"game", kNull},
-                             {"link", i.link ? t(std::string(kBannerLink)) : kNull}, {"look", "{}"}, {"hidden", "false"}});
+         return json_object({{"id", t(i.id)}, {"title", t(i.title)}, {"words", t(i.words)}, {"art", json_object(art)},
+                             {"link", i.link ? t(std::string(kBannerLink)) : kNull}, {"hidden", b(i.hidden)}});
        })}})},
       {"messages", all(s.messages, [](const Message& m) {
          return json_object({{"id", n(m.id)}, {"kind", t(m.kind)}, {"code", t(m.code)}, {"values", "{}"}, {"words", t(m.words)}, {"game", kNull}});

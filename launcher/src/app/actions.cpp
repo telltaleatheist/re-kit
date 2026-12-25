@@ -383,6 +383,15 @@ struct App::Actions {
     if (at.rfind("https://", 0) != 0) return c.a.refused("no_link", words_of("no_link"));
     return c.a.open(at), ok();
   }
+  static Answer banner_hide(Call& c) {
+    const std::string item = c.text("item");
+    const auto all = banner_items();
+    if (!item.empty() && std::none_of(all.begin(), all.end(), [&](const rekit::LauncherBanner* b) { return b->key == item; })) return c.a.refused(kBad, "The banner has no such item.");
+    bool saved = false;
+    if (!c.a.locks_->save_now([&] { saved = c.a.banner_hidden_.set(c.a.o_.write_dir, item.empty() ? core::BannerHidden::kAll : item, c.at("hidden")->b); }))
+      return c.a.refused("busy_elsewhere", words_of("store_busy"));
+    return saved ? ok() : c.a.refused("failed", words_of("not_saved"));
+  }
   static Answer message_close(Call& c) {
     const double id = std::atof(c.text("id").c_str());
     std::vector<state::Message>& all = c.a.messages_;
@@ -423,7 +432,7 @@ const App::Actions::Known App::Actions::kAll[] = {
     {"setting_reset", kAlong, setting_reset}, {"controls_open", kAsks, controls_open}, {"controls_start", kAlong, controls_start},
     {"controls_cancel", kAlong, controls_cancel}, {"controls_close", kAsks, controls_close}, {"data_move", kAsks, data_move},
     {"check_updates", kAlong, check_updates}, {"update_launcher", kAsks, update_launcher}, {"open_link", kAlong, open_link},
-    {"banner_hide", kAlong, nullptr},  // with the banner's own state
+    {"banner_hide", kAlong, banner_hide},
     {"message_close", kAlong, message_close}, {"store_set", kAlong, store_set}, {"quit", kAlong, quit}};
 
 void App::act(const std::string& name, const std::string& input, Give give) {

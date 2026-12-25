@@ -142,7 +142,7 @@ inline constexpr char kBannerLink[] = "web";  // its link's name for open_link
 struct BannerItem {
   std::string id, title, words;
   std::vector<std::pair<std::string, std::string>> art;  // a picture's name and its launcher://art address
-  bool link = false;
+  bool link = false, hidden = false;  // hidden: put away by the player
 };
 // What the player uses, and what its buttons are called; the window knows (App::input).
 struct Input {
@@ -179,6 +179,7 @@ struct State {
   std::optional<Controls> controls;
   std::vector<Setting> settings;
   std::vector<BannerItem> banner;
+  bool banner_hidden = false;  // all of it
   std::vector<Message> messages;
 };
 

@@ -259,7 +259,7 @@ TEST(app_every_action_answers) {
   for (std::sregex_iterator i(table.begin(), table.end(), one), end; i != end; ++i) names.push_back({(*i)[1], (*i)[2]});
   EXPECT(names.size() == 35);
   for (const auto& [name, takes] : names) {
-    const bool later = name == "repair" || name == "banner_hide";
+    const bool later = name == "repair";
     const std::string bad = later ? "unknown_action" : "bad_input";
     SAID(w.act(name, "{\"surprise\": 1}"), bad);
     SAID(w.act(name, "[]"), bad), SAID(w.act(name, "{"), bad), SAID(w.act(name, ""), bad);
@@ -597,6 +597,23 @@ TEST(app_banner) {
   SAID(link("gone", "web"), "no_link"), SAID(link("kite", "web"), "no_link"), SAID(link("kites", "credit"), "no_link");
   SAID(link("https://example.invalid/kites", "web"), "no_link"), SAID(link("kites", "https://example.invalid/kites"), "no_link");
   EXPECT((w.desk->opened == std::vector<std::string>{"https://example.invalid/kites", "https://example.invalid/last"}));
+
+  // Put away: one, or all of it. The next launcher on this folder knows it too.
+  const auto hidden = [&] {
+    std::string s = w.desk->fill().banner_hidden ? "all:" : "";
+    for (const auto& i : w.desk->fill().banner) s += i.hidden ? "-" : "+";
+    return s;
+  };
+  EXPECT(hidden() == "+++");
+  SAID(w.act("banner_hide", "{\"hidden\": true, \"item\": \"kite\"}"), "ok");
+  EXPECT(hidden() == "+-+" && read(fs::path(w.o.write_dir) / "banner-hidden.txt") == "kite\n");
+  SAID(w.act("banner_hide", "{\"hidden\": true, \"item\": \"gone\"}"), "bad_input"), SAID(w.act("banner_hide", "{\"hidden\": true, \"item\": \"*\"}"), "bad_input");
+  SAID(w.act("banner_hide", "{\"hidden\": true}"), "ok");
+  EXPECT(hidden() == "all:+-+");
+  w.start();
+  EXPECT(hidden() == "all:+-+");
+  SAID(w.act("banner_hide", "{\"hidden\": false}"), "ok"), SAID(w.act("banner_hide", "{\"hidden\": false, \"item\": \"kite\"}"), "ok");
+  EXPECT(hidden() == "+++");
 
   // A picture that isn't the list's any more, then is again.
   write(cache / "kites.png", "another picture");
