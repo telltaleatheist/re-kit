@@ -1733,6 +1733,31 @@ std::string self_version() {
 
 const char* auto_way_name(AutoWay w) { return kWayNames[static_cast<int>(w)]; }
 
+#if defined(__APPLE__)
+namespace {
+// 0, or the error a change of the app's Contents would meet. MW3_UPDATE_ACCESS (checks): that error's number.
+int contents_error(const std::string& app) {
+  if (const char* e = sdlfe::family::env("UPDATE_ACCESS"); e && *e) return std::atoi(e);
+  return access((app + "/Contents").c_str(), W_OK) == 0 ? 0 : errno;
+}
+}  // namespace
+#endif
+
+std::string mac_forbids() {
+#if defined(__APPLE__)
+  const std::string app = running_package();
+  if (app.empty() || !is_our_app(fs::u8path(app)) || app.find("/AppTranslocation/") != std::string::npos) return {};
+  // EPERM is macOS's own no; EACCES one of the folder's rights. A folder locked in the Finder gives EPERM too.
+  struct stat st {};
+  if (access(fs::u8path(app).parent_path().c_str(), W_OK) != 0 || contents_error(app) != EPERM) return {};
+  if (::stat((app + "/Contents").c_str(), &st) != 0 || (st.st_flags & (UF_IMMUTABLE | SF_IMMUTABLE))) return {};
+  return "macOS doesn't let the launcher change its own app. Allow it in System Settings, Privacy & Security, App Management, then open the launcher again. "
+         "Or download the new version and drag it into Applications.";
+#else
+  return {};
+#endif
+}
+
 AutoWay auto_way(std::string* why) {
   if (const std::string v = self_version(); v.empty() || !std::isdigit(static_cast<unsigned char>(v[0])) || v.find_first_not_of("0123456789.") != std::string::npos)
     return *why = "a development build (" + self_version() + ")", AutoWay::kNoWay;
@@ -1749,7 +1774,8 @@ AutoWay auto_way(std::string* why) {
 #if defined(__APPLE__)
   if (!is_our_app(fs::u8path(target))) return *why = "not running from its app", AutoWay::kNoWay;
   if (target.find("/AppTranslocation/") != std::string::npos) return *why = "running from a read-only copy macOS made", AutoWay::kNoWay;
-  if (access(parent.c_str(), W_OK) != 0 || access((target + "/Contents").c_str(), W_OK) != 0)
+  if (!mac_forbids().empty()) return *why = "macOS doesn't let it change its own app (App Management)", AutoWay::kNoWay;
+  if (access(parent.c_str(), W_OK) != 0 || contents_error(target) != 0)
     return *why = "its app's folder can't be written by this user", AutoWay::kNoWay;
   return AutoWay::kMacApp;
 #else

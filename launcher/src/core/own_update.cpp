@@ -18,6 +18,7 @@ std::vector<std::string> OwnUpdateWork::missing() const {
   LOOK(folder);
   LOOK(too_old);
   LOOK(taken_back);
+  LOOK(cannot);
   LOOK(note);
   LOOK(start);
   return none;
@@ -115,6 +116,7 @@ std::optional<Refused> OwnUpdate::install() {
   if (!missing_.empty()) return Refused{"bad_input", "This can't be done: a part of it is missing."};
   if (!newer_) return Refused{"no_release", "There is no newer version."};
   if (jobs_->now()) return Refused{"busy", "Wait until the work under way has ended."};
+  if (const std::string why = work_.cannot(); !why.empty()) return Refused{"not_allowed", why};
   LockGot got;
   if (Locks* l = jobs_->locks()) got = l->own_update();
   if (got.refused) return Refused{"busy_elsewhere", "The launcher is being updated by another launcher. Try again when it has ended."};

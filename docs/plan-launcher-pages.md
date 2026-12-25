@@ -440,7 +440,7 @@ closed, and an update that came by itself (below).
 | `waiting` | `held` | it goes in when the game closes |
 | `waiting` | `busy_elsewhere` | another launcher is at this game |
 | `waiting` | `needs_permission` | installed for all users: Windows asks, so only the player's UPDATE does it |
-| `waiting` | `needs_player` | the player's UPDATE does it: the game's own Setup has to run, its files must move first, a linked copy, a launcher that can't replace itself where it is |
+| `waiting` | `needs_player` | the player's UPDATE does it: the game's own Setup has to run, its files must move first, a linked copy, a launcher that can't replace itself where it is. When macOS forbids it (App Management), the words say so in one line, and `update_launcher` answers `not_allowed` with what to do, before any download |
 | `waiting` | `kept_version` | the player put an older version in from a file, so it is left there (below); not a warning |
 | `failed` | | `error.words` says why, and `error.next` what to press. It isn't tried again by itself until the next start |
 | `done` | | it came in since the player last looked |

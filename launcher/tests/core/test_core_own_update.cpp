@@ -38,7 +38,7 @@ struct World {
     return std::exchange(heard, {});
   }
   Verdict answer = newer("v9.0.0");
-  std::string too_old, folder = "data", restart = "new one";
+  std::string cannot, too_old, folder = "data", restart = "new one";
   bool may_stage = true, stages = true, back = false, may_restart = true, starts = true;
   OwnUpdateWork::Got got{true, false, true, "file", "Downloaded and checked."};
   std::atomic<bool> held{false};  // the check, the quiet download and the player's wait
@@ -72,6 +72,7 @@ struct World {
     };
     w.folder = [this] { return folder; };
     w.too_old = [this](const Verdict&, bool asked) { return asked ? too_old : std::string(); };
+    w.cannot = [this] { return cannot; };
     w.taken_back = [this](const upgrades::update::Release&) { return back; };
     w.note = [this](const upgrades::update::Release& r, bool github) { say("note " + r.tag + (github ? " github" : "")); };
     w.start = [this](const std::string& p) { return say("start " + p), starts; };
@@ -102,6 +103,17 @@ struct World {
   bool quiet() { return until([&] { return !update.staging() && !jobs.now(); }); }
 };
 }  // namespace
+
+// What can't be put in place (the Mac's App Management) is said before anything is begun or downloaded.
+TEST(launcher_core_own_update_that_cannot_go_in_downloads_nothing) {
+  World w;
+  w.may_stage = false, w.cannot = "It isn't let.";
+  EXPECT(w.checked() && w.take().empty());
+  const auto no = w.update.install();
+  EXPECT(no && no->code == "not_allowed" && no->words == w.cannot && !w.jobs.now() && w.take().empty());
+  w.cannot.clear();  // allowed meanwhile
+  EXPECT(!w.update.install() && w.quiet() && w.take().front() == "begins v9.0.0");
+}
 
 // Asked for on a thread, then downloaded quietly: beside the player's work and a game's own update, once.
 TEST(launcher_core_own_update_is_found_and_staged) {

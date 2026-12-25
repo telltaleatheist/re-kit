@@ -38,6 +38,7 @@ struct OwnUpdateWork {
   std::function<std::string()> folder;  // the launcher's data folder
   std::function<std::string(const Verdict&, bool asked)> too_old;  // the next one needs a newer system: said once, or when asked; "" no
   std::function<bool(const Release&)> taken_back;
+  std::function<std::string()> cannot;  // why nothing can be put in place, looked at before anything is downloaded; "" it can
   std::function<void(const Release&, bool github)> note;  // for the new one, at its first start
   std::function<bool(const std::string& program)> start;
   std::vector<std::string> missing() const;
@@ -69,6 +70,7 @@ class OwnUpdate {
   void check_now(bool asked);   // here, waited for (a picture's)
   void stop();                  // waits for the check: the caller stops its asks first (stop_asking)
 
+  std::string cannot() const { return missing_.empty() ? work_.cannot() : std::string(); }
   const Verdict* newer() const { return newer_.get(); }  // null: none known
   bool failed() const { return failed_; }                // the last check, or none yet
   const std::string& too_old() const { return too_old_; }

@@ -3,6 +3,12 @@
 // launcher take its turns until it is answered, and looks at the state a page would read.
 #include <SDL3/SDL.h>
 
+#if defined(__APPLE__)
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <cerrno>
+#endif
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -1004,6 +1010,47 @@ TEST(app_quiet_updates) {
   EXPECT(quiet("launcher").id.empty());
   SAID(w.act("setting_reset", "{\"key\": \"update_launcher_automatically\"}"), "ok"), SAID(w.act("setting_reset", "{\"key\": \"update_games_automatically\"}"), "ok");
 }
+
+#if defined(__APPLE__)
+// macOS may forbid the launcher to change its own app (BT-280): what to do about it, and no download. Other reasons keep
+// their words.
+TEST(app_update_says_when_macos_forbids_it) {
+  World w("mac_forbids");
+  const fs::path app = w.root / "Apps" / "Meadow.app";
+  write(app / "Contents" / "MacOS" / "meadow", "old");
+  struct On {
+    On() { set("MEADOW_UPDATE_STAGE", "1"); }
+    ~On() { for (const char* k : {"MEADOW_UPDATE_STAGE", "MEADOW_UPDATE_TARGET", "MEADOW_UPDATE_ACCESS"}) set(k, ""); }
+  } on;
+  set("MEADOW_UPDATE_TARGET", app.string());
+  w.installed(World::status("kite", "ready"), "kite-v1.0.0"), w.release("kite", "kite-v2.0.0", "Kite"), w.self_release("v9.0.0");
+  const auto quiet = [&] {
+    for (const state::Job& j : w.desk->fill().jobs)
+      if (j.id == "b.launcher") return j;
+    return state::Job{};
+  };
+  set("MEADOW_UPDATE_ACCESS", std::to_string(EACCES));  // a folder that isn't the player's
+  w.start();
+  EXPECT(w.until([&] { return quiet().status == "waiting"; }));
+  const std::string other = quiet().words;
+  EXPECT(other == "It can't be updated by itself where it is.");
+  set("MEADOW_UPDATE_ACCESS", ""), ::chflags((app / "Contents").c_str(), UF_IMMUTABLE);  // one locked in the Finder: the same error number
+  EXPECT(::access((app / "Contents").c_str(), W_OK) != 0 && errno == EPERM);
+  EXPECT(quiet().words == other);
+  ::chflags((app / "Contents").c_str(), 0);
+  set("MEADOW_UPDATE_ACCESS", std::to_string(EPERM));
+  const std::string words = sdlfe::mac_forbids();
+  EXPECT(quiet().code == "needs_player" && quiet().words == "macOS doesn't let it be changed. UPDATE says what to do." && words.find("App Management") != std::string::npos && words.find("drag it into Applications") != std::string::npos);
+  SAID(w.act("update_launcher", "{}"), "not_allowed");
+  EXPECT(w.last_message() == "not_allowed: " + words && w.desk->fill().jobs.size() == 1);  // the quiet line's alone
+  SAID(w.act("update_all", "{\"games\": [], \"launcher\": true}"), "not_allowed");
+  SAID(w.act("update_all", "{\"games\": [\"kite\"], \"launcher\": true}"), "ok");  // the game goes without it
+  const auto said = w.desk->fill();
+  EXPECT(std::any_of(said.messages.begin(), said.messages.end(), [&](const auto& m) { return m.code == "not_allowed" && m.words == words; }));
+  EXPECT(std::none_of(said.jobs.begin(), said.jobs.end(), [](const state::Job& j) { return j.kind == "launcher_update" && !j.background; }));
+  EXPECT(read(app / "Contents" / "MacOS" / "meadow") == "old");
+}
+#endif
 
 // A version the player went back to from a file is left alone (BT-261), as the settings keep it.
 TEST(app_quiet_updates_leave_a_kept_version) {

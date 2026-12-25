@@ -112,7 +112,7 @@ struct App::Actions {
   }
   static Answer update_all(Call& c) {
     App& a = c.a;
-    const bool launcher = c.at("launcher")->b;
+    bool launcher = c.at("launcher")->b;
     if (Answer w = a.upd_box_ == kRunBox ? Answer(a.refused("busy", words_of("busy"))) : busy(c)) return w;
     std::set<int> games;
     for (const Json& key : c.at("games")->items) {
@@ -128,6 +128,10 @@ struct App::Actions {
       if (std::find(have.begin(), have.end(), g) == have.end()) return a.refused("no_release", words_of("no_release", g));
     const bool asked = pages && a.ask_pages();
     if (pages && games.empty()) return asked ? ok() : a.refused("no_release", words_of_launcher("no_release"));
+    if (const std::string why = launcher && !pages ? a.own_update_.cannot() : std::string(); !why.empty()) {  // the games go without it
+      if (games.empty()) return a.refused("not_allowed", why);
+      a.add_message("bad", "not_allowed", why), launcher = false;
+    }
     a.leave_screens(), a.open_update_box();
     bool any = false;
     for (UpdateRow& r : a.upd_rows_) r.ticked = r.can_tick() && (r.game < 0 ? launcher : games.count(r.game) > 0), any = any || r.ticked;

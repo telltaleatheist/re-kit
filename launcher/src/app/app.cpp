@@ -289,6 +289,7 @@ core::OwnUpdateWork App::own_work() {
   w.folder = [this] { return o_.write_dir; };
   w.too_old = [this](const W::Verdict& v, bool asked) { return sdlfe::too_old_said(o_.write_dir, v, asked); };
   w.taken_back = [](const W::Release& r) { return sdlfe::next_withdrawn(r); };
+  w.cannot = [] { return sdlfe::mac_forbids(); };
   w.note = [this](const W::Release& r, bool github) {
     sdlfe::write_update_note(o_.write_dir, sdlfe::own_version(), upgrades::update::plain_version(r.tag), github);
   };
@@ -561,6 +562,7 @@ std::optional<App::ByHand> App::own_needs_player() const {
   if (const char* scope = sdlfe::registered_scope(); scope && std::string(scope) != "/CURRENTUSER")
     return ByHand{"needs_permission", "It is installed for all users, so its update needs your permission.", why};
 #endif
+  if (!own_update_.cannot().empty()) return ByHand{"needs_player", "macOS doesn't let it be changed. UPDATE says what to do.", why};  // one line; UPDATE has the rest
   return ByHand{"needs_player", "It can't be updated by itself where it is.", why};
 }
 

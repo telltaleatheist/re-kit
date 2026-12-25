@@ -247,6 +247,9 @@ constexpr const char* kUpdateAvailableEnv = "RE_UPDATE_AVAILABLE";
 enum class AutoWay { kNoWay, kMacApp, kAppImage, kPortable, kSetup };
 const char* auto_way_name(AutoWay w);
 AutoWay auto_way(std::string* why);
+// Mac: macOS doesn't let this program change its own app (App Management), and what the player can do; "" it does, or
+// another reason stops it. Looked at with access() alone, which writes nothing and asks the player nothing.
+std::string mac_forbids();
 // The stage's note in the data folder: tag, way, staged, target, program (the file probed and summed) and sha256.
 constexpr const char* kStageNote = "launcher-staged.txt";
 struct Stage {
