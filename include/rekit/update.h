@@ -59,11 +59,17 @@ bool read_update_catalog(const std::string& catalog_json, bool allow_file, Updat
 std::string releases_address(const ReleaseHome& home, const std::string& repo, int count);
 
 // A releases list (an array, GitHub's JSON): each release's tag, notes, page and files.
+// The small package beside a whole one (BT-206; docs/launcher-window.md, A small update): its file's name, and the sums of
+// what a copy must have for it and of what the two make.
+struct SmallFile {
+  std::string name, keeps, whole;  // "" none
+};
 struct ReleaseFile {
   std::string name, url;  // assets[].name, assets[].browser_download_url
   uint64_t size = 0;
   std::string sha256;     // known from the signed catalog (BT-97): checked against it, no SHA256SUMS fetched; "" ask
   uint64_t unpacked = 0;  // installed, from the signed catalog (BT-206); 0 not said
+  SmallFile small_file{};      // from the signed catalog
 };
 struct Release {
   std::string tag, notes, page;  // tag_name, body (Markdown), html_url

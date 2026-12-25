@@ -15,7 +15,7 @@
     {"key": "one", "name": "First Game", "series": "SERIES A", "status": "ready", "title": "FIRST GAME", "heading": "FIRST GAME",
      "listed": true, "linked_too": false, "description": "First Game, one sentence about it.", "system": {"key":"windows","name":"Windows"},
      "year": 1999, "tags": [], "featured": "new", "art": {"cover":null,"scene":null}, "look": {"color":"#4f8fc0"},
-     "running": "", "installed": {"version":"1.1.0"}, "newest": {"version":"1.2.0"}, "update": {"version":"1.2.0","held":false},
+     "running": "", "installed": {"version":"1.1.0"}, "newest": {"version":"1.2.0"}, "update": {"version":"1.2.0","held":false,"download_bytes":43000000},
      "last_played": "2026-12-20", "next": {"action":"play","can":true,"missing":[],"input":{}}, "can": {"play":true},
      "files": [], "problem": null, "settings": [], "links": [], "unseen_notes": false},
     {"key": "two", "name": "Second Game", "series": "SERIES A", "status": "available", "title": "SECOND GAME",

@@ -35,6 +35,7 @@
 #include "frontend/sdl/sdl_focus.h"
 #include "frontend/sdl/sdl_quit.h"
 #include "frontend/sdl/sdl_update.h"
+#include "frontend/sdl/small_update.h"
 #include "frontend/sdl/setup_pads.h"
 #include "rekit/portable.h"
 #include "window/check.h"
@@ -217,6 +218,7 @@ rekit::window::Handlers PageLauncher::handlers() {
   h.up = [this](size_t n) {
     std::printf("mw3: launcher: its pages have come up (%zu) %.0f ms after the start\n", n + 1, since_start());
     pages_up(n), crash_report_note(pages_said());
+    if (portable_copy()) small_update::clear_other_chromium(fs::u8path(o_.program_dir), REKIT_WINDOW_CHROMIUM);  // this one's works
   };
   h.passed = [this](size_t n, const std::string& code, const std::string& words) { pages_passed(n, code, words), crash_report_note(pages_said()); };
   h.log = [](const std::string& line) { std::printf("mw3: launcher: %s\n", line.c_str()); };

@@ -91,7 +91,7 @@ std::string json(const Game& g) {
        })},
       {"delisted", b(g.delisted)}, {"linked_too", b(g.linked_too)},
       {"newest", maybe(g.newest, [](const Game::Newest& v) { return json_object({{"version", t(v.version)}, {"download_bytes", n(v.bytes)}}); })},
-      {"update", maybe(g.update, [](const Game::Update& u) { return json_object({{"version", t(u.version)}, {"held", b(u.held)}, {"alone", b(u.alone)}}); })},
+      {"update", maybe(g.update, [](const Game::Update& u) { return json_object({{"version", t(u.version)}, {"held", b(u.held)}, {"alone", b(u.alone)}, {"download_bytes", n(u.bytes)}}); })},
       {"last_played", g.last_played.empty() ? kNull : t(g.last_played)},
       {"next", json_object({{"action", t(g.next.action)}, {"input", values(g.next.input)},
                            {"can", g.next.can ? "true" : g.next.why.empty() ? "false" : t(g.next.why)}, {"missing", texts(g.next.missing)}})},
@@ -175,7 +175,7 @@ Error error(const std::string& code, Values values, std::vector<std::string> nex
 }
 
 std::vector<std::pair<std::string, std::string>> parts(const State& s) {
-  const auto update = [&](const Game::Update& u) { return json_object({{"version", t(u.version)}, {"status", t(s.update_status)}}); };
+  const auto update = [&](const Game::Update& u) { return json_object({{"version", t(u.version)}, {"status", t(s.update_status)}, {"download_bytes", n(u.bytes)}}); };
   const auto some = [](int v) { return v ? n(v) : kNull; };
   const auto pages = [&](const State::Pages& p) {
     return json_object({{"number", some(p.number)}, {"waiting", some(p.waiting)}, {"offered", some(p.offered)}, {"coming", b(p.coming)},

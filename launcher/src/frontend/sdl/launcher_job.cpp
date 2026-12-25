@@ -81,6 +81,10 @@ void Job::bytes(const std::string& key, uint64_t got, double now) {
   sample(now);
 }
 
+void Job::size(const std::string& key, uint64_t bytes) {
+  if (const int k = find(key); k >= 0) parts_[k].part.bytes = bytes;
+}
+
 void Job::stage(const std::string& key, const std::string& words, double fraction, double now) {
   const int k = find(key);
   if (k < 0 || parts_[k].dropped) return;

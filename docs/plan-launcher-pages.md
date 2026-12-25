@@ -327,7 +327,8 @@ there only because a listed game needs one, or its page is open.
   linked_too: false,                // another copy is linked beside the launcher's own
   newest?: {version: "1.13.0", download_bytes: 43000000},
   update?: {version: "1.13.0", held: false,    // held: downloaded, waits for the game to close
-            alone: false},                     // true: for all users, so UPDATE ALL can't have it: its own UPDATE asks Windows
+            alone: false,                      // true: for all users, so UPDATE ALL can't have it: its own UPDATE asks Windows
+            download_bytes: 43000000},         // the launcher's own: its small package's when this copy takes that
   last_played?: "2026-12-23",       // a date, kept on this computer only and never sent
   next: {action: "play", input: {}, can: true, missing: []},   // the one thing to offer first; can: as below
   can: {play: true, update: false, uninstall: "Close the game first."},

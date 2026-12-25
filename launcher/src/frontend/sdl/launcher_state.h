@@ -66,6 +66,7 @@ struct Game {
     std::string version;
     bool held = false;
     bool alone = false;  // not in UPDATE ALL: its Setup asks for Windows' permission
+    Number bytes;        // of its download
   };
   std::optional<Update> update;
   struct Next {

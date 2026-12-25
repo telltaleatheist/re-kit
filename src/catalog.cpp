@@ -238,6 +238,11 @@ void read_latest(const Json& v, const std::string& prefix, Latest* out, std::str
     if (file.size == 0) return void(e.fail("no size in bytes"));
     if (const Json* u = j.at("unpacked"); u && u->type == Json::kNumber && u->s.size() <= 12 && u->s.find_first_not_of("0123456789") == std::string::npos)
       file.unpacked = std::strtoull(u->s.c_str(), nullptr, 10);
+    if (const Json* s = j.at("small"); s && s->type == Json::kObject) {  // one that isn't right: none, the whole file as it is
+      const auto said = [&](const char* key) { const Json* x = s->at(key); return x && x->type == Json::kString ? x->s : std::string(); };
+      SmallFile w{said("name"), said("keeps"), said("whole")};
+      if (plain_file_name(w.name) && is_key_hex(&w.keeps) && (w.whole.empty() || is_key_hex(&w.whole))) file.small_file = std::move(w);
+    }
     for (const Latest::File& o : l.files)
       if (o.name == file.name) return void(e.fail("the file " + file.name + " twice"));
     l.files.push_back(std::move(file));

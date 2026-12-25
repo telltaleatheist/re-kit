@@ -119,6 +119,7 @@ void App::job_tick() {
   }
   const own::Progress p = work()->progress();
   const int phase = work()->phase;
+  if (work()->job_key == "launcher" && own_update_.newer()) job_->size("launcher", sdlfe::self_size(own_update_.newer()->release));
   if (phase == 1) job_->bytes(work()->job_key, work()->got, now);
   else if (phase == 2) job_->stage(work()->job_key, p.stage, 0, now);
   else if (phase == 3)
@@ -224,8 +225,7 @@ void App::update_all_go() {
     if (r.game >= 0) {
       parts.push_back(game_part(r.game, upgrades::update::game_info(upgrades::update::game_at(r.game)).name));
     } else if (own_update_.newer()) {
-      const upgrades::update::Asset* a = sdlfe::self_asset(own_update_.newer()->release);
-      parts.push_back({"launcher", "the launcher", a ? static_cast<uint64_t>(a->size) : 0});
+      parts.push_back({"launcher", "the launcher", sdlfe::self_size(own_update_.newer()->release)});
     }
   }
   if (parts.empty()) return;
@@ -305,8 +305,8 @@ std::string App::update_words(const UpdateRow& r) const {
       if (!work()) return "starting";
       const int phase = work()->phase;
       if (phase == 1) {  // the bytes in, of the release's file
-        const upgrades::update::Asset* a = r.game < 0 ? (own_update_.newer() ? sdlfe::self_asset(own_update_.newer()->release) : nullptr) : update_asset(r.game);
-        const uint64_t size = a && a->size > 0 ? static_cast<uint64_t>(a->size) : 0;
+        const upgrades::update::Asset* a = r.game < 0 ? nullptr : update_asset(r.game);
+        const uint64_t size = r.game >= 0 ? (a ? a->size : 0) : own_update_.newer() ? sdlfe::self_size(own_update_.newer()->release) : 0;
         return size ? "downloading " + std::to_string(std::min<uint64_t>(99, work()->got * 100 / size)) + "%" : std::string("downloading");
       }
       if (r.game >= 0 && work()->by_itself && by_setup(r.game)) return "its own Setup updates it";

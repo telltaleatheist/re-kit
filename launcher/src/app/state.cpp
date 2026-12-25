@@ -69,7 +69,7 @@ state::Game App::fill_game(int i, const std::string& featured) {
     if (const upgrades::update::Asset* a = check.asset(); a && a->size > 0) g.newest->bytes = static_cast<double>(a->size);
   }
   if (here && !games_[i].beside && check.kind == GC::kNewer)
-    g.update = state::Game::Update{upgrades::update::game_version(check.release.tag), jobs_.updating(i) && jobs_.updating(i)->held, by_setup(i) && setup_copy_[i].all_users};
+    g.update = state::Game::Update{upgrades::update::game_version(check.release.tag), jobs_.updating(i) && jobs_.updating(i)->held, by_setup(i) && setup_copy_[i].all_users, g.newest ? g.newest->bytes : state::Number{}};
   g.delisted = no_downloads(i);
 
   // Its status, and what a player can do first.
@@ -382,6 +382,7 @@ state::State App::fill() {
   s.checking = rechecking_ || checks_.asking() || own_update_.checking();
   if (own_update_.newer()) {
     s.update = state::Game::Update{upgrades::update::plain_version(own_update_.newer()->release.tag), false};
+    if (const uint64_t bytes = sdlfe::self_size(own_update_.newer()->release)) s.update->bytes = static_cast<double>(bytes);
     s.update_status = own_update_.status();
   }
   const auto elsewhere = [](const std::string& in, const std::string& usual) {  // data_elsewhere's rule

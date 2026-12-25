@@ -23,6 +23,7 @@ struct Latest {
   struct File {
     std::string name, sha256;  // the sha256 lower case
     uint64_t size = 0, unpacked = 0;  // unpacked: installed, "unpacked" (BT-206); 0 not said
+    SmallFile small_file{};
   };
   std::vector<File> files;
 };

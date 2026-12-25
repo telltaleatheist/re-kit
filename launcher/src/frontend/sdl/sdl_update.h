@@ -121,6 +121,8 @@ std::string exit_words(int code);
 // line (download_checked: GitHub first, git.owenmorgan.com when it fails). `path` the checked file; on any failure
 // nothing is left in `dir` and `words` say why in plain words. The free space is looked at first (no_room). `data`, the
 // launcher's data folder: a stopped download's part is kept there (download_checked's `keep`) until forget_download.
+// A copy the release has a small package for gets that and what it makes with this copy's Chromium (small_update.h): a
+// whole file, or on the Mac a whole app. Whatever goes wrong with it, the whole package follows in the same call.
 struct Downloaded {
   bool ok = false, cancelled = false, damaged = false;  // damaged: whole, but not its sum's
   std::string path, words, detail;  // detail: what went wrong, for the log and checks (never on screen)
@@ -179,6 +181,9 @@ bool portable_copy();
 bool portable_copy_in(const std::string& dir);
 // The release's file this copy updates from: a portable copy's zip, else the platform's (platform_asset).
 const upgrades::update::Asset* self_asset(const upgrades::update::Release& r);
+// The bytes it downloads: the small package's (small_update.h) when this copy looks fit for it and none has failed
+// since the launcher started, else that file's. 0: not known.
+uint64_t self_size(const upgrades::update::Release& r);
 // The same for a copy in dir, MW3_UPDATE_PORTABLE aside (checks).
 const upgrades::update::Asset* self_asset_in(const upgrades::update::Release& r, const std::string& dir);
 // A portable copy's files replaced from a checked zip: each one there moved aside (*.update-old: Windows lets a running

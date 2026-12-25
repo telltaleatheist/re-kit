@@ -29,6 +29,8 @@ class Job {
 
   // Part `key`'s download at `got` bytes (its .part), at `now`. A part not yet begun begins (those before it are in).
   void bytes(const std::string& key, uint64_t got, double now);
+  // Part `key` is another size than was thought: the total counts it as this.
+  void size(const std::string& key, uint64_t bytes);
   // Part `key` past its bytes (a check, an unpack) or a setup's step: its own words and, for a setup, its fraction.
   void stage(const std::string& key, const std::string& words, double fraction, double now);
   // Part `key` left out (its game has its files already, ...): the total no longer counts it; `why` said on the

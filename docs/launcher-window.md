@@ -313,6 +313,46 @@ kind of Mac (`sign --kept <folder>`), and every later package takes that copy. T
 is lost, the package is still right, but its update is a whole download for every player on a Mac. When a copy isn't what was signed, the
 package is refused: put it back from a backup.
 
+## A small update
+
+Chromium is about nine tenths of a launcher's package and changes rarely. So a release has a small package beside each whole
+one: all of it but Chromium's own files. A launcher that has the same Chromium downloads that, and makes the whole one with
+its own copy of Chromium. The player sees one download, with its real size. `tools/window/small_update.py` makes the small
+packages and `launcher/src/frontend/sdl/small_update.h` takes them.
+
+The signed catalog names the small file in the whole file's entry:
+`"small": {"name", "keeps", "whole"}`. A launcher that doesn't know the field takes the whole file.
+
+`chromium-files.txt` in every package lists Chromium's files with their sums (`<sha256>  <path>` lines; for an AppImage one
+line with the length instead of the path). It is written from `chromium.py`'s list, so only files that passed there are in it.
+
+| Sum | Checked against | When |
+|---|---|---|
+| `keeps`: this copy's `chromium-files.txt` | the signed catalog | before a small package is thought of at all |
+| Each of this copy's Chromium files | its `chromium-files.txt`; any other file in Chromium's folder also ends it | before the download |
+| The small file | the signed catalog, as every download | after the download |
+| `whole`: every file of the finished launcher, as a list of sums | the signed catalog | after the two are joined, before anything is put in place |
+| An AppImage: the joined file's own sum | the signed catalog's sum of the whole file | the same |
+| The Mac's app, besides `whole` | its signature (`codesign --verify --deep --strict`) | the same |
+| A Setup: Chromium's files where it installs | the `chromium-files.txt` inside that Setup | as it starts to install |
+
+**The list in a small package is never what a join is measured by:** `keeps` and `whole` come from the signed catalog alone.
+
+- **Anything wrong with any of it:** the whole package follows in the same try, and for the rest of that start. The log says why.
+- **Stopped at any moment:** the join is made in the update's temporary folder, and the running copy is only read. What is
+  put in place then goes the way a whole download does (staging, its marks and its way back).
+- **What each system joins.** Portable copy: Chromium's files stay where they are, untouched, and the others are replaced.
+  Setup: the same, by a Setup that refuses, with nothing changed, when Chromium isn't as it should be. Mac: the framework is
+  cloned into the new app, which keeps its signature and its ticket. AppImage: Chromium's files are the first run of bytes
+  in its squashfs (sorted first, no fragments), cut out of the old file and put into the new one.
+- **The same run of bytes** needs the same `mksquashfs` and compression. Another base for the build changes nothing. When
+  either changes, that one update is a whole download.
+- **A portable copy's earlier Chromium** is removed once a window of the new launcher has come up: only the files its own
+  `chromium-files.txt` names, in a `chromium-<numbers and dots>` folder, never through a link. A player's file in it stays.
+
+Checked: `small_update_*` (`rekit_launcher_app_tests`) and `tools/window/test_small_update.py`; every package build joins its
+own two and compares them (`small_update.py check`).
+
 ## A package's libraries (Linux)
 
 `libcef.so` needs about thirty libraries of the system, with theirs about eighty. `tools/window/libraries.py` puts copies of

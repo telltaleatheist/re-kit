@@ -29,6 +29,7 @@ add_library(rekit_launcher_app STATIC
   ../frontend/sdl/sdl_games.cpp
   ../frontend/sdl/sdl_update.cpp
   ../frontend/sdl/settings_list.cpp
+  ../frontend/sdl/small_update.cpp
   ../frontend/sdl/vulkan_check.cpp
   ../window/actions.cpp   # the table a page is held to: one for both sides
   ../window/lines.cpp)
@@ -53,7 +54,7 @@ if(PROJECT_IS_TOP_LEVEL)  # every action by name, on this library alone (launche
   add_executable(rekit_launcher_app_stand_old ${tests}/stand.cpp)
   target_compile_definitions(rekit_launcher_app_stand_old PRIVATE STAMP="MW3-PROGRAM-VERSION:v1.0.0")
   set_target_properties(rekit_launcher_app_stand rekit_launcher_app_stand_old PROPERTIES CXX_STANDARD 17)
-  add_executable(rekit_launcher_app_tests ${kit}/tests/main.cpp ${tests}/family.cpp ${tests}/test_app_actions.cpp ${CMAKE_CURRENT_BINARY_DIR}/test_family.cpp)
+  add_executable(rekit_launcher_app_tests ${kit}/tests/main.cpp ${tests}/family.cpp ${tests}/test_app_actions.cpp ${tests}/test_small_update.cpp ${CMAKE_CURRENT_BINARY_DIR}/test_family.cpp)
   target_include_directories(rekit_launcher_app_tests PRIVATE ${kit}/tests ${kit}/src)
   target_compile_definitions(rekit_launcher_app_tests PRIVATE REKIT_TEST_TMP_ROOT="${CMAKE_BINARY_DIR}" STAND="$<TARGET_FILE:rekit_launcher_app_stand>" STAND_OLD="$<TARGET_FILE:rekit_launcher_app_stand_old>"
                              ACTIONS="${kit}/launcher/src/window/actions.cpp")

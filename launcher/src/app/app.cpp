@@ -319,8 +319,7 @@ core::OwnUpdateEvents App::own_events() {
   on.begins = [this](const upgrades::update::Release& r) {
     log_update_notes(*own_update_.newer());
     if (job_ && job_->has("launcher")) return;
-    const upgrades::update::Asset* a = sdlfe::self_asset(r);
-    start_job("The " + sdlfe::family::get().launcher, {{"launcher", "the launcher's update", a ? static_cast<uint64_t>(a->size) : 0}});
+    start_job("The " + sdlfe::family::get().launcher, {{"launcher", "the launcher's update", sdlfe::self_size(r)}});
   };
   on.work_begins = [this] { screen_ = upd_box_ == kRunBox ? kMain : kWorking, changed(); };  // UPDATE ALL's: its box shows it
   on.ended = [this](const own::Result& r) {
@@ -1042,10 +1041,7 @@ void App::activate(int id) {
     case kUpdateLauncher:  // after a failure, the launcher's update on its own
       if (upd_box_ != kEndBox || work() || !own_update_.newer()) break;
       upd_launcher_go_ = true, upd_box_ = kRunBox;
-      if (!job_) {
-        const upgrades::update::Asset* a = sdlfe::self_asset(own_update_.newer()->release);
-        start_job("The " + sdlfe::family::get().launcher, {{"launcher", "the launcher's update", a ? static_cast<uint64_t>(a->size) : 0}});
-      }
+      if (!job_) start_job("The " + sdlfe::family::get().launcher, {{"launcher", "the launcher's update", sdlfe::self_size(own_update_.newer()->release)}});
       group_.launcher_go();
       break;
     case kUpdateCancel:

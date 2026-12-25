@@ -4,6 +4,7 @@
 #include "frontend/sdl/sdl_catalog.h"  // cache_dir
 #include "frontend/sdl/run_log.h"    // hand_over
 #include "frontend/sdl/sdl_games.h"  // detach_soon
+#include "frontend/sdl/small_update.h"
 
 #include "rekit/files.h"
 #include "rekit/hash.h"
@@ -647,6 +648,7 @@ std::string portable_dir();
 #else
 std::string running_package();
 #endif
+bool is_our_app(const fs::path& app);
 fs::path keep_folder(const std::string& data) { return fs::u8path(data) / "launcher-download"; }
 
 // Which disk a folder is on; one not there yet: its nearest one's.
@@ -676,7 +678,56 @@ fs::path target_folder() {
   return fs::path(running_package()).parent_path();
 #endif
 }
+
+std::mutex g_small_mutex;
+std::map<std::string, bool> g_small_fits;  // by `keeps`: whether this copy's list is that one; false once it went wrong
+
+// This copy, as a small package needs it. MW3_UPDATE_FILES (checks): where an AppImage's program is.
+small_update::Copy own_copy() {
+#if defined(_WIN32)
+  if (portable_copy()) return {small_update::Kind::kFolder, fs::u8path(portable_dir()), {}};
+  return {registered_scope() ? small_update::Kind::kSetup : small_update::Kind::kNone, fs::u8path(portable_dir()), {}};
+#else
+  if (portable_copy()) return {small_update::Kind::kFolder, fs::u8path(sdlfe::family::env("UPDATE_PORTABLE")), {}};  // checks
+  const fs::path package = running_package();
+#if defined(__APPLE__)
+  return {is_our_app(package) ? small_update::Kind::kApp : small_update::Kind::kNone, package, package};
+#else
+  const char* given = sdlfe::family::env("UPDATE_FILES");
+  const char* base = given ? given : SDL_GetBasePath();
+  return {package.extension() == ".AppImage" && base ? small_update::Kind::kAppImage : small_update::Kind::kNone, base ? base : "", package};
+#endif
+#endif
+}
+
+// The small package's file for `whole`, when this copy looks fit for it; its files are read only as it is downloaded.
+const upgrades::update::Asset* small_for(const upgrades::update::Release& r, const upgrades::update::Asset& whole) {
+  if (r.next.empty() || whole.small_file.name.empty() || whole.sha256.empty()) return nullptr;
+  const auto f = std::find_if(r.assets.begin(), r.assets.end(), [&](const upgrades::update::Asset& a) { return a.name == whole.small_file.name; });
+  if (f == r.assets.end() || f->sha256.empty() || !f->size || f->size >= whole.size) return nullptr;
+  std::lock_guard<std::mutex> lock(g_small_mutex);
+  auto fits = g_small_fits.find(whole.small_file.keeps);
+  if (fits == g_small_fits.end()) {
+    small_update::List list;
+    fits = g_small_fits.emplace(whole.small_file.keeps, small_update::list_of(own_copy(), whole.small_file.keeps, &list)).first;
+  }
+  return fits->second ? &*f : nullptr;
+}
+
+// A download done with: the file, or what a join made.
+void drop_download(const fs::path& p) {
+  std::error_code ec;
+  if (p.parent_path().filename() == small_update::kJoined) small_update::clear_joined(p.parent_path().parent_path());
+  else fs::remove(p, ec);
+}
 }  // namespace
+
+uint64_t self_size(const upgrades::update::Release& r) {
+  const upgrades::update::Asset* a = self_asset(r);
+  if (!a) return 0;
+  const upgrades::update::Asset* s = small_for(r, *a);
+  return s ? s->size : a->size;
+}
 
 void forget_download(const std::string& data) {
   std::error_code ec;
@@ -760,6 +811,45 @@ std::string no_room(const Wants& wants, const std::string& what) {
   return {};
 }
 
+namespace {
+// The small package got and joined. Neither ok nor cancelled: `detail` says why, and the whole one is to come.
+Downloaded download_small(const upgrades::update::Release& r, const upgrades::update::Asset& whole, const upgrades::update::Asset& file, const std::string& dir,
+                          const DownloadFn& asked, const std::string& data) {
+  Downloaded d;
+  std::error_code ec;
+  const bool allow_file = sdlfe::family::env("UPDATE_API") != nullptr;
+  const small_update::Copy copy = own_copy();
+  small_update::List list;
+  bool on = true;
+  const small_update::Going going = [&] { return on = on && !g_stop_asking && !next_withdrawn(r) && (!asked || asked(0, 0, false)); };
+  const auto stopped = [&] { return d.cancelled = true, d.detail.clear(), d.words = "The download was canceled. Nothing was installed.", d; };
+  if (!small_update::list_of(copy, whole.small_file.keeps, &list)) return d.detail = "this copy has another list", d;
+  d.detail = small_update::wrong_with(copy, list, going);
+  if (!on) return stopped();
+  if (!d.detail.empty()) return d;
+  const std::string keep = data.empty() ? "" : keep_folder(data).string(), path = (fs::path(dir) / whole.name).string();
+  const fs::path part = fs::path(keep) / (file.name + ".part");
+  const uint64_t have = !keep.empty() && fs::exists(part, ec) ? static_cast<uint64_t>(fs::file_size(part, ec)) : 0;
+  const uint64_t all = installed_size(whole), kept = small_update::bytes_of(copy, list), own = all - std::min(all, kept);
+  Wants wants{{keep.empty() ? fs::path(dir) : fs::path(keep), file.size - std::min(have, file.size)}, {dir, file.size}};
+  if (copy.kind == small_update::Kind::kAppImage) wants.emplace_back(dir, whole.size), wants.emplace_back(target_folder(), whole.size);
+  else if (copy.kind == small_update::Kind::kApp) wants.emplace_back(dir, own), wants.emplace_back(target_folder(), all);
+  else wants.emplace_back(dir, own), wants.emplace_back(target_folder(), own);
+  Room room;
+  if (d.detail = room.take(wants); !d.detail.empty()) return d;
+  const DownloadFn progress = [&](double x, uint64_t got, bool checking) { return room.wrote(0, got - std::min(got, have)), !next_withdrawn(r) && (!asked || asked(x, got, checking)); };
+  const Fetched f = download_checked(r, file.name, path, progress, allow_file, "update download", keep);
+  if (f.why == Fetched::kCancelled || next_withdrawn(r)) return fs::remove(path, ec), stopped();
+  if (f.why == Fetched::kOk || f.why == Fetched::kMismatch) forget_download(data);
+  if (f.why != Fetched::kOk) return d.detail = f.why == Fetched::kMismatch ? "it is not the file the signed catalog names" : fetched_words(f, file.name) + " " + f.error, d;
+  const small_update::Going checking = [&] { return on = on && !g_stop_asking && progress(1.0, file.size, true); };
+  d.detail = small_update::join(copy, list, whole, path, dir, checking, &d.path);
+  if (d.detail.empty() && checking()) return d.ok = true, d.github = f.github, d.words = "Downloaded and checked: " + whole.name + ".", d;
+  drop_download(d.path), fs::remove(path, ec), d.path.clear();
+  return on ? d : stopped();
+}
+}  // namespace
+
 Downloaded download_update(const upgrades::update::Release& r, const std::string& dir, const DownloadFn& asked, const std::string& data) {
   namespace u = upgrades::update;
   Downloaded d;
@@ -770,6 +860,14 @@ Downloaded download_update(const upgrades::update::Release& r, const std::string
     return d.words = std::string("This release has no ") + (portable_copy() ? "Windows zip" : u::platform_package_words(platform)) + " to download.", d;
   std::error_code ec;
   fs::create_directories(dir, ec);
+  if (const u::Asset* file = small_for(r, *package)) {
+    Downloaded s = download_small(r, *package, *file, dir, asked, data);
+    if (next_withdrawn(r)) return drop_download(s.path), forget_download(data), d.words = kWithdrawn, d;
+    if (s.ok || s.cancelled) return s;
+    std::printf("mw3: launcher: update: %s left: %s: %s instead\n", file->name.c_str(), s.detail.c_str(), package->name.c_str());
+    std::lock_guard<std::mutex> lock(g_small_mutex);
+    g_small_fits[package->small_file.keeps] = false;
+  }
   const std::string path = (fs::path(dir) / package->name).string();
   const std::string keep = data.empty() ? "" : keep_folder(data).string();
   Room room;
@@ -1189,7 +1287,9 @@ static void clear_old_downloads(const fs::path& dl, const char* mark, int hours 
 void clear_update_leftovers(const std::string& dir) {
   std::error_code ec;
   const fs::path tmp = fs::temp_directory_path(ec);
-  clear_old_downloads(tmp / (sdlfe::family::get().temp_stem + "update"), nullptr);  // the launcher's own update
+  const fs::path own = tmp / (sdlfe::family::get().temp_stem + "update");
+  if (const auto at = fs::last_write_time(own / small_update::kJoined, ec); !ec && at < fs::file_time_type::clock::now() - std::chrono::hours(1)) small_update::clear_joined(own);
+  clear_old_downloads(own, nullptr);  // the launcher's own update
   clear_old_downloads(tmp / (sdlfe::family::get().temp_stem + "games"), nullptr);   // games' packages (games::install)
   if (!dir.empty()) clear_old_downloads(keep_folder(dir), nullptr, 14 * 24);  // a stopped download's part nothing went on with
   clear_old_downloads(fs::u8path(games::originals_dir()), games::kOriginalMark);  // original game files (games::get_original)
@@ -1292,7 +1392,7 @@ Installed install_update(const std::string& download, bool sum_checked, const st
   (void)sum_checked;
   Installed in;
   std::error_code ec;
-  if (!fs::is_regular_file(download, ec)) return in.words = "The downloaded file is gone: nothing was installed.", in;
+  if (!fs::is_regular_file(download, ec) && !is_our_app(download)) return in.words = "The downloaded file is gone: nothing was installed.", in;
   // A portable copy's zip (self_asset): its own files replaced in place, no Setup.
   if (ends_with_lower(download, ".zip")) return install_portable(download, portable_dir());
 #if defined(_WIN32)
@@ -1328,6 +1428,15 @@ Installed install_update(const std::string& download, bool sum_checked, const st
   if (target.find("/AppTranslocation/") != std::string::npos)
     return in.words = "This copy runs from a read-only copy macOS made of the download, so it cannot replace itself: drag the app into Applications first, or open the downloaded " +
                       fs::path(download).filename().string() + " and drag the app into Applications.", in;
+  if (is_our_app(download)) {  // joined and checked as one app (small_update.h)
+    std::string error;
+    const bool swapped = upgrades::update::swap_in(download, target, &error, dir);
+    drop_download(download);
+    if (!swapped) return in.words = "The new app could not be put in place: " + error + ".", in;
+    in.ok = true, in.restart = (fs::path(target) / "Contents" / "MacOS" / sdlfe::family::get().program).string();
+    in.words = "Installed. The " + sdlfe::family::get().launcher + " starts again now.";
+    return in;
+  }
   const fs::path mnt = fs::temp_directory_path(ec) / (sdlfe::family::get().temp_stem + "update-mount-" + unique_part());
   fs::create_directories(mnt, ec);
   std::string said;
@@ -1355,7 +1464,7 @@ Installed install_update(const std::string& download, bool sum_checked, const st
   if (!upgrades::update::swap_in(download, target, &error)) return in.words = "The new AppImage could not be put in place: " + error + ".", in;
   in.restart = target;
 #endif
-  fs::remove(download, ec);
+  drop_download(download);
   in.ok = true;
   in.words = "Installed. The " + sdlfe::family::get().launcher + " starts again now.";
   return in;
@@ -1671,7 +1780,7 @@ bool stage_update(const std::string& dir, const upgrades::update::Release& r, co
   std::string error;
   const auto fail = [&](const std::string& w) {
     clear_staged_copy(s.staged);
-    fs::remove(fs::u8path(d.path), ec);
+    drop_download(fs::u8path(d.path));
     if (g_stop_asking || !go_on()) return *words = "not staged: stopped", false;  // the launcher closing
     note_failed(dir, r.tag, s.target);
     return *words = "not staged: " + w, false;
@@ -1681,8 +1790,14 @@ bool stage_update(const std::string& dir, const upgrades::update::Release& r, co
     case AutoWay::kMacApp: {  // the app copied out of its image exactly (ditto: its signature, staple and attributes)
       s.staged = s.target + ".staged", s.program = "Contents/MacOS/" + sdlfe::family::get().program;
       if (!clear_staged_app(s.staged, s.target, dir)) {  // never over the player's files
-        fs::remove(fs::u8path(d.path), ec), note_failed(dir, r.tag, s.target);
+        drop_download(fs::u8path(d.path)), note_failed(dir, r.tag, s.target);
         return *words = "not staged: files of yours in " + s.staged + " could not be moved out", false;
+      }
+      if (is_our_app(d.path)) {  // joined and checked as one app
+        fs::rename(d.path, s.staged, ec);
+        std::string said;
+        if (ec && run_tool({"/usr/bin/ditto", d.path, s.staged}, 120, &said, nullptr, true) != 0) return fail("its app could not be put beside the running one (" + said + ")");
+        break;
       }
       const fs::path mnt = fs::temp_directory_path(ec) / (sdlfe::family::get().temp_stem + "stage-mount-" + unique_part());
       fs::create_directories(mnt, ec);
@@ -1730,7 +1845,7 @@ bool stage_update(const std::string& dir, const upgrades::update::Release& r, co
 #endif
     default: return fail("this system has no such way");
   }
-  fs::remove(fs::u8path(d.path), ec);
+  drop_download(fs::u8path(d.path));
   const fs::path program = s.program.empty() ? fs::u8path(s.staged) : fs::u8path(s.staged) / fs::u8path(s.program);
   if (way != AutoWay::kSetup) {  // it answers --version with its tag's version, or it is never put in place
     std::string said;
