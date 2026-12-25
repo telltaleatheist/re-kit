@@ -95,6 +95,9 @@ int stop_inheriting() {
 SDL_Process* create_process(SDL_PropertiesID props) {
   std::lock_guard<std::mutex> one(g_starting);
   stop_inheriting();
+#if !defined(_WIN32)
+  siginterrupt(SIGCHLD, 0);  // SDL's waitpid doesn't go on after a handler without SA_RESTART (Chromium's, on the Mac): it says a program that runs didn't start
+#endif
   return SDL_CreateProcessWithProperties(props);
 }
 

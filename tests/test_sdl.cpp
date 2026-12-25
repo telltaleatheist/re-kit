@@ -1,6 +1,7 @@
 // The SDL layer (rekit/sdl): no picker in an unattended run; a helper's whole output read through its pipe; a child
 // holds none of the program's files, yet still writes to the program's own log (Windows); a start marks the program's
 // files close-on-exec, its stdio and what it hands the child kept (elsewhere).
+#include <csignal>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -163,6 +164,27 @@ TEST(sdl_child_start_marks_the_programs_files) {
 }
 
 // A child that writes slowly, in pieces, is read to its end (not to the first empty read).
+#if !defined(_WIN32)
+// A handler for ended children that interrupts, as Chromium's does: a program started detached still counts as started.
+TEST(sdl_child_start_goes_on_after_a_signal) {
+  struct sigaction mine {}, before {};
+  mine.sa_handler = [](int) {};
+  sigaction(SIGCHLD, &mine, &before);
+  const char* args[] = {"/bin/sh", "-c", "exit 0", nullptr};
+  int started = 0;
+  for (int i = 0; i < 20; ++i) {
+    const SDL_PropertiesID p = SDL_CreateProperties();
+    SDL_SetPointerProperty(p, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, args);
+    SDL_SetBooleanProperty(p, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, true);
+    if (SDL_Process* c = rekit::sdl::create_process(p)) ++started, SDL_DestroyProcess(c);
+    else std::printf("  %s\n", SDL_GetError());
+    SDL_DestroyProperties(p);
+  }
+  sigaction(SIGCHLD, &before, nullptr);
+  EXPECT(started == 20);
+}
+#endif
+
 TEST(sdl_child_output_read_to_the_end) {
   const char* args[] = {"/bin/sh", "-c", "for i in 1 2 3; do printf 'line %s\\n' $i; sleep 0.2; done", nullptr};
   SDL_Process* p = rekit::sdl::start_child(args);

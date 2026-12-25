@@ -965,7 +965,7 @@ bool start_detached(const std::string& program, const std::vector<std::string>& 
   SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, true);
   SDL_Process* p = create_process(props);
   SDL_DestroyProperties(props);
-  if (!p) return false;
+  if (!p) return std::printf("mw3: launcher: %s didn't start: %s\n", program.c_str(), SDL_GetError()), false;
   SDL_DestroyProcess(p);
   return true;
 }
