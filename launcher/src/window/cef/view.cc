@@ -3,7 +3,9 @@
 #include "window/cef/over_mac.h"
 #endif
 
-#if !defined(_WIN32)
+#if defined(_WIN32)
+#include "window/cef/taskbar_win.h"
+#else
 #include <sys/wait.h>
 #endif
 
@@ -41,6 +43,7 @@ class WindowDelegate : public CefWindowDelegate {
     // There the size is the whole window's, with its title and the borders that nobody sees: the page is to have it, if there is room.
     const CefRect all = w->GetBoundsInScreen(), page = w->GetClientAreaBoundsInScreen(), room = w->GetDisplay()->GetWorkArea();
     w->CenterWindow(CefSize(std::min(all.width * 2 - page.width, room.width), std::min(all.height * 2 - page.height, room.height)));
+    if (!pins_the_launcher(w->GetWindowHandle(), host_->options())) Host::log("the taskbar wasn't told what to pin");
 #endif
     std::ifstream in(host_->options().icon, std::ios::binary);
     const std::string png((std::istreambuf_iterator<char>(in)), {});
@@ -50,6 +53,9 @@ class WindowDelegate : public CefWindowDelegate {
   }
   void OnWindowActivationChanged(CefRefPtr<CefWindow>, bool active) override { host_->front(active); }
   void OnWindowBoundsChanged(CefRefPtr<CefWindow>, const CefRect&) override { host_->sized(); }
+#if defined(OS_WIN)
+  void OnWindowClosing(CefRefPtr<CefWindow> w) override { pins_nothing(w->GetWindowHandle()); }
+#endif
   void OnWindowDestroyed(CefRefPtr<CefWindow>) override {
     CefPostTask(TID_UI, base::BindOnce([] {
       if (Host::get()) Host::get()->closed();

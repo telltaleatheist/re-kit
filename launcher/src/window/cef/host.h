@@ -19,7 +19,7 @@ namespace rekit::window {
 CefMessageRouterConfig router_config();   // the same in the page's process
 
 struct Hello {  // the launcher's first line
-  std::string data, title, app_id, icon;
+  std::string data, title, app_id, launcher, icon;
   std::string drop;  // what is said while a file is dragged over, "" when none is taken
   std::vector<std::pair<std::string, std::string>> pages;  // best first: a folder, or a package and its sum
   int width = 1280, height = 720;

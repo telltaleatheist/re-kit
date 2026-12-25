@@ -80,7 +80,7 @@ bool Window::open(const Options& o) {
   hello_by_ = now() + kHelloSeconds;
   std::string pages;
   for (const PageSet& p : o.pages) pages += (pages.empty() ? "" : ",") + ("{\"at\":" + text_of(p.at) + ",\"sha256\":" + text_of(p.sha256) + "}");
-  link_->send("hello " + std::to_string(kFace) + " {\"pages\":[" + pages + "],\"data\":" + text_of(o.data) + ",\"title\":" + text_of(o.title) + ",\"app_id\":" + text_of(o.app_id) +
+  link_->send("hello " + std::to_string(kFace) + " {\"pages\":[" + pages + "],\"data\":" + text_of(o.data) + ",\"title\":" + text_of(o.title) + ",\"app_id\":" + text_of(o.app_id) + ",\"launcher\":" + text_of(o.launcher) +
                   ",\"icon\":" + text_of(o.icon) + ",\"drop\":" + text_of(o.drop_words) + ",\"width\":" + std::to_string(o.width) + ",\"height\":" + std::to_string(o.height) + ",\"hidden\":" + (o.hidden || o.check ? "true" : "false") + ",\"check\":" + (o.check ? "true" : "false") + "}",
               {});
   return true;

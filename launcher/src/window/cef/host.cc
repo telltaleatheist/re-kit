@@ -110,7 +110,7 @@ void Host::failed(const char* code, const std::string& words) { say(std::string(
 bool Host::hello(std::string_view rest) {
   detail::Json v;
   if (word(&rest) != "hello" || word(&rest) != std::to_string(kFace) || !read_json(std::string(rest), &v)) return failed("version", "the launcher is from another version than its window"), false;
-  o_.data = field(v, "data"), o_.title = field(v, "title"), o_.app_id = field(v, "app_id"), o_.icon = field(v, "icon"), o_.drop = field(v, "drop");
+  o_.data = field(v, "data"), o_.title = field(v, "title"), o_.app_id = field(v, "app_id"), o_.launcher = field(v, "launcher"), o_.icon = field(v, "icon"), o_.drop = field(v, "drop");
   o_.width = std::max(320, std::atoi(field(v, "width").c_str())), o_.height = std::max(240, std::atoi(field(v, "height").c_str()));
   o_.hidden = field(v, "hidden") == "true", o_.check = o_.hidden && field(v, "check") == "true";
 

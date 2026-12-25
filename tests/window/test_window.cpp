@@ -1625,6 +1625,22 @@ Said check_of(const std::string& zip, const std::string& own = kExample) {
 }
 }  // namespace
 
+#if defined(_WIN32)
+// The real window, where nobody can see it: only without a screen, as a remote command is.
+TEST(window_taskbar_pins_the_launcher) {
+  if (windows_are_seen()) return static_cast<void>(std::printf("  not run: somebody would see it\n"));
+  Launcher l;
+  Options o = l.options(kExample);
+  o.hidden = false, o.launcher = "C:\\Rebuilds \xc3\xa9\\example launcher.exe";
+  l.window.open(o), l.give(), l.window.begin();
+  EXPECT(l.ask("ready") == "true");
+  const Pin p = pin_of(l.window.handle());
+  EXPECT(p.command == "\"" + o.launcher + "\"" && p.name == "EXAMPLE" && p.icon == o.launcher + ",0" && p.id == "re-setup-kit.window-test");
+  std::printf("  %s | %s | %s | %s\n", p.command.c_str(), p.name.c_str(), p.icon.c_str(), p.id.c_str());
+  l.nothing_failed();
+}
+#endif
+
 TEST(window_check_of_good_pages) {
   Files files = files_in(fs::path(REKIT_SOURCE_DIR) / kExample);
   // It asks as soon as it is there, and shows what it gets, or that it was refused.

@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
+#include <filesystem>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -84,12 +85,36 @@ bool keep_from_chrome() {
   return found;
 }
 
+// Started by hand, or by a pin to it: the launcher whose window this is, in the folder above.
+bool start_launcher() {
+#if defined(REKIT_LAUNCHER_PROGRAM)
+  int n = 0;
+  LPWSTR* const words = CommandLineToArgvW(GetCommandLineW(), &n);
+  LocalFree(words);
+  std::wstring at(32768, L'\0');
+  at.resize(GetModuleFileNameW(nullptr, at.data(), static_cast<DWORD>(at.size())));
+  const std::filesystem::path program = std::filesystem::path(at).parent_path().parent_path() / wide(REKIT_LAUNCHER_PROGRAM);
+  std::error_code ec;
+  if (n != 1 || !std::filesystem::is_regular_file(program, ec)) return false;
+  std::wstring line = L"\"" + program.wstring() + L"\"";
+  STARTUPINFOW si{sizeof si};
+  PROCESS_INFORMATION pi{};
+  if (!CreateProcessW(program.c_str(), line.data(), nullptr, nullptr, FALSE, 0, nullptr, program.parent_path().c_str(), &si, &pi)) return false;
+  AllowSetForegroundWindow(pi.dwProcessId);
+  CloseHandle(pi.hThread), CloseHandle(pi.hProcess);
+  return true;
+#else
+  return false;
+#endif
+}
+
 int run(void* sandbox) {
   const std::wstring line = GetCommandLineW();
   CefMainArgs args(GetModuleHandleW(nullptr));
   if (line.find(L" --type=") != std::wstring::npos) return CefExecuteProcess(args, new App, sandbox);
   const size_t at = line.find(L" --launcher-link=");
   if (at == std::wstring::npos) {
+    if (start_launcher()) return 0;
     if (GetFileType(GetStdHandle(STD_ERROR_HANDLE)) != FILE_TYPE_UNKNOWN) std::fprintf(stderr, "%s", kByHand), std::fflush(stderr);
     else MessageBoxW(nullptr, wide(kByHand).c_str(), L"The launcher's window", MB_OK | MB_ICONINFORMATION);
     return 2;

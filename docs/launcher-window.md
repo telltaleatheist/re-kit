@@ -326,7 +326,15 @@ with the names. `window_failed` then tells the player which.
 ## When the launcher is gone
 
 The window ends when its link does, whatever ended the launcher. On Windows a job object ends it as well, with all of
-Chromium's processes. Started by hand, the window program says what it is and ends.
+Chromium's processes. Started by hand, the window program says what it is and ends. On Windows it starts the launcher
+instead, when that is where a package has it, a folder up.
+
+## Pinned to Windows' taskbar
+
+The open window belongs to `launcher-window.exe`, so "Pin to taskbar" would pin that. The window therefore says what to
+pin (`Options.launcher`, `cef/taskbar_win.cc`): the launcher's own program, with its name and icon, and `Options.app_id` as
+its ID. The shortcuts a Setup makes have the same ID. `window_taskbar_pins_the_launcher` reads it back from the window; it
+runs only where nobody can see that window, as over a remote command.
 
 ### Chromium's memory on the Mac
 
@@ -467,6 +475,7 @@ first. `window_asks_for_no_camera` fails when Chromium asks macOS again.
 7. The same with a controller. Then move through the pages with it, and play a game: the launcher doesn't move meanwhile.
 8. Press QUIT while a game is being installed: the question comes. Quit again with nothing going on: it is gone within a second.
    On the Mac also with Cmd+Q and from the Dock.
+9. Windows: pin the open launcher from its taskbar button, quit it, and press the pin. The launcher opens, on that same button.
 
 ## Tests
 

@@ -16,7 +16,11 @@
 #include <winsock2.h>
 #include <windows.h>
 #include <process.h>
+#include <propsys.h>
+#include <initguid.h>
+#include <propkey.h>
 #include <psapi.h>
+#include <shellapi.h>
 #include <tlhelp32.h>
 #include <winternl.h>
 #else
@@ -49,6 +53,33 @@ extern "C" int sandbox_check(pid_t, const char* operation, int type, ...);
 namespace fs = std::filesystem;
 
 namespace window_test {
+
+#if defined(_WIN32)
+bool windows_are_seen() {
+  USEROBJECTFLAGS f{};
+  DWORD n = 0;
+  return !GetUserObjectInformationW(GetProcessWindowStation(), UOI_FLAGS, &f, sizeof f, &n) || (f.dwFlags & WSF_VISIBLE);
+}
+
+Pin pin_of(unsigned long long window) {
+  Pin p;
+  IPropertyStore* s = nullptr;
+  if (FAILED(SHGetPropertyStoreForWindow(reinterpret_cast<HWND>(static_cast<uintptr_t>(window)), IID_PPV_ARGS(&s)))) return p;
+  const auto words = [&](const PROPERTYKEY& key) {
+    PROPVARIANT v{};
+    std::string out;
+    if (SUCCEEDED(s->GetValue(key, &v)) && v.vt == VT_LPWSTR) {
+      const auto u = fs::path(v.pwszVal).u8string();
+      out.assign(u.begin(), u.end());
+    }
+    PropVariantClear(&v);
+    return out;
+  };
+  p = {words(PKEY_AppUserModel_RelaunchCommand), words(PKEY_AppUserModel_RelaunchDisplayNameResource), words(PKEY_AppUserModel_RelaunchIconResource), words(PKEY_AppUserModel_ID)};
+  s->Release();
+  return p;
+}
+#endif
 
 void set_env(const char* name, const std::string& value) {
 #if defined(_WIN32)

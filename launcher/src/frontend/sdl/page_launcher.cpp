@@ -148,6 +148,7 @@ class PageLauncher : public App, private FileAsk, private SetupPads {
   std::string update_plainly();  // the launcher's own update with no window: why it didn't go in, "" the new one starts
   std::string ask_app(const std::string& action);  // act(), its answer waited for: what went wrong, "" nothing
   void go_on();          // a turn of the loop without a window
+  std::string own_program() const;
   bool start_again();    // this program anew
   void others();         // starts that found this launcher open
   void play_at_start(const std::string& key);  // a game named on the command line
@@ -238,6 +239,7 @@ bool PageLauncher::open_window() {
   w.data = window_data(o_);
   w.icon = assets_ + "/icon.png";
   w.app_id = sdlfe::family::get().program;
+  w.launcher = own_program();
   w.title = sdlfe::family::get().window_title;
   w.width = o_.win_w, w.height = o_.win_h;
   w.hidden = o_.hidden;
@@ -403,14 +405,17 @@ std::string PageLauncher::update_plainly() {
   return done_ ? "" : status_;
 }
 
-bool PageLauncher::start_again() {
-  const std::string program = (fs::u8path(o_.program_dir) / (family::get().program +
+std::string PageLauncher::own_program() const {
 #if defined(_WIN32)
-                                                             ".exe"
+  const std::string exe = ".exe";
 #else
-                                                             ""
+  const std::string exe;
 #endif
-                                                             )).u8string();
+  return (fs::u8path(o_.program_dir) / (family::get().program + exe)).make_preferred().u8string();
+}
+
+bool PageLauncher::start_again() {
+  const std::string program = own_program();
   std::printf("mw3: launcher: it starts again\n");
   if (check_) std::ofstream(std::string(check_) + "/do", std::ios::trunc);  // the next one begins with none
   return start_detached(program, o_.game_args);  // its own folder and window

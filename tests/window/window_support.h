@@ -49,6 +49,9 @@ int in_a_child(const std::function<int()>& f);
 bool refuse_namespaces(bool rights_only);  // for this process and all it starts: as a system does that refuses them, or Ubuntu's (no rights in them)
 #endif
 #if defined(_WIN32)
+bool windows_are_seen();  // false: this process's windows are on no screen, as a remote command's aren't
+struct Pin { std::string command, name, icon, id; };
+Pin pin_of(unsigned long long window);  // what the taskbar is told to pin for it
 class HeldLock {  // a named mutex, held by this process
  public:
   explicit HeldLock(const char* name);

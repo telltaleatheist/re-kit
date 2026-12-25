@@ -99,6 +99,9 @@ function(rekit_add_launcher target)
     if(NOT A_PACKAGE)
       target_compile_definitions(rekit_launcher PRIVATE REKIT_LAUNCHER_WINDOW_DIR="${REKIT_WINDOW_DIR}")
     endif()
+    if(WIN32)
+      target_compile_definitions(rekit_window_side PRIVATE REKIT_LAUNCHER_PROGRAM="${program}.exe")  # started by hand it starts this, a folder up
+    endif()
     if(APPLE AND NOT A_PACKAGE)  # Chromium wants to be in an app: ${target}_app, a development build's
       set(app ${CMAKE_BINARY_DIR}/${program}.app/Contents)
       file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${target}_family/Info.plist @ONLY CONTENT [=[<?xml version="1.0" encoding="UTF-8"?>

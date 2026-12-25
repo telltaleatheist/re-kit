@@ -27,6 +27,7 @@ struct Options {
   std::string data;     // the folder the window may write in
   std::string title;    // the window's
   std::string app_id;   // whose taskbar button it is: the launcher's AppUserModelID, its app id on Linux
+  std::string launcher;  // Windows: the launcher's own program, which a pin of this window to the taskbar starts
   std::string icon;     // a PNG
   int width = 1280, height = 720;
   std::string drop_words;  // said in the box that takes a dragged file; "": the window takes none
