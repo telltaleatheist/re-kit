@@ -238,6 +238,11 @@ bool Locks::only_window(int wait_ms) {
   return !got.refused;
 }
 
+void Locks::window_closed() {
+  std::lock_guard<std::recursive_mutex> g(m_);
+  window_.reset();
+}
+
 // From shared to alone is no single step (flock lets go in between), so only one launcher at a time tries it: the one that
 // has move.lock. Every other one only ever shares open.lock, so the shared hold is always to be had again.
 LockGot Locks::everything() {

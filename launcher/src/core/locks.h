@@ -47,6 +47,7 @@ class Locks {
   // well. False: another launcher has its window there, still after `wait_ms`. A command, a check and an update's helper
   // never ask for it, so they are never in the way of one.
   bool only_window(int wait_ms);
+  void window_closed();  // this launcher goes on without one (leave() waits for a game): another may open its own
   // The data folder itself, to move it: no other launcher open in it. Two that ask at once: one wins or both are refused.
   LockGot everything();
 

@@ -194,6 +194,15 @@ TEST(launcher_core_locks_let_one_window_open) {
   EXPECT(b.only_window(5000));
 }
 
+TEST(launcher_core_locks_a_closed_window_is_free) {
+  const std::string dir = fresh("core_locks_window_closed");
+  Locks a, b;
+  EXPECT(a.open(dir) && b.open(dir) && a.only_window(0) && !b.only_window(0));
+  a.window_closed();
+  EXPECT(b.only_window(0) && !a.only_window(0));
+  EXPECT(b.everything().refused);  // the first is still open in the folder
+}
+
 TEST(launcher_core_locks_lose_no_setting) {
   const std::string dir = fresh("core_locks_save");
   Locks locks;

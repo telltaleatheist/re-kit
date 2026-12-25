@@ -54,6 +54,7 @@ for (;;) { window.wait(ms); window.tick(); /* its own work */ }
 | `keys <true or false>` | the keyboard is being set up: its keys go to the launcher, not to the page |
 | `rest <true or false>` | a game runs |
 | `front`, `close` | |
+| `let <process>` | a program the launcher started may come to the front over the window (Windows) |
 
 | To the launcher | |
 |---|---|
@@ -298,19 +299,38 @@ and with 1 when there is none. Each picture is 1:1; there is no setting for a sc
 computer's own, so a page without its own font looks a little different on each system. On Windows, Chromium writes a key
 of its own to the registry, `HKCU\Software\Chromium`. Lines beginning with `[` are Chromium's own and can be ignored.
 
+## In the launcher
+
+`frontend/sdl/page_launcher.cpp` is the launcher on this window (built with `-DREKIT_WINDOW=ON`): `App` with a window and
+no drawing. One thread has them all. It waits in `wait()`, 16 ms at most while a controller is there and the window is in
+front, for SDL's events don't end that wait; else as long as `App::idle_ms()` says.
+
+- **One launcher for each data folder** (`frontend/sdl/one_window.h`). The first holds `locks/window.lock`. A second start
+  leaves `locks/come-<process>.txt` with the game it was to play, and ends once the first has taken it: that one comes to
+  the front, also while a game runs. While the first still ends (`locks/window.txt` says so, after an update above all) the
+  second waits up to a minute and then opens. A first that says nothing for 8 seconds: a box says so, with "Try again".
+  Commands, checks and update helpers take no part. An AppImage's launcher that only waits for its game to end has given
+  the lock back.
+- **A game runs:** the page rests from the moment the game is up until the last one has ended, or until the player comes back.
+- **File windows** are the system's, over `handle()`: SDL gets it in the properties of a hidden window of its own.
+- **Keys for a game's setup:** the page's key codes as SDL names them (`key_names.h`), so the games' files stay as they were.
+- **On the Mac** SDL's application object is there before the window's library: the library teaches it the two methods
+  Chromium asks for. `<program>_app` lays out a development build as an app, for Chromium runs from nothing else.
+
+### Chromium's own folder
+
+`window-<number>` in the player's cache folder, the number made from the data folder's path: `%LOCALAPPDATA%\<program>`,
+`~/Library/Caches/<program>`, `$XDG_CACHE_HOME/<program>` or `~/.cache/<program>`. A portable launcher has it in its own
+folder (`data/window`), one with `--write-dir` in there (`window`). It holds caches alone, nothing of the player's; it is
+made again at the next start. Who takes it away:
+
+- **Nobody yet, on Windows:** the uninstaller has to remove every `%LOCALAPPDATA%\<program>\window-*`. It must do so before 3.0.0.
+- **A data folder that is moved** gets a new one; the old one stays under its old number.
+- **Mac and Linux** have no uninstaller: it stays, as other programs' caches do.
+
 ## Open
 
-- **The launcher doesn't use any of this yet.** What launcher.cpp has to join up:
-  1. `failed`: `window_failed()` and `ask_plainly()`, then UPDATE runs the launcher's own update without a window and starts it
-     again, TRY AGAIN opens the window again (on the Mac after `graphics`: starts the launcher again), QUIT ends.
-  2. A second start: `front()` in the first one.
-  3. A game: `rest(true)` when it starts, `rest(false)` when it has ended, with `launcher.quiet` in the state.
-  4. The controller: `PadInput::event()` for SDL's events, `tick()` for how long `wait()` may sleep, `listen(false)` while a game
-     starts, a file window is open, a controller is being set up or the window isn't in front.
-  5. `using_` and the controller: `input.using` and `input.hints` in the state.
-  6. File windows: over `handle()`, with `picking` in the state meanwhile.
-  7. `close`: the question when a job is running, then `close()`. `front`: `launcher.front`. `dropped`, with `drop_words`.
-  8. `Options.app_id`: the AppUserModelID it has today, so the taskbar button and its pin stay the same.
+- **`failed`** still ends the launcher: the system's box with update, try again and quit comes next.
 - **A real graphics driver that fails** hasn't been seen: the test ends the graphics process again and again instead, and
   the order of tries with a card is from one run on the Mac.
 - **Never seen yet:** the visible window on the Mac and on Windows, with a question over the page (does the page show

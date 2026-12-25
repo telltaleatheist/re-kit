@@ -108,6 +108,8 @@ class Window {
   bool ask(const std::string& question);
   void unask();
   void front();
+  // The program that was just started may come to the front over the window (Windows: only the one that is there can say so).
+  void let_front(long process);
   // A controller's press: up, down, left, right, press, back, tab_left, tab_right, more, extra, scroll_up, scroll_down
   // (frontend/sdl/pad_input.h). An open question gets it, else the page. again: it is held.
   void input(std::string_view name, bool again = false);

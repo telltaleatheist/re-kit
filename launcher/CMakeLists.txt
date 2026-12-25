@@ -50,7 +50,7 @@ if(UNIX AND NOT APPLE)
 endif()
 # On its web-page window (docs/launcher-window.md) in place of today's screens.
 if(REKIT_WINDOW)
-  target_sources(rekit_launcher PRIVATE src/frontend/sdl/page_launcher.cpp)
+  target_sources(rekit_launcher PRIVATE src/frontend/sdl/page_launcher.cpp src/frontend/sdl/key_names.cpp src/frontend/sdl/one_window.cpp)
   target_link_libraries(rekit_launcher PUBLIC rekit_window rekit_window_check)
   target_compile_definitions(rekit_launcher PUBLIC REKIT_WINDOW PRIVATE REKIT_WINDOW_CHROMIUM="${REKIT_WINDOW_CHROMIUM}")  # launcher_main.cpp too
 endif()

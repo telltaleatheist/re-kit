@@ -256,7 +256,13 @@ void Host::line(const std::string& whole) {
   } else if (what == "rest") {
     this->rest(rest == "true");
   } else if (what == "front") {
-    if (view_) view_->come_to_front();
+    if (!view_) return;
+    look();
+    if (!options().hidden) view_->come_to_front();
+  } else if (what == "let") {
+#if defined(OS_WIN)
+    AllowSetForegroundWindow(static_cast<DWORD>(std::strtoul(std::string(rest).c_str(), nullptr, 10)));
+#endif
   } else if (what == "close") {
     end();
   } else if (what == "check" && o_.check && view_ && !ending_) {

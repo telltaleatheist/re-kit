@@ -26,6 +26,7 @@
 #include "frontend/sdl/launcher.h"
 #include "frontend/sdl/launcher_own.h"
 #include "frontend/sdl/launcher_pins.h"
+#include "frontend/sdl/one_window.h"
 #include "frontend/sdl/run_log.h"
 #include "frontend/sdl/sdl_child.h"
 #include "frontend/sdl/sdl_update.h"  // clear_update_leftovers
@@ -214,6 +215,31 @@ int main(int argc, char** argv) {
       return 1;
     }
   }
+#if defined(REKIT_WINDOW)
+  if (!hidden_log && !o.locks->folder().empty()) {  // before the log: it is the first one's
+    sdlfe::Came what;
+    for (const auto& [wanted, at] : {std::pair{o.play, sdlfe::kMw3At}, {o.play_pm, sdlfe::kPmAt}, {o.play_mw1, sdlfe::kMw1At}})
+      if (wanted && at >= 0) what.games.push_back(sdlfe::family::known_games().at(at).key);
+    for (;;) {
+      const sdlfe::Only is = sdlfe::only_launcher(o.locks.get(), what);
+      if (is == sdlfe::Only::kFirst) break;
+      if (is == sdlfe::Only::kHanded) {
+        std::printf("mw3: launcher: one is open already: it comes to the front\n");
+        SDL_Quit();
+        return 0;
+      }
+      const std::string words = "The " + sdlfe::family::get().launcher + " is open already, but it doesn't answer. It may be busy: try again in a moment. If that doesn't help, restart the computer.";
+      std::printf("mw3: launcher: %s\n", words.c_str());
+      const SDL_MessageBoxButtonData buttons[] = {{SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Close"}, {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, "Try again"}};
+      const SDL_MessageBoxData box = {SDL_MESSAGEBOX_INFORMATION, nullptr, sdlfe::family::get().launcher.c_str(), words.c_str(), 2, buttons, nullptr};
+      int pressed = 0;
+      if (o.hidden || !SDL_ShowMessageBox(&box, &pressed) || pressed != 1) {
+        SDL_Quit();
+        return 3;
+      }
+    }
+  }
+#endif
   // Its own log beside the game's: mw3launcher.log (the game's is mw3.log).
   sdlfe::RunLog run_log;
   if (!hidden_log && !sdlfe::log_to_file(o.write_dir, sdlfe::family::get().program.c_str()) && !o.write_dir.empty())

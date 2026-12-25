@@ -152,6 +152,10 @@ void Window::answered(const std::string& choice) {
   if (handlers_.answered) handlers_.answered(a.id, real ? choice : a.back);
 }
 
+void Window::let_front(long process) {
+  if (link_) link_->send("let " + std::to_string(process), {});
+}
+
 void Window::keys(bool yes) {
   if (link_) link_->send(yes ? "keys true" : "keys false", "keys");
 }
