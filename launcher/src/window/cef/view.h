@@ -42,6 +42,10 @@ class View : public CefClient,
   void covered(bool yes);  // something is over it: the keyboard isn't its own
   void focus();            // the keyboard is its own
   void sized();            // the window was: what is over it follows
+  void grow(const std::string& jpeg);  // what is over it gets the window's size; until it has drawn, this picture of the page is over it
+  void uncover();                      // it has drawn
+  // A picture of what is drawn now, "" when there is none; not once what it gives is let go. nullptr: no browser to ask.
+  CefRefPtr<CefRegistration> take(const char* format, std::function<void(const std::string& picture)> then);
   std::function<void()> on_dead;                                      // its process ended; without it the page is loaded again
   std::function<void(const std::vector<std::string>& files)> on_files;  // dragged over it
   bool takes_drops = false;
@@ -108,6 +112,7 @@ class View : public CefClient,
   std::string first_;
   CefMessageRouterBrowserSide::Handler* handler_;
   const bool over_;
+  bool grown_ = false, uncovered_ = false;
   bool covered_;  // it takes no keyboard: something is over it, or it hasn't drawn yet
   CefRefPtr<CefMessageRouterBrowserSide> router_;
   CefRefPtr<CefBrowser> browser_;
@@ -115,6 +120,7 @@ class View : public CefClient,
   CefRefPtr<CefWindow> window_;
   CefRefPtr<CefOverlayController> overlay_;
   CefRefPtr<CefView> picture_;
+  CefRefPtr<CefOverlayController> still_;
   CefRefPtr<CefRegistration> taking_;  // of the picture
   bool away_ = false;
   bool closing_ = false;

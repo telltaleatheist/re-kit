@@ -243,7 +243,7 @@ void Host::line(const std::string& whole) {
     if (!view_ || ending_) return say("answered " + question_ + " ");
     look();
     const std::string n = question_;
-    put_over(std::string(rest), [n](const std::string& answer) { say("answered " + n + " " + answer), get()->take_over(); });
+    put_over(std::string(rest), false, [n](const std::string& answer) { say("answered " + n + " " + answer), get()->take_over(); });
   } else if (what == "unask") {
     if (!question_.empty() && word(&rest) == question_) take_over();
   } else if (what == "input") {
@@ -281,7 +281,7 @@ void Host::check(std::string_view rest) {
     size_[0] = std::atoi(std::string(word(&rest)).c_str()), size_[1] = std::atoi(std::string(rest).c_str());
     if (view_->browser()) view_->browser()->GetHost()->WasResized();
   } else if (what == "question") {
-    put_over(std::string(rest), [](const std::string& answer) {  // "proved <words>": what can't be seen
+    put_over(std::string(rest), false, [](const std::string& answer) {  // "proved <words>": what can't be seen
       say("checked " + (answer.rfind("proved", 0) == 0 ? one_line(answer.substr(std::min<size_t>(answer.size(), 7)), 500) : "it can't be shown")), get()->take_over();
     });
   } else if (what == "next") {
@@ -434,14 +434,14 @@ void Host::show() {
 CefRefPtr<View> Host::view() const { return view_; }
 
 void Host::sized() {
-  if (over_) over_->view()->sized();
+  if (over_) over_->sized();
 }
 
-void Host::put_over(const std::string& json, std::function<void(const std::string& answer)> then) {
+void Host::put_over(const std::string& json, bool files, std::function<void(const std::string& answer)> then) {
   over_ = nullptr;
   pages_->question(json);
   view_->covered(true);
-  over_ = std::make_unique<Over>(this, [n = ++over_n_, then = std::move(then)](const std::string& answer) {
+  over_ = std::make_unique<Over>(this, files, [n = ++over_n_, then = std::move(then)](const std::string& answer) {
     if (get() && get()->over_ && get()->over_n_ == n) then(answer);  // not one that was taken back meanwhile
   });
 }
@@ -458,7 +458,7 @@ void Host::files_over(const std::vector<std::string>& files) {
   files_ = files;
   std::string names;
   for (size_t i = 0; i < files.size() && i < 4; ++i) names += (i ? "," : "") + text_of(files[i].substr(files[i].find_last_of("/\\") + 1));
-  put_over("{\"id\":\"drop\",\"title\":" + text_of(o_.drop) + ",\"lines\":[" + names + "],\"drop\":true}", [](const std::string& answer) {
+  put_over("{\"id\":\"drop\",\"title\":" + text_of(o_.drop) + ",\"lines\":[" + names + "],\"drop\":true}", true, [](const std::string& answer) {
     Host* const h = get();
     std::string all;
     for (const std::string& f : h->files_) all += (all.empty() ? "" : ",") + text_of(f);

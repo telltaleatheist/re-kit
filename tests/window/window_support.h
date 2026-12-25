@@ -41,6 +41,7 @@ bool stand_in(int argc, char** argv, int* code);
 #if defined(__linux__)
 // Of an X window: its class, as a desktop groups windows by it; and its close button, pressed.
 std::string x_class(unsigned long window);
+unsigned x_color(unsigned long window, int at_x, int at_y);  // 0xRRGGBB, with what is over it
 void x_close(unsigned long window);
 // A file dragged over a window as another program does it (XDND), then let go, or taken away again. False: not accepted.
 bool x_drag(unsigned long window, const std::string& file, int x, int y, bool let_go);

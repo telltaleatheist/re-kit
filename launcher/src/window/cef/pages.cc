@@ -26,7 +26,7 @@ constexpr char kRules[] =
 
 // The same for the box over the page: the base's own script and style, and the launcher's stylesheet, fonts and pictures.
 constexpr char kAskRules[] =
-    "default-src 'none'; script-src launcher://ask/ask.js; style-src launcher://ask/ask.css launcher://ask/launcher/; img-src launcher://ask/launcher/; "
+    "default-src 'none'; script-src launcher://ask/ask.js; style-src launcher://ask/ask.css launcher://ask/launcher/; img-src launcher://ask/launcher/ data:; "
     "font-src launcher://ask/launcher/; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types 'none'";
 constexpr char kLauncherStyle[] = "/launcher/";
 

@@ -34,6 +34,14 @@
   const danger = id => (q.choices || []).some(c => c.id === id && c.danger);
   const first = buttons.find(b => b.dataset.choice === (danger(q.start_on) ? q.back : q.start_on)) || buttons.find(b => b.dataset.choice === q.back);
 
+  // The page behind it, where it can't show through (cef/over.cc); "" for none.
+  const behind = document.createElement("img");
+  behind.className = "ask-behind", behind.alt = "";
+  const pictured = new Promise(done => window.launcherQuery({request: "behind", persistent: true, onFailure: done, onSuccess: async data => {
+    if (data) behind.src = data, await behind.decode().then(() => document.documentElement.append(behind), () => {});
+    done();
+  }}));
+
   // A press that was meant for the page doesn't count: one held since before, or the second of a double click.
   let shown = 0, answered = false;
   const early = () => !shown || performance.now() - shown < 400;
@@ -184,7 +192,8 @@
     const again = () => { if (opening().length || document.documentElement.classList.contains("wordless")) return; const why = wrong(); if (why && link) plain(why); };
     addEventListener("resize", again), setInterval(again, 1000);  // a style that changes by itself later
   };
-  const start = () => {
+  const start = async () => {
+    for (await pictured; innerHeight < 50;) await new Promise(done => setTimeout(done, 10));  // it has the window's size once the picture is there
     const why = settled();
     if (!why) return show();
     if (link && performance.now() < 1000) return setTimeout(start, 50);  // its fonts may still come

@@ -152,6 +152,10 @@ What a player and a launcher's stylesheet can expect is in plan-launcher-pages.m
 - **It is another browser**, see-through, over the whole window (`cef/over.cc`), in a process of its own, with its own
   pages (`base/ask.html`, `ask.css`, `ask.js`) at an address the launcher's pages can't go to or load from. The page under
   it gets no mouse and no keys, and can't take the keyboard back.
+- **The page behind it is a picture** (`Over::take`): in a window Chromium draws nothing through a view over another, only
+  in a hidden run. The picture is taken as the question comes and again when the window has a new size, so what the page
+  changes meanwhile isn't seen behind it. Until the question has drawn, the same picture lies over it (`View::grow`), so
+  that nothing dark flashes. The box for dragged files is there at once, with a plain ground until its picture has come.
 - **Every question gets one answer.** The choice named by `back` is given too when the box can't be shown, its process ends,
   it isn't there within 5 seconds, or the window ends. `unask()` takes a question back: then there is no answer.
 - **One at a time:** `ask()` is false while another is open.
@@ -408,8 +412,8 @@ first. `window_asks_for_no_camera` fails when Chromium asks macOS again.
 
 - **A real graphics driver that fails** hasn't been seen: the test ends the graphics process again and again instead, and
   the order of tries with a card is from one run on the Mac.
-- **A question hides the page in a real window** (BT-270): its browser isn't see-through there as it is in hidden runs.
-- **Never seen yet:** the visible window on the Mac and on Windows, and the Ubuntu command on a real Ubuntu.
+- **Never seen yet:** the front and the keyboard going to a real game and back (a window a script starts stays behind), and
+  the Ubuntu command on a real Ubuntu. The visible window itself has come up on Windows and on the Mac.
 
 ### To try by hand, a few minutes on Windows and on the Mac
 

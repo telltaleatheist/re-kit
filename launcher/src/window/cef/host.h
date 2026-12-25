@@ -90,7 +90,7 @@ class Host : public CefMessageRouterBrowserSide::Handler {
   void flush();
   void keys(bool yes);
   void keys_up();  // those held
-  void put_over(const std::string& json, std::function<void(const std::string& answer)> then);
+  void put_over(const std::string& json, bool files, std::function<void(const std::string& answer)> then);
   void take_over();
   void check(std::string_view line);
   void rest(bool yes);

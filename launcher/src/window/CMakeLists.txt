@@ -101,7 +101,7 @@ set(REKIT_WINDOW_DIR ${CMAKE_CURRENT_BINARY_DIR}/files CACHE INTERNAL "the windo
 set(HERE ${CMAKE_CURRENT_SOURCE_DIR})
 set(NAME "launcher-window")
 if(APPLE)
-  add_library(rekit_window_side SHARED ${CEF_SIDE} cef/library_mac.mm)
+  add_library(rekit_window_side SHARED ${CEF_SIDE} cef/library_mac.mm cef/over_mac.mm)
   set_target_properties(rekit_window_side PROPERTIES OUTPUT_NAME ${NAME} PREFIX "" CXX_VISIBILITY_PRESET hidden)
   add_executable(rekit_window_helper ${CEF_SIDE} cef/helper_mac.cc)
   foreach(t rekit_window_side rekit_window_helper)

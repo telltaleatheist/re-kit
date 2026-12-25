@@ -7,6 +7,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -1503,17 +1504,37 @@ TEST(window_shown) {
   const unsigned long window = std::strtoul(id.c_str(), nullptr, 10);
   x("windowfocus --sync " + id);  // there is no window manager to do it
   EXPECT(l.becomes("[document.hasFocus(), document.activeElement.id].join()", "\"true,next\""));
+  l.eval("(document.documentElement.style.background = document.body.style.background = '#f0a020', 1)");
+  EXPECT(l.until([&] { return x_color(window, 6, 6) == 0xf0a020; }));
+  std::atomic<bool> up{false};
+  std::set<unsigned> seen;
+  std::thread eyes([&] { while (!up) seen.insert(x_color(window, 6, 6)), std::this_thread::sleep_for(std::chrono::milliseconds(4)); });
   EXPECT(shows(l, uninstall()));
+  rest(l), up = true, eyes.join();
+  // The page is dimmed behind it, not hidden (a view over another has no see-through in a window), and never away on the way there.
+  const auto dimmed = [&](int at, int less) { const unsigned c = x_color(window, 6, 6); return static_cast<int>(c >> at & 255) > less; };
+  EXPECT(seen.size() > 1 && x_color(window, 6, 6) != 0xf0a020 && dimmed(16, 40) && !dimmed(16, 200));
+  for (const unsigned c : seen) EXPECT((c >> 16) > 40 || (std::printf("  it was #%06x\n", c), false));
   EXPECT(l.eval("document.hasFocus() && innerWidth === 1280") == "true");
   l.window.test("at page");
   EXPECT(l.eval("document.visibilityState") == "\"visible\"");  // it shows through: Chromium stops drawing what it takes for covered
   l.window.test("at over");
+  l.window.test("at page"), l.eval("(document.documentElement.style.background = document.body.style.background = '#20a0f0', 1)"), l.window.test("at over");
   x("windowsize --sync " + id + " 900 600");
   EXPECT(l.becomes("innerWidth + ' ' + innerHeight", "\"900 599\""));
+  EXPECT(l.until([&] { return dimmed(0, 40) && !dimmed(16, 40); }));  // the page as it is at the new size
   rest(l), x("key Escape");
   EXPECT(l.until([&] { return l.answered.size() == 1; }) && l.answered[0] == "uninstall no");
   l.window.test("at page");
   EXPECT(l.becomes("[document.hasFocus(), document.activeElement.id].join()", "\"true,next\""));
+  // Another one, as often as it takes: the page's picture leaves nothing behind in it.
+  for (int i = 0; i < 3; ++i) {
+    EXPECT(shows(l, uninstall()));
+    rest(l), x("key Escape");
+    EXPECT(l.until([&] { return l.answered.size() == static_cast<size_t>(i) + 2; }));
+    l.window.test("at page");
+    EXPECT(l.becomes("document.hasFocus()", "true"));
+  }
   // A file from another program, taken away again and let go.
   const std::string file = fs::canonical(REKIT_SOURCE_DIR "/README.md").string();
   for (const bool let_go : {false, true}) {

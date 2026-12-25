@@ -167,8 +167,7 @@ class Tool : public TestTool, public CefDevToolsMessageObserver {
     CefRefPtr<CefDictionaryValue> p = CefDictionaryValue::Create();
     p->SetString("expression", js), p->SetBool("awaitPromise", true), p->SetBool("returnByValue", true);
     registration_ = browser(h_)->GetHost()->AddDevToolsMessageObserver(this);
-    then_[++id_] = std::move(then);
-    browser(h_)->GetHost()->ExecuteDevToolsMethod(id_, "Runtime.evaluate", p);
+    then_[browser(h_)->GetHost()->ExecuteDevToolsMethod(0, "Runtime.evaluate", p)] = std::move(then);  // 0: the next number; the launcher's own pictures take some
   }
 
   void click(const std::string& id, const std::string& selector) {
@@ -183,7 +182,6 @@ class Tool : public TestTool, public CefDevToolsMessageObserver {
   }
 
   Host* const h_;
-  int id_ = 0;
   bool ready_ = false, over_ready_ = false, at_over_ = false;
   std::string waits_, waits_over_;
   CefRefPtr<CefDragData> drag_;

@@ -1,4 +1,7 @@
 #include "window/cef/view.h"
+#if defined(OS_MAC)
+#include "window/cef/over_mac.h"
+#endif
 
 #if !defined(_WIN32)
 #include <sys/wait.h>
@@ -77,8 +80,10 @@ class PictureDelegate : public CefButtonDelegate {
 // Page.captureScreenshot's answer.
 class Taken : public CefDevToolsMessageObserver {
  public:
+  int id = 0;
   explicit Taken(std::function<void(const std::string& png)> then) : then_(std::move(then)) {}
-  void OnDevToolsMethodResult(CefRefPtr<CefBrowser>, int, bool success, const void* result, size_t n) override {
+  void OnDevToolsMethodResult(CefRefPtr<CefBrowser>, int of, bool success, const void* result, size_t n) override {
+    if (of != id) return;  // of one before it
     CefRefPtr<CefValue> v = success ? CefParseJSON(result, n, JSON_PARSER_RFC) : nullptr;
     CefRefPtr<CefBinaryValue> b = v && v->GetType() == VTYPE_DICTIONARY ? CefBase64Decode(v->GetDictionary()->GetString("data")) : nullptr;
     std::string png(b ? b->GetSize() : 0, '\0');
@@ -98,6 +103,16 @@ class ViewDelegate : public CefBrowserViewDelegate {
  private:
   IMPLEMENT_REFCOUNTING(ViewDelegate);
 };
+
+CefRefPtr<CefView> picture_of(CefRefPtr<CefWindow> w, const std::string& data) {
+  CefRefPtr<CefLabelButton> b = CefLabelButton::CreateLabelButton(new PictureDelegate, "");
+  CefRefPtr<CefImage> image = CefImage::CreateImage();
+  const float scale = w->GetDisplay()->GetDeviceScaleFactor();
+  if (!data.empty() && (data[0] == '\xff' ? image->AddJPEG(scale, data.data(), data.size()) : image->AddPNG(scale, data.data(), data.size()))) b->SetImage(CEF_BUTTON_STATE_NORMAL, image);
+  b->SetHorizontalAlignment(CEF_HORIZONTAL_ALIGNMENT_CENTER), b->SetInkDropEnabled(false), b->SetFocusable(false);
+  b->SetInsets(CefInsets(0, 0, 0, 0)), b->SetBackgroundColor(kGround);  // else a button's margins, white, show at its sides
+  return b;
+}
 
 void refused(const std::string& what) { Host::page_error("the page tried to " + what + ": refused"); }
 }  // namespace
@@ -130,7 +145,7 @@ void View::put_page() {
   view_ = CefBrowserView::CreateBrowserView(this, first_, s, nullptr, nullptr, new ViewDelegate);
   if (over_) {
     overlay_ = window_->AddOverlayView(view_, CEF_DOCKING_MODE_CUSTOM, true);
-    sized(), overlay_->SetVisible(true);  // the keyboard once it has drawn: before that it can't take it
+    sized(), overlay_->SetVisible(true), sized();  // the keyboard once it has drawn: before that it can't take it
     return;
   }
   window_->AddChildView(view_), window_->Layout();
@@ -141,19 +156,24 @@ void View::rest() {
   away_ = true;
   if (!browser_) return;  // being made: OnAfterCreated
   if (host_->options().hidden) return static_cast<void>(browser_->GetHost()->CloseBrowser(true));
-  taking_ = browser_->GetHost()->AddDevToolsMessageObserver(new Taken([me = CefRefPtr<View>(this)](const std::string& png) { me->picture(png); }));
-  browser_->GetHost()->ExecuteDevToolsMethod(0, "Page.captureScreenshot", nullptr);
+  taking_ = take("png", [me = CefRefPtr<View>(this)](const std::string& png) { me->picture(png); });
   CefPostDelayedTask(TID_UI, base::BindOnce(&View::picture, this, std::string()), 2000);  // no picture: the ground
+}
+
+CefRefPtr<CefRegistration> View::take(const char* format, std::function<void(const std::string& picture)> then) {
+  if (!browser_) return nullptr;
+  CefRefPtr<CefDictionaryValue> how = CefDictionaryValue::Create();
+  how->SetString("format", format);
+  CefRefPtr<Taken> taken = new Taken(std::move(then));
+  CefRefPtr<CefRegistration> r = browser_->GetHost()->AddDevToolsMessageObserver(taken);
+  taken->id = browser_->GetHost()->ExecuteDevToolsMethod(0, "Page.captureScreenshot", how);
+  return r;
 }
 
 void View::picture(const std::string& png) {
   if (!away_ || !taking_ || closing_) return;
   taking_ = nullptr;
-  CefRefPtr<CefLabelButton> b = CefLabelButton::CreateLabelButton(new PictureDelegate, "");
-  CefRefPtr<CefImage> image = CefImage::CreateImage();
-  if (!png.empty() && image->AddPNG(window_->GetDisplay()->GetDeviceScaleFactor(), png.data(), png.size())) b->SetImage(CEF_BUTTON_STATE_NORMAL, image);
-  b->SetHorizontalAlignment(CEF_HORIZONTAL_ALIGNMENT_CENTER), b->SetInkDropEnabled(false), b->SetFocusable(false);
-  b->SetInsets(CefInsets(0, 0, 0, 0)), b->SetBackgroundColor(kGround);  // else a button's margins, white, show at its sides
+  const CefRefPtr<CefView> b = picture_of(window_, png);
   window_->RemoveChildView(view_), view_ = nullptr;  // its browser ends with it
   picture_ = b, window_->AddChildView(b), window_->Layout();
 }
@@ -189,7 +209,7 @@ void View::come_to_front() {
 
 void View::close() {
   if (closing_) return;
-  closing_ = true;
+  closing_ = true, uncover();
   if (over_) router_->RemoveHandler(handler_), handler_ = nullptr;
   if (overlay_) overlay_->SetVisible(false), overlay_->Destroy(), overlay_ = nullptr, view_ = nullptr;  // its browser ends with the last hold on the view
   else if (browser_) browser_->GetHost()->CloseBrowser(true);
@@ -213,7 +233,29 @@ void View::focus() {
 void View::sized() {
   if (!overlay_ || !window_) return;
   const CefRect r = window_->GetClientAreaBoundsInScreen();
-  overlay_->SetBounds(CefRect(0, 0, r.width, r.height - 1));
+#if defined(OS_MAC)
+  overlay_->SetBounds(CefRect(0, 0, r.width, grown_ ? r.height - 1 : 1)), lay_over(window_->GetWindowHandle(), grown_, uncovered_);
+#else
+  overlay_->SetBounds(CefRect(0, grown_ ? 0 : r.height - 1, r.width, grown_ ? r.height - 1 : 1));
+  if (still_) still_->SetBounds(CefRect(0, 0, r.width, r.height));
+#endif
+}
+
+void View::grow(const std::string& jpeg) {
+  if (grown_ || !overlay_ || !window_) return;
+#if !defined(OS_MAC)  // there it isn't seen until it has drawn
+  if (!jpeg.empty()) still_ = window_->AddOverlayView(picture_of(window_, jpeg), CEF_DOCKING_MODE_CUSTOM, false);
+  if (still_) sized(), still_->SetVisible(true);  // before what is under it grows
+#endif
+  grown_ = true, sized();
+}
+
+void View::uncover() {
+  uncovered_ = true;
+#if defined(OS_MAC)
+  if (!closing_) sized();
+#endif
+  if (still_) still_->SetVisible(false), still_->Destroy(), still_ = nullptr;
 }
 
 bool View::OnBeforeBrowse(CefRefPtr<CefBrowser> b, CefRefPtr<CefFrame> f, CefRefPtr<CefRequest> request, bool, bool) {
@@ -286,7 +328,7 @@ void View::OnAfterCreated(CefRefPtr<CefBrowser> b) {
 void View::OnBeforeClose(CefRefPtr<CefBrowser> b) {
   router_->OnBeforeClose(b);
   if (browser_ && browser_->IsSame(b)) browser_ = nullptr;
-  if (over_ || host_->ending()) window_ = nullptr, view_ = nullptr, overlay_ = nullptr;
+  if (over_ || host_->ending()) window_ = nullptr, view_ = nullptr, overlay_ = nullptr, still_ = nullptr;
   CefPostTask(TID_UI, base::BindOnce([](CefRefPtr<View> me) {  // after the browser's own calls
     if (me->handler_ && (me->over_ || me->host_->ending())) me->router_->RemoveHandler(me->handler_);
     me->host_->closed();

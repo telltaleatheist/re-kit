@@ -21,6 +21,9 @@
 @layer base {
   html { font-size: clamp(9px, 2.2vmin, 34px); height: 100%; }
   body { margin: 0; height: 100%; display: flex; align-items: center; justify-content: center; background: #06070ac8; }
+  /* the page's picture, between the window's ground and the body's shade; without a background here the body's would be under it */
+  html:has(> .ask-behind) { background: linear-gradient(#0000, #0000); }
+  .ask-behind { position: fixed; z-index: -1; inset: 0; width: 100vw; height: calc(100vh + 1px); }
   .ask {
     --ask-font: system-ui, sans-serif; --ask-back: #1d2229; --ask-text: #e6e9ee; --ask-accent: #ffb040; --ask-danger: #c0432f;
     --ask-border: 1px; --ask-corner: .3rem;

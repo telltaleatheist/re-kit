@@ -353,6 +353,14 @@ std::string x_class(unsigned long window) {
   return hint[1];
 }
 
+unsigned x_color(unsigned long window, int at_x, int at_y) {
+  const X x;
+  void* const image = x.display ? x.get<void*(void*, unsigned long, int, int, unsigned, unsigned, unsigned long, int)>("XGetImage")(x.display, window, at_x, at_y, 1, 1, ~0ul, 2 /* ZPixmap */) : nullptr;
+  if (!image) return 0;
+  const unsigned c = static_cast<unsigned>(x.get<unsigned long(void*, int, int)>("XGetPixel")(image, 0, 0)) & 0xffffff;
+  return x.get<int(void*)>("XDestroyImage")(image), c;
+}
+
 void x_close(unsigned long window) {
   const X x;
   if (!x.display) return;
