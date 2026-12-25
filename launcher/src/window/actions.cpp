@@ -15,10 +15,10 @@ struct Takes { const char *name, *input; };  // input: "name:type", ? after a na
 // Types: s text, b yes or no, n number, l list of texts, * anything.
 constexpr Takes kActions[] = {
     {"play", "game:s"}, {"install", "game:s change_folder?:b"}, {"update", "game:s"}, {"update_all", "games:l launcher:b"}, {"uninstall", "game:s"},
-    {"repair", "game:s"}, {"cancel", "job?:s group?:s"}, {"job_close", "job:s"}, {"install_file", "game:s"}, {"locate", "game:s"}, {"unlink", "game:s"},
+    {"cancel", "job?:s group?:s"}, {"job_close", "job:s"}, {"install_file", "game:s"}, {"locate", "game:s"}, {"unlink", "game:s"},
     {"open_folder", "game:s"}, {"configure", "game:s"}, {"files_open", "game:s"}, {"files_close", "game:s"}, {"files_search", ""},
     {"files_pick", "kind:s"}, {"files_use", "found:s"}, {"files_add", "kind:s"}, {"files_download", "game:s"}, {"notes_get", "game:s"},
-    {"setting_set", "key:s value:* game?:s"}, {"setting_reset", "key:s game?:s"}, {"controls_open", "game:s"}, {"controls_start", "game?:s device:s"},
+    {"setting_set", "key:s value:*"}, {"setting_reset", "key:s"}, {"controls_open", "game:s"}, {"controls_start", "game?:s device:s"},
     {"controls_cancel", ""}, {"controls_close", ""}, {"data_move", "to:s game?:s"}, {"check_updates", ""}, {"update_launcher", ""}, {"open_link", "item:s link:s"},
     {"banner_hide", "hidden:b item?:s"}, {"message_close", "id:n"}, {"store_set", "key:s value:*"}, {"quit", ""}};
 

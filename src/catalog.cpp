@@ -177,6 +177,53 @@ void read_banner(const Json& v, const std::string& where, LauncherBanner* out, s
   *out = std::move(b);
 }
 
+// A number as JSON has it: the reader takes more ("1-2", "01"), and `look` goes on to a page as it is.
+bool json_number(const std::string& s) {
+  size_t i = 0;
+  const auto digits = [&] {
+    const size_t from = i;
+    while (i < s.size() && std::isdigit(static_cast<unsigned char>(s[i]))) ++i;
+    return i - from;
+  };
+  if (i < s.size() && s[i] == '-') ++i;
+  const size_t first = i, whole = digits();
+  if (!whole || (whole > 1 && s[first] == '0')) return false;
+  if (i < s.size() && s[i] == '.' && (++i, !digits())) return false;
+  if (i < s.size() && (s[i] == 'e' || s[i] == 'E')) {
+    if (++i < s.size() && (s[i] == '+' || s[i] == '-')) ++i;
+    if (!digits()) return false;
+  }
+  return i == s.size();
+}
+bool json_numbers(const Json& v) {
+  return (v.type != Json::kNumber || json_number(v.s)) && std::all_of(v.items.begin(), v.items.end(), json_numbers) &&
+         std::all_of(v.fields.begin(), v.fields.end(), [](const auto& f) { return json_numbers(f.second); });
+}
+
+// What a game's own pages are given of it (BT-277): "system", "year" and "look". Each wrong one alone is left out, `bad`
+// saying why.
+void read_for_pages(const Json& j, CatalogGame* g, std::vector<std::string>* bad) {
+  if (const Json* v = j.at("system")) {
+    const Json *key = v->at("key"), *name = v->at("name");
+    const auto text = [](const Json* t) {
+      return t && t->type == Json::kString && !t->s.empty() && t->s.size() <= 60 && std::none_of(t->s.begin(), t->s.end(), [](unsigned char c) { return c < ' '; });
+    };
+    if (v->type != Json::kObject || !text(key) || !text(name)) bad->push_back("its system is not a key and a name");
+    else g->system_key = key->s, g->system_name = name->s;
+  }
+  if (const Json* v = j.at("year")) {
+    if (v->type != Json::kNumber || v->s.size() != 4 || v->s[0] == '0' || v->s.find_first_not_of("0123456789") != std::string::npos) bad->push_back("its year is not one");
+    else g->year = std::atoi(v->s.c_str());
+  }
+  if (const Json* v = j.at("look")) {
+    const std::string text = detail::text_of(*v);
+    if (v->type != Json::kObject) bad->push_back("its look is not an object");
+    else if (text.size() > static_cast<size_t>(kMaxLookBytes)) bad->push_back("its look is longer than " + std::to_string(kMaxLookBytes));
+    else if (!json_numbers(*v)) bad->push_back("its look holds something that is no number");
+    else g->look = text;
+  }
+}
+
 // A game's "files": windows, mac and linux, windows_setup if there, each a plain file name holding {version} or
 // {tag}. Any wrong: none taken, `bad` says why.
 void read_files(const Json& files, CatalogGame* g, std::string* bad) {
@@ -472,6 +519,10 @@ bool read_catalog(const std::string& json, Catalog* out, std::string* why, std::
           ignored->push_back(f.where + ": " + bad_files + " (left out, the game kept)");
         }
       }
+      std::vector<std::string> bad_for_pages;  // refused (strict) or left out, the game kept
+      read_for_pages(j, &g, &bad_for_pages);
+      if (!bad_for_pages.empty() && !ignored) return f.fail(bad_for_pages.front());
+      for (const std::string& b : bad_for_pages) ignored->push_back(f.where + ": " + b + " (left out, the game kept)");
       if (const Json* needs = j.at("needs")) {
         if (needs->type != Json::kArray) return f.fail("needs is not a list");
         for (const Json& n : needs->items) {

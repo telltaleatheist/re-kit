@@ -73,6 +73,10 @@ struct CatalogGame {
   // Revision 20 (BT-112): its game files' row's name on a page ("MECHWARRIOR 1 (1989)"; "": its title), and a credit
   // over its WHAT'S NEW ("Built on Elthial's MechWarrior SDL port.") with its https address.
   std::string files_title, credit, credit_url;
+  // For a launcher's own pages, passed on to them (BT-277); none if the list gives none. What it was made for (a key for a
+  // page to branch on, a name to show), its year, and `look`, an object only the family's own pages understand, as JSON.
+  std::string system_key, system_name, look;
+  int year = 0;
   bool panel_before_release = true;  // false: no panel until a release is found or it is installed
   // "original" (2026-11-26): where the original game's files can be fetched from, the same file at each address,
   // tried in order. Read and checked (an https address, a 64-hex sha256, a size, a plain file name); absent, nothing
@@ -114,6 +118,7 @@ struct LauncherBanner {
   std::vector<Picture> pictures;
 };
 constexpr int kMaxLauncherBanner = 8, kMaxBannerPictures = 4;
+constexpr int kMaxLookBytes = 4096;  // a game's "look", written out
 constexpr uint64_t kMaxPagesBytes = 10u << 20;
 constexpr int kMaxOriginals = 4;
 // A home (2026-11-26, docs/launcher.md, Where the launcher looks): where a repo's releases list is asked, as an

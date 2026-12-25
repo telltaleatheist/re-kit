@@ -278,8 +278,8 @@ TEST(window_state_and_actions) {
   EXPECT(l.eval("(async () => { for (let i = 0; i < 50 && !launcher.state.picking; ++i) await new Promise(d => setTimeout(d, 20)); return [launcher.state.picking, launcher.state.jobs.length].join(); })()") == "\"true,1\"");
 
   // Events, and one page's own that fails keeps nothing from the others.
-  EXPECT(l.eval("(window.got = [], launcher.on('game_started', () => { throw new Error('mine') }), launcher.on('game_started', g => got.push(g)), 1)") == "1");
-  l.window.event("game_started", "\"one\"");
+  EXPECT(l.eval("(window.got = [], launcher.on('more', () => { throw new Error('mine') }), launcher.on('more', g => got.push(g)), 1)") == "1");
+  l.window.event("more", "\"one\"");
   EXPECT(l.becomes("got.join()", "\"one\""));
   EXPECT(l.until([&] { return l.said(l.errors, "mine"); }));
 
@@ -327,13 +327,13 @@ TEST(window_every_action_is_answered) {
   Launcher l;
   EXPECT(l.open(kExample));
   const auto ask = [&] {
-    return l.eval("(async () => { const a = await Promise.race([launcher.ask('repair', {game: 'one'}), new Promise(d => setTimeout(() => d({error: {code: 'none'}}), 3000))]);"
+    return l.eval("(async () => { const a = await Promise.race([launcher.ask('unlink', {game: 'one'}), new Promise(d => setTimeout(() => d({error: {code: 'none'}}), 3000))]);"
                   " return a.ok ? 'ok ' + (a.job || '') : a.error.code; })()");
   };
   const auto gone = [&] { return std::count_if(l.log.begin(), l.log.end(), [](const std::string& w) { return w.find("an answer to a page that is gone") != std::string::npos; }); };
   l.on_action = [](const Action&, const Answer&) { return false; };
   EXPECT(ask() == "\"unknown_action\"");
-  EXPECT(l.said(l.errors, "repair: this launcher can't do that"));
+  EXPECT(l.said(l.errors, "unlink: this launcher can't do that"));
   l.on_action = [](const Action&, const Answer&) { return true; };
   EXPECT(ask() == "\"failed\"");
   for (const char* odd : {"", "not JSON", "null", "7", "{}", "{\"ok\":false}", "{\"ok\":\"yes\"}"}) {
@@ -1676,7 +1676,7 @@ TEST(window_check_of_good_pages) {
   const Said s = check_of(package("good", files).at);
   EXPECT(s.code == 0 && s.wrong() == 0 && s.lines.back() == "good");
   EXPECT(s.has("pages 14 of example, for launcher 3.0.0, interface 1") && s.has("came up, every action done") && s.has("came up, every action refused"));
-  EXPECT(s.has("questions: 36 shown, 12 kinds at 3 sizes") && s.has("asked for: notes_get, store_set"));
+  EXPECT(s.has("questions: 33 shown, 11 kinds at 3 sizes") && s.has("asked for: notes_get, store_set"));
   EXPECT(!fs::exists(std::string(REKIT_TEST_TMP) + "/never"));
 }
 
@@ -1687,7 +1687,7 @@ TEST(window_check_of_a_question_with_a_picture_behind_its_words) {
   const Said s = check_of(package("picture", files).at);
   EXPECT(s.code == 1 && s.lines.back() == "not good" && s.has("came up, every action refused"));
   EXPECT(s.has("wrong: the question quit at 640x480: \"Harbor Kings: The Long Winter is being i\" can't be seen in what is drawn"));
-  EXPECT(s.wrong() == 12 && s.has("questions: 12 shown"));  // every kind has a line; each is said once
+  EXPECT(s.wrong() == 11 && s.has("questions: 11 shown"));  // every kind has a line; each is said once
 }
 
 TEST(window_check_finds_what_is_wrong_with_pages) {

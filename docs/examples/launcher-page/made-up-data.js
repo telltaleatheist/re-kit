@@ -4,11 +4,11 @@ if (!window.launcher) {
   const game = (key, name, series, status, action, more) => ({
     key, name, series, status, title: name.toUpperCase(), heading: name.toUpperCase(), listed: true, linked_too: false,
     description: `${name}, one sentence about it.`, system: {key: "windows", name: "Windows"},
-    year: 1999, tags: [], featured: null, art: {cover: null, scene: null}, look: {}, running: "", installed: null,
+    year: 1999, featured: null, art: {cover: null, scene: null}, look: {}, running: "", installed: null,
     newest: {version: "1.2.0"}, update: null, last_played: null, next: {action, can: action !== "none", missing: [], input: {}},
-    can: {[action]: true}, files: [], problem: null, settings: [], links: [], unseen_notes: false, ...more});
+    can: {[action]: true}, files: [], problem: null, unseen_notes: false, ...more});
   const state = {
-    launcher: {name: "Example launcher", title: "EXAMPLE", version: "1.0.0", system: "windows", online: true,
+    launcher: {name: "Example launcher", title: "EXAMPLE", version: "1.0.0", platform: "windows", online: true,
                checking: false, update: null, data_folders: [], front: true,
                quiet: false},
     input: {using: "keys", hints: {press: "Enter", back: "Esc", more: "F1", extra: "F2", tab_left: "", tab_right: ""}},
@@ -22,8 +22,8 @@ if (!window.launcher) {
            year: 2013, installed: {version: "1.2.0"},
            next: {action: "files_open", can: true, missing: ["its game files"], input: {}}}),
       game("four", "Fourth Game", "SERIES B", "coming", "none", {can: {}})]};
-  const say = (kind, code, words, values = {}) =>
-    (state.messages = [...state.messages, {id: Date.now(), kind, code, values, words}].slice(-5));
+  const say = (kind, code, words) =>
+    (state.messages = [...state.messages, {id: Date.now(), kind, code, words}].slice(-5));
 
   // The base's question box: in a launcher a view of its own over the page, which only sees state.asking.
   document.head.insertAdjacentHTML("beforeend", `<style>@layer base {
@@ -57,14 +57,13 @@ if (!window.launcher) {
   const working = () => state.jobs.find(j => j.status === "working");
   const work = (kind, g, title, done) => {
     const job = {id: `j${++jobs}`, kind, game: g.key, status: "working", title, words: "starting...", code: "starting",
-                 values: {}, fraction: null, bytes_done: null, bytes_all: 60e6, bytes_a_second: null, seconds_left: null,
+                 fraction: null,
                  can_cancel: true, background: false, error: null};
     state.jobs = [...state.jobs, job];
     const timer = setInterval(() => {
       if (job.status === "canceled") say("info", "canceled", `${title} was canceled. Nothing changed.`);
-      else if ((job.fraction = (job.fraction || 0) + 0.02) < 1) Object.assign(job, {code: "downloading", bytes_done: job.fraction * 60e6,
-        bytes_a_second: 12e6, seconds_left: Math.ceil((1 - job.fraction) * 5), words: `${Math.round(job.fraction * 60)} of 60 MB`});
-      else job.status = "done", done(), say("good", "game_ready", `${g.name} is ready.`, {name: g.name});
+      else if ((job.fraction = (job.fraction || 0) + 0.02) < 1) Object.assign(job, {words: `${Math.round(job.fraction * 60)} of 60 MB`});
+      else job.status = "done", done(), say("good", "game_ready", `${g.name} is ready.`);
       if (job.status !== "working") clearInterval(timer);
       tell("change", ["jobs", "games", "messages"]);
     }, 100);
@@ -73,8 +72,8 @@ if (!window.launcher) {
   const no = {ok: false, error: {code: "declined", values: {}, words: "", next: []}};
   const actions = {
     store_set: ({key, value}) => void (state.store = {...state.store, [key]: value}),
-    play: ({game: g}) => { g.running = "running", say("info", "game_running", `${g.name} is running.`, {name: g.name});
-      setTimeout(() => { g.running = "", say("good", "game_closed", `${g.name} closed.`, {name: g.name}), tell("change", ["games", "messages"]); }, 3000); },
+    play: ({game: g}) => { g.running = "running", say("info", "game_running", `${g.name} is running.`);
+      setTimeout(() => { g.running = "", say("good", "game_closed", `${g.name} closed.`), tell("change", ["games", "messages"]); }, 3000); },
     install: async ({game: g}) => await question({id: "where", title: `DOWNLOAD ${g.name.toUpperCase()}?`, start_on: "yes", back: "no",
         lines: ["Into C:/Games/Example."], choices: [{id: "yes", words: "DOWNLOAD"}, {id: "no", words: "BACK"}]}) === "yes"
       ? work("install", g, `Installing ${g.name}`, () => { g.installed = g.newest, g.status = "ready", g.next.action = "play", g.can = {play: true}; }) : no,

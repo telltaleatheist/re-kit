@@ -286,7 +286,7 @@ again from it alone. That showed what was missing here; the changes are listed a
 launcher.state = {
   launcher: {
     name: "BattleTech launcher", title: "BATTLETECH", version: "2.7.0",
-    system: "windows",              // windows | mac | linux
+    platform: "windows",            // windows | mac | linux: the computer it runs on
     online: true,                   // null: not known yet
     checking: false,                // newest versions being asked for
     update?: {version: "2.7.1", status: "available"},  // available | downloading | restart (in place at the next start)
@@ -315,13 +315,13 @@ there only because a listed game needs one, or its page is open.
   key: "mw3", name: "MechWarrior 3", description: "Lead a lance of BattleMechs ...",
   title: "MECHWARRIOR 3", heading: "MECHWARRIOR 3",   // on a cover or banner; at the top of the game's own screens
   listed: true,
-  system: {key: "windows", name: "Windows"}, year: 1999, series: "MECHWARRIOR", tags: [],
+  system?: {key: "windows", name: "Windows"}, year?: 1999, series: "MECHWARRIOR",   // what it was made for, and when
   featured?: "new",                 // new | featured
   art: {cover: "launcher://art/mw3/cover", scene: "launcher://art/mw3/scene"},   // small, large; either may be null
-  look: {},                         // the family's own data for its pages, from the catalog, unread by the C++
+  look: {},                         // the family's own data for its pages, from the games list, unread by the C++
   status: "ready",                  // one of the seven below
   running: "",                      // "" | "starting" | "running"
-  installed?: {version: "1.13.0", from: "launcher", folder: "...", bytes: 61000000},
+  installed?: {version: "1.13.0", from: "launcher", folder: "..."},
                                     // from: launcher | linked | package (came with the launcher)
   delisted: false,                  // no longer in the games list: it plays, and nothing newer comes
   linked_too: false,                // another copy is linked beside the launcher's own
@@ -333,7 +333,6 @@ there only because a listed game needs one, or its page is open.
   next: {action: "play", input: {}, can: true, missing: []},   // the one thing to offer first; can: as below
   can: {play: true, update: false, uninstall: "Close the game first."},
   files: [FileSet], problem?: Error,
-  settings: [], links: [{name: "issues", words: "Report a problem"}],
   unseen_notes: false               // updated since the player last read WHAT'S NEW
 }
 ```
@@ -358,7 +357,10 @@ running and have an update at once.
 - **`can`** has a value for each of a game's actions: `true`, `false` (doesn't apply; hide it) or a sentence (show it
   dim, with this as the reason).
 - **`system.key`** is what a page branches on, `system.name` what it shows. **`series`** is words to show or sort by (a
-  cover's line). There is no group beside it: `tags` holds any other the catalog gives.
+  cover's line).
+- **`system`, `year` and `look`** are optional fields of a game in the family's games list, by the same names (BT-277). A list
+  without them leaves them null, null and `{}`. `system` needs its `key` and its `name`, `year` is four digits. A wrong one is
+  left out alone, and the log says why.
 - **`look`** is passed on unread: at most 4 KB for a game, else it is left out and the log says so. Only a
   page of the same family knows what is in it. It is data: a page never puts it in as HTML or code.
 - **Pictures** arrive exactly as the catalog has them. Scaling is the page's: whole steps for pixel art, say. A page may
@@ -368,7 +370,6 @@ running and have an update at once.
 FileSet = {game: "mw3", name: "MECHWARRIOR 3", own: true,   // own: this game's; else a needed game's
   status: "missing",                // linked | missing | downloaded | unknown | with_game (comes with the install)
   words: "Missing. Locate your own copy.", folder?: "...", from?: "the Internet Archive",
-  in_place: false,                  // true: the player's own file or folder, used where it is and never copied
   version: "1.2", lacks: ["music"], // plays without these
   download?: {bytes: 625000000, from: "the Internet Archive"}}
 
@@ -377,15 +378,18 @@ Job = {id: "j7", kind: "install", game?: "mw3", group?: "g2",
   from?: "1.12.0", to?: "1.13.0",   // the versions of an install or an update
   title: "Installing MechWarrior 3", words: "287 of 668 MB · 4.1 MB/s · about 2 min left",
   part: "the original game files", fraction?: 0.43,   // null: not known
-  code: "downloading", values: {},  // the step, for a page's own words (2.9)
-  warnings?: ["Music track 3 is a WMA file, ..."],   // done, but something was left out: whole sentences, not in words
-  bytes_done?: 287000000, bytes_all?: 668000000, bytes_a_second?: 4100000, seconds_left?: 93,
+  code: "background",               // for a page's own words (2.9); often ""
   background: false, can_cancel: true, error?: Error}
-// kind: install update uninstall files_download files_look files_search files_install files_add file_check repair
+// kind: install update uninstall files_download files_look files_install files_add file_check
 //       movies_convert data_move data_remove_old launcher_update
 
-Group = {id: "g2", words: "Downloading MechWarrior 3", part: "287 of 668 MB", fraction?: 0.43, can_cancel: true}
-// all that one press started: its jobs name it, and it has the one line and the one bar
+Group = {id: "g2", words: "MechWarrior 3: 287 of 668 MB · 4.1 MB/s · about 2 min left",
+  part: "the original game files from the Internet Archive (625 MB)", fraction?: 0.36,
+  bytes_done?: 287000000, bytes_all?: 668000000, bytes_a_second?: 4100000, seconds_left?: 93, can_cancel: true}
+// all that one press started: its jobs name it, and it has the one line and the one bar. The numbers are that line's:
+// bytes_* null while a size isn't known; bytes_all can change on the way (files the player has already, or a small update
+// that turns out to need the whole package); bytes_a_second and seconds_left null too before the speed is known, while the
+// server says nothing, and past the download
 
 Finder = {game: "mw3", words: "MechWarrior 3 needs your own copy of the game. Show us your disc, ...",
   pick_words: "a disc image, a download, or Mech3.exe",
@@ -394,7 +398,7 @@ Finder = {game: "mw3", words: "MechWarrior 3 needs your own copy of the game. Sh
   in_use?: "Using MechWarrior 3 1.2 at C:/MW3. No music.",
   keeps_data: true,                 // its saves are in a data folder of the launcher's (data_folders)
   searching: false, searched: true,
-  found: [{id: "c1", name: "Mech3", words: "MechWarrior 3 1.2", folder: "D:/", in_use: true, in_place: false,
+  found: [{id: "c1", name: "Mech3", words: "MechWarrior 3 1.2", version: "1.2", folder: "D:/", in_use: true,
            lacks: ["music"]}],      // name: the file's or folder's own
   refused?: Error,                  // why the last pick was no good
   can_add: ["music"], can_download: true, takes_folder: true,  // takes_folder false: PICK A FILE alone
@@ -408,20 +412,20 @@ Controls = {game: "chr", devices: [{id: "d0", name: "Keyboard", status: "usual",
 
 Setting = {key: "update_games", name: "Update games automatically", words: "Downloaded in the background, ...",
   brief: "...",                     // the same in a few words, for a narrow row
-  kind: "switch", value: true, default: true, choices: []}   // switch | choice | number (with min, max) | folder
+  kind: "switch", value: true, default: true}   // switch is the only one yet; a page leaves out a kind it doesn't know
 
 BannerItem = {id: "mcg-out", title: "MechCommander Gold is out", words: "One line.",
   art: {wide: "launcher://art/banner/..."},                  // by the list's own names for them; one that isn't here, or isn't the list's, is left out
-  link?: "web", hidden: false}       // link: for open_link; null: it has none. One past its last day isn't here
+  link?: "web", hidden: false}                               // link: for open_link; null: it has none. One past its last day isn't here
 
-Message = {id: 41, kind: "good", code: "game_closed", values: {name: "MechWarrior 3"},
-  words: "MechWarrior 3 closed.", game?: "mw3"}              // good | info | bad; the last five
+Message = {id: 41, kind: "good", code: "", words: "MechWarrior 3 closed."}   // good | info | bad; the last five
 
 Error = {code: "damaged", values: {}, words: "The download arrived damaged, so nothing was installed. Try again.",
   next: ["install"]}                // actions worth offering, may be empty
 ```
 
-Finished jobs stay in the list until the page closes them or ten newer ones have ended, so a result can't be missed.
+A job leaves the list when it ends, and a message says how it went. Only the rows of UPDATE ALL stay, until its box is
+closed, and an update that came by itself (below).
 
 **Updates by themselves** (BT-266). With the two switches on there is no UPDATE button, unless the player is needed. Then
 `jobs` has at most one job with `background: true` for each game (`b.mw3`) and one for the launcher (`b.launcher`, no
@@ -474,11 +478,6 @@ background update that `failed`.
 - A game's original files are looked at the same way, with the smallest source. The game is installed by then, so the message
   says that first.
 
-**Not there yet.** These are in the interface so pages can be written for them, and are empty until their own work is
-done: `system`, `year`, `look` and `links` (new, optional catalog fields); `in_place` for a file set (a
-new field in the games' contract, DESIGN.md); a game's `settings` (today only the game's own window, `configure`; a game
-would have to list them through the contract); `can.repair`.
-
 **The banner's items** (BT-247) come from the signed list's `launcher.banner`, beside `latest` and `pages`: `key`, `title`,
 and if wanted `words`, `link` (https), `until` (the last day, YYYY-MM-DD) and `pictures` (each `name`, `file` and `sha256`; a PNG
 in `art/` beside the list, as the games' art). At most eight, in the list's order. A bad item is left out alone and the log
@@ -486,20 +485,23 @@ says why. The list built into a launcher has none, as nothing has signed it. The
 What the player put away with `banner_hide` stays in the state with `hidden: true`, kept in `banner-hidden.txt` in the data
 folder by the item's `key`: an item that should be seen again gets another key.
 
-**A job's `warnings`** (BT-244) are the served setup's (`SetupMessage::warnings`; `words` is then its `summary_alone`).
-The page only shows them, with the finished job, and the `play` action that had to set the game up first ends there,
-so the player reads them before pressing PLAY again. The step that fills the jobs (7) fills them.
-
 **What writing it out changed (BT-195).** `groups` is new: one press can start several jobs, with one line and one bar for
 all. `data_folders` replaces `data_folder` and `data_movable`: Pirate's Moon has its own. New on a game are `title`,
 `heading`, `listed`, `linked_too` and `next.can` (for `next.words`, which nothing needed). New elsewhere are a job's
 `from`, `to`, `skipped` and `movies_convert`, a setting's `brief`, a controller's three statuses, `setting_up`'s
 `layout` and `stop`, and a line under a question's choice (`more`, 2.4).
 
-**Filled by a later step** of [plan-launcher-core.md](plan-launcher-core.md), and empty or null until then: `input` (null until
-the window says it: `App::input`, BT-187); `installed.bytes` (8); a job's bytes, speed and time left, and jobs
-that have ended (7), but for the rows of UPDATE ALL; the `code` and `values` of a sentence that hasn't moved to the table
-yet, a message's most of all (`code` is then empty and `words` is there).
+**What a page may rely on** (BT-277). Everything above is filled, or null when the launcher doesn't know it. A field that
+was never filled is not promised: it comes when something real is there, and a page that asks for one must cope without it.
+So these were taken out before 3.0.0: a game's `tags`, `links` and `settings` and its size on the disk; `in_place`; a job's
+`values`, `warnings` and byte numbers (the last are the group's now); a message's `values` and `game`; a setting's `choices`;
+`repair`; the events `game_started`, `game_ended`, `job_ended` and `front`, all of which the state says.
+
+- **An id means nothing.** A job's, a group's, a found copy's, a controller's or a message's is only for naming it in an
+  action while it is there. A page reads nothing out of one and doesn't keep it.
+- **`code` may be empty,** or one the page doesn't know. It then shows `words`, which are always there where the player needs
+  to be told something.
+- **A `kind` or `status` the page doesn't know** is left out or shown with its `words`. New ones will come.
 
 ### 2.3 What a page can ask for
 
@@ -515,7 +517,6 @@ so a page that only draws the state still shows it.
 | `update` | game | | `no_release`. The game runs: no error, done once it closes, `{ok: true, held: true}` |
 | `update_all` | games (keys), launcher (yes or no) | | |
 | `uninstall` | game | `uninstall`, always | `running`, `no_uninstaller` |
-| `repair` | game | `repair` | `offline`, `running` |
 | `cancel` | job, or group | | `too_late` |
 | `job_close` | job | | |
 | `install_file` | game | the file window, `unchecked_file`, `where` | `not_this_game`, `damaged`, `busy` |
@@ -530,7 +531,7 @@ so a page that only draws the state still shows it.
 | `files_add` | kind | the file window | |
 | `files_download` | game | `where` | `offline` |
 | `notes_get` | game | | `offline`. Answers `{notes: [{version, installed, lines: [{kind, text}]}], credit, words}` and marks them read. `words`: said when there are none |
-| `setting_set`, `setting_reset` | key, value, game? | the file window for a `folder`: no value is taken | `bad_input` |
+| `setting_set`, `setting_reset` | key, value | | `bad_input` |
 | `controls_open`, `controls_start`, `controls_cancel`, `controls_close` | game; device | | `controls_open` (also while the game runs, so its controllers can be looked at): `too_old` (its program has no setup to give), `busy` (its update is being put in place), `no_answer`, `failed`. `controls_start`: `running` (the game reads the file as it starts), `busy` (one is being set up), `bad_input` (no such device) |
 | `data_move` | to ("pick" or "usual"), game? (Pirate's Moon, which has a data folder of its own; left out: the launcher's, with MechWarrior 3's) | the file window, `move_data`, then `remove_old_data` | `running` (a game that writes there), `disk_full`, `busy`, `busy_elsewhere` (another launcher is open), `bad_input` (the folder can't be used: the words say why) |
 | `check_updates` | | | `offline` |
@@ -550,7 +551,7 @@ moment it is given the game, just before its files go in, until it has ended. Wh
 game to close, both work. `no_release`: nothing newer than the copy here, or no release at all.
 
 **A page always gets an answer** (BT-214), so it never has to stop waiting by itself. An action this launcher doesn't have,
-though the interface names it (`repair`, until its state is there), gives `unknown_action`; one that was started and forgotten gives `failed`.
+though a newer one has it, gives `unknown_action`; one that was started and forgotten gives `failed`.
 
 **A link needs a press** (BT-247). `open_link` works for five seconds after a click, a key or a button of the controller, once
 for each. The page's own `click()` is none. It is refused as `no_press` else, and the browser isn't opened. The base's
@@ -630,7 +631,7 @@ Not the system's message box: a controller can't work it, and it looks foreign i
 there, or catalog text let in as HTML, would be enough to delete a game. Harmless questions go this way too, so there is
 one way to ask, and every launcher has them all from the start.
 
-The questions: `needs`, `where`, `unchecked_file`, `use_files`, `no_music`, `before_play`, `uninstall`, `repair`,
+The questions: `needs`, `where`, `unchecked_file`, `use_files`, `no_music`, `before_play`, `uninstall`,
 `move_data`, `remove_old_data`, `quit`. Vulkan's help (question 4) becomes the error `graphics`: its words name the
 packages, and pressing PLAY again is the TRY AGAIN.
 
@@ -645,9 +646,6 @@ packages, and pressing PLAY again is the TRY AGAIN.
 | `tab` | -1 or 1: LB, RB, Ctrl+Page Up, Ctrl+Page Down |
 | `more`, `extra` | X or Y on the controller, F1 or F2 on the keys. For a page's own use: a game's details, a filter |
 | `move`, `press` | Before the base moves the focus (`up`, `down`, `left`, `right`) or presses. A handler that returns true has done it itself, and the base leaves it (2.7) |
-| `game_started`, `game_ended` | The game. `launcher.quiet` says the same as state |
-| `job_ended` | The job |
-| `front` | The window came to the front or left it |
 
 ### 2.6 Several things at once
 
@@ -726,8 +724,8 @@ C++ reads is in it, so a broken store can cost a page's choices, never a game. T
 | Errors and reasons, progress, questions, messages, what a game needs, a file set's state | Labels on buttons, headings, tabs, empty states, layout |
 | From the signed catalog: names, descriptions, notes, banner items | How any of it is cut, colored or left out |
 
-A page branches on `code` and `status`, never on words. **Beside each sentence are its code and its values** (`Error`,
-`Message`, `Job`, a question's lines): `{code: "disk_full", values: {needed: 668000000, folder: "D:/"}}`. In the C++ the
+A page branches on `code` and `status`, never on words. **An `Error` has its code and its values beside its
+sentence**: `{code: "disk_full", values: {needed: 668000000, folder: "D:/"}}`; a `Job` and a `Message` a code alone, often empty (2.2). In the C++ the
 sentences sit in one table, by code, with places for the values, and nothing builds a sentence elsewhere. English only
 for now; another language would be a second table. One gap: what a game's own program says (why a pick was refused, what
 it needs) comes as a finished sentence, code `game_says`. The contract would have to send codes for that.
@@ -899,7 +897,7 @@ All of it is in, from both rounds of comments on the story. Where it came out di
 - *Failed* and *running* sit beside a game's status rather than being one. *Try again* is the same action again; an
   error's `next` names it. The game picked last is in the page's store.
 - *A file used where it is* mostly exists: a game's `--look` already answers `in_place`, and the launcher then copies
-  nothing and asks nothing. New is the same word in a game's status, and the kit letting a single file count.
+  nothing and asks nothing. The same word in a game's status, and the kit letting a single file count, are still to come.
 - *Reduce motion* needs nothing from the C++ (2.7).
 - *Full screen* has one trap: on the Mac a full-screen launcher made macOS turn on Game Mode, and the file window then
   took 7 to 12 seconds, so today's launcher never is, and pages can't ask for it.
@@ -907,8 +905,8 @@ All of it is in, from both rounds of comments on the story. Where it came out di
 The page decides alone: sorting, filters, favorites, hidden games, the picked game, the banner's timing, its buttons'
 words, UPDATE ALL's box.
 
-Named now but needing work outside the core: `system`, `year`, `look` and links (catalog), `in_place` in a
-status (contract), repair, and each game's own settings as a list.
+Not promised to pages until they are there (2.2): links (games list), `in_place` in a status (contract), repair, and each
+game's own settings as a list.
 
 ## 3. Pages updated on their own (plan, BT-258)
 

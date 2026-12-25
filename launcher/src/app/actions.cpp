@@ -299,7 +299,6 @@ struct App::Actions {
   }
 
   static const settings::Key* setting_of(Call& c) {
-    if (c.game >= 0) return nullptr;  // no game's yet
     for (const settings_list::Row& r : settings_list::rows())
       for (const settings::Key& k : settings::keys())
         if (k.id == r.id && c.text("key") == k.name) return &k;
@@ -425,7 +424,7 @@ struct App::Actions {
 
 const App::Actions::Known App::Actions::kAll[] = {
     {"play", kAsks, play}, {"install", kAsks, install}, {"update", kAsks, update}, {"update_all", kAsks, update_all}, {"uninstall", kAsks, uninstall},
-    {"repair", kAlong, nullptr}, {"cancel", kAlong, cancel}, {"job_close", kAlong, job_close}, {"install_file", kAsks, install_file}, {"locate", kAsks, locate},
+    {"cancel", kAlong, cancel}, {"job_close", kAlong, job_close}, {"install_file", kAsks, install_file}, {"locate", kAsks, locate},
     {"unlink", kAsks, unlink}, {"open_folder", kAlong, open_folder}, {"configure", kAsks, configure}, {"files_open", kAsks, files_open},
     {"files_close", kAsks, files_close}, {"files_search", kAsks, files_search}, {"files_pick", kAsks, files_pick}, {"files_use", kAsks, files_use},
     {"files_add", kAsks, files_add}, {"files_download", kAsks, files_download}, {"notes_get", kAlong, notes_get}, {"setting_set", kAlong, setting_set},

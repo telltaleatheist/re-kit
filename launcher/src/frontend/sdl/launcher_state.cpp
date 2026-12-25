@@ -74,7 +74,7 @@ std::string json(const Error& e) {
 }
 std::string json(const FileSet& f) {
   return json_object({{"game", t(f.game)}, {"name", t(f.name)}, {"own", b(f.own)}, {"status", t(f.status)}, {"words", t(f.words)},
-                      {"folder", t(f.folder)}, {"from", t(f.from)}, {"in_place", b(f.in_place)}, {"version", t(f.version)},
+                      {"folder", t(f.folder)}, {"from", t(f.from)}, {"version", t(f.version)},
                       {"lacks", texts(f.lacks)}, {"download", maybe(f.download, [](const FileSet::Download& d) {
                          return json_object({{"bytes", n(d.bytes)}, {"from", t(d.from)}});
                        })}});
@@ -84,10 +84,10 @@ std::string json(const Game& g) {
   for (const Can& c : g.can) can.push_back({c.action, c.can ? "true" : c.why.empty() ? "false" : t(c.why)});
   return json_object({
       {"key", t(g.key)}, {"name", t(g.name)}, {"title", t(g.title)}, {"heading", t(g.heading)}, {"description", t(g.description)},
-      {"system", kNull}, {"year", kNull}, {"series", t(g.series)}, {"tags", "[]"}, {"listed", b(g.listed)}, {"featured", t(g.featured)},
-      {"art", json_object({{"cover", t(g.cover)}, {"scene", t(g.scene)}})}, {"look", "{}"}, {"status", t(g.status)}, {"running", t(g.running)},
+      {"system", g.system_key.empty() ? kNull : json_object({{"key", t(g.system_key)}, {"name", t(g.system_name)}})}, {"year", g.year ? n(g.year) : kNull}, {"series", t(g.series)}, {"listed", b(g.listed)}, {"featured", t(g.featured)},
+      {"art", json_object({{"cover", t(g.cover)}, {"scene", t(g.scene)}})}, {"look", g.look.empty() ? "{}" : g.look}, {"status", t(g.status)}, {"running", t(g.running)},
       {"installed", maybe(g.installed, [](const Game::Installed& i) {
-         return json_object({{"version", t(i.version)}, {"from", t(i.from)}, {"folder", t(i.folder)}, {"bytes", kNull}});
+         return json_object({{"version", t(i.version)}, {"from", t(i.from)}, {"folder", t(i.folder)}});
        })},
       {"delisted", b(g.delisted)}, {"linked_too", b(g.linked_too)},
       {"newest", maybe(g.newest, [](const Game::Newest& v) { return json_object({{"version", t(v.version)}, {"download_bytes", n(v.bytes)}}); })},
@@ -96,12 +96,11 @@ std::string json(const Game& g) {
       {"next", json_object({{"action", t(g.next.action)}, {"input", values(g.next.input)},
                            {"can", g.next.can ? "true" : g.next.why.empty() ? "false" : t(g.next.why)}, {"missing", texts(g.next.missing)}})},
       {"can", json_object(can)}, {"files", all(g.files, [](const FileSet& f) { return json(f); })},
-      {"problem", maybe(g.problem, [](const Error& e) { return json(e); })}, {"settings", "[]"}, {"links", "[]"}, {"unseen_notes", b(g.unseen_notes)}});
+      {"problem", maybe(g.problem, [](const Error& e) { return json(e); })}, {"unseen_notes", b(g.unseen_notes)}});
 }
 std::string json(const Job& j) {
   return json_object({{"id", t(j.id)}, {"kind", t(j.kind)}, {"game", t(j.game)}, {"group", t(j.group)}, {"status", t(j.status)}, {"title", t(j.title)},
-                      {"from", t(j.from)}, {"to", t(j.to)}, {"words", t(j.words)}, {"part", t(j.part)}, {"fraction", n(j.fraction)}, {"code", t(j.code)}, {"values", "{}"},
-                      {"bytes_done", n(j.bytes_done)}, {"bytes_all", n(j.bytes_all)}, {"bytes_a_second", kNull}, {"seconds_left", kNull},
+                      {"from", t(j.from)}, {"to", t(j.to)}, {"words", t(j.words)}, {"part", t(j.part)}, {"fraction", n(j.fraction)}, {"code", t(j.code)},
                       {"background", b(j.background)}, {"can_cancel", b(j.can_cancel)}, {"error", maybe(j.error, [](const Error& e) { return json(e); })}});
 }
 std::string json(const Finder& f) {
@@ -109,7 +108,7 @@ std::string json(const Finder& f) {
                       {"in_use", t(f.in_use)}, {"keeps_data", b(f.keeps_data)}, {"searching", b(f.searching)}, {"searched", b(f.searched)},
                       {"found", all(f.found, [](const Found& c) {
                          return json_object({{"id", t(c.id)}, {"name", t(c.name)}, {"words", t(c.words)}, {"version", t(c.version)}, {"folder", t(c.folder)},
-                                             {"in_use", b(c.in_use)}, {"in_place", b(c.in_place)}, {"lacks", texts(c.lacks)}});
+                                             {"in_use", b(c.in_use)}, {"lacks", texts(c.lacks)}});
                        })},
                       {"refused", maybe(f.refused, [](const Error& e) { return json(e); })}, {"can_add", texts(f.can_add)}, {"can_download", b(f.can_download)}, {"takes_folder", b(f.takes_folder)}, {"can_search", b(f.can_search)}});
 }
@@ -182,7 +181,7 @@ std::vector<std::pair<std::string, std::string>> parts(const State& s) {
                         {"passed", all(p.passed, [](const std::pair<int, std::string>& o) { return json_object({{"number", n(o.first)}, {"why", t(o.second)}}); })}});
   };
   const std::string launcher = json_object({
-      {"name", t(s.name)}, {"title", t(s.title)}, {"version", t(s.version)}, {"system", t(s.system)}, {"online", b(s.online)}, {"checking", b(s.checking)},
+      {"name", t(s.name)}, {"title", t(s.title)}, {"version", t(s.version)}, {"platform", t(s.platform)}, {"online", b(s.online)}, {"checking", b(s.checking)},
       {"update", maybe(s.update, update)}, {"pages", maybe(s.pages, pages)}, {"data_folders", all(s.data_folders, [](const State::DataFolder& d) {
          return json_object({{"game", t(d.game)}, {"folder", t(d.folder)}, {"movable", b(d.movable)}, {"elsewhere", b(d.elsewhere)}});
        })},
@@ -195,12 +194,13 @@ std::vector<std::pair<std::string, std::string>> parts(const State& s) {
       {"picking", b(s.picking)}, {"picking_what", s.picking_what.empty() ? kNull : t(s.picking_what)}, {"asking", b(s.asking)},
       {"games", all(s.games, [](const Game& g) { return json(g); })}, {"jobs", all(s.jobs, [](const Job& j) { return json(j); })},
       {"groups", all(s.groups, [](const Group& g) {
-         return json_object({{"id", t(g.id)}, {"words", t(g.words)}, {"part", t(g.part)}, {"fraction", n(g.fraction)}, {"can_cancel", b(g.can_cancel)}});
+         return json_object({{"id", t(g.id)}, {"words", t(g.words)}, {"part", t(g.part)}, {"fraction", n(g.fraction)}, {"bytes_done", n(g.bytes_done)}, {"bytes_all", n(g.bytes_all)},
+                             {"bytes_a_second", n(g.bytes_a_second)}, {"seconds_left", n(g.seconds_left)}, {"can_cancel", b(g.can_cancel)}});
        })},
       {"finder", maybe(s.finder, [](const Finder& f) { return json(f); })}, {"controls", maybe(s.controls, [](const Controls& c) { return json(c); })},
       {"settings", all(s.settings, [](const Setting& e) {
          return json_object({{"key", t(e.key)}, {"name", t(e.name)}, {"words", t(e.words)}, {"brief", t(e.brief)}, {"kind", t(std::string("switch"))},
-                             {"value", b(e.value)}, {"default", b(e.usual)}, {"choices", "[]"}});
+                             {"value", b(e.value)}, {"default", b(e.usual)}});
        })},
       {"banner", json_object({{"hidden", b(s.banner_hidden)}, {"items", all(s.banner, [](const BannerItem& i) {
          std::vector<std::pair<std::string, std::string>> art;
@@ -209,7 +209,7 @@ std::vector<std::pair<std::string, std::string>> parts(const State& s) {
                              {"link", i.link ? t(std::string(kBannerLink)) : kNull}, {"hidden", b(i.hidden)}});
        })}})},
       {"messages", all(s.messages, [](const Message& m) {
-         return json_object({{"id", n(m.id)}, {"kind", t(m.kind)}, {"code", t(m.code)}, {"values", "{}"}, {"words", t(m.words)}, {"game", kNull}});
+         return json_object({{"id", n(m.id)}, {"kind", t(m.kind)}, {"code", t(m.code)}, {"words", t(m.words)}});
        })},
       {"store", s.store}};
 }

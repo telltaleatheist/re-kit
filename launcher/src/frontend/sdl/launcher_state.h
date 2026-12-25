@@ -35,7 +35,6 @@ struct FileSet {
   std::string status = "missing";  // linked | missing | downloaded | unknown | with_game
   std::string words;
   Text folder, from, version;
-  bool in_place = false;
   std::vector<std::string> lacks;
   struct Download {
     double bytes = 0;
@@ -45,6 +44,8 @@ struct FileSet {
 };
 struct Game {
   std::string key, name, title, heading, description, series;
+  std::string system_key, system_name, look;  // the catalog's, for the family's pages; look is JSON, "" none
+  int year = 0;
   bool listed = true;  // false: here only because a listed one needs it, or its page is open
   Text featured;  // new | featured
   Text cover, scene;
@@ -87,7 +88,7 @@ struct Job {
   std::string status = "working";  // waiting | working | done | skipped | failed | canceled
   std::string title, words, part, code;
   Text from, to;  // the versions of an install or an update
-  Number fraction, bytes_done, bytes_all;
+  Number fraction;
   bool background = false, can_cancel = true;
   std::optional<Error> error;
 };
@@ -96,11 +97,12 @@ struct Job {
 struct Group {
   std::string id, words, part;
   Number fraction;
+  Number bytes_done, bytes_all, bytes_a_second, seconds_left;
   bool can_cancel = true;
 };
 struct Found {
   std::string id, name, words, version, folder;
-  bool in_use = false, in_place = false;
+  bool in_use = false;
   std::vector<std::string> lacks;
 };
 struct Finder {
@@ -150,7 +152,7 @@ struct Input {
   std::string press, back, more, extra, tab_left, tab_right;
 };
 struct State {
-  std::string name, title, version, system;
+  std::string name, title, version, platform;
   std::optional<bool> online;
   bool checking = false;
   std::optional<Game::Update> update;  // the launcher's own

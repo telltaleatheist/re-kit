@@ -257,10 +257,9 @@ TEST(app_every_action_answers) {
   const std::regex one("\\{\"([a-z_]+)\", \"([^\"]*)\"\\}");
   std::vector<std::pair<std::string, std::string>> names;
   for (std::sregex_iterator i(table.begin(), table.end(), one), end; i != end; ++i) names.push_back({(*i)[1], (*i)[2]});
-  EXPECT(names.size() == 35);
+  EXPECT(names.size() == 34);
   for (const auto& [name, takes] : names) {
-    const bool later = name == "repair";
-    const std::string bad = later ? "unknown_action" : "bad_input";
+    const std::string bad = "bad_input";
     SAID(w.act(name, "{\"surprise\": 1}"), bad);
     SAID(w.act(name, "[]"), bad), SAID(w.act(name, "{"), bad), SAID(w.act(name, ""), bad);
     if (has(takes, "game:s") && name != "open_folder") SAID(w.act(name, name == "files_close" ? "{\"game\": 3}" : "{\"game\": \"nobody\"}"), bad);
@@ -270,6 +269,30 @@ TEST(app_every_action_answers) {
   EXPECT(w.desk->fill().messages.empty());  // a page's mistakes are not the player's to read
   EXPECT(!w.desk->answer("quit", "yes"));   // no such question open
   EXPECT(SDL_WasInit(SDL_INIT_VIDEO) == 0);
+}
+
+// What the games list gives a game for its pages, in the state as they get it (BT-277); and nothing in it is never filled.
+TEST(app_gives_pages_what_the_list_says) {
+  World w("for_pages");
+  w.start();
+  const std::string all = state::to_json(w.desk->fill());
+  Json v;
+  rekit::detail::Reader r(all);
+  EXPECT(r.value(&v) && r.end());
+  const auto game = [&](const char* key) -> const Json& {
+    static const Json none;
+    for (const Json& g : v.at("games")->items)
+      if (g.at("key")->s == key) return g;
+    return none;
+  };
+  const Json &kite = game("kite"), &lark = game("lark");
+  EXPECT(kite.at("system") && kite.at("system")->at("key")->s == "3ds" && kite.at("system")->at("name")->s == "Nintendo 3DS");
+  EXPECT(kite.at("year")->s == "2013" && rekit::detail::text_of(*kite.at("look")) == "{\"color\": \"#a03020\", \"shapes\": [[\"hill\", 0.25, -3, true], [\"\xc3\xbc" "ber \\\"kite\\\"\", null]]}");
+  EXPECT(lark.at("system")->type == Json::kNull && lark.at("year")->type == Json::kNull && rekit::detail::text_of(*lark.at("look")) == "{}");
+  const std::string on = v.at("launcher")->at("platform")->s;
+  EXPECT((on == "windows" || on == "mac" || on == "linux") && !v.at("launcher")->at("system"));
+  for (const char* gone : {"tags", "links", "settings"}) EXPECT(!kite.at(gone));
+  EXPECT(!kite.at("can")->at("repair"));
 }
 
 TEST(app_play) {

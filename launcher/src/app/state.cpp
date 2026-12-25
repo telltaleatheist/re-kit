@@ -5,6 +5,8 @@
 
 #include "app/parts.h"
 
+#include <cmath>
+
 #ifndef REKIT_LAUNCHER_VERSION
 #define REKIT_LAUNCHER_VERSION ""
 #endif
@@ -22,6 +24,7 @@ state::Game App::fill_game(int i, const std::string& featured) {
   const GC& check = checks_[i];
   state::Game g;
   g.key = e.key, g.name = e.name, g.title = e.title, g.heading = e.heading, g.description = e.description, g.series = series_of(e);
+  g.system_key = e.system_key, g.system_name = e.system_name, g.year = e.year, g.look = e.look;
   if (e.key == featured) g.featured = featured_new(featured) ? "new" : "featured";
   if (!e.cover.empty()) g.cover = "launcher://art/" + e.key + "/cover";
   if (!e.banner.empty()) g.scene = "launcher://art/" + e.key + "/scene";
@@ -122,7 +125,7 @@ std::vector<state::Can> App::offers(int i, const state::Game& g, const std::stri
   std::vector<state::Can> out;
   const std::optional<core::Refused> other = jobs_.elsewhere(i);  // nothing of it here while another launcher is at it
   const auto offer = [&](const char* action, bool applies, std::string code = {}, std::string words = {}) {
-    static const std::set<std::string> kStill{"open_folder", "repair", "notes_get", "controls_open"};
+    static const std::set<std::string> kStill{"open_folder", "notes_get", "controls_open"};
     if (other && code.empty() && !kStill.count(action)) code = other->code, words = other->words;
     out.push_back({action, applies && code.empty(), !applies || code.empty() ? std::string() : !words.empty() ? words : state::sentence(code, name), applies ? code : std::string()});
   };
@@ -147,7 +150,7 @@ std::vector<state::Can> App::offers(int i, const state::Game& g, const std::stri
   offer("files_open", can_open_files(i), held);
   offer("files_download", files_row(i, true).can_download || (!original_failed_[i].empty() && can_fetch_original(i)), held);
   offer("configure", cfg_offered(i), held), offer("controls_open", ctl_offered(i), screen_ == kWorking ? "busy" : "");  // while it runs too: only controls_start waits
-  offer("open_folder", here), offer("repair", false), offer("notes_get", true);
+  offer("open_folder", here), offer("notes_get", true);
   return out;
 }
 
@@ -158,7 +161,11 @@ void App::fill_jobs(state::State* s) {
   const std::string press = "g" + std::to_string(job_count_);
   if (job_) {
     const job::View v = job_->view(static_cast<double>(SDL_GetTicks()) / 1000.0);
-    s->groups.push_back({press, v.line, v.part, std::clamp(v.fraction, 0.0, 1.0), can_cancel()});
+    state::Group g{press, v.line, v.part, std::clamp(v.fraction, 0.0, 1.0)};
+    g.can_cancel = can_cancel();
+    if (v.bytes_all) g.bytes_done = static_cast<double>(v.bytes_done), g.bytes_all = static_cast<double>(v.bytes_all);
+    if (v.rate > 0) g.bytes_a_second = std::round(v.rate), g.seconds_left = std::ceil(v.seconds_left);
+    s->groups.push_back(std::move(g));
   }
   for (size_t k = 0; rows && k < upd_rows_.size(); ++k) {
     const UpdateRow& r = upd_rows_[k];
@@ -270,8 +277,8 @@ std::optional<state::Finder> App::fill_finder() {
   if (screen_ == kCopies)
     for (const Copy& c : finder_.copies())
       f.found.push_back({"c" + std::to_string(f.found.size() + 1), fs::path(c.path).filename().string(), (files_pm_ ? "Pirate's Moon " : "MechWarrior 3 ") + c.version,
-                         c.version, c.path, c.in_use, false, c.missing});
-  if (offered) f.found.push_back({"c1", offered->name, offered->words, "", "", false, false, {}});
+                         c.version, c.path, c.in_use, c.missing});
+  if (offered) f.found.push_back({"c1", offered->name, offered->words, "", "", false, {}});
   if (screen_ == kSetupScreen && !status_good_ && !status_.empty()) f.refused = state::Error{"", {}, status_, {}};
   if (kit_files() < 0 && files_pm_ && !pm_dir_.empty()) {
     if (pm_lacks_music_) f.can_add.push_back("music");
@@ -370,11 +377,11 @@ state::State App::fill() {
   const sdlfe::family::Family& family = sdlfe::family::get();
   s.name = family.launcher, s.title = family.title, s.version = own_version();
 #if defined(_WIN32)
-  s.system = "windows";
+  s.platform = "windows";
 #elif defined(__APPLE__)
-  s.system = "mac";
+  s.platform = "mac";
 #else
-  s.system = "linux";
+  s.platform = "linux";
 #endif
   for (const GC& c : checks_)
     if (!c.from_catalog && (c.kind == GC::kNewer || c.kind == GC::kUpToDate || c.kind == GC::kNoRelease)) s.online = true;

@@ -1,5 +1,5 @@
 {
-  "launcher": {"name":"Example launcher","title":"EXAMPLE","version":"1.0.0","system":"windows","online":true,"checking":false,"update":null,"data_folders":[],"front":true,"quiet":false},
+  "launcher": {"name":"Example launcher","title":"EXAMPLE","version":"1.0.0","platform":"windows","online":true,"checking":false,"update":null,"data_folders":[],"front":true,"quiet":false},
   "input": {"using":"keys","hints":{"press":"Enter","back":"Esc","more":"F1","extra":"F2","tab_left":"","tab_right":""}},
   "picking": false,
   "asking": false,
@@ -14,27 +14,27 @@
   "games": [
     {"key": "one", "name": "First Game", "series": "SERIES A", "status": "ready", "title": "FIRST GAME", "heading": "FIRST GAME",
      "listed": true, "linked_too": false, "description": "First Game, one sentence about it.", "system": {"key":"windows","name":"Windows"},
-     "year": 1999, "tags": [], "featured": "new", "art": {"cover":null,"scene":null}, "look": {"color":"#4f8fc0"},
+     "year": 1999, "featured": "new", "art": {"cover":null,"scene":null}, "look": {"color":"#4f8fc0"},
      "running": "", "installed": {"version":"1.1.0"}, "newest": {"version":"1.2.0"}, "update": {"version":"1.2.0","held":false,"download_bytes":43000000},
      "last_played": "2026-12-20", "next": {"action":"play","can":true,"missing":[],"input":{}}, "can": {"play":true},
-     "files": [], "problem": null, "settings": [], "links": [], "unseen_notes": false},
+     "files": [], "problem": null, "unseen_notes": false},
     {"key": "two", "name": "Second Game", "series": "SERIES A", "status": "available", "title": "SECOND GAME",
      "heading": "SECOND GAME", "listed": true, "linked_too": false, "description": "Second Game, one sentence about it.",
-     "system": {"key":"windows","name":"Windows"}, "year": 1999, "tags": [], "featured": null, "art": {"cover":null,"scene":null},
+     "system": {"key":"windows","name":"Windows"}, "year": 1999, "featured": null, "art": {"cover":null,"scene":null},
      "look": {}, "running": "", "installed": null, "newest": {"version":"1.2.0"}, "update": null, "last_played": null,
      "next": {"action":"install","can":true,"missing":[],"input":{}}, "can": {"install":true}, "files": [],
-     "problem": null, "settings": [], "links": [], "unseen_notes": false},
+     "problem": null, "unseen_notes": false},
     {"key": "three", "name": "Third Game", "series": "SERIES B", "status": "needs_files", "title": "THIRD GAME",
      "heading": "THIRD GAME", "listed": true, "linked_too": false, "description": "Third Game, one sentence about it.",
-     "system": {"key":"3ds","name":"Nintendo 3DS"}, "year": 2013, "tags": [], "featured": null, "art": {"cover":null,"scene":null},
+     "system": {"key":"3ds","name":"Nintendo 3DS"}, "year": 2013, "featured": null, "art": {"cover":null,"scene":null},
      "look": {}, "running": "", "installed": {"version":"1.2.0"}, "newest": {"version":"1.2.0"}, "update": null,
      "last_played": null, "next": {"action":"files_open","can":true,"missing":["its game files"],"input":{}},
-     "can": {"files_open":true}, "files": [], "problem": null, "settings": [], "links": [], "unseen_notes": false},
+     "can": {"files_open":true}, "files": [], "problem": null, "unseen_notes": false},
     {"key": "four", "name": "Fourth Game", "series": "SERIES B", "status": "coming", "title": "FOURTH GAME",
      "heading": "FOURTH GAME", "listed": true, "linked_too": false, "description": "Fourth Game, one sentence about it.",
-     "system": {"key":"windows","name":"Windows"}, "year": 1999, "tags": [], "featured": null, "art": {"cover":null,"scene":null},
+     "system": {"key":"windows","name":"Windows"}, "year": 1999, "featured": null, "art": {"cover":null,"scene":null},
      "look": {}, "running": "", "installed": null, "newest": {"version":"1.2.0"}, "update": null, "last_played": null,
      "next": {"action":"none","can":false,"missing":[],"input":{}}, "can": {}, "files": [], "problem": null,
-     "settings": [], "links": [], "unseen_notes": false}
+     "unseen_notes": false}
   ]
 }

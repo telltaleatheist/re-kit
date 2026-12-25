@@ -21,6 +21,9 @@ struct View {
   double fraction = 0;  // the bar, 0..1
   std::string line;     // "MechWarrior 3: 287 of 668 MB · 4.1 MB/s · about 2 min left"
   std::string part;     // "the game (43 MB)"
+  // The line's numbers. bytes_all 0: a size isn't known, nor then how many are in. rate 0: not known, or none come now.
+  uint64_t bytes_done = 0, bytes_all = 0;
+  double rate = 0, seconds_left = 0;
 };
 
 class Job {

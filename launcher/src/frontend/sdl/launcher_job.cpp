@@ -143,6 +143,8 @@ View Job::view(double now) const {
                                            : downloads ? static_cast<double>(downloads_in) / downloads : 1.0;
   v.fraction = std::clamp(share * bytes_part + (any_setup ? setup_share() * setup : 0.0), 0.0, 1.0);
 
+  if (all_known && t) v.bytes_done = g, v.bytes_all = t;
+
   const State* cur = at_ >= 0 ? &parts_[at_] : nullptr;
   if (cur && cur->dropped) cur = nullptr;
   // The line: past the bytes, the stage's words; while they come, how much, how fast, how long.
@@ -159,7 +161,7 @@ View Job::view(double now) const {
         const double dt = samples_.back().t - samples_.front().t;
         const double rate = static_cast<double>(samples_.back().got - samples_.front().got) / dt;
         if (rate <= 0) v.line += std::string(kDot) + "starting...";
-        else v.line += kDot + speed_words(rate) + kDot + left_words(static_cast<double>(t - g) / rate);
+        else v.rate = rate, v.seconds_left = static_cast<double>(t - g) / rate, v.line += kDot + speed_words(rate) + kDot + left_words(v.seconds_left);
       }
     } else if (last_change_ >= 0 && now - last_change_ >= stall()) {
       v.line += std::string(kDot) + "waiting for the server...";
