@@ -131,11 +131,11 @@ else()
     add_executable(rekit_window_side ${CEF_SIDE} cef/start_linux.cc cef/sandbox_linux.cc)
     set_target_properties(rekit_window_side PROPERTIES OUTPUT_NAME ${NAME})
     SET_EXECUTABLE_TARGET_PROPERTIES(rekit_window_side)
-    set_target_properties(rekit_window_side PROPERTIES SKIP_BUILD_RPATH ON)  # its own folder is all it looks in
+    set_target_properties(rekit_window_side PROPERTIES BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH "$ORIGIN")  # its own folder is all it looks in; in a link option CMake 3.22 makes "$" of it
     cef_side(rekit_window_side)
     target_link_libraries(rekit_window_side PRIVATE libcef_lib)
     target_compile_options(rekit_window_side PRIVATE -Wno-error -frtti)
-    target_link_options(rekit_window_side PRIVATE -static-libstdc++ -static-libgcc "-Wl,-rpath,$ORIGIN")
+    target_link_options(rekit_window_side PRIVATE -static-libstdc++ -static-libgcc)
     set(START)
     set(STRIP_IT COMMAND ${CMAKE_STRIP} ${TO}/libcef.so ${TO}/${NAME})
   endif()

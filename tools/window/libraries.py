@@ -50,7 +50,7 @@ def main():
         if LEFT.match(name):
             continue
         (to / name).mkdir(parents=True)
-        for f, at in [(file, name)] + [(file.parent / n, n) for n in WITH.get(name, ())]:
+        for f, at in [(file, name)] + [(file.parent / n if (file.parent / n).exists() else file.parent / 'nss' / n, n) for n in WITH.get(name, ())]:
             shutil.copyfile(f.resolve(), to / name / at)
             (to / name / at).chmod(0o755 if '.so' in at else 0o644)
             packages.setdefault(package_of(f), []).append(at)
