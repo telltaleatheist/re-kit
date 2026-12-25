@@ -161,16 +161,19 @@ void App::step() {
     changed();
   }
   look_at_others();
+  see_updates();
   auto_update_games();
   take_notes_ask();
   take_catalog();
   job_tick();
-  for (int i = 0; i < upgrades::update::game_count() && !work(); ++i)  // an UPDATE that waited for its game's end
+  for (int i = 0; i < upgrades::update::game_count() && !work(); ++i) {  // an UPDATE that waited for its game's end
+    if (answers_soon(i)) continue;
     switch (installs_.turn(i)) {
       case core::Installs::kNow: install_game(i); break;
       case core::Installs::kDropped: changed(); break;
       case core::Installs::kNotYet: break;
     }
+  }
   if (needs_wait_ >= 0 && !work() && screen_ == kMain && !needs_asking(needs_wait_)) {  // a DOWNLOAD that waited for a need's check
     const int g = needs_wait_;
     needs_wait_ = -1;
@@ -291,6 +294,19 @@ core::OwnUpdateEvents App::own_events() {
     if (o_.write_dir.empty()) return false;
     if (!settings::on(settings::kAutoUpdateLauncher)) return std::printf("mw3: launcher: update: not staged (update_launcher_automatically is off)\n"), false;
     return (!o_.hidden && o_.shot.empty()) || sdlfe::family::sdl_env("UPDATE_STAGE");  // checks: MW3_UPDATE_STAGE
+  };
+  on.staged = [this](bool ok, const std::string& words) {
+    const std::string to = upgrades::update::plain_version(own_update_.newer() ? own_update_.newer()->release.tag : std::string());
+    if (ok) {
+      own_failed_ = {}, came_in_.add(o_.write_dir, "", own_version(), to);
+      save([this] { came_in_.write(o_.write_dir); });
+    } else {
+      std::string why = words.rfind("not staged: ", 0) == 0 ? words.substr(12) : words;
+      if (!why.empty()) why[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(why[0])));
+      if (!why.empty() && why.back() != '.') why += '.';
+      own_failed_ = {to, why};
+    }
+    changed();
   };
   on.begins = [this](const upgrades::update::Release& r) {
     log_update_notes(*own_update_.newer());
@@ -427,23 +443,17 @@ void App::auto_update_games() {
   using namespace upgrades::update;
   jobs_.give([this](int i) { return running(i); }, [this](int i) { return wait_.game() == i || finder_.at_work(i) || controllers_.at_work(i); });
   if (jobs_.now(core::Job::kBackground) || SDL_GetTicks() < auto_at_) return;
-  if (!settings::on(settings::kAutoUpdateGames) || o_.write_dir.empty() || work()) return;
-  if ((o_.hidden || !o_.shot.empty()) && !sdlfe::family::sdl_env("GAMES_AUTO_UPDATE")) return;  // checks: MW3_GAMES_AUTO_UPDATE
+  if (!auto_games() || work()) return;
   for (int i = 0; i < game_count(); ++i) {
-    if (!auto_tried_[i] && checks_[i].kind == GameCheck::kNewer && by_setup(i)) {
+    if (auto_tried_[i]) continue;
+    if (const auto by_hand = needs_player(i)) {
       auto_tried_[i] = true;
-      std::printf("mw3: launcher: games: %s: not updated in the background: its own Setup updates it%s, with its UPDATE\n", game_info(game_at(i)).key,
-                  setup_copy_[i].all_users ? " and asks for Windows' permission" : "");
+      std::printf("mw3: launcher: games: %s: not updated in the background: %s\n", game_info(game_at(i)).key, by_hand->log.c_str());
       continue;
     }
-    if (auto_tried_[i] || checks_[i].kind != GameCheck::kNewer || games_[i].source != kOwnCopy || !games_[i].has_own || checking(i)) continue;
+    if (checks_[i].kind != GameCheck::kNewer || games_[i].source != kOwnCopy || !games_[i].has_own || checking(i)) continue;
     const Game g = game_at(i);
-    const std::string root = new_place(i);
     auto_tried_[i] = true;
-    if (root.empty() || sdlfe::games::copy_dir(game_root(i), g) != root) {  // a move first: its UPDATE does that
-      std::printf("mw3: launcher: games: %s: not updated in the background: its copy moves into %s with its UPDATE\n", game_info(g).key, root.c_str());
-      continue;
-    }
     const core::Started s = installs_.update_by_itself(i);
     if (s.job) return;
     if (s.refused && s.refused->code == "busy_elsewhere") {  // its turn again later
@@ -451,6 +461,44 @@ void App::auto_update_games() {
       return auto_tried_[i] = false, void(auto_at_ = SDL_GetTicks() + 30000);
     }
   }
+}
+
+bool App::auto_games() const {
+  if (!settings::on(settings::kAutoUpdateGames) || o_.write_dir.empty()) return false;
+  return (!o_.hidden && o_.shot.empty()) || sdlfe::family::sdl_env("GAMES_AUTO_UPDATE");  // checks: MW3_GAMES_AUTO_UPDATE
+}
+
+std::optional<App::ByHand> App::needs_player(int i) const {
+  if (checks_[i].kind != upgrades::update::GameCheck::kNewer || checking(i)) return {};
+  if (by_setup(i)) {
+    if (setup_copy_[i].all_users)
+      return ByHand{"needs_permission", "It is installed for all users, so its update needs your permission.", "its own Setup updates it and asks for Windows' permission, with its UPDATE"};
+    return ByHand{"needs_player", "It has a Setup of its own, which has to run to update it.", "its own Setup updates it, with its UPDATE"};
+  }
+  if (games_[i].source == kLinked) return ByHand{"needs_player", "It is a copy you linked, so nothing is changed in it unless you say so.", "a linked copy, with its UPDATE"};
+  if (games_[i].source != kOwnCopy || !games_[i].has_own) return {};
+  const std::string root = new_place(i);
+  if (root.empty() || sdlfe::games::copy_dir(game_root(i), upgrades::update::game_at(i)) != root)  // a move first: its UPDATE does that
+    return ByHand{"needs_player", "Its files move into the games folder with this update.", "its copy moves into " + root + " with its UPDATE"};
+  return {};
+}
+
+std::optional<App::ByHand> App::own_needs_player() const {
+  std::string why;
+  if (sdlfe::auto_way(&why) != sdlfe::AutoWay::kNoWay) return {};
+#if defined(_WIN32)
+  if (const char* scope = sdlfe::registered_scope(); scope && std::string(scope) != "/CURRENTUSER")
+    return ByHand{"needs_permission", "It is installed for all users, so its update needs your permission.", why};
+#endif
+  return ByHand{"needs_player", "It can't be updated by itself where it is.", why};
+}
+
+void App::see_updates() {
+  if (!std::exchange(shown_, false)) return;
+  bool any = false;
+  for (const auto& [key, one] : core::CameIn::All(came_in_.all(o_.write_dir)))
+    if (!key.empty() || one.to == own_version()) any = came_in_.see(o_.write_dir, key) || any;
+  if (any) save([this] { came_in_.write(o_.write_dir); });
 }
 
 bool App::began(const core::Started& s) {

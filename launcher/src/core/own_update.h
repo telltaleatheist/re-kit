@@ -45,6 +45,7 @@ struct OwnUpdateWork {
 
 struct OwnUpdateEvents {
   std::function<bool()> may_stage;  // whether it may be downloaded quietly now
+  std::function<void(bool ok, const std::string& words)> staged;  // by itself: ready for the next start, or not, and why. None for one stopped
   std::function<void(const upgrades::update::Release&)> begins;  // the player's: its notes, its bar
   std::function<void()> work_begins;
   std::function<void(const own::Result&)> ended;

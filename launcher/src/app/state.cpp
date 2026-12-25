@@ -11,12 +11,10 @@
 
 namespace sdlfe::app {
 
-namespace {
-std::string launcher_version() {
+std::string App::own_version() {
   const std::string v = REKIT_LAUNCHER_VERSION;
   return v.size() > 1 && v[0] == 'v' && v[1] >= '0' && v[1] <= '9' ? v.substr(1) : v;
 }
-}  // namespace
 
 state::Game App::fill_game(int i, const std::string& featured) {
   using GC = upgrades::update::GameCheck;
@@ -59,7 +57,7 @@ state::Game App::fill_game(int i, const std::string& featured) {
   }
 
   if (here) {
-    const std::string version = games_[i].source == kBeside ? launcher_version() : upgrades::update::game_version(tag_of(i));
+    const std::string version = games_[i].source == kBeside ? own_version() : upgrades::update::game_version(tag_of(i));
     fs::path at = games_[i].source == kLinked ? games_[i].linked : bin;
     if (const size_t in = at.string().find(".app/Contents/MacOS/"); in != std::string::npos) at = at.string().substr(0, in + 4);
     if (games_[i].source != kLinked) at = at.parent_path();
@@ -200,16 +198,57 @@ void App::fill_jobs(state::State* s) {
     j.id = press + "." + entry(i).key, j.kind = "install", j.game = key(i), j.group = press, j.status = "waiting", j.title = entry(i).name;
     s->jobs.push_back(std::move(j));
   }
-  const auto background = [&](const std::string& kind, int i, const std::string& name, bool held) {
+  const auto background = [&](const std::string& kind, int i, const std::string& name, bool held, double at = 0) {
     state::Job j;
     j.id = "b." + (i >= 0 ? entry(i).key : std::string("launcher")), j.kind = kind, j.game = key(i), j.background = true;
     j.status = held ? "waiting" : "working", j.title = name, j.code = held ? "held" : "background", j.words = state::sentence(j.code, {{"name", name}});
+    if (at > 0 && !held) j.fraction = std::min(at, 1.0);
+    if (i >= 0) j.from = upgrades::update::game_version(tag_of(i)), j.to = upgrades::update::game_version(checks_[i].release.tag);
+    else j.from = own_version(), j.to = own_update_.newer() ? upgrades::update::plain_version(own_update_.newer()->release.tag) : std::string();
     s->jobs.push_back(std::move(j));
   };
-  if (const core::Job* j = jobs_.now(core::Job::kBackground); j && !j->done && jobs_.updating(j->game)) background("update", j->game, entry(j->game).name, j->held);
+  if (const core::Job* j = jobs_.now(core::Job::kBackground); j && !j->done && jobs_.updating(j->game)) background("update", j->game, entry(j->game).name, j->held, j->progress().fraction);
   if (own_update_.staging()) background("launcher_update", -1, "The " + s->name, false);
   for (int i = 0; i < upgrades::update::game_count(); ++i)
     if (installs_.waits(i) && running(i)) background("update", i, entry(i).name, true), s->jobs.back().background = false;
+  fill_quiet_jobs(s);
+}
+
+// What updates that come by themselves leave to say: one job for each game and for the launcher, none while another is
+// under way (BT-266).
+void App::fill_quiet_jobs(state::State* s) {
+  using GC = upgrades::update::GameCheck;
+  const auto has = [&](const char* kind, const state::Text& game) {
+    return std::any_of(s->jobs.begin(), s->jobs.end(), [&](const state::Job& j) { return j.kind == kind && j.game == game && (j.status == "working" || j.status == "waiting"); });
+  };
+  const core::CameIn::All& came = came_in_.all(o_.write_dir);
+  const auto say = [&](int i, const std::string& name, const std::string& version, const std::string& newer, const NotIn& failed, const std::optional<ByHand>& by_hand,
+                       const std::optional<core::Refused>& other) {
+    state::Job j;
+    j.kind = i >= 0 ? "update" : "launcher_update";
+    if (i >= 0) j.game = entry(i).key;
+    if (has(j.kind.c_str(), j.game)) return;
+    j.id = "b." + (i >= 0 ? entry(i).key : std::string("launcher")), j.title = name, j.background = true, j.can_cancel = false;
+    if (!newer.empty()) {
+      j.from = version, j.to = newer;
+      if (by_hand) j.status = "waiting", j.code = by_hand->code, j.words = by_hand->words;
+      else if (failed.to == newer) j.status = "failed", j.words = failed.words, j.error = state::Error{"", {}, failed.words, {i >= 0 ? "update" : "update_launcher"}};
+      else if (other) j.status = "waiting", j.code = other->code, j.words = other->words;
+      if (j.status != "working") return void(s->jobs.push_back(std::move(j)));
+    }
+    const auto at = came.find(i >= 0 ? entry(i).key : std::string());
+    if (at == came.end() || at->second.to != version) return;
+    j.status = "done", j.from = at->second.from, j.to = version, j.words = name + " is updated to " + version + ".";
+    s->jobs.push_back(std::move(j));
+  };
+  for (int i = 0; i < upgrades::update::game_count(); ++i) {
+    if (game_bin(i).empty()) continue;
+    const bool newer = auto_games() && !games_[i].beside && checks_[i].kind == GC::kNewer;
+    say(i, entry(i).name, upgrades::update::game_version(tag_of(i)), newer ? upgrades::update::game_version(checks_[i].release.tag) : std::string(), auto_failed_[i],
+        newer ? needs_player(i) : std::nullopt, jobs_.elsewhere(i));
+  }
+  const bool newer = own_update_.newer() && !own_update_.staging() && settings::on(settings::kAutoUpdateLauncher) && !own_failed_.to.empty();  // tried
+  say(-1, "The " + s->name, own_version(), newer ? upgrades::update::plain_version(own_update_.newer()->release.tag) : std::string(), own_failed_, newer ? own_needs_player() : std::nullopt, {});
 }
 
 std::optional<state::Finder> App::fill_finder() {
@@ -315,7 +354,7 @@ state::State App::fill() {
   using GC = upgrades::update::GameCheck;
   state::State s;
   const sdlfe::family::Family& family = sdlfe::family::get();
-  s.name = family.launcher, s.title = family.title, s.version = launcher_version();
+  s.name = family.launcher, s.title = family.title, s.version = own_version();
 #if defined(_WIN32)
   s.system = "windows";
 #elif defined(__APPLE__)
@@ -362,6 +401,7 @@ state::State App::fill() {
 
   keep_message();
   s.messages = messages_;
+  if (s.front && !w.hidden) shown_ = true;
   return s;
 }
 

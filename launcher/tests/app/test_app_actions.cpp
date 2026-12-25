@@ -57,10 +57,11 @@ class Desk : public sdlfe::app::App {
   using App::App;
   std::vector<std::string> opened;
   int pick = 0;  // the system's file window: whose; 0 none open
-  bool folder = false, full = false;
+  bool folder = false, full = false, front = false;
   std::optional<state::Input> hints;
   void picks(const std::string& path) { picked(std::exchange(pick, 0), path); }
   void picks_none() { pick = 0; }
+  static std::string version() { return own_version(); }
   bool files_after_install(const char* key) {  // as an install's end goes on
     upgrades::update::Game g{};
     return upgrades::update::game_of_key(key, &g) && get_original(static_cast<int>(g));
@@ -72,6 +73,7 @@ class Desk : public sdlfe::app::App {
   bool picking() const override { return pick != 0; }
   std::string picking_what() const override { return folder ? "folder" : "file"; }
   std::optional<state::Input> input() const override { return hints; }
+  Window window() const override { return {front, full, false}; }
   void open(const std::string& target) override { opened.push_back(target); }
   void set_full_screen(bool on) override { full = on; }
 };
@@ -816,6 +818,91 @@ TEST(app_another_launcher_killed_half_way) {
   EXPECT(fs::exists(in / "rebuild-game.txt") && !fs::exists(aside));
 }
 
+// Updates that come by themselves (BT-266): what a page is told, one job for each game and for the launcher.
+TEST(app_quiet_updates) {
+  World w("quiet_updates");
+  struct On {
+    On() { set("MEADOW_UPDATE_STAGE", "1"); }
+    ~On() { set("MEADOW_GAMES_AUTO_UPDATE", ""), set("MEADOW_UPDATE_STAGE", ""); }
+  } on;
+  const auto quiet = [&](const char* id) {
+    for (const state::Job& j : w.desk->fill().jobs)
+      if (j.id == std::string("b.") + id) return j;
+    state::Job none;
+    return none.status.clear(), none;
+  };
+  w.installed(World::status("kite", "ready"), "kite-v1.0.0"), w.release("kite", "kite-v2.0.0", "Kite");
+  write(w.root / "games" / "Red Kite" / rekit::kGameFolderMark, kMark);
+  w.game("moth", World::status("moth", "ready")), w.release("moth", "moth-v2.0.0", "Moth");
+  w.self_release("v9.0.0");
+  w.start();
+  set("MEADOW_GAMES_AUTO_UPDATE", "1");
+  // Under way. Asked for then, it is joined: the same job, no second one.
+  state::Job comes = quiet("kite");
+  for (int k = 0; k < 5000 && comes.status != "working"; ++k) w.desk->answers(), w.desk->step(), comes = quiet("kite");
+  EXPECT(comes.background && comes.kind == "update" && comes.from == "1.0.0" && comes.to == "2.0.0" && comes.code == "background");
+  auto a = w.ask("update", kKite);
+  EXPECT(a->said == "{\"ok\":true,\"job\":\"b.kite\"}");
+  // It fails: why, and the player's own try instead, one at a time.
+  EXPECT(w.until([&] { return quiet("kite").status == "failed"; }));
+  const state::Job failed = quiet("kite");
+  EXPECT(failed.to == "2.0.0" && failed.error && !failed.words.empty() && failed.error->words == failed.words && failed.words.back() == '.');
+  EXPECT(w.last_message().empty());
+  SAID(w.act("update", kKite), "ok j");
+  EXPECT(quiet("kite").id.empty());
+  EXPECT(w.until([&] { return quiet("kite").status == "failed"; }));  // that failed too
+  // The player's hand is needed: a linked copy; a launcher that isn't installed.
+  EXPECT(quiet("moth").status == "waiting" && quiet("moth").code == "needs_player" && !quiet("moth").words.empty() && quiet("moth").to == "2.0.0");
+#if defined(_WIN32)
+  EXPECT(w.until([&] { return quiet("launcher").status == "failed"; }) && quiet("launcher").error);  // a build's zip can be put in place here
+#else
+  EXPECT(w.until([&] { return quiet("launcher").status == "waiting"; }) && quiet("launcher").code == "needs_player");
+#endif
+  EXPECT(quiet("launcher").kind == "launcher_update" && !quiet("launcher").game && quiet("launcher").to == "9.0.0");
+  SAID(w.act("job_close", "{\"job\": \"b.kite\"}"), "ok");
+  EXPECT(quiet("kite").id.empty());
+  // Another launcher is at one.
+  core::Locks other;
+  EXPECT(other.open(w.o.write_dir));
+  auto theirs = other.change("kite", core::Locks::kUpdated);
+  EXPECT(w.until([&] { return quiet("kite").code == "busy_elsewhere"; }) && quiet("kite").status == "waiting");
+  theirs = {};
+  // Off: nothing of it. Each switch has its own part.
+  SAID(w.act("setting_set", "{\"key\": \"update_games_automatically\", \"value\": false}"), "ok");
+  EXPECT(quiet("moth").id.empty() && !quiet("launcher").id.empty());
+  SAID(w.act("setting_set", "{\"key\": \"update_launcher_automatically\", \"value\": false}"), "ok");
+  EXPECT(quiet("launcher").id.empty());
+  SAID(w.act("setting_reset", "{\"key\": \"update_launcher_automatically\"}"), "ok"), SAID(w.act("setting_reset", "{\"key\": \"update_games_automatically\"}"), "ok");
+}
+
+// What came in is said until a window in front has shown it, over a restart too.
+TEST(app_quiet_updates_that_came_in) {
+  World w("came_in");
+  w.installed(World::status("kite", "ready"), "kite-v1.5.0"), w.release("kite", "kite-v1.5.0", "Kite");
+  const fs::path file = fs::path(w.o.write_dir) / "updated.txt";
+  const auto done = [&] {
+    std::string all;
+    for (const state::Job& j : w.desk->fill().jobs)
+      if (j.status == "done" && j.background) all += j.id + " " + j.from.value_or("") + ">" + j.to.value_or("") + ",";
+    return all;
+  };
+  const std::string both = "b.kite 1.0.0>1.5.0,b.launcher 0.0.9>" + Desk::version() + ",";
+  write(file, "\t0.0.9\t" + Desk::version() + "\nkite\t1.0.0\t1.5.0\nmoth\t1.0.0\t1.5.0\n");  // moth is gone since
+  w.start();
+  SAID(done(), both);
+  w.until([] { return false; }, 50);
+  w.start();
+  SAID(done(), both);  // nobody has seen it
+  w.desk->front = true;
+  SAID(done(), both);
+  EXPECT(w.until([&] { return !has(read(file), "kite"); }));
+  SAID(done(), both);  // while this one is open
+  SAID(w.act("job_close", "{\"job\": \"b.kite\"}"), "ok");
+  EXPECT(!has(done(), "kite"));
+  w.start();
+  SAID(done(), "");
+}
+
 // What the window the pages are in tells the state, and how long its loop may sleep.
 TEST(app_and_its_window) {
   World w("window");
@@ -857,6 +944,21 @@ TEST(app_update_waits_for_its_games_answer) {
   fs::remove(in / "hold-status");
   SAID(w.of(a), "ok j");
   EXPECT(w.quiet());
+  // Asked again between the uninstall's question and its yes: the same.
+  EXPECT(w.until([&] { return w.game_state("kite").status == "ready"; }));
+  a = w.ask("uninstall", kKite);
+  SAID(w.question(), "uninstall");
+  write(in / "hold-status", "x");
+  { const auto theirs = other.change("kite", core::Locks::kUpdated); }
+  w.installed(World::status("kite", "ready"), "kite-v1.6.0");
+  EXPECT(w.until([&] { return w.game_state("kite").status == "checking"; }));
+  const auto yes = std::chrono::steady_clock::now();
+  EXPECT(w.desk->answer("uninstall", "yes") && !w.desk->question());
+  w.until([] { return false; }, 300);
+  EXPECT(a->times == 0 && fs::exists(in / World::program("kite")) && std::chrono::steady_clock::now() - yes < std::chrono::seconds(2));
+  fs::remove(in / "hold-status");
+  SAID(w.of(a), "ok j");
+  EXPECT(w.quiet() && !fs::exists(in / World::program("kite")));
 }
 
 // A game that runs on after its launcher closed holds nothing, and is still not changed under the player.

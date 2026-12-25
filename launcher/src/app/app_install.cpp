@@ -238,6 +238,7 @@ core::GroupRun::On App::group_events() {
   };
   on.coming = [this](int i) {
     const core::Job* j = jobs_.updating(i);
+    if (!j && answers_soon(i)) return core::GroupRun::kNow;  // its turn once it has answered
     return !j ? core::GroupRun::kNo : j->held ? core::GroupRun::kHeld : core::GroupRun::kNow;
   };
   on.is_in = [this](int i) {
@@ -548,7 +549,12 @@ core::InstallEvents App::install_events() {
     status_ = r.summary, status_good_ = r.ok, page_confirm_ = false, screen_ = kGamePage;
     changed();
   };
-  on.updated_by_itself = [this](int i, const std::string& version) {
+  on.ended_by_itself = [this](int i, bool ok, const std::string& from, const std::string& version, const std::string& words) {
+    auto_failed_[i] = ok ? NotIn{} : NotIn{version, words};
+    if (!ok) return changed();
+    came_in_.add(o_.write_dir, game_key(i), from, version);
+    save([this] { came_in_.write(o_.write_dir); });
+    if (by_name_) return changed();  // a page says it itself
     if (status_.empty() || status_good_) status_ = std::string(game_info(game_at(i)).name) + " is updated to " + version + ".", status_good_ = true;
     if (screen_ == kMain) changed();
   };

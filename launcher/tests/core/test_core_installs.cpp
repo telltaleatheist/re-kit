@@ -165,7 +165,9 @@ struct World {
     on.file_checked = [this](const FilePicked& f, const games_ns::FileCheck&) { heard.push_back("checked " + f.path + " for " + std::to_string(f.game) + ": " + f.sha256); };
     on.game_files_gone = [this](int i) { heard.push_back("game files of " + std::to_string(i) + " gone"); };
     on.uninstall_ended = [this](int i, const own::Result& r) { heard.push_back("uninstall of " + std::to_string(i) + ": " + r.summary); };
-    on.updated_by_itself = [this](int i, const std::string& v) { heard.push_back(std::to_string(i) + " is updated to " + v); };
+    on.ended_by_itself = [this](int i, bool ok, const std::string& from, const std::string& to, const std::string& words) {
+      heard.push_back(std::to_string(i) + (ok ? " is updated from " + from + " to " + to : " is not updated to " + to + ": " + words));
+    };
     return on;
   }
   Installs installs{&games, &jobs, files(), events()};
@@ -435,14 +437,14 @@ TEST(launcher_core_installs_an_update_by_itself) {
   w.have(0, "otter");
   EXPECT(code(w.installs.update_by_itself(0)) == "started" && code(w.installs.update_by_itself(1)) == "busy" && w.finish_bg());
   EXPECT(w.did == (Said{"download k-v2.0.0", "put into Family/Otter"}));
-  EXPECT(w.heard == (Said{"in: 0", "count update otter 1.0.0>2.0.0 mirror", "0 is updated to 2.0.0"}));
+  EXPECT(w.heard == (Said{"in: 0", "count update otter 1.0.0>2.0.0 mirror", "0 is updated from 1.0.0 to 2.0.0"}));
   World a;  // a copy that takes updates itself does, once closed; it counts itself
   a.have(1, "kite", 2), a.outside = true;
   EXPECT(code(a.installs.update_by_itself(1)) == "started" && a.until([&] { return a.jobs.updating(1)->held.load(); }));
   EXPECT(a.did == Said{"fetch k-v2.0.0"} && code(a.installs.install(1, {})) == "busy");  // an UPDATE: it comes by itself
   a.outside = false;
   EXPECT(a.finish_bg() && a.did == (Said{"fetch k-v2.0.0", "kite updates itself to k-v2.0.0 --from file"}));
-  EXPECT(a.heard == (Said{"look again at 1", "1 is updated to 2.0.0"}));
+  EXPECT(a.heard == (Said{"look again at 1", "1 is updated from 1.0.0 to 2.0.0"}));
   World g;  // its game went meanwhile, or it failed: nothing is heard but by the log
   g.have(0, "otter"), g.gone = true, g.installs.update_by_itself(0);
   EXPECT(g.finish_bg() && g.did == Said{"download k-v2.0.0"} && g.heard.empty());

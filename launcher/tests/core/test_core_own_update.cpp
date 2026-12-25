@@ -28,7 +28,7 @@ Verdict newer(const std::string& tag) {
 }
 struct World {
   std::mutex m;
-  Said heard;
+  Said heard, quietly;
   void say(const std::string& s) {
     std::lock_guard<std::mutex> l(m);
     heard.push_back(s);
@@ -80,6 +80,7 @@ struct World {
   OwnUpdateEvents events() {
     OwnUpdateEvents on;
     on.may_stage = [this] { return may_stage; };
+    on.staged = [this](bool ok, const std::string& words) { quietly.push_back((ok ? "in: " : "not in: ") + words); };
     on.begins = [this](const upgrades::update::Release& r) { say("begins " + r.tag); };
     on.work_begins = [this] { say("work"); };
     on.ended = [this](const own::Result& r) { say(std::string(r.ok ? "ended: " : r.cancelled ? "canceled: " : "failed: ") + r.summary); };
@@ -233,4 +234,20 @@ TEST(launcher_core_own_update_one_launcher_at_a_time) {
   theirs = {};
   EXPECT(w.checked() && w.update.staging() && other.own_update().refused && w.quiet());
   EXPECT(std::string(w.update.status()) == "restart" && !other.own_update().refused);
+}
+
+TEST(launcher_core_own_update_says_how_the_quiet_one_ended) {
+  World w;
+  EXPECT(w.checked() && w.quiet() && w.quietly == Said{"in: Staged or not."});
+  World b;
+  b.stages = false;
+  EXPECT(b.checked() && b.quiet() && b.quietly == Said{"not in: Staged or not."} && std::string(b.update.status()) == "available");
+  World c;  // stopped: nothing to say
+  EXPECT(c.checked());
+  World d;
+  d.update.check_now(false);
+  d.held = true;
+  EXPECT(d.jobs.now(Job::kOwnDownload) != nullptr);
+  d.jobs.now(Job::kOwnDownload)->stop();
+  EXPECT(d.quiet() && d.quietly.empty());
 }

@@ -25,6 +25,7 @@ std::vector<std::string> OwnUpdateWork::missing() const {
 std::vector<std::string> OwnUpdateEvents::missing() const {
   std::vector<std::string> none;
   LOOK(may_stage);
+  LOOK(staged);
   LOOK(begins);
   LOOK(work_begins);
   LOOK(ended);
@@ -88,7 +89,10 @@ void OwnUpdate::stage() {
   Job& job = jobs_->begin(Job::kUpdateStage, -1, Job::kOwnDownload);
   job.locks.push_back(std::move(got.hold));
   auto staged = std::make_shared<bool>(false);
-  job.end = [this, staged](const Job::Ended&) { stage_ = *staged ? kStaged : kNotStaged; };
+  job.end = [this, staged, w = &job](const Job::Ended& e) {
+    stage_ = *staged ? kStaged : kNotStaged;
+    if (*staged || (!w->cancel && !e.closing)) on_.staged(*staged, e.r.summary);
+  };
   job.start("The launcher's update", [r = newer_->release, stage = work_.stage, dir = work_.folder(), staged, w = &job](const own::ProgressFn&) {
     own::Result out;
     *staged = stage(dir, r, [w] { return !w->cancel; }, &out.summary);

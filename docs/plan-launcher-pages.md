@@ -414,6 +414,29 @@ Error = {code: "damaged", values: {}, words: "The download arrived damaged, so n
 
 Finished jobs stay in the list until the page closes them or ten newer ones have ended, so a result can't be missed.
 
+**Updates by themselves** (BT-266). With the two switches on there is no UPDATE button, unless the player is needed. Then
+`jobs` has at most one job with `background: true` for each game (`b.mw3`) and one for the launcher (`b.launcher`, no
+`game`), with `from` and `to`:
+
+| `status` | `code` | Means |
+|---|---|---|
+| none, but `update` is there | | known, its turn comes |
+| `working` | `background` | it downloads or goes in; `fraction` for a game's download |
+| `waiting` | `held` | it goes in when the game closes |
+| `waiting` | `busy_elsewhere` | another launcher is at this game |
+| `waiting` | `needs_permission` | installed for all users: Windows asks, so only the player's UPDATE does it |
+| `waiting` | `needs_player` | the player's UPDATE does it: the game's own Setup has to run, its files must move first, a linked copy, a launcher that can't replace itself where it is |
+| `failed` | | `error.words` says why, and `error.next` what to press. It isn't tried again by itself until the next start |
+| `done` | | it came in since the player last looked |
+
+- While the player's own update of that game runs, only that one is there. A failed one comes back when it fails too.
+- A page may still send `update` at any time. While one is under way by itself, the answer names that job, and no second one
+  starts. While it waits for the game to close, the answer is `held`.
+- `done` is kept over a restart, in `updated.txt` in the data folder, until a window in front has shown it; then until that
+  launcher closes. Two in a row are said as one, from the first version to the last. The launcher's own is there from the
+  start that runs the new version. No message says it a second time.
+- `job_close` takes a `failed` or `done` one away.
+
 **Not there yet.** These are in the interface so pages can be written for them, and are empty until their own work is
 done: `system`, `year`, `look`, `banner.items` and `links` (new, optional catalog fields); `in_place` for a file set (a
 new field in the games' contract, DESIGN.md); a game's `settings` (today only the game's own window, `configure`; a game
@@ -498,8 +521,7 @@ One that only waits for a program to say something gives way to the next, and is
 - `files_open` doesn't start a search. Pirate's Moon's own data folder moves by `data_move` with
   its name: its files screen has that today, so the pages need it too.
 - `update` and `uninstall` of a game that was just put in or linked wait for its program's first answer, and are answered
-  then. Nothing asked for by name waits for a program on the launcher's thread, but for one case: an uninstall whose game is
-  asked again between the question and its yes (10 seconds at most).
+  then. Nothing asked for by name waits for a program on the launcher's thread.
 - `play` of a game without its files is refused as `needs_files`; the page opens them with `files_open`.
 
 **`where` is asked once.** A family's settings file says `ask_where`: `first` or `always`. With `first`, the first install

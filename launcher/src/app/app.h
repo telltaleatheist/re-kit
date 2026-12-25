@@ -24,6 +24,7 @@
 #include <utility>
 #include <vector>
 
+#include "core/came_in.h"
 #include "core/controllers.h"
 #include "core/counts.h"
 #include "core/data_move.h"
@@ -295,6 +296,7 @@ class App {
   std::string original_line();  // a card fetching its game files: the stage it is at
   // Everything the screens show, as data (BT-195, launcher_state.h; state.cpp): fill()'s parts.
   std::vector<state::Can> offers(int i, const state::Game& g, const std::string& missing);
+  static std::string own_version();
   state::Game fill_game(int i, const std::string& featured);
   void fill_jobs(state::State* s);
   std::optional<state::Finder> fill_finder();
@@ -544,6 +546,7 @@ class App {
   bool play_waits(int i, int id);
   void end_wait(int id);
   bool checking(int i) const { return games_[i].checking; }
+  bool answers_soon(int i) const { return by_name_ && games_[i].checking && games_.asking(i); }  // waited for in turns
   std::string work_stuck(int i) const;  // its program would not end: nothing done
   core::Ending hold_for_work(int i) { return games_.hold(work()->holds = i); }
   static constexpr int kAskEndMs = 6000;  // a stopped ask's program, given this long to end (run_program's own 5 s)
@@ -690,6 +693,24 @@ class App {
   // BT-136: one game's update downloaded in the background while PLAY stays live, put in place once the game isn't
   // running (core::Installs::update_by_itself). Tried once for each game, again after work that stopped it.
   core::PerGame<bool> auto_tried_;
+  // What a page shows of them (BT-266, docs/plan-launcher-pages.md, "Updates by themselves"). One that failed, until it is
+  // in or a newer one is known; what came in, until the player has seen it.
+  struct NotIn {
+    std::string to, words;
+  };
+  core::PerGame<NotIn> auto_failed_;
+  NotIn own_failed_;
+  core::CameIn came_in_;
+  bool shown_ = false;  // the state went to a page in front
+  bool auto_games() const;     // they are updated in the background at all
+  struct ByHand {
+    const char* code;  // needs_permission | needs_player
+    std::string words, log;
+  };
+  std::optional<ByHand> needs_player(int i) const;  // why this one's newer version isn't put in without the player
+  std::optional<ByHand> own_needs_player() const;
+  void fill_quiet_jobs(state::State* s);
+  void see_updates();
   Uint64 auto_at_ = 0;  // not before then: another launcher was at it
   void auto_update_games();
   // The launcher's own newer version, asked for at every start (core/own_update.h).

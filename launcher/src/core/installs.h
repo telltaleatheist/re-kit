@@ -107,7 +107,8 @@ struct InstallEvents {
   std::function<void(const FilePicked&, const games::FileCheck&)> file_checked;
   std::function<void(int)> game_files_gone;   // removed with the game
   std::function<void(int, const own::Result&)> uninstall_ended;
-  std::function<void(int, const std::string& version)> updated_by_itself;  // in the background, no work of the player's in its way
+  // One in the background, no work of the player's in its way: in, or not, and why. None for one that was stopped.
+  std::function<void(int, bool ok, const std::string& from, const std::string& to, const std::string& words)> ended_by_itself;
   std::vector<std::string> missing() const;
 };
 

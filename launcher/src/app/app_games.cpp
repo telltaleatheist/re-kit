@@ -350,6 +350,14 @@ std::string App::own_files(int i) {
 // UNINSTALL: the launcher's copy (only its marked folder), and, when asked and allowed (own_files), its game files.
 void App::uninstall_go(bool files) {
   if (page_game_ < 0 || work() || !games_[page_game_].has_own) return;
+  if (wanted_ && answers_soon(page_game_)) {  // asked for by name: no page stands still for its program's answer
+    page_confirm_ = false, wanted_->asks_first = true;
+    then_[page_game_] = [this, i = page_game_, files] {
+      if (!wanted_ || !std::exchange(wanted_->asks_first, false)) return;
+      page_game_ = i, uninstall_go(files);
+    };
+    return changed();
+  }
   if (!began(installs_.uninstall({page_game_, files ? own_files(page_game_) : std::string()}))) return;
   screen_ = kWorking, changed();
 }

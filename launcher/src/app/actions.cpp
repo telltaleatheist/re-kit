@@ -104,6 +104,7 @@ struct App::Actions {
   static Answer update(Call& c) {
     if (Answer w = already(c, core::Job::kGameInstall)) return w;
     if (c.a.installs_.waits(c.game)) return held();
+    if (const core::Job* j = c.a.jobs_.updating(c.game)) return j->held ? held() : rekit::window::ok("b." + entry(c.game).key);  // it comes by itself: joined
     if (Answer w = no(c, "update", here(c) ? "no_release" : "not_installed")) return w;
     if (asks_first(c, update)) return {};
     c.a.leave_screens(), c.a.install_game(c.game);
@@ -171,9 +172,16 @@ struct App::Actions {
     }
     return a.refused("too_late", words_of("too_late"));
   }
-  static Answer job_close(Call& c) {  // only UPDATE ALL's are kept yet, and they go together
+  static Answer job_close(Call& c) {  // UPDATE ALL's go together; a quiet update's, once it has ended
     App& a = c.a;
     const std::string id = c.text("job");
+    for (int i = -1; i < upgrades::update::game_count(); ++i) {
+      if (id != "b." + (i >= 0 ? entry(i).key : std::string("launcher"))) continue;
+      (i >= 0 ? a.auto_failed_[i] : a.own_failed_) = {};
+      a.came_in_.drop(a.o_.write_dir, i >= 0 ? entry(i).key : std::string());
+      a.save([&a] { a.came_in_.write(a.o_.write_dir); });
+      return a.changed(), ok();
+    }
     const bool pressed = id.rfind("g" + std::to_string(a.job_count_) + ".", 0) == 0;
     if (pressed && a.upd_box_ == kEndBox) a.activate(kUpdateClose);
     else if ((pressed && a.job_) || (a.work() && number_of(id, 'j') == a.work()->id)) return a.refused("busy", words_of("busy"));
@@ -353,6 +361,7 @@ struct App::Actions {
   }
   static Answer update_launcher(Call& c) {
     if (Answer w = already(c, core::Job::kUpdateDownload)) return w;
+    if (c.a.own_update_.staging()) return rekit::window::ok("b.launcher");  // joined
     if (Answer w = busy(c)) return w;
     if (!c.a.own_update_.newer()) return c.a.refused("no_release", words_of_launcher("no_release"));
     c.a.leave_screens();
