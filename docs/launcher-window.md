@@ -309,6 +309,17 @@ with the names. `window_failed` then tells the player which.
 The window ends when its link does, whatever ended the launcher. On Windows a job object ends it as well, with all of
 Chromium's processes. Started by hand, the window program says what it is and ends.
 
+### Closing on the Mac
+
+There Chromium is in the launcher's own process, and it isn't shut down (`CefShutdown`): once the page is gone it gets no
+more turns, its processes are ended, and its threads go with the program. Shutting it down waits up to ten seconds for a
+process of its own to end, and after ten seconds its watchdog (`shutdown_watchdog_mac.cc`) ends the whole program, whatever
+the launcher still had to do, such as putting its update in. Nothing of the player's is in Chromium's folder, and a start
+after it is as quick. Nothing its threads still say reaches the launcher.
+
+Chromium's processes also have the launcher's output, the pipe of its log. So the log ends when it is told to, not when the
+pipe does (`run_log.cpp`). `window_closes_past_a_stuck_process` and `window_log_ends_past_a_child` show both.
+
 ## Checking a package before it is published
 
 `check_pages` (`launcher/src/window/check.h`, the library `rekit_window_check`) is the launcher's `--check-pages`
@@ -403,8 +414,7 @@ moves it, and a test build's window doesn't start without it.
 
 About three seconds after a page is there, Chromium asks macOS whether the program may use the microphone and the camera.
 It only counts the answers. macOS can take seconds over them, longest for a program it hasn't seen yet or on a busy Mac.
-Whoever quits meanwhile waits: `CefShutdown` waits for that thread, and after some ten seconds Chromium's watchdog ends the
-whole launcher ("Teardown watchdog expired"). No page may use either, so `library_mac.mm` answers no at once and macOS isn't
+Shutting Chromium down waits for that thread. No page may use either, so `library_mac.mm` answers no at once and macOS isn't
 asked. macOS puts the methods of `AVCaptureDevice` in at the class's first use, over any set before, so it is used once
 first. `window_asks_for_no_camera` fails when Chromium asks macOS again.
 

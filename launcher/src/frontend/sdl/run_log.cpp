@@ -1,5 +1,6 @@
 #include "frontend/sdl/run_log.h"
 
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -69,11 +70,11 @@ struct RunLog::Impl {
   std::FILE* file = nullptr;
   std::mutex lock;
   struct Tee {
-    int fd = -1, console = -1, read = -1;
+    int fd = -1, console = -1, read = -1, enough = -1;  // enough: closed, it ends the reading
     std::thread thread;
   } tees[2];
 
-  void pass(Tee& t) {
+  void pass(Tee& t, int enough) {
 #if !defined(_WIN32)
     sigset_t pipe_gone;  // this thread's alone: a console that goes away ends its lines, not the program
     sigemptyset(&pipe_gone), sigaddset(&pipe_gone, SIGPIPE);
@@ -81,8 +82,14 @@ struct RunLog::Impl {
 #endif
     char buf[4096];
     for (;;) {
+#if !defined(_WIN32)
+      // The end may never come: a program started meanwhile can still have the pipe (Chromium's, on the Mac).
+      struct pollfd q[2] = {{t.read, POLLIN, 0}, {enough, POLLIN, 0}};
+      if (poll(q, 2, -1) < 0 && errno == EINTR) continue;
+      if (!q[0].revents && q[1].revents && poll(q, 1, 0) <= 0) return fd_close(enough);  // told to end, and all read
+#endif
       const long n = fd_read(t.read, buf, sizeof buf);
-      if (n <= 0) return;
+      if (n <= 0) return enough < 0 ? void() : fd_close(enough);
       if (t.console >= 0) fd_write(t.console, buf, n);
       std::lock_guard<std::mutex> g(lock);
       std::fwrite(buf, 1, static_cast<size_t>(n), file);
@@ -107,7 +114,12 @@ struct RunLog::Impl {
       // Unbuffered (2026-11-27): a pipe makes stdio buffer 4 KB, and a crash lost every line still in it (a 1.8.0
       // launcher's log held only the crash handler's own lines). _IONBF, as MSVC's _IOLBF buffers fully.
       std::setvbuf(i == 0 ? stdout : stderr, nullptr, _IONBF, 0);
-      t.thread = std::thread([this, &t] { pass(t); });
+      int e[2] = {-1, -1};
+#if !defined(_WIN32)
+      if (fd_pipe(e) == 0) fd_private(e[0]), fd_private(e[1]);
+#endif
+      t.enough = e[1];
+      t.thread = std::thread([this, &t, enough = e[0]] { pass(t, enough); });
     }
   }
 
@@ -116,14 +128,15 @@ struct RunLog::Impl {
     std::fflush(stderr);
     for (Tee& t : tees) {
       if (t.fd < 0) continue;
-      // The console's handle back closes the pipe's last writer: the thread
-      // reads what is left, then the end.
+      // The console's handle back closes the pipe's last writer of ours: the
+      // thread reads what is left, then ends.
       if (t.console >= 0) fd_dup2(t.console, t.fd);
       else fd_close(t.fd);
+      if (t.enough >= 0) fd_close(t.enough);
       if (t.thread.joinable()) t.thread.join();
       fd_close(t.read);
       if (t.console >= 0) fd_close(t.console);
-      t.fd = t.console = t.read = -1;
+      t.fd = t.console = t.read = t.enough = -1;
     }
     live_output();
   }

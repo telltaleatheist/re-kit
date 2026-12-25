@@ -203,7 +203,7 @@ if(PROJECT_IS_TOP_LEVEL AND REKIT_WINDOW_TEST)
     target_compile_definitions(rekit_window_tests PRIVATE REKIT_TEST_NEEDS="$<TARGET_FILE:rekit_test_needs>" REKIT_TEST_NEEDED="$<TARGET_FILE_DIR:rekit_test_needed_a>")
   endif()
   if(TARGET rekit_sdl)  # controllers, and the box for a launcher without its window
-    target_sources(rekit_window_tests PRIVATE ${T}/window/test_window_sdl.cpp ${HERE}/../frontend/sdl/pad_input.cpp ${HERE}/../frontend/sdl/plain_box.cpp)
+    target_sources(rekit_window_tests PRIVATE ${T}/window/test_window_sdl.cpp ${HERE}/../frontend/sdl/pad_input.cpp ${HERE}/../frontend/sdl/plain_box.cpp ${HERE}/../frontend/sdl/run_log.cpp)
     target_link_libraries(rekit_window_tests PRIVATE rekit_sdl)
   endif()
   add_dependencies(rekit_window_tests rekit_window_files page-picture)

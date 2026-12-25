@@ -1263,6 +1263,25 @@ TEST(window_dialog) {
 }
 
 #if defined(__APPLE__)
+// Closing waits for none of Chromium's processes: here the network's and its like don't end (BT-264).
+TEST(window_closes_past_a_stuck_process) {
+  Launcher l;
+  l.window.open(l.options(kExample)), l.give(), l.window.begin();
+  EXPECT(l.ask("ready") == "true");
+  std::string stuck;
+  for (const Process& p : processes_of(::program()))
+    if (!p.renderer && !p.graphics) kill(static_cast<pid_t>(p.pid), SIGSTOP), stuck += " " + std::to_string(p.pid);
+  EXPECT(!stuck.empty());
+  if (stuck.empty()) return;
+  std::system(("(sleep 20; kill -9" + stuck + ") >/dev/null 2>&1 &").c_str());  // also when this program is ended before its time
+  const double closing = now();
+  l.window.close();
+  std::printf("  closed in %.2f s\n", now() - closing);
+  EXPECT(now() - closing < 2.5);
+  while (!processes_of(::program()).empty() && now() < closing + 5) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  EXPECT(processes_of(::program()).empty());  // none waits for the launcher to end
+}
+
 // Chromium never asks macOS about the camera and the microphone: its shutdown would wait for the answer (BT-264).
 std::atomic<int> g_asked{0};
 TEST(window_asks_for_no_camera) {

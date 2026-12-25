@@ -1,11 +1,18 @@
 // What the launcher does with SDL for its web-page window: a controller's presses as the page's words, and the system's
 // own box when there is no window.
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
 #include "check.h"
 #include "frontend/sdl/pad_input.h"
 #include "frontend/sdl/plain_box.h"
+#include "frontend/sdl/run_log.h"
 #include "virtual_pad.h"
 
 using namespace rekit_test;
@@ -82,3 +89,27 @@ TEST(window_plain_box) {
   sdlfe::ask_plainly(risky, show);
   EXPECT(buttons == "Remove Keep*! " && words == "Remove: for good");
 }
+
+#if !defined(_WIN32)
+// The launcher's log ends when it is told to, with every line in it, though a program started meanwhile still has its
+// pipe: Chromium's processes on the Mac. It waited for them, and the launcher never ended.
+TEST(window_log_ends_past_a_child) {
+  const std::filesystem::path at = REKIT_TEST_TMP;
+  double took = 0;
+  {
+    sdlfe::RunLog log;
+    EXPECT(log.open(at.string(), "held"));
+    std::printf("the first line\n");
+    EXPECT(std::system("sleep 4 &") == 0);
+    for (int i = 0; i < 3000; ++i) std::printf("line %d\n", i);
+    std::fprintf(stderr, "the last words\n");
+    const auto from = std::chrono::steady_clock::now();
+    sdlfe::RunLog::hand_over();
+    took = std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count();
+  }
+  EXPECT(took < 2);
+  std::ifstream in(at / "held.log");
+  const std::string all((std::istreambuf_iterator<char>(in)), {});
+  EXPECT(all.find("the first line\n") != std::string::npos && all.find("line 2999\n") != std::string::npos && all.find("the last words\n") != std::string::npos);
+}
+#endif

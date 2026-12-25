@@ -5,9 +5,12 @@
 
 #import <Cocoa/Cocoa.h>
 #import <objc/runtime.h>
+#include <libproc.h>
+#include <signal.h>
 
 #include <algorithm>
 #include <memory>
+#include <mutex>
 
 #include "include/cef_application_mac.h"
 #include "include/wrapper/cef_library_loader.h"
@@ -35,6 +38,8 @@ struct Library {
   CefRefPtr<App> app;
   std::unique_ptr<CefScopedLibraryLoader> loader;
   NSTimer* timer = nil;
+  std::mutex says;
+  bool over = false;  // the launcher hears no more
   bool running = false, working = false, again = false, gone = false, broken = false;
 };
 Library* g = nullptr;
@@ -90,7 +95,7 @@ void swap_method(Class c, SEL name, Swap with) {
 }
 
 // Some seconds after its start Chromium asks macOS whether it may use the camera and the microphone, only to count it.
-// The answer can take macOS seconds, and CefShutdown waits for it. No page may use either, so the answer is no.
+// The answer can take macOS seconds, on a thread that Chromium needs. No page may use either, so the answer is no.
 void no_camera_or_microphone() {
   if (const Class device = objc_getClass("AVCaptureDevice")) {
     [device class];  // its first use puts other methods in, over any set before
@@ -160,7 +165,10 @@ void begin(const std::string& hello) {
 extern "C" __attribute__((visibility("default"))) bool rekit_window_start(void (*line)(void*, const char*, size_t), void* me, const char** why) {
   if (g) return *why = "the window can't be opened again: the launcher has to be started again", false;
   g = new Library;
-  g->host = std::make_unique<Host>([=](std::string l) { line(me, l.data(), l.size()); });
+  g->host = std::make_unique<Host>([=](std::string l) {
+    std::lock_guard<std::mutex> one(g->says);
+    if (!g->over) line(me, l.data(), l.size());
+  });
   return true;
 }
 
@@ -188,17 +196,35 @@ extern "C" __attribute__((visibility("default"))) void rekit_window_wake() {
   @autoreleasepool { wake(); }
 }
 
-extern "C" __attribute__((visibility("default"))) void rekit_window_stop() {
-  if (!g || !g->running) return;
+// Chromium's own, which would only end with the launcher. It isn't given another turn, so it starts none again.
+static void end_processes() {
+  char path[PROC_PIDPATHINFO_MAXSIZE];
+  if (proc_pidpath(getpid(), path, sizeof path) <= 0) return;
+  const std::string own = path, ours = own.substr(0, own.rfind("/MacOS/")) + "/Frameworks/";  // the app's; a game's is elsewhere
+  pid_t all[256];
+  const int n = proc_listchildpids(getpid(), all, sizeof all);
+  for (int i = 0; i < n; ++i)
+    if (proc_pidpath(all[i], path, sizeof path) > 0 && std::string(path).rfind(ours, 0) == 0) kill(all[i], SIGKILL);
+}
+
+// Chromium isn't shut down: it goes with the program. CefShutdown waits up to ten seconds for a process of Chromium's to
+// end, and after ten Chromium's own watchdog ends the launcher, whatever it still had to do (docs/launcher-window.md).
+static void stop() {
   if (g->broken) {  // Chromium isn't given another turn: with it the program would end
     [g->timer invalidate], g->running = false;
     for (NSWindow* w in NSApp.windows) [w orderOut:nil];
-    return;
+    return end_processes();
   }
   g->host->end();
   for (NSDate* until = [NSDate dateWithTimeIntervalSinceNow:3]; !g->gone && until.timeIntervalSinceNow > 0;) rekit_window_wait(100);
   [g->timer invalidate];
   g->running = false;
-  if (g->gone) CefShutdown();  // else its last page hangs: it goes with the program
-  g->app = nullptr;
+  end_processes();
+}
+
+extern "C" __attribute__((visibility("default"))) void rekit_window_stop() {
+  if (!g) return;
+  if (g->running) stop();
+  std::lock_guard<std::mutex> one(g->says);  // Chromium's threads go on
+  g->over = true;
 }
