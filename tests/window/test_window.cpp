@@ -68,6 +68,7 @@ struct Launcher {
         [this](const std::string& l) { log.push_back(l), l.find(": again") == std::string::npos && std::printf("    %s\n", l.substr(0, 300).c_str()); },
         [this](const std::string& r) { answers.push_back(r); }, [this](size_t n) { pages.push_back(std::to_string(n) + " up"); },
         [this](size_t n, const std::string& c, const std::string& w) { pages.push_back(std::to_string(n) + " " + c + " " + w); },
+        {},  // checked: window_check_* has its own
         [this](const std::string& code, bool down) { keys.push_back(code + (down ? "+" : "-")); }}) {}
 
   Options options(const std::string& pages) {
