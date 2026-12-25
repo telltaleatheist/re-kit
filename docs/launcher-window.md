@@ -212,6 +212,19 @@ The systems count memory differently, so compare along a row: the Mac's footprin
 all that is mapped. Below 3% the processor time is the measuring's own noise. All were drawn without a graphics card: that
 costs more processor time than with one, and the memory a card's driver takes isn't in it.
 
+The whole launcher beside the one that draws its own screens (`frontend/sdl/launcher.cpp`), each in a real window with the
+graphics card, all processes together, on busy machines:
+
+| | Up after the start | Main screen | A game runs |
+|---|---|---|---|
+| Mac, own screens | 0.2 to 0.6 s | 100 MB | 100 MB |
+| Mac, pages | 1.5 to 5.4 s | 237 MB | 201 MB |
+| Windows, own screens | 0.2 to 0.9 s | 18 MB | 18 MB |
+| Windows, pages | 1.4 to 1.8 s | 112 MB | 99 MB |
+
+While a game runs both use about 2% of one processor or less. The memory a graphics card's driver takes isn't in it. On
+the Mac the graphics process holds up to 70 MB more for some seconds after the page has come back.
+
 What stays is Chromium itself. Only ending the window's program gives that back; on the Mac there is none to end.
 
 A page behind another program's window is slowed down by Chromium on Windows and the Mac, as in a browser. Slice 3 had
