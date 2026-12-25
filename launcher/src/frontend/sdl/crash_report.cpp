@@ -37,6 +37,7 @@ namespace {
 
 char g_program[64] = "mw3";
 char g_tail[1024] = "";  // the box's text after the reason
+char g_note[600] = "";   // "\n(<words>)"
 char g_title[64] = "";   // its title: the family's box_title, copied at install
 bool g_box = false;
 bool g_test = false;
@@ -61,8 +62,9 @@ void set_text(const std::string& program, const std::string& log) {
 #if defined(_WIN32)
 
 void say_crash(const char* reason) {
-  char text[1200];
-  std::snprintf(text, sizeof text, "%s crashed (%s)%s", g_title, reason, g_tail);
+  char text[1800];
+  std::snprintf(text, sizeof text, "%s crashed (%s)%s%s", g_title, reason, g_tail, g_note);
+  if (g_note[0]) std::fprintf(stderr, "%s: crashed with %s\n", g_program, g_note + 1);
   if (g_test) std::fprintf(stderr, "crash box: %s\n", text);  // a check run: the box's words, not the box
   std::fflush(stderr);
   Sleep(100);  // the log's thread passes this on (run_log.cpp)
@@ -118,8 +120,9 @@ const char* signal_name(int sig) {
 // Only what is safe in a signal handler: write, fork, exec, raise. SA_RESETHAND:
 // the raise ends the program by the signal, as without this.
 void on_signal(int sig) {
-  static char text[1200];
+  static char text[1800];
   put(g_program), put(": crashed: "), put(signal_name(sig)), put("\n");
+  if (g_note[0]) put(g_program), put(": crashed with "), put(g_note + 1), put("\n");
 #ifdef MW3_HAVE_BACKTRACE
   void* frames[48];
   backtrace_symbols_fd(frames, backtrace(frames, 48), 2);
@@ -129,7 +132,7 @@ void on_signal(int sig) {
   append(text, sizeof text, " crashed (");
   append(text, sizeof text, signal_name(sig));
   append(text, sizeof text, ")");
-  append(text, sizeof text, g_tail);
+  append(text, sizeof text, g_tail), append(text, sizeof text, g_note);
   if (g_test) put("crash box: "), put(text), put("\n");  // a check run: the box's words, not the box
   usleep(100000);  // the log's thread passes this on (run_log.cpp)
   if (g_test) _exit(70);
@@ -191,6 +194,11 @@ void crash_report_install(const std::string& program, const std::string& log, bo
     std::raise(SIGSEGV);
 #endif
   }
+}
+
+void crash_report_note(const std::string& words) {
+  g_note[0] = 0;
+  if (!words.empty()) std::snprintf(g_note, sizeof g_note, "\n(%.590s)", words.c_str());
 }
 
 bool crash_box_main(int argc, char** argv) {

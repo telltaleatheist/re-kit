@@ -25,6 +25,7 @@
 #include "json.h"
 #include "rekit/files.h"
 #include "rekit/game_folder.h"
+#include "../pages/pages_support.h"
 
 namespace fs = std::filesystem;
 
@@ -72,6 +73,7 @@ class Desk : public sdlfe::app::App {
   void picks(const std::string& path) { picked(std::exchange(pick, 0), path); }
   void picks_none() { pick = 0; }
   std::string used() const { return install_.dir; }
+  using App::PagesFrom, App::use_pages, App::page_sets, App::pages_up, App::pages_passed, App::list_pages, App::pages_said;
   void key(const char* name, bool down) { controllers_.input({rekit::Input::kKeyboard, name}, down, SDL_GetTicks()); }
   static std::string version() { return own_version(); }
   // An update of `key` at its last step until `go`: its files go in.
@@ -106,6 +108,7 @@ struct World {
   fs::path root;
   sdlfe::LauncherOptions o;
   std::unique_ptr<Desk> desk;
+  std::function<void(Desk&)> before;  // a start
 
   explicit World(const char* name) : root(fs::path(REKIT_TEST_TMP) / name) {
     for (const char* d : {"usual/Launcher", "usual/Pine", "games", "rel"}) fs::create_directories(root / d);
@@ -182,6 +185,7 @@ struct World {
     if (desk) desk->leave([] {}), desk.reset();  // before the next one: its end stops every ask of this program's
     sdlfe::settings::load("", o.write_dir);
     desk = std::make_unique<Desk>(o);
+    if (before) before(*desk);
     desk->begin(), desk->look(true);
     until([&] { return !desk->fill().checking; });
   }
@@ -1282,4 +1286,166 @@ TEST(app_no_download_for_three_reasons) {
   SAID(why("finch"), "not_listed: Finch is no longer in the games list.");
   EXPECT(w.game_state("finch").delisted);
   SAID(w.act("install", "{\"game\": \"finch\"}"), "not_listed");
+}
+
+// ---- the web pages updated on their own ----
+namespace {
+struct PagesWorld : World {  // a launcher whose own pages are 13
+  std::map<int, std::string> zips;
+  std::atomic<int> asked{0};
+  std::atomic<bool> there{true}, slow{false};  // what the addresses do
+  std::vector<rekit::LauncherPages> list;
+
+  explicit PagesWorld(const char* name) : World(name) {
+    set("MEADOW_PAGES_FETCH", "1");
+    write(root / "web" / "page.json", pages_support::page_json(13, "0.1.0", "meadow"));
+    before = [this](Desk& d) {
+      d.use_pages({(root / "web").string(), 1, {test_keys::public_key(1)}, [this](const std::string& url, int, uint64_t, const std::atomic<bool>* stop, std::string* bytes, std::string* why) {
+                     ++asked;
+                     while (slow && !*stop) SDL_Delay(2);
+                     for (const auto& [n, z] : zips)
+                       if (there && url.find("-" + std::to_string(n) + ".zip") != std::string::npos) return *bytes = z, true;
+                     return *why = "no answer", false;
+                   }});
+    };
+  }
+  ~PagesWorld() {
+    desk.reset();  // its fetch calls into this
+    set("MEADOW_PAGES_FETCH", "");
+  }
+  void publish(int number) {  // in the list the launcher has in use
+    zips[number] = pages_support::zip(pages_support::page_json(number, "0.1.0", "meadow"));
+    auto e = pages_support::entry(number, "0.1.0", zips[number]);
+    e.file = "meadow-pages-" + std::to_string(number) + ".zip", e.urls = {"https://example.invalid/" + e.file};
+    list = {e}, desk->list_pages(list);
+  }
+  std::string sets() {
+    std::string s;
+    for (const auto& o : desk->page_sets()) s += (s.empty() ? "" : " ") + std::string(o.sha256.empty() ? "own" : "") + std::to_string(o.number);
+    return s;
+  }
+  // "13, 14 waits, 15 offered, coming, 12 passed over: why"
+  std::string now() {
+    const auto p = desk->fill().pages;
+    if (!p) return "none";
+    std::string s = std::to_string(p->number);
+    if (p->waiting) s += ", " + std::to_string(p->waiting) + " waits";
+    if (p->offered) s += ", " + std::to_string(p->offered) + " offered";
+    if (p->coming) s += ", coming";
+    for (const auto& o : p->passed) s += ", " + std::to_string(o.first) + " passed over: " + o.second;
+    return s;
+  }
+  std::string json() {  // with no spaces
+    std::string s = state::to_json(desk->fill());
+    s.erase(std::remove(s.begin(), s.end(), ' '), s.end());
+    return s;
+  }
+  bool comes(const std::string& wanted) {
+    if (until([&] { return now() == wanted; }, 5000)) return true;
+    return std::printf("  it is \"%s\"\n", now().c_str()), false;
+  }
+  fs::path kept(int n) const { return fs::path(o.write_dir) / "pages" / ("meadow-pages-" + std::to_string(n) + ".zip"); }
+};
+const char kSwitch[] = "{\"key\": \"update_launcher_automatically\", \"value\": ";
+}  // namespace
+
+// The switch is on: fetched with no word to the player, and in at the next start.
+TEST(app_pages_by_themselves) {
+  PagesWorld w("pages");
+  w.start();
+  SAID(w.sets(), "own13");
+  w.desk->pages_up(0);
+  w.slow = true, w.publish(14);
+  EXPECT(w.comes("13, coming") && w.desk->idle_ms() <= 50);
+  w.slow = false;
+  EXPECT(w.comes("13, 14 waits") && w.asked == 1 && fs::exists(w.kept(14)));
+  EXPECT(w.desk->fill().messages.empty() && has(w.json(), "\"pages\":{\"number\":13,\"waiting\":14,\"offered\":null,\"coming\":false,\"passed\":[]}"));
+  SAID(w.act("update_launcher", "{}"), "no_release");
+  w.start();
+  SAID(w.sets(), "14 own13");
+  w.desk->pages_passed(0, "error", "a script's error"), w.desk->pages_up(1);
+  SAID(w.now(), "13, 14 passed over: a script's error");
+  SAID(w.desk->pages_said(), "0.1.0, pages 13; passed over 14: a script's error");
+  EXPECT(has(w.json(), "\"passed\":[{\"number\":14,\"why\":\"ascript'serror\"}]"));
+  w.publish(15);
+  EXPECT(w.comes("13, 15 waits, 14 passed over: a script's error"));
+}
+
+// Off: none without the player, by either button; the switch takes effect at once.
+TEST(app_pages_asked_for) {
+  PagesWorld w("pages_asked");
+  w.start(), w.sets(), w.desk->pages_up(0);
+  w.slow = true, w.publish(14);
+  EXPECT(w.comes("13, coming") && w.until([&] { return w.asked == 1; }));
+  SAID(w.act("setting_set", kSwitch + std::string("false}")), "ok");
+  EXPECT(w.comes("13, 14 offered"));
+  w.slow = false;
+  w.until([] { return false; }, 100);
+  EXPECT(w.asked == 1 && w.now() == "13, 14 offered");
+  SAID(w.act("update_launcher", "{}"), "ok");
+  EXPECT(w.comes("13, 14 waits") && w.asked == 2 && w.desk->fill().messages.size() == 1 && w.desk->fill().messages.back().kind == "good");
+  w.there = false, w.publish(15);
+  EXPECT(w.comes("13, 14 waits, 15 offered"));
+  SAID(w.act("update_all", "{\"games\": [], \"launcher\": true}"), "ok");
+  EXPECT(w.until([&] { return w.desk->fill().messages.back().kind == "bad"; }, 5000) && w.now() == "13, 14 waits, 15 offered");
+  SAID(w.act("update_all", "{\"games\": [\"kite\"], \"launcher\": true}"), "no_release");  // the game's: nothing is done
+  EXPECT(w.asked == 3);
+  w.there = true;
+  SAID(w.act("setting_set", kSwitch + std::string("true}")), "ok");
+  EXPECT(w.comes("13, 15 waits"));
+  SAID(w.act("setting_set", kSwitch + std::string("false}")), "ok");
+  w.slow = true, w.publish(16);
+  EXPECT(w.comes("13, 15 waits, 16 offered"));
+  const auto messages = w.desk->fill().messages.back().id;
+  SAID(w.act("update_launcher", "{}"), "ok");
+  w.desk->list_pages({});  // taken back meanwhile: said, as he waits for it
+  EXPECT(w.until([&] { return w.desk->fill().messages.back().id > messages; }, 5000) && w.desk->fill().messages.back().kind == "bad" && w.now() == "13, 15 waits");
+  SAID(w.act("update_launcher", "{}"), "no_release");
+  SAID(w.act("update_all", "{\"games\": [], \"launcher\": true}"), "no_release");
+}
+
+// --own-pages, and a check run: nothing is asked for.
+TEST(app_pages_not_fetched) {
+  PagesWorld w("pages_own");
+  w.start(), w.sets(), w.desk->pages_up(0), w.publish(14);
+  EXPECT(w.comes("13, 14 waits"));
+  w.o.own_pages = true;
+  w.start();
+  SAID(w.sets(), "own13");
+  w.desk->pages_up(0), w.publish(15), w.until([] { return false; }, 100);
+  EXPECT(w.now() == "13, 14 waits" && w.asked == 1 && !fs::exists(w.kept(15)));
+  w.o.own_pages = false, set("MEADOW_PAGES_FETCH", "");
+  w.start();
+  SAID(w.sets(), "14 own13");
+  w.desk->pages_up(0), w.publish(15), w.until([] { return false; }, 100);
+  EXPECT(w.now() == "14" && w.asked == 1);
+  w.before = nullptr;  // today's screens
+  w.start(), w.desk->list_pages(w.list), w.until([] { return false; }, 50);
+  EXPECT(w.now() == "none" && w.asked == 1 && w.desk->pages_said().empty());
+}
+
+// The data folder moves under a fetch: it ends first, and goes on in the new one. A quit doesn't wait for it either.
+TEST(app_pages_while_the_data_moves) {
+  PagesWorld w("pages_move");
+  w.game("mw3", World::status("mw3", "ready"));
+  w.start(), w.sets(), w.desk->pages_up(0), w.publish(14);
+  EXPECT(w.comes("13, 14 waits"));
+  w.slow = true, w.publish(15);
+  EXPECT(w.comes("13, 14 waits, coming") && w.until([&] { return w.asked == 2; }));
+  const auto a = w.ask("data_move", "{\"to\": \"pick\"}");
+  fs::create_directories(w.root / "away");
+  w.desk->picks((w.root / "away").string());
+  EXPECT(w.desk->answer("move_data", "yes"));
+  EXPECT(w.until([&] { return w.question() == "remove_old_data"; }));
+  EXPECT(w.comes("13, 14 waits, coming") && w.until([&] { return w.asked == 3; }));  // begun again
+  w.slow = false;
+  EXPECT(w.comes("13, 15 waits") && !fs::exists(w.kept(15)));
+  const fs::path now = w.desk->fill().data_folders.at(0).folder;
+  EXPECT(fs::exists(now / "pages" / "meadow-pages-15.zip") && now != fs::path(w.o.write_dir));
+  w.desk->answer("remove_old_data", "no");
+  w.slow = true, w.publish(16);
+  EXPECT(w.comes("13, 15 waits, coming"));
+  const auto from = SDL_GetTicks();
+  w.desk.reset();
+  EXPECT(SDL_GetTicks() - from < 3000);
 }

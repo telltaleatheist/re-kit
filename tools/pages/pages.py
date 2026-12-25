@@ -360,7 +360,7 @@ def program_of(store, v, system, launchers):
 
 def run_launcher(program, args, home):
     """In a home of its own, with no window and no sound."""
-    env = dict(os.environ, SDL_VIDEO_DRIVER='dummy', SDL_AUDIO_DRIVER='dummy')
+    env = dict(os.environ, SDL_VIDEO_DRIVER='dummy', SDL_AUDIO_DRIVER='dummy', APPIMAGE_EXTRACT_AND_RUN='1')  # an AppImage without FUSE
     for v in ('HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'CFFIXED_USER_HOME', 'TMPDIR', 'TEMP', 'TMP'):
         env[v] = str(home)
     try:

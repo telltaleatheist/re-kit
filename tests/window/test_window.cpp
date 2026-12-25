@@ -12,6 +12,7 @@
 #include <vector>
 
 #if !defined(_WIN32)
+#include <signal.h>
 #include <unistd.h>
 #endif
 
@@ -1170,6 +1171,29 @@ TEST(window_dialog) {
   EXPECT(after("up") == "\"p1\"");
   l.nothing_failed();
 }
+
+#if !defined(_WIN32)
+// The launcher's handlers for a crash are still its own while the window is open: on the Mac Chromium is in its process.
+TEST(window_leaves_the_crash_handlers) {
+  void (*const mine)(int) = [](int) { _exit(139); };
+  const int all[] = {SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGABRT};
+  struct sigaction was[std::size(all)], ours {};
+  ours.sa_handler = mine;
+  for (size_t i = 0; i < std::size(all); ++i) sigaction(all[i], &ours, &was[i]);
+  {
+    Launcher l;
+    l.window.open(l.options(kExample)), l.give(), l.window.begin();
+    EXPECT(l.ask("ready") == "true");
+    for (const int sig : all) {
+      struct sigaction is {};
+      sigaction(sig, nullptr, &is);
+      EXPECT(is.sa_handler == mine);
+    }
+    l.nothing_failed();
+  }
+  for (size_t i = 0; i < std::size(all); ++i) sigaction(all[i], &was[i], nullptr);
+}
+#endif
 
 // A game runs: the page goes and gives its memory back, and is there again, with what changed, when the player looks.
 // Measured against the window only being hidden, with its page kept.

@@ -25,7 +25,7 @@ class Keeper {
     int interface_no = 1;     // the newest it has
     std::string own;       // the app's own pages: a folder with page.json
     std::vector<std::string> keys;  // the ones good now
-    bool own_only = false;  // --own-pages: this start shows the app's own, and gives up on nothing
+    bool own_only = false;  // --own-pages: this start shows the app's own, fetches none, and leaves what is kept and noted as it is
   };
   // A development build is new enough for every package, as for the games' (core/catalog.cpp), and keeps its own in
   // <dir>-development: it changes nothing of the player's launcher that has the same data folder.

@@ -176,9 +176,14 @@ Error error(const std::string& code, Values values, std::vector<std::string> nex
 
 std::vector<std::pair<std::string, std::string>> parts(const State& s) {
   const auto update = [&](const Game::Update& u) { return json_object({{"version", t(u.version)}, {"status", t(s.update_status)}}); };
+  const auto some = [](int v) { return v ? n(v) : kNull; };
+  const auto pages = [&](const State::Pages& p) {
+    return json_object({{"number", some(p.number)}, {"waiting", some(p.waiting)}, {"offered", some(p.offered)}, {"coming", b(p.coming)},
+                        {"passed", all(p.passed, [](const std::pair<int, std::string>& o) { return json_object({{"number", n(o.first)}, {"why", t(o.second)}}); })}});
+  };
   const std::string launcher = json_object({
       {"name", t(s.name)}, {"title", t(s.title)}, {"version", t(s.version)}, {"system", t(s.system)}, {"online", b(s.online)}, {"checking", b(s.checking)},
-      {"update", maybe(s.update, update)}, {"data_folders", all(s.data_folders, [](const State::DataFolder& d) {
+      {"update", maybe(s.update, update)}, {"pages", maybe(s.pages, pages)}, {"data_folders", all(s.data_folders, [](const State::DataFolder& d) {
          return json_object({{"game", t(d.game)}, {"folder", t(d.folder)}, {"movable", b(d.movable)}, {"elsewhere", b(d.elsewhere)}});
        })},
       {"front", b(s.front)}, {"full_screen", b(s.full_screen)}, {"quiet", b(s.quiet)}});

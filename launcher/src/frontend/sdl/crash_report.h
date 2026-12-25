@@ -11,6 +11,7 @@ namespace sdlfe {
 // Launcher::watch_game). MW3_CRASH_TEST=1 ends with exit code 70 after the
 // log line, for the test.
 void crash_report_install(const std::string& program, const std::string& log, bool box);
+void crash_report_note(const std::string& words);  // said with a crash, in the log and at the box's end; "" nothing
 
 // The start of main: `--crash-box <text>` shows the box and is all this run
 // does. A crash's handler cannot use SDL, so it starts its own program for this.

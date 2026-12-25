@@ -290,6 +290,7 @@ launcher.state = {
     online: true,                   // null: not known yet
     checking: false,                // newest versions being asked for
     update?: {version: "2.7.1", status: "available"},  // available | downloading | restart (in place at the next start)
+    pages: {number: 13, waiting: null, offered: null, coming: false, passed: []},   // these pages (3.4); null in a launcher without them
     data_folders: [{game: null, folder: "C:/Users/...", movable: true, elsewhere: false}],   // for showing only
                                     // game: null is the launcher's own; elsewhere: not in its usual place
     front: true,                    // the window is in front
@@ -525,7 +526,7 @@ so a page that only draws the state still shows it.
 | `controls_open`, `controls_start`, `controls_cancel`, `controls_close` | game; device | | `controls_open` (also while the game runs, so its controllers can be looked at): `too_old` (its program has no setup to give), `busy` (its update is being put in place), `no_answer`, `failed`. `controls_start`: `running` (the game reads the file as it starts), `busy` (one is being set up), `bad_input` (no such device) |
 | `data_move` | to ("pick" or "usual"), game? (Pirate's Moon, which has a data folder of its own; left out: the launcher's, with MechWarrior 3's) | the file window, `move_data`, then `remove_old_data` | `running` (a game that writes there), `disk_full`, `busy`, `busy_elsewhere` (another launcher is open), `bad_input` (the folder can't be used: the words say why) |
 | `check_updates` | | | `offline` |
-| `update_launcher` | | | `no_release` (nothing newer known), `busy` |
+| `update_launcher` | | | `no_release` (nothing newer known, nor newer pages to ask for), `busy` |
 | `open_link` | item (a game, a banner item or "launcher"), link (its name) | | `no_link` |
 | `banner_hide` | hidden, item? (left out: all of it) | | |
 | `message_close` | id | | |
@@ -977,7 +978,8 @@ A line in the signed games list, beside `latest` and `next`:
 
 **At the next start, never while the launcher is open.** Fetched and checked in the background, the package waits. A page
 closed while a game runs and opened again gets the same pages, as they are in memory. The state has
-`launcher.pages: {number: 13, waiting: 15, passed: [{number: 14, why: "a script's error at main.js:12: ..."}]}`.
+`launcher.pages: {number: 13, waiting: 15, offered: null, coming: false, passed: [{number: 14, why: "a script's error at main.js:12: ..."}]}`.
+A number that isn't there is null. `offered`: newer ones that wait for the player, as the switch is off (3.5). `coming`: being fetched.
 
 **The log, the crash report and the version line say the same:** `3.0.0, pages 13; passed over 14: a script's error at main.js:12: ...`.
 The file and line come first, so a long message can't cut them off. So a report from a player says which pages he saw, and which were passed over and why.
@@ -1013,7 +1015,8 @@ once a page has drawn. Chromium isn't started again.
 - **`last_time`** (window-opening, launcher-window.md) no longer stops the first try when a package was being opened:
   the note already says what to avoid.
 - **What can't be noticed:** a page that comes up but where, say, the UPDATE button does nothing. For that there is a newer
-  package, which the C++ fetches whatever the page does, and `--own-pages`, a start with the app's own pages.
+  package, which the C++ fetches whatever the page does, and `--own-pages`: an ordinary start with the app's own pages. It
+  fetches none, and leaves what is kept and noted exactly as it was: nothing is tried, given up on or cleared by it.
 - **The base's own plain page is dropped** (decided). When the app's own pages fail too, the system box comes, and the launcher's
   own update runs from there without a window.
 
@@ -1053,7 +1056,7 @@ copy it is where `catalog/` is.
 **With no internet at all,** also when a player has blocked the launcher for good: the window comes up at once with the pages it
 has, with no error box and no wait, installed games can be played, and the state says `online: false`. No answer at all takes longer to
 notice than a refusal, so the start may not depend on either. Named tests, on the three systems, from a first start on:
-`launcher_with_every_address_refused` and `launcher_with_every_address_silent` (3.8).
+`every_address_refused` and `every_address_silent` (3.8; mw3-re, `tests/launcher_pages/new_pages.py`).
 
 **Battle.net's app, to compare** (looked up 2026-12-24; only what is public):
 - Its offline mode is chosen by the player at the login, for some games, and needs a login from time to time
@@ -1153,21 +1156,26 @@ Everything new is in the kit: `launcher/src/pages/` (a part of its own, no SDL, 
 | 5 | Fetching: a thread of its own, stopped at a quit or a move | Stand-in server: wrong sum, too large, stops halfway, first address down; every address refused, and every one silent: the keeper's pages are there at once, and a quit doesn't wait | the three |
 | 6 | `--check-pages`, `--own-pages` | The example page, one that fails only when an action is refused, one with a missing action, one with a script's error, one whose style hides a question | the three |
 | 7 | `pages.py` | Each refusal; the same bytes twice, and the launcher's own reader reads them; the standing release's tag on another commit, or no prerelease: refused; `take-back` wins over what it takes back; 3.1.0 with its own pages for 3.1.0, and a later package that names 3.0.0: refused, and taken when told so | Mac; `check` on the three |
-| 8 | The calls from the launcher (below) | A whole run: list, fetch, next start, bad package, taken back; `launcher_with_every_address_refused` and `launcher_with_every_address_silent` (3.5) | the three, hidden |
+| 8 | The calls from the launcher (below) | A whole run: list, fetch, next start, bad package, taken back; `every_address_refused` and `every_address_silent` (3.5) | the three, hidden |
 
 A rehearsal comes last, before 3.0.0 is published: a real package for each launcher, signed with a test key, onto the
 finished 3.0.0 on the three systems, then a bad one and its taking back. And two released launchers, 2.7.0 and the oldest that
 looks for updates and still runs (from 1.1.0 on), with a made-up GitHub list that has the standing release **first**: neither
 may offer it, show it in WHAT'S NEW or miss the real newest launcher. Each new test gets a break that shows it fails.
 
-**What I need from launcher.cpp and the core** (not mine; one small commit once BT-215 is done):
-1. Before the window opens: ask the keeper for the pages in order, for `Options.pages`.
-2. When a list is put in use, at the start and later: give the keeper `launcher.pages`. `merge_lists` (core/catalog.cpp)
-   keeps `launcher_pages`, one line beside `launcher_next`.
-3. `Handlers` for `up` and `passed`: hand them to the keeper.
-4. Quitting, and before the data folder moves: stop the fetch. After the move: the new folder.
-5. `launcher.pages` in the state, and its words beside the version, in the log and the crash report.
-6. UPDATE ALL and `update_launcher` take offered pages too (3.5).
+**The calls from the launcher** (`App`, turned on by `PageLauncher` with `use_pages()`; today's screens keep and fetch nothing):
+1. Before the window opens, `page_sets()`: the keeper's pages in order, for `Options.pages`.
+2. When a list is put in use, at the start and later, `list_pages()`: its `launcher.pages`, and the keys good now. `merge_lists`
+   (core/catalog.cpp) takes them from the newest list alone, so a list without them takes them back.
+3. `Handlers.up` and `passed`: `pages_up()` and `pages_passed()`.
+4. Quitting, and before the data folder moves: the fetch is stopped. After the move it goes on in the new folder, or in the
+   old one when the move failed.
+5. `launcher.pages` in the state, and `3.0.0, pages 13; ...` in the log and with a crash (`crash_report_note`).
+6. `update_launcher` and UPDATE ALL's `launcher: true` fetch offered pages when there is no newer launcher, and the player is told
+   what came of it.
+
+Which pages a launcher takes is `pages` in its family.json, the name its packages have; without it, none. A check run (hidden)
+fetches none but with `<PREFIX>PAGES_FETCH`.
 
 Commits 1 to 7 don't wait for it. Commit 4 changes what `Options.pages` is, before anything uses it.
 

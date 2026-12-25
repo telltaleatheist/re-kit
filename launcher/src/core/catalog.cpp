@@ -99,6 +99,7 @@ Catalog merge_lists(const Catalog& builtin, const Catalog& fetched, std::vector<
   if (fetched.revision < builtin.revision) return builtin;
   Catalog out = builtin;
   out.launcher_next = fetched.launcher_next;
+  out.launcher_pages = fetched.launcher_pages;
   out.launcher_latest = fetched.launcher_latest;  // the newest releases (BT-97): a fetched one's, the built-in has none
   if (fetched.revision == builtin.revision) {  // the built-in is the live one less its latest entries (check_catalog.py)
     for (CatalogGame& g : out.games)

@@ -51,8 +51,8 @@ endif()
 # On its web-page window (docs/launcher-window.md) in place of today's screens.
 if(REKIT_WINDOW)
   target_sources(rekit_launcher PRIVATE src/frontend/sdl/page_launcher.cpp)
-  target_link_libraries(rekit_launcher PUBLIC rekit_window)
-  target_compile_definitions(rekit_launcher PRIVATE REKIT_WINDOW REKIT_WINDOW_CHROMIUM="${REKIT_WINDOW_CHROMIUM}")
+  target_link_libraries(rekit_launcher PUBLIC rekit_window rekit_window_check)
+  target_compile_definitions(rekit_launcher PUBLIC REKIT_WINDOW PRIVATE REKIT_WINDOW_CHROMIUM="${REKIT_WINDOW_CHROMIUM}")  # launcher_main.cpp too
 endif()
 set(REKIT_LAUNCHER_DIR ${CMAKE_CURRENT_SOURCE_DIR} CACHE INTERNAL "the launcher module's folder")
 

@@ -4,8 +4,10 @@
 #include "window/cef/library_mac.h"
 
 #import <Cocoa/Cocoa.h>
+#include <signal.h>
 
 #include <algorithm>
+#include <iterator>
 #include <memory>
 
 #include "include/cef_application_mac.h"
@@ -87,7 +89,11 @@ void begin(const std::string& hello) {
   CefString(&settings.browser_subprocess_path) = std::string(NSBundle.mainBundle.privateFrameworksPath.UTF8String) + "/Launcher Window Helper.app/Contents/MacOS/Launcher Window Helper";
   char name[] = "launcher";
   char* argv[] = {name, nullptr};
+  const int crashes[] = {SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGABRT};  // Chromium drops the launcher's handlers for them, and its log would say nothing
+  struct sigaction was[std::size(crashes)];
+  for (size_t i = 0; i < std::size(crashes); ++i) sigaction(crashes[i], nullptr, &was[i]);
   g->running = CefInitialize(CefMainArgs(1, argv), settings, g->app, nullptr);
+  for (size_t i = 0; i < std::size(crashes); ++i) sigaction(crashes[i], &was[i], nullptr);
   if (!g->running) return Host::failed("start", "Chromium didn't start (" + std::to_string(CefGetExitCode()) + ")");
   g->host->started();
 }

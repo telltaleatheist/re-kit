@@ -275,6 +275,10 @@ std::string cache_dir(const std::string& write_dir) {
   if (rekit::portable().on) return (fs::path(rekit::portable().data) / "catalog").string();  // the launcher's own folder
   return write_dir.empty() ? std::string() : (fs::path(write_dir) / "catalog").string();
 }
+std::string pages_dir(const std::string& write_dir) {
+  const std::string beside = cache_dir(write_dir);
+  return beside.empty() ? beside : (fs::path(beside).parent_path() / "pages").string();
+}
 
 bool fetch(const Here& h, bool allow_file) {
   if (h.write_dir.empty()) return false;
@@ -301,7 +305,8 @@ bool fetch(const Here& h, bool allow_file) {
   for (size_t i = 0; i < urls.size(); ++i) {
     Asked& a = asked[i];
     a.url = urls[i];
-    if (allow_file && a.url.rfind("file://", 0) != 0) {  // a check run never asks the real addresses
+    const bool stand_in = a.url.rfind("file://", 0) == 0 || (sdlfe::family::sdl_env("DOWNLOAD_LOCAL_HTTP") && a.url.rfind("http://127.0.0.1:", 0) == 0);
+    if (allow_file && !stand_in) {  // a check run never asks the real addresses
       a.said = "not asked in a check run", a.done = a.handled = true;
       continue;
     }

@@ -33,7 +33,7 @@ add_library(rekit_launcher_app STATIC
   ../window/actions.cpp   # the table a page is held to: one for both sides
   ../window/lines.cpp)
 target_include_directories(rekit_launcher_app PUBLIC .. PRIVATE ../../../src)  # window/actions.cpp's json.h
-target_link_libraries(rekit_launcher_app PUBLIC rekit_launcher_update rekit_launcher_core rekit_sdl_child SDL3::SDL3)
+target_link_libraries(rekit_launcher_app PUBLIC rekit_launcher_update rekit_launcher_pages rekit_launcher_core rekit_sdl_child SDL3::SDL3)
 set_target_properties(rekit_launcher_app PROPERTIES CXX_STANDARD 17)
 if(WIN32)
   target_link_libraries(rekit_launcher_app PUBLIC ole32 uuid shell32)

@@ -72,6 +72,7 @@ A family's repo (mw3-re for BattleTech, retro-re for the retro family) holds onl
     takes only the names it knows, so a new family's is added there first;
   - what its games keep of a player's (`saves_words`: `pilots, saves`; BT-177), required, for "Your pilots, saves, settings
     and mods are kept.";
+  - whose web pages it takes when they are updated on their own (`pages`: `battletech`; plan-launcher-pages.md, 3), left out: none;
   - the look file (the theme, BT-85);
   - the catalog's addresses, the counts address and the download page;
   - the update's repos and asset name patterns, including old names still served;

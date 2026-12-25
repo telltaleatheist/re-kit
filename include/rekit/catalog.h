@@ -152,7 +152,7 @@ struct Catalog {
 // What a check may name besides https:// (a stand-in catalog or release): file:/// addresses for the catalog's homes,
 // catalog_sources and counts; file:/// downloads for its original and compact sources.
 struct CatalogChecks {
-  bool file_addresses = false, file_downloads = false;  // file_downloads: the launcher's pages too
+  bool file_addresses = false, file_downloads = false;  // file_downloads: the launcher's pages too, also from http://127.0.0.1
 };
 // The catalog read; `ignored` null: the strict reading (any bad entry fails it all, a built-in one's), else a fetched
 // one's (a bad entry left out, said there). False with `why`.

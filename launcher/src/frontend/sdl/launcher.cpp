@@ -1981,6 +1981,10 @@ static std::string game_here(const std::string& write_dir, const std::string& ga
   return !link.empty() && fs::is_regular_file(link, ec) ? "linked here" : "";
 }
 
+#ifdef REKIT_WINDOW
+int check_launcher_pages(const std::vector<std::string>& args, const std::string& program_dir) { return check_pages_with(args, program_dir, assets_dir()); }
+#endif
+
 LauncherChoice run_launcher(const LauncherOptions& given) {
   // The settings file (docs/launcher-config.md): the shipped one (every key at its default), then the player's in the
   // data folder.

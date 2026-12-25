@@ -12,6 +12,7 @@ void App::stop() {
   // quit for its timeouts (lead 2026-11-23).
   sdlfe::stop_asking();
   catalog_.stop();  // its curl stopped above: at once
+  if (fetch_) fetch_->stop();
   games_.close(1000);  // a status still being asked: its program stopped in moments, never waited for longer than this
   checks_.stop();
   own_update_.stop();
@@ -75,11 +76,16 @@ void App::mark_seen(int i) {
 bool App::save_setting(settings::Id id, double value, std::vector<std::string>* lines) {
   const auto saved = std::make_shared<bool>(false);
   const auto said = std::make_shared<std::vector<std::string>>();
-  if (locks_->save([=, dir = o_.write_dir] { *saved = settings::save(id, value, dir, said.get()); })) return *lines = *said, *saved;
-  std::vector<std::string> none;
-  settings::save(id, value, "", &none);
-  lines->push_back("another launcher has the settings: saved once it lets go");
-  return true;
+  if (locks_->save([=, dir = o_.write_dir] { *saved = settings::save(id, value, dir, said.get()); })) {
+    *lines = *said;
+  } else {
+    std::vector<std::string> none;
+    settings::save(id, value, "", &none);
+    lines->push_back("another launcher has the settings: saved once it lets go"), *saved = true;
+  }
+  const bool ok = *saved;
+  if (fetch_) fetch_->by_itself(settings::on(settings::kAutoUpdateLauncher));
+  return ok;
 }
 
 void App::look(bool wait_for_all) {
@@ -106,6 +112,7 @@ void App::look(bool wait_for_all) {
   if (kMw3At >= 0) std::printf("\n");
   start_games_check();
   start_self_check();  // the launcher's own update, quietly (2026-11-23)
+  list_pages(upgrades::update::active_catalog().launcher_pages);
   {  // the launcher's own update, counted here (the new one) once: the old one's note taken, whatever comes of it (2.1.0)
     core::Count c{"self", "launcher", "", "", "github"};
     bool github = false;
@@ -165,6 +172,7 @@ void App::step() {
   auto_update_games();
   take_notes_ask();
   take_catalog();
+  take_pages();
   job_tick();
   for (int i = 0; i < upgrades::update::game_count() && !work(); ++i) {  // an UPDATE that waited for its game's end
     if (answers_soon(i)) continue;
@@ -191,7 +199,7 @@ int App::idle_ms() const {
   constexpr int kSoon = 50, kLater = 1000;
   using J = core::Job;
   bool soon = done_ || jobs_.now() || jobs_.now(J::kBackground) || jobs_.now(J::kOwnDownload) || runs_.any() || checks_.asking() || rechecking_ ||
-              own_update_.checking() || catalog_.asking() || finder_.asking() || finder_.searching() || controllers_.asking() || screen_ == kControls ||
+              own_update_.checking() || catalog_.asking() || (fetch_ && fetch_->asking()) || finder_.asking() || finder_.searching() || controllers_.asking() || screen_ == kControls ||
               notes_ask_ || !then_.empty() || (wanted_ && !still_open()) || picking() || needs_wait_ >= 0;
   for (int i = 0; i < upgrades::update::game_count() && !soon; ++i) soon = checking(i) || installs_.waits(i);
   const Uint64 now = SDL_GetTicks();
@@ -364,6 +372,8 @@ void App::take_catalog() {
   const bool applied = catalog::apply_newer(here_);
   counts_start(true);
   if (!applied) return;
+  if (pages_) pages_->keys(upgrades::update::signing_keys());
+  list_pages(upgrades::update::active_catalog().launcher_pages);
   if (own_update_.taken_back()) {  // BT-206: no longer offered; asked again
     if (upd_box_ == kAskBox) upd_box_ = kNoBox, upd_rows_.clear();
     if (!own_update_.checking()) start_self_check();
@@ -374,6 +384,50 @@ void App::take_catalog() {
     resolve_game(i, false);
   }
   start_games_check();  // every game's releases again (the new ones', and the homes may have changed)
+  changed();
+}
+
+void App::use_pages(PagesFrom from) {
+  const std::string dir = catalog::pages_dir(o_.write_dir), name = sdlfe::family::get().pages;
+  const bool own_only = o_.own_pages || dir.empty() || name.empty();
+  pages_ = std::make_unique<rekit::pages::Keeper>(rekit::pages::Keeper::Setup{dir, name, own_version(), from.interface_no, from.own, std::move(from.keys), own_only});
+  if (o_.own_pages) std::printf("mw3: launcher: pages: those it came with, for this start (--own-pages)\n");
+  if (!own_only && ((!o_.hidden && o_.shot.empty()) || sdlfe::family::sdl_env("PAGES_FETCH")))  // checks: MW3_PAGES_FETCH
+    fetch_ = std::make_unique<rekit::pages::Fetch>(pages_.get(), settings::on(settings::kAutoUpdateLauncher), std::move(from.get));
+}
+
+void App::pages_up(size_t n) {
+  pages_->up(n);
+  std::printf("mw3: launcher: %s\n", pages_said().c_str());
+  changed();
+}
+
+void App::pages_passed(size_t n, const std::string& code, const std::string& words) {
+  pages_->passed(n, code, words);
+  std::printf("mw3: launcher: its pages %zu didn't come up, the next are tried (%s: %s)\n", n + 1, code.c_str(), words.c_str());
+  changed();
+}
+
+void App::list_pages(std::vector<rekit::LauncherPages> entries) {
+  if (fetch_) fetch_->list(std::move(entries));
+}
+
+bool App::ask_pages() {
+  if (!fetch_ || !fetch_->ask()) return false;
+  status_.clear(), state_said_.clear();  // the same answer as last time is said again
+  return pages_asked_ = true, changed(), true;
+}
+
+void App::take_pages() {
+  if (!fetch_ || done_) return;
+  auto ended = fetch_->tick(SDL_GetTicks());
+  if (!ended && pages_asked_ && !fetch_->asking()) ended.emplace();  // stopped: the data folder moves, or they were taken back
+  if (!ended) return;
+  for (const std::string& l : ended->lines) std::printf("mw3: launcher: %s\n", l.c_str());
+  if (std::exchange(pages_asked_, false)) {
+    status_ = ended->came ? "The launcher's new screens are here. You see them the next time it starts." : "The launcher's new screens couldn't be downloaded. Try again later.";
+    status_good_ = ended->came;
+  }
   changed();
 }
 

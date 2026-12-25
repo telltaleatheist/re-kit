@@ -56,11 +56,14 @@
 #include "frontend/sdl/sdl_update.h"
 #include "frontend/sdl/settings_list.h"
 #include "frontend/sdl/vulkan_check.h"
+#include "pages/fetch.h"
+#include "pages/keeper.h"
 #include "platform/pointer_hands_off.h"
 #include "rekit/controls_file.h"
 #include "rekit/name_kept.h"
 #include "rekit/portable.h"
 #include "upgrades/update/games.h"
+#include "upgrades/update/sources.h"
 #include "upgrades/update/whats_new.h"
 
 namespace sdlfe::app {
@@ -349,6 +352,23 @@ class App {
   void ask_move(const std::string& to);
   void moved(const core::DataMoved& m, bool closing);
   core::DataMoveEvents data_events();
+  // The web pages updated on their own (docs/plan-launcher-pages.md, 3.8), for a launcher whose screens they are: nothing
+  // is kept or fetched without use_pages().
+  struct PagesFrom {
+    std::string own;       // the folder of those it came with
+    int interface_no = 1;  // the newest it has
+    std::vector<std::string> keys = upgrades::update::signing_keys();
+    rekit::pages::Fetch::Get get = sdlfe::curl_get_pages;
+  };
+  void use_pages(PagesFrom from);
+  std::vector<rekit::pages::Keeper::Set> page_sets() { return pages_->order(); }  // for the window, best first
+  void pages_up(size_t n);  // what the window says of the n-th
+  void pages_passed(size_t n, const std::string& code, const std::string& words);
+  std::string pages_said() const { return pages_ ? own_version() + ", " + pages_->said() : std::string(); }  // "3.0.0, pages 13; passed over 14: ..."
+  void list_pages(std::vector<rekit::LauncherPages> entries);  // what the games list in use offers
+  bool pages_offered() const { return fetch_ && (fetch_->asking() || fetch_->offered() > 0); }
+  bool ask_pages();  // the player did; false: there are none
+  void take_pages();
   void play();
   void convert_movies(std::function<void()> then);
   void show_vulkan(const std::string& game);  // ours: what to install for Vulkan so `game` starts, TRY AGAIN and BACK
@@ -774,6 +794,9 @@ class App {
   bool lacks_music_ = false, lacks_movies_ = false;
   LauncherChoice choice_;
   bool done_ = false;
+  std::unique_ptr<rekit::pages::Keeper> pages_;
+  std::unique_ptr<rekit::pages::Fetch> fetch_;  // ends before its keeper
+  bool pages_asked_ = false;                    // by the player, who is told what came of it
 };
 
 }  // namespace sdlfe::app

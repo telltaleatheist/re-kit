@@ -59,6 +59,23 @@ TEST(catalog_reads_the_pages_entries_of_the_launcher) {
   EXPECT(rekit::read_catalog(list("[" + json(entry(14)) + "]"), &own, &why, nullptr) && own.launcher_pages.empty());
 }
 
+// A stand-in's address, in checks alone.
+TEST(catalog_takes_pages_from_this_computer_in_checks_alone) {
+  Fields f = entry(14);
+  f["urls"] = "[\"http://127.0.0.1:81/p.zip\", \"file:///p.zip\"]";
+  for (const bool check : {false, true}) {
+    rekit::Catalog c;
+    std::string why;
+    std::vector<std::string> left_out;
+    EXPECT(rekit::read_catalog(list("[" + json(f) + "]"), &c, &why, &left_out, {check, check}) && c.launcher_pages.size() == (check ? 1u : 0u) && left_out.size() == (check ? 0u : 1u));
+  }
+  f["urls"] = "[\"http://127.0.0.1.example.invalid/p.zip\"]";
+  rekit::Catalog c;
+  std::string why;
+  std::vector<std::string> left_out;
+  EXPECT(rekit::read_catalog(list("[" + json(f) + "]"), &c, &why, &left_out, {true, true}) && c.launcher_pages.empty());
+}
+
 TEST(catalog_leaves_out_a_bad_pages_entry_alone) {
   const std::string hex(128, 'b');
   const std::vector<std::pair<const char*, std::vector<std::string>>> bad = {

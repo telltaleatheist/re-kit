@@ -286,9 +286,13 @@ core::DataMoveEvents App::data_events() {
     const bool pm = i == kPmAt;
     return core::DataFolder{pm ? pm_wd() : o_.write_dir, pm ? pm_usual() : own::usual_folder(), asked_name(i), running(i), work_stuck(i)};
   };
-  on.files_will_change = [this](int i) { return finder_.ends_first(i); };
+  on.files_will_change = [this](int i) {
+    if (fetch_ && i != kPmAt) fetch_->stop();  // it writes in the folder that is copied next
+    return finder_.ends_first(i);
+  };
   on.work_begins = [this] { screen_ = kWorking, changed(); };
-  on.not_moved = [this](int, const own::Result& r) {
+  on.not_moved = [this](int i, const own::Result& r) {
+    if (fetch_ && i != kPmAt && !done_) fetch_->go_on();
     status_ = r.summary, status_good_ = r.cancelled;
     screen_ = kDataScreen, changed();
   };
@@ -321,6 +325,8 @@ void App::moved(const core::DataMoved& m, bool closing) {
   mw1_game_ = moved_path(mw1_game_, from, to);
   o_.write_dir = to;
   locks_->open(to);
+  if (pages_) pages_->move_to(catalog::pages_dir(to));
+  if (fetch_ && !done_) fetch_->go_on();
   bool named = false;
   for (size_t i = 0; i + 1 < o_.game_args.size(); ++i)
     if (o_.game_args[i] == "--write-dir") o_.game_args[i + 1] = to, named = true;

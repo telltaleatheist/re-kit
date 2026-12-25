@@ -6,6 +6,7 @@
 
 namespace sdlfe {
 
+int check_pages_with(const std::vector<std::string>& args, const std::string& program_dir, const std::string& assets);  // --check-pages
 void run_page_launcher(const LauncherOptions& o, const catalog::Here& here, bool check_run);
 
 }  // namespace sdlfe

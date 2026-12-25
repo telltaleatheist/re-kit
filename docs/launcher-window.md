@@ -29,6 +29,8 @@ for (;;) { window.wait(ms); window.tick(); /* its own work */ }
 ```
 
 - **Handlers are called inside `tick()` alone**, on the thread that calls it.
+- **A crash's handlers stay the launcher's.** On the Mac Chromium is in the launcher's process and drops them as it starts;
+  the library puts them back. Set yours before `open()`.
 - **What wakes it:** `wait()` sleeps until the window says something, another thread calls `wake()` (a job that has
   finished, an answer from the network), or the time is over. Nothing looks again and again. A quiet launcher's loop
   turns once in three seconds of `wait(3000)`.
@@ -249,7 +251,7 @@ Chromium's processes. Started by hand, the window program says what it is and en
 ## Checking a package before it is published
 
 `check_pages` (`launcher/src/window/check.h`, the library `rekit_window_check`) is the launcher's `--check-pages`
-(plan-launcher-pages.md, 3.7). It opens a window hidden with `Options.check` and shows each question of
+(plan-launcher-pages.md, 3.7), handled before any folder of the player's is found, made or read. It opens a window hidden with `Options.check` and shows each question of
 `docs/examples/questions.json`:
 
 - `Window::check` sends the line `check`: `size W H`; `question JSON`, one question shown, looked at and taken away; `next`, the

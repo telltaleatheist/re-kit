@@ -30,6 +30,7 @@ struct Family {
   std::string saves_words;     // what its games keep of a player's, first in "..., settings and mods" ("pilots, saves")
   std::string report_name;     // how its reports and counts name it ("battletech"); the site takes only the names it knows
   std::string setup_app_id;    // its Windows Setup's AppId (no braces)
+  std::string pages;           // whose web pages it takes when they are updated on their own (a package's "pages"); "" none
   std::vector<std::string> self_repos;  // the repos its own releases come from, newest first
   std::vector<std::string> self_stems;  // its own release files' name stems, the old ones still served included
 };

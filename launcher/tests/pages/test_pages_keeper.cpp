@@ -246,17 +246,51 @@ TEST(launcher_pages_keeper_of_a_development_build) {
   EXPECT(start(p) == "14 own13");
 }
 
+// A newer one comes in while the window opens the first: that one's file stays, though it hasn't come up yet.
+TEST(launcher_pages_keeper_fetches_while_the_window_opens) {
+  Place p("opening");
+  EXPECT(p.put(14).empty());
+  const std::string z = zip(page_json(15, "3.0.0")), newer = zip(page_json(16, "3.0.0"));
+  {
+    Keeper k(p.setup);
+    EXPECT(said(k.order()) == "14 own13" && k.take(entry(15, "3.0.0", z), z).empty() && p.files() == "14 15");
+    k.up(0);
+    EXPECT(k.take(entry(16, "3.0.0", newer), newer).empty() && p.files() == "14 16");
+  }
+  EXPECT(start(p) == "16 14 own13" && p.put(17).empty());
+  Keeper k(p.setup);
+  EXPECT(said(k.order()) == "17 16 14 own13");
+  k.up(0);
+  const std::string last = zip(page_json(18, "3.0.0"));
+  EXPECT(k.take(entry(18, "3.0.0", last), last).empty() && p.files() == "16 17 18");  // it is open: 14 goes
+}
+
 // --own-pages: a way past a package that comes up but doesn't work. The next start has it again.
 TEST(launcher_pages_keeper_of_a_start_with_its_own_pages) {
   Place p("own_pages");
   EXPECT(p.put(14).empty() && start(p) == "14 own13");
+  EXPECT(p.put(12, "3.0.1").size() > 0);
+  { Keeper(p.setup).passed(0, "", ""); }
+  write(p.setup.dir + "/pages.json", "{\"launcher\": \"3.0.0\", \"good\": 14, \"before\": 0, \"late\": [11], \"passed\": [{\"number\": 12, \"launcher\": \"3.0.0\", \"why\": \"x\"}]}\n");
+  write(p.setup.dir + "/trying/note", "14 3.0.0\n"), write(p.setup.dir + "/zephyr-pages-9.zip", "old");
+  const auto all = [&] {  // each file with what is in it
+    std::map<std::string, std::string> f;
+    for (const auto& e : fs::recursive_directory_iterator(p.setup.dir))
+      if (e.is_regular_file()) f[e.path().generic_string()] = read(e.path().string());
+    return f;
+  };
+  const auto before = all();
   p.setup.own_only = true;
-  EXPECT(start(p) == "own13" && start(p) == "own13" && p.files() == "14");
-  Keeper k(p.setup);
-  k.order(), k.up(0);
-  EXPECT(k.said() == "pages 13; 14 waiting");
-  const std::string z = zip(page_json(15, "3.0.0"));  // the one that puts it right is fetched all the same
-  EXPECT(k.wanted({entry(15, "3.0.0", z)}) && k.take(entry(15, "3.0.0", z), z).empty());
+  EXPECT(start(p) == "own13" && start(p) == "own13");
+  {
+    Keeper k(p.setup);
+    k.order(), k.up(0), k.passed(0, "late", "x");
+    EXPECT(k.said() == "pages 13; 14 waiting; passed over 12: x");
+    const std::string z = zip(page_json(15, "3.0.0"));
+    const auto e = entry(15, "3.0.0", z);
+    EXPECT(!k.wanted({e}) && !k.hold(e).empty() && !k.take(e, z).empty());
+  }
+  EXPECT(before == all());  // nothing tried, given up on, cleared or fetched
   p.setup.own_only = false;
-  EXPECT(start(p) == "15 14 own13");
+  EXPECT(start(p) == "14 own13" && before != all());
 }

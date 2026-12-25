@@ -22,6 +22,7 @@ using upgrades::update::compare_versions;
 
 constexpr size_t kLongestWhy = 300, kMostPassed = 8;
 constexpr char kNote[] = "note";
+constexpr char kOwnOnly[] = "this start shows the launcher's own pages";
 
 std::optional<std::string> read_file(const fs::path& at, size_t most) {
   std::ifstream f(at, std::ios::binary);
@@ -92,6 +93,7 @@ bool Keeper::usable(int number, const std::string& launcher) const {
 void Keeper::load() {
   if (std::exchange(loaded_, true)) return;
   read_state();
+  if (s_.own_only) return void(kept_ = read_kept());
   if (hold_trying()) {
     std::error_code ec;
     const fs::path at = fs::path(s_.dir) / "trying" / kNote;
@@ -161,11 +163,13 @@ std::vector<Keeper::Kept> Keeper::read_kept() {
   return all;
 }
 
-// What stays: the best, the one that came up last and the one before it. All else goes, a half-written file too.
+// What stays: the best, the one that came up last, the one before it, and those the window may still open. All else
+// goes, a half-written file too.
 void Keeper::tidy() {
+  const auto opening = [&](int n) { return shown_ == SIZE_MAX && std::any_of(order_.begin(), order_.end(), [&](const Set& s) { return !s.sha256.empty() && s.number == n; }); };
   std::vector<Kept> all;
   for (size_t i = 0; i < kept_.size(); ++i)
-    if (i == 0 || kept_[i].number == good_ || kept_[i].number == before_) all.push_back(kept_[i]);
+    if (i == 0 || kept_[i].number == good_ || kept_[i].number == before_ || opening(kept_[i].number)) all.push_back(kept_[i]);
   kept_ = std::move(all);
   std::error_code ec;
   if (!fs::is_directory(s_.dir, ec)) return;
@@ -234,6 +238,7 @@ void Keeper::up(size_t n) {
   if (n >= order_.size()) return;
   note_done();
   shown_ = n;
+  if (s_.own_only) return;
   const Set& s = order_[n];
   const auto had = passed_.size() + late_.size();
   passed_.erase(std::remove_if(passed_.begin(), passed_.end(), [&](const Passed& p) { return worse(p.launcher, p.number, s.launcher, s.number); }), passed_.end());
@@ -264,6 +269,7 @@ void Keeper::passed(size_t n, const std::string& code, const std::string& words)
 std::optional<LauncherPages> Keeper::wanted(const std::vector<LauncherPages>& entries) {
   const std::lock_guard l(m_);
   load();
+  if (s_.own_only) return {};
   const LauncherPages* best = nullptr;
   for (const LauncherPages& e : entries) {
     if (!usable(e.number, e.launcher) || (best && !worse(best->launcher, best->number, e.launcher, e.number))) continue;
@@ -275,6 +281,7 @@ std::optional<LauncherPages> Keeper::wanted(const std::vector<LauncherPages>& en
 std::string Keeper::hold(const LauncherPages& e) {
   const std::lock_guard l(m_);
   load();
+  if (s_.own_only) return kOwnOnly;
   std::error_code ec;
   fs::create_directories(s_.dir, ec);
   bool busy = false;
@@ -297,6 +304,7 @@ std::string Keeper::take(const LauncherPages& e, const std::string& zip) {
   for (const std::string& s : e.sig) lines += s + "\n";
   const std::lock_guard l(m_);
   load();
+  if (s_.own_only) return kOwnOnly;
   if (signed_by(zip, lines, s_.keys).empty()) return "its signature is not good";
   if (!usable(e.number, e.launcher)) return "not for this launcher";
   Kept k;

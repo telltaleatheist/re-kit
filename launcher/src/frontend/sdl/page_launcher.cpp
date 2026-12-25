@@ -13,9 +13,11 @@
 #include <vector>
 
 #include "app/parts.h"
+#include "frontend/sdl/crash_report.h"
 #include "frontend/sdl/launcher_settings.h"
 #include "frontend/sdl/sdl_quit.h"
 #include "rekit/portable.h"
+#include "window/check.h"
 #include "window/window.h"
 
 namespace sdlfe {
@@ -79,7 +81,7 @@ std::string window_data(const LauncherOptions& o) {
 
 class PageLauncher : public App {
  public:
-  PageLauncher(const LauncherOptions& o, const catalog::Here& here, bool check_run) : App(o), assets_(here.carried), window_(handlers()) { set_catalog(here, check_run); }
+  PageLauncher(const LauncherOptions& o, const catalog::Here& here, bool check_run) : App(o), assets_(here.carried), window_(handlers()) { set_catalog(here, check_run), use_pages({assets_ + "/pages", rekit::window::kInterface}); }
   void run();
 
  private:
@@ -93,7 +95,7 @@ class PageLauncher : public App {
 
   rekit::window::Handlers handlers();
   bool open_window();
-  std::vector<rekit::window::PageSet> pages() const { return {{assets_ + "/pages", {}}}; }  // best first, the launcher's own last
+  std::vector<rekit::window::PageSet> pages();  // best first, the launcher's own last
   void tell();           // the page gets what has changed
   void put_question();
   void show_art();
@@ -139,15 +141,22 @@ rekit::window::Handlers PageLauncher::handlers() {
     std::fprintf(stderr, "mw3: launcher: its window can't go on (%s)\n", code.c_str());
     done_ = true;
   };
-  h.up = [this](size_t n) { std::printf("mw3: launcher: its pages have come up (%zu) %.0f ms after the start\n", n + 1, since_start()); };
-  h.passed = [](size_t n, const std::string& code, const std::string& words) {
-    std::printf("mw3: launcher: its pages %zu didn't come up, the next are tried (%s: %s)\n", n + 1, code.c_str(), words.c_str());
+  h.up = [this](size_t n) {
+    std::printf("mw3: launcher: its pages have come up (%zu) %.0f ms after the start\n", n + 1, since_start());
+    pages_up(n), crash_report_note(pages_said());
   };
+  h.passed = [this](size_t n, const std::string& code, const std::string& words) { pages_passed(n, code, words), crash_report_note(pages_said()); };
   h.log = [](const std::string& line) { std::printf("mw3: launcher: %s\n", line.c_str()); };
   h.test = [this](const std::string& reply) {
     if (check_) std::ofstream(std::string(check_) + "/said", std::ios::app | std::ios::binary) << reply << "\n";
   };
   return h;
+}
+
+std::vector<rekit::window::PageSet> PageLauncher::pages() {
+  std::vector<rekit::window::PageSet> all;
+  for (const rekit::pages::Keeper::Set& s : page_sets()) all.push_back({s.at, s.sha256});
+  return all;
 }
 
 bool PageLauncher::open_window() {
@@ -265,6 +274,14 @@ void PageLauncher::run() {
 }
 
 }  // namespace
+
+int check_pages_with(const std::vector<std::string>& args, const std::string& program_dir, const std::string& assets) {
+  rekit::window::Options w;
+  w.program = window_program(program_dir);
+  w.pages = {{assets + "/pages", {}}};
+  w.title = sdlfe::family::get().window_title;
+  return rekit::window::check_pages(args, std::move(w));
+}
 
 void run_page_launcher(const LauncherOptions& o, const catalog::Here& here, bool check_run) { PageLauncher(o, here, check_run).run(); }
 

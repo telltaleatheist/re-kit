@@ -5,11 +5,13 @@
 //
 //   mw3launcher [--version] [--write-dir DIR] [--windowed | --window WxH] [--nosound] [--no-import]
 //               [--launcher-shot FILE [--launcher-screen main|setup|work|notes|found]]
-//               [--launcher-play] [--launcher-mw1]
+//               [--launcher-play] [--launcher-mw1] [--own-pages]
+//   mw3launcher --check-pages PACKAGE.zip | --names   (docs/plan-launcher-pages.md, 3.7)
 #include <SDL3/SDL.h>
 
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -117,6 +119,10 @@ int main(int argc, char** argv) {
 #endif
   const std::string appimage_kept = sdlfe::keep_appimage_from_children();  // before any program is started
   sdlfe::lower_open_file_limit();  // BT-96: each program started quickly
+#if defined(REKIT_WINDOW)
+  if (argc > 1 && std::strcmp(argv[1], "--check-pages") == 0)  // before any folder of the player's is found, made or read
+    return sdlfe::check_launcher_pages({argv + 2, argv + argc}, own_dir().string());
+#endif
   // Every program it starts knows the launcher started it (re-setup-kit's RE_LAUNCHER, read as non-empty: no update
   // check or prompt of the game's own, no setup hint; 2026-11-28, no launcher had set it). SDL's environment, which
   // the programs get; this process reads none of the kit's RE_LAUNCHER checks.
@@ -142,6 +148,7 @@ int main(int argc, char** argv) {
     } else if (s == "--nosound") o.sound = false;
     else if (s == "--hidden") o.hidden = true, platform::set_pointer_hands_off(true);  // no picker, no pointer
     else if (s == "--no-import") o.no_import = true;
+    else if (s == "--own-pages") o.own_pages = true;
     else if (s == "--launcher-shot") o.shot = next(), hidden_log = true, platform::set_pointer_hands_off(true);
     else if (s == "--launcher-screen") o.screen = next();
     else if (s == "--launcher-play") o.play = true;
@@ -152,7 +159,8 @@ int main(int argc, char** argv) {
       std::fprintf(stderr,
                    "usage: %s [--version] [--write-dir DIR] [--windowed | --window WxH] [--nosound] [--hidden] [--no-import]\n"
                    "    [--launcher-shot FILE [--launcher-screen main|setup|work|notes|found]] [--launcher-play] [--launcher-mw1]\n"
-                   "    [--after-update]\n", sdlfe::family::get().program.c_str());
+                   "    [--after-update] [--own-pages]\n"
+                   "or: --check-pages PACKAGE.zip | --names\n", sdlfe::family::get().program.c_str());
       return 2;
     }
   }

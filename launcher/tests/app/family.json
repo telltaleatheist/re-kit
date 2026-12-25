@@ -20,6 +20,7 @@
   "counts_host": "example.invalid",
   "report_name": "meadow",
   "saves_words": "saves",
+  "pages": "meadow",
   "setup_app_id": "00000000-0000-4000-8000-0000000FEED0",
   "self_repos": [
     "meadow"

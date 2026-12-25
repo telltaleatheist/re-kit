@@ -380,6 +380,12 @@ state::State App::fill() {
     std::error_code ec;
     return !usual.empty() && in != usual && !fs::equivalent(in, usual, ec);
   };
+  if (pages_) {
+    const rekit::pages::Keeper::State p = pages_->state();
+    state::State::Pages& to = s.pages.emplace();
+    to.number = p.number, to.waiting = p.waiting, to.offered = fetch_ ? fetch_->offered() : 0, to.coming = fetch_ && fetch_->asking();
+    for (const auto& o : p.passed) to.passed.push_back({o.number, o.why});
+  }
   if (kMw3At >= 0) s.data_folders.push_back({{}, o_.write_dir, !o_.write_dir_fixed, elsewhere(o_.write_dir, own::usual_folder())});
   if (kPmAt >= 0 && !o_.pm_write_dir.empty()) s.data_folders.push_back({entry(kPmAt).key, o_.pm_write_dir, true, elsewhere(o_.pm_write_dir, pm_usual())});
   const Window w = window();

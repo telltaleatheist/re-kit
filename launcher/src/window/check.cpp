@@ -129,7 +129,9 @@ int check_pages(const std::vector<std::string>& args, Options o, std::function<v
   std::error_code ec;
   const fs::path data = fs::temp_directory_path(ec) / ("check-pages-" + std::to_string(getpid()));
   if (o.pages.empty()) return say("this launcher has no pages of its own"), 2;
-  o.pages = {{args[0], sum}, {args[0], sum}, o.pages.back()};  // the last are shown whatever is wrong with them: never the package
+  const auto whole = fs::absolute(fs::u8path(args[0]), ec).u8string();  // the window's program has a folder of its own
+  const std::string at(whole.begin(), whole.end());
+  o.pages = {{at, sum}, {at, sum}, o.pages.back()};  // the last are shown whatever is wrong with them: never the package
   const auto text = data.u8string();
   o.data.assign(text.begin(), text.end()), o.check = o.hidden = true, o.width = kSizes[1][0], o.height = kSizes[1][1];
   int code = 2;

@@ -13,6 +13,7 @@ namespace sdlfe::catalog {
 
 // The cache: <write dir>/catalog/games.json and the art it names (badges the launcher does not carry).
 std::string cache_dir(const std::string& write_dir);
+std::string pages_dir(const std::string& write_dir);  // beside it: the web pages that came on their own (pages/keeper.h)
 
 // At the start, before any game is looked up: the cache read (a bad or older one left out, said in the log) and
 // merged over the built-in catalog, put in use. A check run (hidden, a shot) fetches first, and only from

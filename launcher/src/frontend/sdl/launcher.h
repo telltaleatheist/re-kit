@@ -59,6 +59,7 @@ struct LauncherOptions {
   std::vector<std::string> game_args;
   bool hidden = false;  // --hidden: the window never shown (checks), passed on to the game
   bool check = false;   // own::check_run: never the player's own folders (BT-201)
+  bool own_pages = false;  // --own-pages: the web pages it came with, none that came on their own (docs/plan-launcher-pages.md, 3.5)
   bool no_import = false;  // --no-import: no movie conversion here (passed on to the game)
   bool play = false;  // --launcher-play: MECHWARRIOR 3 pressed once the window is up (checks)
   bool quit_after_game = false;  // with play: quit when the game exits (checks)
@@ -75,5 +76,7 @@ struct LauncherChoice {
 };
 
 LauncherChoice run_launcher(const LauncherOptions& o);
+// --check-pages: window/check.h's with this launcher's own window and pages. None of the player's folders is looked up.
+int check_launcher_pages(const std::vector<std::string>& args, const std::string& program_dir);
 
 }  // namespace sdlfe

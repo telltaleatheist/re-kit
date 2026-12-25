@@ -121,10 +121,13 @@ struct App::Actions {
       games.insert(static_cast<int>(g));
     }
     if (games.empty() && !launcher) return a.refused(kBad, "Nothing was named to update.");
-    if (launcher && !a.own_update_.newer()) return a.refused("no_release", words_of_launcher("no_release"));
+    const bool pages = launcher && !a.own_update_.newer() && a.pages_offered();  // no newer launcher, but newer pages for this one
+    if (launcher && !pages && !a.own_update_.newer()) return a.refused("no_release", words_of_launcher("no_release"));
     const std::vector<int> have = a.game_updates();
     for (int g : games)
       if (std::find(have.begin(), have.end(), g) == have.end()) return a.refused("no_release", words_of("no_release", g));
+    const bool asked = pages && a.ask_pages();
+    if (pages && games.empty()) return asked ? ok() : a.refused("no_release", words_of_launcher("no_release"));
     a.leave_screens(), a.open_update_box();
     bool any = false;
     for (UpdateRow& r : a.upd_rows_) r.ticked = r.can_tick() && (r.game < 0 ? launcher : games.count(r.game) > 0), any = any || r.ticked;
@@ -362,6 +365,7 @@ struct App::Actions {
   static Answer update_launcher(Call& c) {
     if (Answer w = already(c, core::Job::kUpdateDownload)) return w;
     if (c.a.own_update_.staging()) return rekit::window::ok("b.launcher");  // joined
+    if (!c.a.own_update_.newer() && c.a.pages_offered() && c.a.ask_pages()) return ok();
     if (Answer w = busy(c)) return w;
     if (!c.a.own_update_.newer()) return c.a.refused("no_release", words_of_launcher("no_release"));
     c.a.leave_screens();

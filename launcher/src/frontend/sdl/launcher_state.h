@@ -147,6 +147,12 @@ struct State {
   bool checking = false;
   std::optional<Game::Update> update;  // the launcher's own
   std::string update_status;           // available | downloading | restart
+  struct Pages {  // its web pages, updated on their own (3.4)
+    int number = 0, waiting = 0, offered = 0;  // on the screen; in, for the next start; to be asked for (the switch is off). 0: none
+    bool coming = false;
+    std::vector<std::pair<int, std::string>> passed;  // passed over, and why
+  };
+  std::optional<Pages> pages;
   struct DataFolder {
     Text game;  // null: the launcher's own
     std::string folder;

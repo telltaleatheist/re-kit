@@ -255,7 +255,7 @@ void read_pages(const Json& v, const std::string& where, LauncherPages* out, std
   for (const std::string& s : p.sig)
     if (s.size() != 128 || s.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos) return void(f.fail("its sig is not lines of 128 hex digits"));
   for (std::string& u : p.urls) {
-    const bool check_file = checks.file_downloads && u.rfind("file:///", 0) == 0 && u.find("..") == std::string::npos;
+    const bool check_file = checks.file_downloads && (u.rfind("file:///", 0) == 0 || u.rfind("http://127.0.0.1:", 0) == 0) && u.find("..") == std::string::npos;
     if (!check_file && !https_address(&u, true)) return void(f.fail(u + " is not an https:// address"));
   }
   *out = std::move(p);
