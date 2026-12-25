@@ -13,6 +13,8 @@ namespace sdlfe::catalog {
 
 // The cache: <write dir>/catalog/games.json and the art it names (badges the launcher does not carry).
 std::string cache_dir(const std::string& write_dir);
+// Where a banner item's picture is kept; "" until it is there and has the list's own sum (BT-247).
+std::string banner_picture(const std::string& write_dir, const rekit::LauncherBanner::Picture& p);
 std::string pages_dir(const std::string& write_dir);  // beside it: the web pages that came on their own (pages/keeper.h)
 
 // At the start, before any game is looked up: the cache read (a bad or older one left out, said in the log) and

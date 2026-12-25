@@ -142,6 +142,41 @@ void read_screenshots(const Json& v, std::vector<CatalogGame::Shot>* out, std::s
 }
 
 
+// One of "launcher.banner" (BT-247); the first thing wrong in `why`, and `out` then untouched.
+void read_banner(const Json& v, const std::string& where, LauncherBanner* out, std::string* why) {
+  Fields f{v, where, why};
+  LauncherBanner b;
+  if (v.type != Json::kObject) return void(f.fail("not an entry"));
+  if (!f.text("key", &b.key) || !f.text("title", &b.title) || !f.text("words", &b.words, false) || !f.text("link", &b.link, false) || !f.text("until", &b.until, false)) return;
+  const auto plain = [](const std::string& n) {
+    return !n.empty() && n.size() <= 40 && n.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-_") == std::string::npos;
+  };
+  if (!plain(b.key)) return void(f.fail("its key " + b.key + " is not a plain name"));
+  if (b.title.size() > 100 || b.words.size() > 300) return void(f.fail("its title is longer than 100, or its words than 300"));
+  for (const std::string* s : {&b.title, &b.words})
+    if (std::any_of(s->begin(), s->end(), [](unsigned char c) { return c < ' '; })) return void(f.fail("its title or words hold a control character"));
+  if (v.at("link") && !https_address(&b.link, true)) return void(f.fail("its link " + b.link + " is not an https:// address"));
+  if (v.at("until") && !catalog_date(b.until)) return void(f.fail("its until " + b.until + " is not a date (YYYY-MM-DD)"));
+  if (const Json* all = v.at("pictures")) {
+    if (all->type != Json::kArray || all->items.size() > static_cast<size_t>(kMaxBannerPictures)) return void(f.fail("its pictures are not a list of at most " + std::to_string(kMaxBannerPictures)));
+    for (const Json& j : all->items) {
+      Fields e{j, where + " a picture", why};
+      LauncherBanner::Picture p;
+      if (j.type != Json::kObject) return void(e.fail("not an entry"));
+      if (!e.text("name", &p.name) || !e.text("file", &p.file) || !e.text("sha256", &p.sha256)) return;
+      if (!plain(p.name)) return void(e.fail("its name " + p.name + " is not a plain name"));
+      if (p.file.size() < 5 || p.file.size() > 64 || p.file.compare(p.file.size() - 4, 4, ".png") != 0 || p.file.front() == '.' || p.file.find("..") != std::string::npos ||
+          std::any_of(p.file.begin(), p.file.end(), [](unsigned char c) { return !std::isalnum(c) && !std::strchr("_-.", c); }))
+        return void(e.fail("its file " + p.file + " is not a plain .png name"));
+      if (!is_key_hex(&p.sha256)) return void(e.fail("its sha256 is not 64 hex digits"));
+      for (const LauncherBanner::Picture& o : b.pictures)
+        if (o.name == p.name) return void(e.fail("the name " + p.name + " twice"));
+      b.pictures.push_back(std::move(p));
+    }
+  }
+  *out = std::move(b);
+}
+
 // A game's "files": windows, mac and linux, windows_setup if there, each a plain file name holding {version} or
 // {tag}. Any wrong: none taken, `bad` says why.
 void read_files(const Json& files, CatalogGame* g, std::string* bad) {
@@ -342,6 +377,19 @@ bool read_catalog(const std::string& json, Catalog* out, std::string* why, std::
           read_pages(n->items[i], "launcher pages[" + std::to_string(i) + "]", &p, &bad_pages, checks);
           if (bad_pages.empty()) out->launcher_pages.push_back(std::move(p));
           else ignored->push_back(bad_pages + " (left out)");
+        }
+    }
+    if (const Json* n = v->at("banner")) {
+      if (n->type != Json::kArray || n->items.size() > static_cast<size_t>(kMaxLauncherBanner)) ignored->push_back("launcher banner: not a list of at most " + std::to_string(kMaxLauncherBanner) + " (left out)");
+      else
+        for (size_t i = 0; i < n->items.size(); ++i) {
+          LauncherBanner b;
+          std::string bad_item;
+          read_banner(n->items[i], "launcher banner[" + std::to_string(i) + "]", &b, &bad_item);
+          for (const LauncherBanner& o : out->launcher_banner)
+            if (bad_item.empty() && o.key == b.key) bad_item = "launcher banner[" + std::to_string(i) + "]: the key " + b.key + " twice";
+          if (bad_item.empty()) out->launcher_banner.push_back(std::move(b));
+          else ignored->push_back(bad_item + " (left out)");
         }
     }
   }

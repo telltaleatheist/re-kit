@@ -373,10 +373,13 @@ struct App::Actions {
     if (const auto w = c.a.own_update_.install()) return c.a.refused(w->code, w->words);
     return {};
   }
-  static Answer open_link(Call& c) {  // a game's credit; the catalog's other links are to come
+  static Answer open_link(Call& c) {  // a game's credit, or a banner item's own link; the catalog's other links are to come
     upgrades::update::Game g;
-    const bool credit = c.text("link") == "credit" && upgrades::update::game_of_key(c.text("item"), &g);
-    const std::string at = credit ? upgrades::update::catalog_game(g).credit_url : std::string();
+    std::string at;
+    if (c.text("link") == "credit" && upgrades::update::game_of_key(c.text("item"), &g)) at = upgrades::update::catalog_game(g).credit_url;
+    if (c.text("link") == state::kBannerLink)
+      for (const rekit::LauncherBanner* b : banner_items())
+        if (b->key == c.text("item")) at = b->link;
     if (at.rfind("https://", 0) != 0) return c.a.refused("no_link", words_of("no_link"));
     return c.a.open(at), ok();
   }

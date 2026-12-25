@@ -3,6 +3,8 @@ header { display: flex; align-items: center; gap: 12px; }
 h1 { margin: 0; font-size: 22px; }
 #message { flex: 1; margin: 0; color: #9fb0c3; }
 #message.bad { color: #ff9a7a; }
+#news { display: flex; gap: 12px; margin-top: 16px; }
+#news button { padding: 6px 12px; }
 #banner { margin: 24px 0; min-height: 250px; padding-left: 16px; border-left: 4px solid transparent; }
 #series { margin: 0; color: #f2a51f; }
 h2 { margin: 0; font-size: 38px; line-height: 1.1; }

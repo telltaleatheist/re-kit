@@ -292,6 +292,9 @@ void PageLauncher::show_art() {
     const upgrades::update::CatalogGame& e = entry(i);
     show(e.key + "/cover", e.cover), show(e.key + "/scene", e.banner);
   }
+  for (const rekit::LauncherBanner* b : banner_items())
+    for (const rekit::LauncherBanner::Picture& p : b->pictures)
+      if (const std::string at = sdlfe::catalog::banner_picture(o_.write_dir, p), name = banner_art(*b, p); !at.empty() && art_[name] != at) window_.picture(name, art_[name] = at);
 }
 
 int PageLauncher::rest_ms() {

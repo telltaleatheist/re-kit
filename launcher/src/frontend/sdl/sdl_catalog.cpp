@@ -13,9 +13,11 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <optional>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 #include "core/catalog.h"
@@ -146,6 +148,20 @@ std::vector<std::pair<std::string, std::string>> art_of(const u::CatalogGame& g)
   return {{g.cover, g.cover_sha256}, {g.banner, g.banner_sha256}};
 }
 
+void fetch_picture(const std::string& base, const std::string& name, const std::string& sum, const fs::path& dir, bool allow_file) {
+  std::error_code ec;
+  if (fs::exists(dir / name, ec) && rekit::sha256_path_hex(dir / name) == sum) return;
+  std::string png, error;
+  if (!sdlfe::curl_get(base + name, sdlfe::settings::whole(sdlfe::settings::kArtSeconds), &png, &error, allow_file) || !is_png(png))
+    return void(std::printf("mw3: launcher: catalog: art %s not fetched: %s\n", name.c_str(), error.empty() ? "not a PNG" : error.c_str()));
+  if (rekit::sha256_hex(reinterpret_cast<const uint8_t*>(png.data()), png.size()) != sum)
+    return void(std::printf("mw3: launcher: catalog: art %s not kept: not the catalog's sha256\n", name.c_str()));
+  const fs::path part = dir / (name + ".part");
+  { std::ofstream(part, std::ios::binary) << png; }
+  fs::rename(part, dir / name, ec);
+  if (ec) fs::remove(part, ec);
+}
+
 void fetch_art(const core::FetchedList& l, const std::string& url, const fs::path& dir, const std::string& carried_dir, bool allow_file) {
   const size_t slash = url.rfind('/');
   if (slash == std::string::npos) return;
@@ -155,25 +171,11 @@ void fetch_art(const core::FetchedList& l, const std::string& url, const fs::pat
     for (const auto& [name, sum] : art_of(g)) {
       std::error_code ec;
       if (name.empty() || fs::exists(carried / name, ec)) continue;
-      if (sum.empty()) {  // not vouched for by the signed catalog: never fetched
-        std::printf("mw3: launcher: catalog: art %s not fetched: the catalog gives no sha256 for it\n", name.c_str());
-        continue;
-      }
-      if (fs::exists(dir / name, ec) && rekit::sha256_path_hex(dir / name) == sum) continue;
-      std::string png, error;
-      if (!sdlfe::curl_get(base + name, sdlfe::settings::whole(sdlfe::settings::kArtSeconds), &png, &error, allow_file) || !is_png(png)) {
-        std::printf("mw3: launcher: catalog: art %s not fetched: %s\n", name.c_str(), error.empty() ? "not a PNG" : error.c_str());
-        continue;
-      }
-      if (rekit::sha256_hex(reinterpret_cast<const uint8_t*>(png.data()), png.size()) != sum) {
-        std::printf("mw3: launcher: catalog: art %s not kept: not the catalog's sha256\n", name.c_str());
-        continue;
-      }
-      const fs::path part = dir / (name + ".part");
-      { std::ofstream(part, std::ios::binary) << png; }
-      fs::rename(part, dir / name, ec);
-      if (ec) fs::remove(part, ec);
+      if (!sum.empty()) fetch_picture(base, name, sum, dir, allow_file);
+      else std::printf("mw3: launcher: catalog: art %s not fetched: the catalog gives no sha256 for it\n", name.c_str());  // nobody vouches for it
     }
+  for (const rekit::LauncherBanner& b : l.catalog().launcher_banner)
+    for (const rekit::LauncherBanner::Picture& p : b.pictures) fetch_picture(base, p.file, p.sha256, dir, allow_file);
 }
 
 core::Revisions g_revisions;
@@ -274,6 +276,22 @@ void keep(const std::string& write_dir, const std::string& key) {
 std::string cache_dir(const std::string& write_dir) {
   if (rekit::portable().on) return (fs::path(rekit::portable().data) / "catalog").string();  // the launcher's own folder
   return write_dir.empty() ? std::string() : (fs::path(write_dir) / "catalog").string();
+}
+std::string banner_picture(const std::string& write_dir, const rekit::LauncherBanner::Picture& p) {
+  const std::string dir = cache_dir(write_dir);
+  std::error_code ec;
+  const fs::path file = fs::path(dir) / p.file;
+  if (dir.empty() || !fs::is_regular_file(file, ec)) return {};
+  // Asked at every look at the state: the sum is worked out again only for a file that changed.
+  using Seen = std::tuple<uintmax_t, fs::file_time_type, std::string>;
+  static std::mutex m;
+  static std::map<std::string, Seen> seen;
+  const uintmax_t size = fs::file_size(file, ec);
+  const fs::file_time_type at = fs::last_write_time(file, ec);
+  const std::lock_guard<std::mutex> lock(m);
+  Seen& s = seen[file.string()];
+  if (std::get<2>(s).empty() || std::get<0>(s) != size || std::get<1>(s) != at) s = {size, at, rekit::sha256_path_hex(file)};
+  return std::get<2>(s) == p.sha256 ? file.string() : std::string();
 }
 std::string pages_dir(const std::string& write_dir) {
   const std::string beside = cache_dir(write_dir);

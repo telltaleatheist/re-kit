@@ -103,6 +103,16 @@ struct LauncherPages {
   std::vector<std::string> sig, urls;  // urls: the same file at each, asked in order
 };
 constexpr int kMaxLauncherPages = 4, kMaxPagesAddresses = 4;
+// "launcher": {"banner": [...]} (BT-247, docs/plan-launcher-pages.md, 2.2): news, or another launcher. `until`: the last
+// day it is shown, none: always.
+struct LauncherBanner {
+  std::string key, title, words, link, until;
+  struct Picture {
+    std::string name, file, sha256;  // file: beside the list, in art/
+  };
+  std::vector<Picture> pictures;
+};
+constexpr int kMaxLauncherBanner = 8, kMaxBannerPictures = 4;
 constexpr uint64_t kMaxPagesBytes = 10u << 20;
 constexpr int kMaxOriginals = 4;
 // A home (2026-11-26, docs/launcher.md, Where the launcher looks): where a repo's releases list is asked, as an
@@ -148,6 +158,7 @@ struct Catalog {
   LauncherNext launcher_next;
   // "launcher": {"pages": [...]} (BT-258): a fetched catalog's only, a bad one left out alone. Launchers before it ignore it.
   std::vector<LauncherPages> launcher_pages;
+  std::vector<LauncherBanner> launcher_banner;  // the same rules
 };
 // What a check may name besides https:// (a stand-in catalog or release): file:/// addresses for the catalog's homes,
 // catalog_sources and counts; file:/// downloads for its original and compact sources.

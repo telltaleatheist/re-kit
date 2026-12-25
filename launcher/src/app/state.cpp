@@ -356,6 +356,14 @@ state::Notes App::notes_of(int i) const {
   return n;
 }
 
+std::vector<const rekit::LauncherBanner*> App::banner_items() {
+  std::vector<const rekit::LauncherBanner*> out;
+  const std::string today = upgrades::update::today_date();
+  for (const rekit::LauncherBanner& b : upgrades::update::active_catalog().launcher_banner)
+    if (b.until.empty() || today <= b.until) out.push_back(&b);
+  return out;
+}
+
 state::State App::fill() {
   using GC = upgrades::update::GameCheck;
   state::State s;
@@ -410,6 +418,12 @@ state::State App::fill() {
   for (const settings_list::Row& r : settings_list::rows())
     for (const settings::Key& k : settings::keys())
       if (k.id == r.id) s.settings.push_back({k.name, r.name, r.line, r.brief, settings::on(r.id), k.def != 0});
+
+  for (const rekit::LauncherBanner* b : banner_items()) {
+    state::BannerItem& to = s.banner.emplace_back(state::BannerItem{b->key, b->title, b->words, {}, !b->link.empty()});
+    for (const rekit::LauncherBanner::Picture& p : b->pictures)
+      if (!sdlfe::catalog::banner_picture(o_.write_dir, p).empty()) to.art.push_back({p.name, "launcher://art/" + banner_art(*b, p)});
+  }
 
   keep_message();
   s.messages = messages_;

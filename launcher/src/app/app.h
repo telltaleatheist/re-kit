@@ -303,6 +303,9 @@ class App {
   static std::string own_version();
   state::Game fill_game(int i, const std::string& featured);
   void fill_jobs(state::State* s);
+  static std::vector<const rekit::LauncherBanner*> banner_items();  // the list's, less those past their last day
+  // Under launcher://art/: a picture that changes gets another address, so no page keeps the old one.
+  static std::string banner_art(const rekit::LauncherBanner& b, const rekit::LauncherBanner::Picture& p) { return "banner/" + b.key + "/" + p.name + "-" + p.sha256.substr(0, 8); }
   std::optional<state::Finder> fill_finder();
   std::optional<state::Controls> fill_controls();
   std::string ctl_stop_words() const {  // what stops a device's setup, by the letter printed (BT-198)

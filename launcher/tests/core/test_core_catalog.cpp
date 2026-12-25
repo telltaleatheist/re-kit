@@ -171,14 +171,18 @@ TEST(launcher_core_catalog_a_list_is_taken_by_its_revision) {
   EXPECT(r.at_start(&newest, own()) == Revisions::kNewer && r.in_use() == 7 && !r.while_open(newer, own()));
 }
 
-// The launcher's own pages: the newest list's alone, also when it has none (they were taken back).
-TEST(launcher_core_catalog_pages_are_the_newest_lists) {
+// The launcher's own pages and its banner: the newest list's alone, also when it has none (they were taken back).
+TEST(launcher_core_catalog_pages_and_banner_are_the_newest_lists) {
   Catalog ours, theirs;
-  ours.revision = 5, theirs.revision = 5, theirs.launcher_pages.resize(2);
+  ours.revision = 5, theirs.revision = 5, theirs.launcher_pages.resize(2), theirs.launcher_banner.resize(3);
   std::vector<std::string> ignored;
-  EXPECT(merge_lists(ours, theirs, &ignored).launcher_pages.size() == 2);
+  const auto both = [&] {
+    const Catalog c = merge_lists(ours, theirs, &ignored);
+    return std::to_string(c.launcher_pages.size()) + " " + std::to_string(c.launcher_banner.size());
+  };
+  EXPECT(both() == "2 3");
   theirs.revision = 6;
-  EXPECT(merge_lists(ours, theirs, &ignored).launcher_pages.size() == 2);
-  std::swap(ours.launcher_pages, theirs.launcher_pages);
-  EXPECT(merge_lists(ours, theirs, &ignored).launcher_pages.empty());
+  EXPECT(both() == "2 3");
+  std::swap(ours.launcher_pages, theirs.launcher_pages), std::swap(ours.launcher_banner, theirs.launcher_banner);
+  EXPECT(both() == "0 0");
 }

@@ -20,6 +20,17 @@ function draw() {
   const {press, back, more} = s.input.hints;   // the names printed on what the player holds
   $("hints").textContent = s.input.using === "mouse" ? "" : `${press} choose   ${back} back   ${more} next game`;
 
+  const news = s.banner.hidden ? [] : s.banner.items.filter(i => !i.hidden);
+  $("news").hidden = !news.length;
+  if ($("news").dataset.shows !== JSON.stringify(news)) $("news").replaceChildren(...news.map(i => {
+    const b = document.createElement("button");
+    b.textContent = [i.title, i.words].filter(Boolean).join(" ");
+    b.disabled = !i.link;
+    b.onclick = () => launcher.ask("open_link", {item: i.id, link: i.link});   // only ever by the player's own press
+    return b;
+  }));
+  $("news").dataset.shows = JSON.stringify(news);   // not made again while they stay, so the focus stays too
+
   $("banner").hidden = !game;
   if (game) {
     const made = [game.system && game.system.name, game.year].filter(Boolean).join(", ");   // both may be null

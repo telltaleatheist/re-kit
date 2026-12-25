@@ -409,8 +409,9 @@ Setting = {key: "update_games", name: "Update games automatically", words: "Down
   brief: "...",                     // the same in a few words, for a narrow row
   kind: "switch", value: true, default: true, choices: []}   // switch | choice | number (with min, max) | folder
 
-BannerItem = {id: "mcg-out", title: "MechCommander Gold is out", words: "One line.", art?: "launcher://art/...",
-  game?: "mcg", link?: "notes", look: {}, hidden: false}     // one past its end date is left out by the C++
+BannerItem = {id: "mcg-out", title: "MechCommander Gold is out", words: "One line.",
+  art: {wide: "launcher://art/banner/..."},                  // by the list's own names for them; one that isn't here, or isn't the list's, is left out
+  game?: "mcg", link?: "web", look: {}, hidden: false}       // link: for open_link; null: it has none. One past its last day isn't here
 
 Message = {id: 41, kind: "good", code: "game_closed", values: {name: "MechWarrior 3"},
   words: "MechWarrior 3 closed.", game?: "mw3"}              // good | info | bad; the last five
@@ -473,9 +474,14 @@ background update that `failed`.
   says that first.
 
 **Not there yet.** These are in the interface so pages can be written for them, and are empty until their own work is
-done: `system`, `year`, `look`, `banner.items` and `links` (new, optional catalog fields); `in_place` for a file set (a
+done: `system`, `year`, `look`, a banner item's `game` and `links` (new, optional catalog fields); `in_place` for a file set (a
 new field in the games' contract, DESIGN.md); a game's `settings` (today only the game's own window, `configure`; a game
 would have to list them through the contract); `can.repair`.
+
+**The banner's items** (BT-247) come from the signed list's `launcher.banner`, beside `latest` and `pages`: `key`, `title`,
+and if wanted `words`, `link` (https), `until` (the last day, YYYY-MM-DD) and `pictures` (each `name`, `file` and `sha256`; a PNG
+in `art/` beside the list, as the games' art). At most eight, in the list's order. A bad item is left out alone and the log
+says why. The list built into a launcher has none, as nothing has signed it. The state never has the link's address.
 
 **A job's `warnings`** (BT-244) are the served setup's (`SetupMessage::warnings`; `words` is then its `summary_alone`).
 The page only shows them, with the finished job, and the `play` action that had to set the game up first ends there,
@@ -526,7 +532,7 @@ so a page that only draws the state still shows it.
 | `data_move` | to ("pick" or "usual"), game? (Pirate's Moon, which has a data folder of its own; left out: the launcher's, with MechWarrior 3's) | the file window, `move_data`, then `remove_old_data` | `running` (a game that writes there), `disk_full`, `busy`, `busy_elsewhere` (another launcher is open), `bad_input` (the folder can't be used: the words say why) |
 | `check_updates` | | | `offline` |
 | `update_launcher` | | | `no_release` (nothing newer known, nor newer pages to ask for), `busy` |
-| `open_link` | item (a game, a banner item or "launcher"), link (its name) | | `no_link` |
+| `open_link` | item (a game, a banner item or "launcher"), link (its name: a game's `credit`, a banner item's `web`) | | `no_link`, `no_press` (below) |
 | `banner_hide` | hidden, item? (left out: all of it) | | |
 | `message_close` | id | | |
 | `store_set` | key, value | | `store_full`, `busy_elsewhere` (another launcher is saving: ask again) |
@@ -542,6 +548,11 @@ game to close, both work. `no_release`: nothing newer than the copy here, or no 
 
 **A page always gets an answer** (BT-214), so it never has to stop waiting by itself. An action this launcher doesn't have,
 though the interface names it (`repair` and `banner_hide`, until their state is there), gives `unknown_action`; one that was started and forgotten gives `failed`.
+
+**A link needs a press** (BT-247). `open_link` works for five seconds after a click, a key or a button of the controller, once
+for each. The page's own `click()` is none. It is refused as `no_press` else, and the browser isn't opened. The base's
+script counts the presses, so this keeps a page from opening one by mistake; what may be opened at all is the C++'s: https,
+and in the signed list under that name.
 
 A page asks twice for the same thing? It gets the job already there. While its question is open, both get that one's answer.
 
@@ -893,7 +904,7 @@ All of it is in, from both rounds of comments on the story. Where it came out di
 The page decides alone: sorting, filters, favorites, hidden games, the picked game, the banner's timing, its buttons'
 words, UPDATE ALL's box.
 
-Named now but needing work outside the core: `system`, `year`, `look`, links and banner items (catalog), `in_place` in a
+Named now but needing work outside the core: `system`, `year`, `look` and links (catalog), `in_place` in a
 status (contract), repair, and each game's own settings as a list.
 
 ## 3. Pages updated on their own (plan, BT-258)

@@ -295,6 +295,32 @@ TEST(window_state_and_actions) {
   l.nothing_failed();
 }
 
+// A banner item of the signed list on the example's page: its words, and its link by a player's press alone.
+TEST(window_banner_link) {
+  Launcher l;
+  EXPECT(l.open(kExample));
+  EXPECT(l.eval("document.getElementById('news').hidden") == "true");
+  l.window.state("banner", R"({"hidden":false,"items":[{"id":"kites","title":"The kite launcher","words":"Fly <b>now</b>.","art":{},"game":null,"link":"web","look":{},"hidden":false},)"
+                           R"({"id":"calm","title":"No wind today","words":"","art":{},"game":null,"link":null,"look":{},"hidden":false}]})");
+  EXPECT(l.becomes("[...document.querySelectorAll('#news button')].map(b => b.innerText + b.disabled).join('|') === 'The kite launcher Fly <b>now</b>.false|No wind todaytrue'", "true"));
+  // Nothing was pressed yet: a page can't open it by itself, nor by pressing its own button.
+  const std::string asks = "launcher.ask('open_link', {item: 'kites', link: 'web'}).then(a => a.ok ? 'ok' : a.error.code)";
+  EXPECT(l.eval(asks) == "\"no_press\"");
+  l.eval("(document.querySelector('#news button').click(), 1)");
+  EXPECT(l.eval("1") == "1" && l.actions.empty());
+
+  const auto opened = [&](size_t n) { return l.until([&] { return l.actions.size() == n; }) && l.actions.back().name == "open_link" && l.actions.back().input == R"({"item":"kites","link":"web"})"; };
+  l.press("#news button");
+  EXPECT(opened(1));
+  EXPECT(l.eval(asks) == "\"no_press\"" && l.actions.size() == 1);  // one press, one link
+  l.eval("(document.querySelector('#news button').focus(), 1)");
+  l.ask("key Enter");
+  EXPECT(opened(2));
+  l.window.input("press");
+  EXPECT(opened(3));
+  l.nothing_failed();
+}
+
 // Whatever the launcher does with an action, its page gets one answer: also when nobody has it, when it is forgotten, when
 // the answer isn't one, and from any thread. What is dropped or given once the page or the window is gone goes nowhere.
 TEST(window_every_action_is_answered) {

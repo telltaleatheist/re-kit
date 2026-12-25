@@ -25,6 +25,7 @@
 #include "json.h"
 #include "rekit/files.h"
 #include "rekit/game_folder.h"
+#include "rekit/hash.h"
 #include "../pages/pages_support.h"
 
 namespace fs = std::filesystem;
@@ -562,6 +563,48 @@ TEST(app_open) {
     std::error_code ec;
     EXPECT(fs::equivalent(w.desk->opened[0], w.at("kite"), ec) && w.desk->opened[1] == w.o.write_dir && w.desk->opened[2] == "https://example.invalid/wind");
   }
+}
+
+// The signed list's banner: its items as a page gets them, their pictures and their links.
+TEST(app_banner) {
+  World w("banner");
+  w.start();
+  EXPECT(w.desk->fill().banner.empty());
+  const fs::path cache = fs::path(w.o.write_dir) / "catalog";
+  fs::create_directories(cache);
+  write(cache / "kites.png", "a picture");
+  const std::string sum = rekit::sha256_path_hex(cache / "kites.png");
+  rekit::Catalog c = upgrades::update::active_catalog();
+  const rekit::Catalog before = c;
+  c.launcher_banner = {{"kites", "Kites", "One line.", "https://example.invalid/kites", "", {{"wide", "kites.png", sum}, {"small", "none.png", sum}}},
+                       {"kite", "Named as a game", "", "", "", {}},
+                       {"gone", "Gone", "", "https://example.invalid/gone", "2026-01-01", {}},
+                       {"last", "Its last day", "", "https://example.invalid/last", "2026-01-02", {}}};
+  set("MEADOW_TODAY", "2026-01-02");
+  EXPECT(upgrades::update::replace_catalog(c));
+  auto is = w.desk->fill().banner;
+  EXPECT(is.size() == 3);
+  if (is.size() == 3) {
+    EXPECT(is[0].id == "kites" && is[0].title == "Kites" && is[0].words == "One line." && is[0].link && is[1].id == "kite" && !is[1].link && is[2].id == "last");
+    EXPECT(is[0].art.size() == 1 && is[0].art[0].first == "wide" && is[0].art[0].second == "launcher://art/banner/kites/wide-" + sum.substr(0, 8));
+  }
+  const std::string json = state::to_json(w.desk->fill());
+  EXPECT(has(json, "\"link\": \"web\"") && !has(json, "example.invalid/kites"));  // a page never gets the address
+
+  const auto link = [&](const char* item, const char* name) { return w.act("open_link", std::string("{\"item\": \"") + item + "\", \"link\": \"" + name + "\"}"); };
+  w.desk->opened.clear();
+  SAID(link("kites", "web"), "ok"), SAID(link("last", "web"), "ok");
+  SAID(link("gone", "web"), "no_link"), SAID(link("kite", "web"), "no_link"), SAID(link("kites", "credit"), "no_link");
+  SAID(link("https://example.invalid/kites", "web"), "no_link"), SAID(link("kites", "https://example.invalid/kites"), "no_link");
+  EXPECT((w.desk->opened == std::vector<std::string>{"https://example.invalid/kites", "https://example.invalid/last"}));
+
+  // A picture that isn't the list's any more, then is again.
+  write(cache / "kites.png", "another picture");
+  EXPECT(w.desk->fill().banner.at(0).art.empty());
+  write(cache / "kites.png", "a picture");
+  EXPECT(w.desk->fill().banner.at(0).art.size() == 1);
+  set("MEADOW_TODAY", "");
+  EXPECT(upgrades::update::replace_catalog(before) && w.desk->fill().banner.empty());
 }
 
 TEST(app_configure) {

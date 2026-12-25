@@ -40,6 +40,13 @@
   }, true);
   addEventListener("blur", e => { if (e.target === window) [...down].forEach(letGo); }, true);
 
+  // A link opens in the player's browser only by a press: each trusted click, key or button of the controller is good for
+  // one, for a while (the page may ask something else first).
+  let pressed = -Infinity;
+  const press_seen = () => pressed = performance.now();
+  for (const type of ["click", "keydown"]) addEventListener(type, e => e.isTrusted && press_seen(), true);
+  const by_a_press = () => performance.now() - pressed < 5000 && (pressed = -Infinity, true);
+
   // Keys, mouse and controller (docs/plan-launcher-pages.md, 2.7). The page hears of a move or a press first, and has done
   // it itself when it returns true; else the focus goes to the nearest thing that way, by the rule the launcher always had.
   const kThings = "button, a[href], input, select, textarea, [tabindex]";
@@ -81,6 +88,7 @@
   const touched = what => { if (using !== what) using = what, send(`using ${what}`); };
   const pad = (name, again) => {
     using = "controller";  // the launcher knows: it read it
+    press_seen();
     const does = {press, back: () => tell("back"), tab_left: () => tell("tab", -1), tab_right: () => tell("tab", 1), more: () => tell("more"), extra: () => tell("extra"),
                   scroll_up: () => scroll(-60), scroll_down: () => scroll(60)}[name];
     does ? does() : move(name, again);
@@ -116,6 +124,7 @@
     get state() { return state; },
     on(event, fn) { heard.set(event, [...heard.get(event) || [], fn]); },
     async ask(action, input = {}) {
+      if (action === "open_link" && !by_a_press()) return console.warn("launcher.ask(\"open_link\"): no press of the player's"), {ok: false, error: {code: "no_press", values: {}, words: "", next: []}};
       let answer = await send(`action ${action} ${JSON.stringify(input)}`);
       if (typeof answer?.ok !== "boolean" || !(answer.ok || answer.error?.code)) answer = failed("The launcher's answer can't be read.");
       if (!answer.ok && ["unknown_action", "bad_input"].includes(answer.error.code)) console.warn(`launcher.ask("${action}"): ${answer.error.words}`);

@@ -136,6 +136,13 @@ struct Message {
   int id = 0;
   std::string kind, code, words;  // kind: good | info | bad
 };
+// One of the signed list's (BT-247). art: only those that are here and have the list's own sum.
+inline constexpr char kBannerLink[] = "web";  // its link's name for open_link
+struct BannerItem {
+  std::string id, title, words;
+  std::vector<std::pair<std::string, std::string>> art;  // a picture's name and its launcher://art address
+  bool link = false;
+};
 // What the player uses, and what its buttons are called; the window knows (App::input).
 struct Input {
   std::string using_ = "mouse";  // mouse | keys | pad
@@ -170,6 +177,7 @@ struct State {
   std::optional<Finder> finder;
   std::optional<Controls> controls;
   std::vector<Setting> settings;
+  std::vector<BannerItem> banner;
   std::vector<Message> messages;
 };
 
