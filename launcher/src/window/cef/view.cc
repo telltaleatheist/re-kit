@@ -7,6 +7,7 @@
 #include <sys/wait.h>
 #endif
 
+#include <algorithm>
 #include <chrono>
 #include <fstream>
 #include <iterator>
@@ -36,6 +37,11 @@ class WindowDelegate : public CefWindowDelegate {
     w->SetTitle(host_->options().title);
     w->SetBackgroundColor(kGround);
     w->CenterWindow(CefSize(host_->options().width, host_->options().height));
+#if defined(OS_WIN)
+    // There the size is the whole window's, with its title and the borders that nobody sees: the page is to have it, if there is room.
+    const CefRect all = w->GetBoundsInScreen(), page = w->GetClientAreaBoundsInScreen(), room = w->GetDisplay()->GetWorkArea();
+    w->CenterWindow(CefSize(std::min(all.width * 2 - page.width, room.width), std::min(all.height * 2 - page.height, room.height)));
+#endif
     std::ifstream in(host_->options().icon, std::ios::binary);
     const std::string png((std::istreambuf_iterator<char>(in)), {});
     CefRefPtr<CefImage> icon = CefImage::CreateImage();
