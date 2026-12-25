@@ -319,6 +319,8 @@ Chromium's processes. Started by hand, the window program says what it is and en
 - Without `Options.check` a page and the window know none of it.
 
 The made-up state and questions (`made_up.h`) are the ones `page-picture` shows.
+They are inside the launcher, so no folder in them looks like a real computer's (/Users, /Volumes, /home, C:/Users): a
+package's check for local paths would stop there.
 
 ## A picture of a page
 
