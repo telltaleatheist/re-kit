@@ -11,6 +11,10 @@
 #include <thread>
 #include <vector>
 
+#if defined(__APPLE__)
+#include <dlfcn.h>
+#include <objc/runtime.h>
+#endif
 #if !defined(_WIN32)
 #include <signal.h>
 #include <unistd.h>
@@ -1256,6 +1260,31 @@ TEST(window_dialog) {
   EXPECT(after("up") == "\"p1\"");
   l.nothing_failed();
 }
+
+#if defined(__APPLE__)
+// Chromium never asks macOS about the camera and the microphone: its shutdown would wait for the answer (BT-264).
+std::atomic<int> g_asked{0};
+TEST(window_asks_for_no_camera) {
+  EXPECT(dlopen("/System/Library/Frameworks/AVFoundation.framework/AVFoundation", RTLD_NOW) != nullptr);
+  // At its first use macOS puts the second one's methods into the first, over any set before.
+  int hooked = 0;
+  for (const char* name : {"AVCaptureDevice", "AVCaptureDevice_Tundra"}) {
+    const Method asks = class_getClassMethod(objc_getClass(name), sel_registerName("authorizationStatusForMediaType:"));
+    if (asks) method_setImplementation(asks, reinterpret_cast<IMP>(+[](id, SEL, id) -> long { return ++g_asked, 0; })), ++hooked;
+  }
+  EXPECT(hooked > 0);
+  {
+    Launcher l;
+    l.window.open(l.options(kExample)), l.give(), l.window.begin();
+    EXPECT(l.ask("ready") == "true");
+    const double from = now();
+    while (!g_asked && now() < from + 8) rest(l, .2);
+    if (g_asked) std::printf("  asked %.1f s after the page was there\n", now() - from);
+    l.nothing_failed();
+  }
+  EXPECT(g_asked == 0);
+}
+#endif
 
 #if defined(_WIN32) || defined(__APPLE__)
 // Google Chrome's own list (Google/RLZ, docs/launcher-window.md) is never opened. On the Mac that would make its folder; on

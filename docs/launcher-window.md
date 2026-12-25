@@ -395,6 +395,15 @@ Chromium that goes another way fails it.
 **In tests:** what Chromium keeps on the Mac goes to the player's Library whatever `HOME` says. Only `CFFIXED_USER_HOME`
 moves it, and a test build's window doesn't start without it.
 
+### The camera and the microphone (the Mac)
+
+About three seconds after a page is there, Chromium asks macOS whether the program may use the microphone and the camera.
+It only counts the answers. macOS can take seconds over them, longest for a program it hasn't seen yet or on a busy Mac.
+Whoever quits meanwhile waits: `CefShutdown` waits for that thread, and after some ten seconds Chromium's watchdog ends the
+whole launcher ("Teardown watchdog expired"). No page may use either, so `library_mac.mm` answers no at once and macOS isn't
+asked. macOS puts the methods of `AVCaptureDevice` in at the class's first use, over any set before, so it is used once
+first. `window_asks_for_no_camera` fails when Chromium asks macOS again.
+
 ## Open
 
 - **A real graphics driver that fails** hasn't been seen: the test ends the graphics process again and again instead, and

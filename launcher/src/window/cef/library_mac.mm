@@ -84,26 +84,36 @@ void wake() {
   [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0] atStart:NO];
 }
 
+using Swap = id (^)(IMP was);
+void swap_method(Class c, SEL name, Swap with) {
+  if (const Method m = class_getInstanceMethod(c, name)) method_setImplementation(m, imp_implementationWithBlock(with(method_getImplementation(m))));
+}
+
+// Some seconds after its start Chromium asks macOS whether it may use the camera and the microphone, only to count it.
+// The answer can take macOS seconds, and CefShutdown waits for it. No page may use either, so the answer is no.
+void no_camera_or_microphone() {
+  if (const Class device = objc_getClass("AVCaptureDevice")) {
+    [device class];  // its first use puts other methods in, over any set before
+    swap_method(object_getClass(device), sel_registerName("authorizationStatusForMediaType:"), ^id(IMP) { return ^NSInteger(Class, NSString*) { return 2; }; });  // AVAuthorizationStatusDenied
+  }
+}
+
 // Chromium opens Google Chrome's own list at every start (Google/RLZ/RlzStore.plist: how Chrome was promoted), makes its
 // folder when there is none, and has no switch for it. It is in this process, so it is told that the list is in our data
 // folder, and that there is no file with Chrome's brand (docs/launcher-window.md).
 void keep_from_chrome(const std::string& data) {
   NSString* const ours = [@(data.c_str()) stringByAppendingPathComponent:@"chromium/list"];
-  const auto swap = [](Class c, SEL name, id (^with)(IMP was)) {
-    const Method m = class_getInstanceMethod(c, name);
-    method_setImplementation(m, imp_implementationWithBlock(with(method_getImplementation(m))));
-  };
   NSString* (^const where)(NSString*) = ^(NSString* at) { return [at hasSuffix:@"/Application Support/Google/RLZ"] ? ours : at; };
   const SEL make = @selector(createDirectoryAtPath:withIntermediateDirectories:attributes:error:), url = @selector(fileURLWithPath:), there = @selector(fileExistsAtPath:);
-  swap(NSFileManager.class, make, ^id(IMP was) {
+  swap_method(NSFileManager.class, make, ^id(IMP was) {
     return ^BOOL(NSFileManager* me, NSString* at, BOOL all, NSDictionary* how, NSError** why) {
       return reinterpret_cast<BOOL (*)(id, SEL, NSString*, BOOL, NSDictionary*, NSError**)>(was)(me, make, where(at), all, how, why);
     };
   });
-  swap(object_getClass(NSURL.class), url, ^id(IMP was) {
+  swap_method(object_getClass(NSURL.class), url, ^id(IMP was) {
     return ^NSURL*(Class me, NSString* at) { return reinterpret_cast<NSURL* (*)(id, SEL, NSString*)>(was)(me, url, where(at)); };
   });
-  swap(NSFileManager.class, there, ^id(IMP was) {
+  swap_method(NSFileManager.class, there, ^id(IMP was) {
     return ^BOOL(NSFileManager* me, NSString* at) { return ![at hasSuffix:@"/Library/Google/Google Chrome Brand.plist"] && reinterpret_cast<BOOL (*)(id, SEL, NSString*)>(was)(me, there, at); };
   });
 }
@@ -136,6 +146,7 @@ void begin(const std::string& hello) {
   CefSettings settings;
   g->app->settings(&settings);
   keep_from_chrome(g->host->options().data);
+  no_camera_or_microphone();
   CefString(&settings.browser_subprocess_path) = std::string(NSBundle.mainBundle.privateFrameworksPath.UTF8String) + "/Launcher Window Helper.app/Contents/MacOS/Launcher Window Helper";
   char name[] = "launcher";
   char* argv[] = {name, nullptr};
