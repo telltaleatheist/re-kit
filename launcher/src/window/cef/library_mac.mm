@@ -152,7 +152,7 @@ void begin(const std::string& hello) {
   g->app->settings(&settings);
   keep_from_chrome(g->host->options().data);
   no_camera_or_microphone();
-  CefString(&settings.browser_subprocess_path) = std::string(NSBundle.mainBundle.privateFrameworksPath.UTF8String) + "/Launcher Window Helper.app/Contents/MacOS/Launcher Window Helper";
+  // No browser_subprocess_path: with one Chromium runs every process from it, the page's too (mac/in_app.sh).
   char name[] = "launcher";
   char* argv[] = {name, nullptr};
   settings.disable_signal_handlers = true;  // or it drops the launcher's own, and its log would say nothing of a crash

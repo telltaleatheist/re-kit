@@ -1,9 +1,10 @@
 #!/bin/bash
-# What an app with the window has in Contents/Frameworks: Chromium's framework, its helper apps and the window's library.
+# What in_app.sh puts into an app: Chromium's framework, the window's library and the program of Chromium's other processes.
 #   frameworks.sh TO FRAMEWORK LIBRARY HELPER
 set -euo pipefail
-to=$1 framework=$2 library=$3 helper=$4 here=$(cd "$(dirname "$0")" && pwd)
+to=$1 framework=$2 library=$3 helper=$4
 mkdir -p "$to"
+rm -rf "$to"/*.app  # helper apps an older build put here
 fw="$to/$(basename "$framework")"
 if [ ! -d "$fw" ]; then  # its files don't change but with its version
   ditto "$framework" "$fw.part"
@@ -13,10 +14,4 @@ if [ ! -d "$fw" ]; then  # its files don't change but with its version
   mv "$fw.part" "$fw"
 fi
 cp -f "$library" "$to/"
-# Chromium looks for " (GPU)" and " (Renderer)" by name; everything else is the plain one.
-for kind in "" " (GPU)" " (Renderer)"; do
-  name="Launcher Window Helper$kind" h="$to/Launcher Window Helper$kind.app/Contents"
-  mkdir -p "$h/MacOS"
-  sed -e "s/@NAME@/$name/g" -e "s/@KIND@/$(printf '%s' "$kind" | tr -d ' ()' | tr 'A-Z' 'a-z' | sed 's/^./.&/')/g" "$here/Helper.plist.in" > "$h/Info.plist"
-  cp -f "$helper" "$h/MacOS/$name"
-done
+cp -f "$helper" "$to/window-helper"

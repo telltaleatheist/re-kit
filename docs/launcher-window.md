@@ -15,6 +15,12 @@ plan-launcher-pages.md; the launcher's side is `launcher/src/window/window.h`. T
 Windows needs a program of its own: Chromium's sandbox works only in a process begun by CEF's starter program
 (`bootstrap.exe`, here under the window's name). Linux does the same, so the launcher needs none of Chromium's libraries.
 On the Mac the Dock icon, the menu and the window have to be one app's, so it is a library there.
+Chromium's other processes run from helper apps in the app's `Contents/Frameworks`: "`<program>` Helper", and "(Renderer)" for a
+page's process. "(GPU)" is for a graphics process that may draw 3D by the processor (Chromium's `CHILD_GPU`); ours can't, so it
+runs from the plain one. Chromium finds them by the program's own name, so `mac/in_app.sh` makes them for
+each app, and `browser_subprocess_path` stays empty: with a path there, every process runs from that one helper. A signed app
+needs the right one, as only "(Renderer)" may make code (`allow-jit`) and a page's process ends at once without it.
+`tools/window/start_mac.py` starts a signed app before it is notarized and stops the build if that is wrong.
 
 The folder is named after Chromium's version, so an update can put a new one beside the old one. On Linux the window finds
 its libraries in its own folder and the system's, never in the folder the launcher was started in.

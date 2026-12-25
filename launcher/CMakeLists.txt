@@ -117,7 +117,7 @@ function(rekit_add_launcher target)
         COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:${target}> ${app}/MacOS/
         COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_BINARY_DIR}/${target}_family/Info.plist ${app}/
         COMMAND ${CMAKE_COMMAND} -E rm -rf ${app}/Frameworks
-        COMMAND ditto ${REKIT_WINDOW_DIR} ${app}/Frameworks VERBATIM)
+        COMMAND ${REKIT_LAUNCHER_DIR}/src/window/mac/in_app.sh ${REKIT_WINDOW_DIR} ${CMAKE_BINARY_DIR}/${program}.app ${program} VERBATIM)
     endif()
   endif()
   if(A_PACKAGE)

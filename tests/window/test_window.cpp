@@ -15,6 +15,7 @@
 
 #if defined(__APPLE__)
 #include <dlfcn.h>
+#include <libproc.h>
 #include <objc/runtime.h>
 #endif
 #if !defined(_WIN32)
@@ -786,7 +787,16 @@ TEST(window_sandbox) {
     for (const Process& p : all) inside += p.renderer && sandboxed(p.pid);
     std::printf("  %zu processes, %d of the page's inside the sandbox\n", all.size(), inside);
     EXPECT(inside >= 1);
-#if defined(__linux__)
+#if defined(__APPLE__)  // signed, the page's alone may make code (mac/in_app.sh)
+    for (const Process& p : all) {
+      if (p.graphics) continue;  // "(GPU)" only where Chromium may draw 3D by the processor
+      char path[PROC_PIDPATHINFO_MAXSIZE] = "";
+      proc_pidpath(static_cast<pid_t>(p.pid), path, sizeof path);
+      const std::string at = path, own = p.renderer ? " Helper (Renderer)" : " Helper";
+      if (at.size() < own.size() || at.compare(at.size() - own.size(), own.size(), own) != 0) std::printf("  %s runs from %s\n", own.c_str(), path);
+      EXPECT(at.size() > own.size() && at.compare(at.size() - own.size(), own.size(), own) == 0);
+    }
+#elif defined(__linux__)
     EXPECT(l.said(l.log, "Chromium's sandbox: on"));
 #endif
   }

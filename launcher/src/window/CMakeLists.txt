@@ -166,7 +166,7 @@ if(PROJECT_IS_TOP_LEVEL AND REKIT_WINDOW_TEST)
                 COMMAND ${CMAKE_COMMAND} -E copy ${P}/Info.plist ${APP}/Info.plist
                 COMMAND ${CMAKE_COMMAND} -E copy ${P}/page-picture.sh ${OUT}/page-picture
                 COMMAND ${CMAKE_COMMAND} -E rm -rf ${APP}/Frameworks
-                COMMAND ditto ${REKIT_WINDOW_DIR} ${APP}/Frameworks)
+                COMMAND ${HERE}/mac/in_app.sh ${REKIT_WINDOW_DIR} ${OUT}/page-picture.app page-picture)
   else()
     set(LAY_OUT COMMAND ${CMAKE_COMMAND} -E make_directory ${OUT}
                 COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:rekit_page_picture> ${OUT}/page-picture$<TARGET_FILE_SUFFIX:rekit_page_picture>
@@ -213,6 +213,6 @@ if(PROJECT_IS_TOP_LEVEL AND REKIT_WINDOW_TEST)
     add_custom_target(rekit_window_tests_app ALL DEPENDS rekit_window_tests rekit_window_files  # each time: either may be new
       COMMAND ${CMAKE_COMMAND} -E copy ${T}/window/Info.plist ${APP}/Info.plist
       COMMAND ${CMAKE_COMMAND} -E rm -rf ${APP}/Frameworks
-      COMMAND ditto ${REKIT_WINDOW_DIR} ${APP}/Frameworks VERBATIM)
+      COMMAND ${HERE}/mac/in_app.sh ${REKIT_WINDOW_DIR} ${CMAKE_BINARY_DIR}/rekit_window_tests.app rekit_window_tests VERBATIM)
   endif()
 endif()
