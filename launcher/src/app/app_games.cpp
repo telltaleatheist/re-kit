@@ -34,6 +34,7 @@ void App::read_places(int i) {
   const std::string key = upgrades::update::game_info(upgrades::update::game_at(i)).key;
   games_.set_place(i, cfg_path(o_.write_dir, "games_" + key));
   games_.set_files_place(i, cfg_path(o_.write_dir, "files_" + key));
+  kept_at_[i] = cfg_path(o_.write_dir, "kept_" + key);
 }
 
 // What a stop left part way, put right: only with the game's lock, else another launcher is in the middle of it.

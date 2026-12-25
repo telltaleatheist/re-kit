@@ -923,6 +923,57 @@ TEST(app_quiet_updates) {
   SAID(w.act("setting_reset", "{\"key\": \"update_launcher_automatically\"}"), "ok"), SAID(w.act("setting_reset", "{\"key\": \"update_games_automatically\"}"), "ok");
 }
 
+// A version the player went back to from a file is left alone (BT-261), as the settings keep it.
+TEST(app_quiet_updates_leave_a_kept_version) {
+  World w("kept");
+  struct On {
+    On() { set("MEADOW_GAMES_AUTO_UPDATE", "1"); }
+    ~On() { set("MEADOW_GAMES_AUTO_UPDATE", ""); }
+  } on;
+  const fs::path settings = fs::path(w.o.write_dir) / "meadow.cfg";
+  const auto kite = [&] {
+    for (const state::Job& j : w.desk->fill().jobs)
+      if (j.id == "b.kite") return j;
+    state::Job none;
+    return none.status.clear(), none;
+  };
+  const auto starts = [&](const std::string& kept, const char* out) {
+    write(settings, "kept_kite=" + kept + "\n"), w.release("kite", out, "Kite"), w.start();
+  };
+  const auto left_alone = [&] { return !w.until([&] { return kite().status != "waiting"; }, 300); };
+  const auto tried = [&] { return w.until([&] { return kite().status == "failed"; }); };  // its file isn't there
+  w.installed(World::status("kite", "ready"), "kite-v1.0.0");
+  write(w.root / "games" / "Red Kite" / rekit::kGameFolderMark, kMark);
+  starts("1.0.0 2.0.0", "kite-v2.0.0");
+  EXPECT(left_alone() && kite().code == "kept_version" && kite().to == "2.0.0" && !kite().error);
+  SAID(kite().words, "It stays at this version until you press UPDATE or a version after 2.0.0 comes out.");
+  EXPECT(w.game_state("kite").update && w.game_state("kite").update->version == "2.0.0");
+  // One after it, found while the launcher is open.
+  w.release("kite", "kite-v2.1.0", "Kite");
+  SAID(w.act("check_updates", "{}"), "ok");
+  EXPECT(tried() && kite().to == "2.1.0");
+  // UPDATE and UPDATE ALL take it as any other. One that comes to nothing leaves it held.
+  starts("1.0.0 2.0.0", "kite-v2.0.0");
+  SAID(w.act("update", kKite), "ok j");
+  EXPECT(w.until([&] { return kite().status == "waiting"; }) && left_alone());
+  SAID(w.act("update_all", "{\"games\": [\"kite\"], \"launcher\": false}"), "ok");
+  EXPECT(w.until([&] {
+    const auto jobs = w.desk->fill().jobs;
+    return std::any_of(jobs.begin(), jobs.end(), [](const state::Job& j) { return !j.background && j.game == "kite" && j.status == "failed"; });
+  }));
+  // Damaged, or of another version than the one that is there: none.
+  for (const char* bad : {"1.0.0", "2.0.0", "1.0.0 9", "1.5.0 2.0.0", "\x01\x02 \xff"}) {
+    starts(bad, "kite-v2.0.0");
+    EXPECT(tried());
+  }
+  // It goes with the game.
+  starts("1.0.0 2.0.0", "kite-v2.0.0");
+  auto a = w.ask("uninstall", kKite);
+  EXPECT(w.desk->answer("uninstall", "yes"));
+  SAID(w.of(a), "ok j");
+  EXPECT(w.quiet() && w.until([&] { return !has(read(settings), "1.0.0 2.0.0"); }));
+}
+
 // Too little room (BT-260): said before a byte is asked for, by its name, wherever a release comes from the launcher.
 TEST(app_says_there_is_no_room_first) {
   World w("no_room");

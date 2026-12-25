@@ -33,6 +33,7 @@
 #include "core/group.h"
 #include "core/installs.h"
 #include "core/jobs.h"
+#include "core/kept_version.h"
 #include "core/newest.h"
 #include "core/notes.h"
 #include "core/own_update.h"
@@ -697,6 +698,8 @@ class App {
   // BT-136: one game's update downloaded in the background while PLAY stays live, put in place once the game isn't
   // running (core::Installs::update_by_itself). Tried once for each game, again after work that stopped it.
   core::PerGame<bool> auto_tried_;
+  core::PerGame<std::string> kept_at_;  // the version the player put it back to (core/kept_version.h), the settings' kept_<key>=
+  core::PerGame<bool> held_logged_;       // that it is held back, in the log
   // What a page shows of them (BT-266, docs/plan-launcher-pages.md, "Updates by themselves"). One that failed, until it is
   // in or a newer one is known; what came in, until the player has seen it.
   struct NotIn {
@@ -708,9 +711,11 @@ class App {
   bool shown_ = false;  // the state went to a page in front
   bool auto_games() const;     // they are updated in the background at all
   struct ByHand {
-    const char* code;  // needs_permission | needs_player
+    const char* code;  // needs_permission | needs_player | kept_version
     std::string words, log;
   };
+  void set_kept(int i, const std::string& kept);
+  std::string kept_line(int i) const;  // "" when nothing holds it back
   std::optional<ByHand> needs_player(int i) const;  // why this one's newer version isn't put in without the player
   std::optional<ByHand> own_needs_player() const;
   void fill_quiet_jobs(state::State* s);

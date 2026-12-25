@@ -11,6 +11,7 @@ add_library(rekit_launcher_core STATIC
   group.cpp
   installs.cpp
   jobs.cpp
+  kept_version.cpp
   locks.cpp
   newest.cpp
   notes.cpp
@@ -35,7 +36,7 @@ if(PROJECT_IS_TOP_LEVEL)
   set(kit ${CMAKE_CURRENT_SOURCE_DIR}/../../..)
   set(tests ${kit}/launcher/tests/core)
   add_executable(rekit_launcher_core_tests ${kit}/tests/main.cpp ${tests}/test_core_came_in.cpp ${tests}/test_core_catalog.cpp ${tests}/test_core_controllers.cpp ${tests}/test_core_counts.cpp ${tests}/test_core_data_move.cpp ${tests}/test_core_finder.cpp ${tests}/test_core_games.cpp ${tests}/test_core_group.cpp ${tests}/test_core_installs.cpp
-                 ${tests}/test_core_jobs.cpp ${tests}/test_core_locks.cpp ${tests}/test_core_newest.cpp ${tests}/test_core_notes.cpp ${tests}/test_core_own_update.cpp ${tests}/test_core_questions.cpp ${tests}/test_core_runs.cpp ${tests}/test_core_settings.cpp ${tests}/test_core_store.cpp)
+                 ${tests}/test_core_jobs.cpp ${tests}/test_core_kept_version.cpp ${tests}/test_core_locks.cpp ${tests}/test_core_newest.cpp ${tests}/test_core_notes.cpp ${tests}/test_core_own_update.cpp ${tests}/test_core_questions.cpp ${tests}/test_core_runs.cpp ${tests}/test_core_settings.cpp ${tests}/test_core_store.cpp)
   target_include_directories(rekit_launcher_core_tests PRIVATE ${kit}/tests)
   target_compile_definitions(rekit_launcher_core_tests PRIVATE REKIT_TEST_TMP_ROOT="${CMAKE_BINARY_DIR}")
   add_executable(rekit_launcher_core_other ${tests}/other_launcher.cpp)  # another launcher, in a process of its own

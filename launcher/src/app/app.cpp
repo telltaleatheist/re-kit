@@ -447,7 +447,11 @@ void App::auto_update_games() {
   for (int i = 0; i < game_count(); ++i) {
     if (auto_tried_[i]) continue;
     if (const auto by_hand = needs_player(i)) {
-      auto_tried_[i] = true;
+      if (by_hand->code == std::string("kept_version")) {  // not for good: a version after it may be found while this is open
+        if (std::exchange(held_logged_[i], true)) continue;
+      } else {
+        auto_tried_[i] = true;
+      }
       std::printf("mw3: launcher: games: %s: not updated in the background: %s\n", game_info(game_at(i)).key, by_hand->log.c_str());
       continue;
     }
@@ -468,6 +472,19 @@ bool App::auto_games() const {
   return (!o_.hidden && o_.shot.empty()) || sdlfe::family::sdl_env("GAMES_AUTO_UPDATE");  // checks: MW3_GAMES_AUTO_UPDATE
 }
 
+void App::set_kept(int i, const std::string& kept) {
+  if (kept_at_[i] == kept) return;
+  kept_at_[i] = kept, held_logged_[i] = false, auto_tried_[i] = auto_tried_[i] && kept.empty();
+  keep(std::string("kept_") + game_key(i), kept);
+}
+
+// The same on its install's line and as its quiet job (docs/plan-launcher-pages.md, Updates by themselves).
+std::string App::kept_line(int i) const {
+  const std::string until = core::kept_until(kept_at_[i], tag_of(i));
+  if (until.empty() || (checks_[i].kind == upgrades::update::GameCheck::kNewer && upgrades::update::compare_game(checks_[i].release.tag, until) > 0)) return {};
+  return "It stays at this version until you press UPDATE or a version after " + until + " comes out.";
+}
+
 std::optional<App::ByHand> App::needs_player(int i) const {
   if (checks_[i].kind != upgrades::update::GameCheck::kNewer || checking(i)) return {};
   if (by_setup(i)) {
@@ -477,6 +494,7 @@ std::optional<App::ByHand> App::needs_player(int i) const {
   }
   if (games_[i].source == kLinked) return ByHand{"needs_player", "It is a copy you linked, so nothing is changed in it unless you say so.", "a linked copy, with its UPDATE"};
   if (games_[i].source != kOwnCopy || !games_[i].has_own) return {};
+  if (const std::string kept = kept_line(i); !kept.empty()) return ByHand{"kept_version", kept, "the player installed this version (" + upgrades::update::game_version(tag_of(i)) + ") from a file, with its UPDATE"};
   const std::string root = new_place(i);
   if (root.empty() || sdlfe::games::copy_dir(game_root(i), upgrades::update::game_at(i)) != root)  // a move first: its UPDATE does that
     return ByHand{"needs_player", "Its files move into the games folder with this update.", "its copy moves into " + root + " with its UPDATE"};

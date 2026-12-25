@@ -433,6 +433,7 @@ Finished jobs stay in the list until the page closes them or ten newer ones have
 | `waiting` | `busy_elsewhere` | another launcher is at this game |
 | `waiting` | `needs_permission` | installed for all users: Windows asks, so only the player's UPDATE does it |
 | `waiting` | `needs_player` | the player's UPDATE does it: the game's own Setup has to run, its files must move first, a linked copy, a launcher that can't replace itself where it is |
+| `waiting` | `kept_version` | the player put an older version in from a file, so it is left there (below); not a warning |
 | `failed` | | `error.words` says why, and `error.next` what to press. It isn't tried again by itself until the next start |
 | `done` | | it came in since the player last looked |
 
@@ -443,6 +444,19 @@ Finished jobs stay in the list until the page closes them or ten newer ones have
   launcher closes. Two in a row are said as one, from the first version to the last. The launcher's own is there from the
   start that runs the new version. No message says it a second time.
 - `job_close` takes a `failed` or `done` one away.
+
+**A version the player went back to** (BT-261). An older version of a game installed from a file stays: it isn't updated by
+itself until the player presses UPDATE, or a version after the newest one known then comes out. It is the same for a first
+install from an older file. The way back is `update` for that game, or `update_all`, both offered as for any other.
+
+- `words` say it: "It stays at this version until you press UPDATE or a version after 2.0.0 comes out." With updates by
+  themselves on, the install's own message ends with the same sentence. With them off there is no such job.
+- It is kept in the settings file as `kept_<key>=<its version> <that newest one>`, so it outlives a restart and goes along
+  when the data folder moves. It goes with an uninstall, an update, and the newest version put in again. An update that was
+  canceled or failed leaves it.
+- `<its version>` is `unknown` for a game whose program's file holds no version. It is held back the same way.
+- A line that makes no sense, or is about another version than the one installed, counts as none.
+- With no newer version known when it is installed (offline), nothing is held back.
 
 **No room on the disk** (BT-260). Before an install or an update asks for a byte, the launcher adds up what it needs: the
 download, and the new copy, unpacked beside the old one until the end. With too little free, nothing is downloaded. The code

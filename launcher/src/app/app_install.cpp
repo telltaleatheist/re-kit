@@ -553,7 +553,8 @@ core::InstallEvents App::install_events() {
     if (i == kMw3At) keep("install", "");
     if (i == kPmAt) keep("pm_install", ""), keep("install", "", pm_wd());
   };
-  on.uninstall_ended = [this](int, const own::Result& r) {  // the game's page again: what PLAY starts now (a linked copy, or nothing)
+  on.uninstall_ended = [this](int i, const own::Result& r) {  // the game's page again: what PLAY starts now (a linked copy, or nothing)
+    if (r.ok) set_kept(i, "");
     status_ = r.summary, status_good_ = r.ok, page_confirm_ = false, screen_ = kGamePage;
     changed();
   };
@@ -612,10 +613,14 @@ void App::game_installed(const sdlfe::games::Done& d, const std::optional<core::
   } else if (from_file && !games_[i].place.empty()) {  // INSTALL FROM A DOWNLOADED FILE: into the games folder, now the one in use
     games_.set_place(i, ""), keep(key, "");
   }
-  std::string prog;
+  GameCheck& c = checks_[i];
+  std::string newest = tag_of(i), prog;  // the newest version known: the one that goes, what held it, what is out
+  if (const std::string until = core::kept_until(kept_at_[i], newest); !until.empty()) newest = until;
+  if ((c.kind == GameCheck::kNewer || c.kind == GameCheck::kUpToDate) && (newest.empty() || compare_game(c.release.tag, newest) > 0)) newest = c.release.tag;
   upgrades::update::InstalledGame record;
   const bool here = sdlfe::games::installed(game_root(i), d.game, &record, &prog);
   games_.set_installed(i, record, here ? prog : std::string());
+  set_kept(i, from_file && games_[i].has_own ? core::kept_version(games_[i].own.tag, newest) : std::string());
   if (games_[i].has_own) save([dir = o_.write_dir, key = std::string(game_info(d.game).key)] { catalog::keep(dir, key); });  // its entry kept should a catalog drop it
   if (!d.moved.words.empty()) finish_move(i, d.moved);
   if (games_[i].has_own && sdlfe::games::copy_dir(game_root(i), d.game) == game_root(i)) {  // in its folder L (2026-11-28)
@@ -630,8 +635,9 @@ void App::game_installed(const sdlfe::games::Done& d, const std::optional<core::
     if (i == kMw1At) find_mw1(), mw1_program_ = program_version(mw1_exe_);
     kit_ask(i, kFindCopy);
   }
-  GameCheck& c = checks_[i];
-  if (c.kind == GameCheck::kNewer && games_[i].has_own && compare_game(c.release.tag, games_[i].own.tag) <= 0) c.kind = GameCheck::kUpToDate;
+  if ((c.kind == GameCheck::kNewer || c.kind == GameCheck::kUpToDate) && games_[i].has_own)  // an older one from a file: its UPDATE is back
+    c.kind = compare_game(c.release.tag, games_[i].own.tag) > 0 ? GameCheck::kNewer : GameCheck::kUpToDate;
+  if (const std::string kept = kept_line(i); !kept.empty() && auto_games() && !games_[i].beside && !by_setup(i)) status_ += " " + kept;
   std::printf("mw3: launcher: games: %s now %s at %s\n", game_info(d.game).key, games_[i].own.tag.c_str(), prog.c_str());
 }
 
