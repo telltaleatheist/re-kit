@@ -8,7 +8,7 @@ if(PROJECT_IS_TOP_LEVEL)
   set(kit ${CMAKE_CURRENT_SOURCE_DIR}/../../..)
   add_executable(rekit_launcher_pages_tests ${kit}/tests/main.cpp ${kit}/launcher/tests/pages/test_pages_package.cpp ${kit}/launcher/tests/pages/test_pages_keeper.cpp ${kit}/launcher/tests/pages/test_pages_fetch.cpp)
   target_include_directories(rekit_launcher_pages_tests PRIVATE ${kit}/tests)
-  target_compile_definitions(rekit_launcher_pages_tests PRIVATE REKIT_TEST_TMP_ROOT="${CMAKE_BINARY_DIR}")
+  target_compile_definitions(rekit_launcher_pages_tests PRIVATE REKIT_SOURCE_DIR="${kit}" REKIT_TEST_TMP_ROOT="${CMAKE_BINARY_DIR}")
   target_link_libraries(rekit_launcher_pages_tests PRIVATE rekit_launcher_pages rekit_test_build)
   set_target_properties(rekit_launcher_pages_tests PROPERTIES CXX_STANDARD 20)
   if(TARGET rekit_sdl)  # over the launcher's own curl, from a stand-in server; its family is the app tests'

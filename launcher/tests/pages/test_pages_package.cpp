@@ -53,3 +53,12 @@ TEST(launcher_pages_package_refuses_what_may_not_be_in_it) {
   EXPECT(refused(zip("{\"interface\": 1, \"start\": \"questions.css\", \"pages\": \"z\", \"number\": 1, \"launcher\": \"3.0.0\"}"), "names questions.css"));
   EXPECT(refused(zip(good).substr(1), "not a whole zip"));
 }
+
+// As tools/pages/pages.py packs one: test_pages.py makes the same bytes.
+TEST(launcher_pages_package_from_the_tool_is_read) {
+  Package p;
+  std::string why;
+  EXPECT(read_package(pages_support::read(std::string(REKIT_SOURCE_DIR) + "/launcher/tests/pages/from-pages-py.zip"), &p, &why) && why.empty());
+  EXPECT(p.about.number == 14 && p.about.name == "zephyr" && p.about.launcher == "3.0.0" && p.about.questions == "questions.css" && p.files.size() == 5);
+  EXPECT(p.files["fonts/a.txt"] == "a license" && p.files["js/a.js"].rfind("/* 14 */", 0) == 0);
+}

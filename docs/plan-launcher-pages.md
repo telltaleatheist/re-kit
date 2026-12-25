@@ -1027,11 +1027,19 @@ ALL. Pages are code, and a player who said no to updates means that too.
 | Command | |
 |---|---|
 | `pack <folder>` | Checks names, types and limits, and that no page has inline script or a web address to load from. Writes the zip; the same files give the same bytes. Refuses a number that is already out |
-| `check <zip>` | Runs it on **the oldest launcher it names** and the newest, and keeps the result with the zip's sum. Once on each system |
+| `check <zip>` | Runs it on **the oldest and the newest released launcher that would show it**, and keeps the result with the zip's sum, in `<zip>.json`. Once on each system: copy both files along |
 | `sign <zip>` | With `sign.py`'s keys. The lead's |
 | `publish <zip>` | Refuses without a good check from all three systems. Puts the file and its `.sig` on the site and into mw3-re's standing release, starts the mirror's sync, fetches it back from each address and compares; only then writes the entry into `games.json`. The list goes out as always (`publish_catalog.py`). First it says who sees what (below) |
 | `released <version> <page.json>` | After a launcher's release: notes the pages it has in it |
-| `take-back <n>` | Makes a new package, with the next number, from the pages before `<n>`. `launcher` stays `<n>`'s, so it wins wherever `<n>` did. Then `check`, `sign` and `publish` as for any other |
+| `take-back <n>` | Makes a new package (from the kept one, or from where it was published), with the next number, from the pages before `<n>`. `launcher` stays `<n>`'s, so it wins wherever `<n>` did. Then `check`, `sign` and `publish` as for any other. When the pages before `<n>` are the ones in a launcher, `--from` gives their folder |
+
+- **Taken back is out of the list for good,** whoever could show it. A launcher that has it already keeps it until it can show
+  what takes its place, as no list can take pages away. So `take-back` and `publish` refuse pages for a newer interface than
+  one of those launchers has, and name it.
+- **`publish` runs again after it broke off:** nothing is in the list until every address has given back the same bytes.
+- **The list holds what some released launcher shows,** four packages at most, and no other.
+- **No address is in the tool.** `catalog/pages.json` has the public ones, the release and the files' names;
+  `PAGES_SITE_DEST` and `PAGES_MIRROR_SYNC` say how the site and the mirror are reached.
 
 **Who sees what.** `catalog/pages.json` in each launcher's repo has every released launcher from 3.0.0 on with its own pages'
 `page.json`, and every package. `publish` works out by the launcher's own rule what each launcher would show after this package,
@@ -1085,7 +1093,7 @@ Everything new is in the kit: `launcher/src/pages/` (a part of its own, no SDL, 
 | 4 | The window: a list of pages, zips from memory, up or passed over, the questions' new guards | Each way of not coming up; the limits on a package; the file removed or changed while open, then back from a game; a style for each row of the table in 3.4; all pages failing: the system box, and UPDATE from it | the three, hidden |
 | 5 | Fetching: a thread of its own, stopped at a quit or a move | Stand-in server: wrong sum, too large, stops halfway, first address down; every address refused, and every one silent: the keeper's pages are there at once, and a quit doesn't wait | the three |
 | 6 | `--check-pages`, `--own-pages` | The example page, one that fails only when an action is refused, one with a missing action, one with a script's error, one whose style hides a question | the three |
-| 7 | `pages.py` | Each refusal; the same bytes twice; the standing release's tag on another commit, or no prerelease: refused; `take-back` wins over what it takes back; 3.1.0 with its own pages for 3.1.0, and a later package that names 3.0.0: refused, and taken when told so | Mac; `check` on the three |
+| 7 | `pages.py` | Each refusal; the same bytes twice, and the launcher's own reader reads them; the standing release's tag on another commit, or no prerelease: refused; `take-back` wins over what it takes back; 3.1.0 with its own pages for 3.1.0, and a later package that names 3.0.0: refused, and taken when told so | Mac; `check` on the three |
 | 8 | The calls from the launcher (below) | A whole run: list, fetch, next start, bad package, taken back; `launcher_with_every_address_refused` and `launcher_with_every_address_silent` (3.5) | the three, hidden |
 
 A rehearsal comes last, before 3.0.0 is published: a real package for each launcher, signed with a test key, onto the
