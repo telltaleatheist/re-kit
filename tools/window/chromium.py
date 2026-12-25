@@ -14,7 +14,7 @@ each system: windows, linux, mac-arm64, mac-intel.
         and kind of Mac is made once and taken again ever after, as each signing gives other bytes and a small update
         only fits the same ones. <list> is written anew, with the signed files' sums. Without --kept it still works:
         the next update is then a whole package.
-    chromium.py name <system> <CEF_ROOT>     prints chromium-files.txt's lines for a new CEF
+For a new Chromium: new_chromium.py.
 """
 import argparse
 import hashlib
@@ -186,7 +186,7 @@ def version():
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     c = p.add_subparsers(dest='do', required=True)
-    for name, more in (('cef', ['root']), ('packed', ['folder', 'root', 'list']), ('sign', ['framework', 'list']), ('name', ['root'])):
+    for name, more in (('cef', ['root']), ('packed', ['folder', 'root', 'list']), ('sign', ['framework', 'list'])):
         q = c.add_parser(name)
         q.add_argument('system', choices=list(WINDOW))
         for m in more:
@@ -200,11 +200,8 @@ def main():
         print(f'chromium.py: {len(check_cef(a.system, a.root)[0])} files of {version()}, as named')
     elif a.do == 'packed':
         packed(a.system, a.folder, a.root, a.list, a.strip)
-    elif a.do == 'sign':
-        sign(a.system, a.framework, a.list, a.kept)
     else:
-        for n, f in sorted(shipped(a.system, a.root).items()):
-            print(f'{sum_of(f)}  {a.system}/{n}')
+        sign(a.system, a.framework, a.list, a.kept)
 
 
 if __name__ == '__main__':

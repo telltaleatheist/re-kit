@@ -466,7 +466,7 @@ is `disk_full`, and the words give what is needed and what is there: "There isn'
 background update that `failed`.
 
 - What another download has yet to write (the background's beside the player's) counts as taken, and the words say so.
-- The catalog gives no unpacked size for a game yet (`unpacked`), so the least it can be is used: the download's own size.
+- The catalog says how big a game is unpacked (`unpacked`). Without it the least it can be is used: the download's own size.
   Without a size, or when the disk doesn't say what is free, nothing is kept out.
 - A disk that fills up all the same, in the download or while it is unpacked, gives the same code: "There is no room for it on
   the disk. Nothing was installed."

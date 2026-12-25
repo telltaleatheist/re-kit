@@ -3,7 +3,7 @@
 # cef-builds.spotifycdn.com/index.json gives them:
 #   windows64   637c2ca5b4d0ba851a19dd906517ad4373f8eae6      macosarm64  14032aaff696366d738ad54868cb7e52f4c610cb
 #   linux64     0a67d621190535e2c959dce5a8d8668cdbbf0fbd      macosx64    877b403623f9b138dd01eee54d83998d5022dca4
-# Written by `chromium.py name` from a build just unpacked. What each sum is good for: docs/launcher-window.md, A package's
+# Written by `new_chromium.py take` from the builds. What each sum is good for: docs/launcher-window.md, A package's
 # Chromium.
 13cbdb584882d6f8a356e46db986f86b660fe1a357e2ab05d4e6a37aec437e69  windows/CREDITS.html
 2e69c36a7eaa4fa153426eab635c607ea0356cbc7a68a70f42a49e8ab8eb8106  windows/LICENSE.txt

@@ -1,6 +1,6 @@
 # The launcher's web-page window (BT-186)
 
-The launcher's screens as web pages: a window with Chromium in it (CEF 156.0.35, one version for all systems), which
+The launcher's screens as web pages: a window with Chromium in it (CEF, one version for all systems), which
 shows the launcher's own pages, or a newer package of them, and nothing else. What a page gets and may ask is in
 plan-launcher-pages.md; the launcher's side is `launcher/src/window/window.h`. The launcher itself never links Chromium.
 
@@ -9,7 +9,7 @@ plan-launcher-pages.md; the launcher's side is `launcher/src/window/window.h`. T
 | Part | Windows, Linux | Mac |
 |---|---|---|
 | The launcher's side (`rekit_window`) | links no Chromium | the same |
-| The window | `launcher-window`, a program of its own in `chromium-156.0.35/`, with Chromium's files | `launcher-window.dylib`, loaded into the launcher when it opens a window |
+| The window | `launcher-window`, a program of its own in `chromium-<version>/`, with Chromium's files | `launcher-window.dylib`, loaded into the launcher when it opens a window |
 | Between them | lines of text through pipes (Windows) or a pair of sockets (Linux) | the same lines, by a call |
 
 Windows needs a program of its own: Chromium's sandbox works only in a process begun by CEF's starter program
@@ -304,8 +304,8 @@ for local paths has to let it through. **It does so by the file's sum, never by 
 
 `packed` and `sign` write the sums that passed into a list. The launcher's own check for local paths is given that list,
 and searches those files only for the builder's name. `launcher-window` and its library are ours: they are never in the
-list, and are checked in full. A file with no sum in `chromium-files.txt` stops the package. **To add one, unpack CEF's
-build, compare its SHA-1 with the one CEF publishes, and take the lines of `chromium.py name`:** don't widen the check.
+list, and are checked in full. A file with no sum in `chromium-files.txt` stops the package. **A new
+Chromium's sums are written by `new_chromium.py take`** (new-chromium.md): don't widen the check.
 
 **One signed framework for each Chromium (Mac).** Each signing gives other bytes, because the time is in it. A small update
 is only possible when the next version has the same framework, so the first one signed is kept, by Chromium's version and
