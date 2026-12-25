@@ -5,6 +5,7 @@
 #include <string>
 
 #include "include/wrapper/cef_message_router.h"
+#include "window/words_seen.h"
 
 namespace rekit::window {
 class Host;
@@ -23,12 +24,14 @@ class Over : public CefMessageRouterBrowserSide::Handler {
 
  private:
   void done(const std::string& answer);
+  void prove(std::string rest, CefRefPtr<Callback> callback);
 
   Host* const host_;
   Done done_;
   CefRefPtr<View> view_;
   CefRefPtr<Callback> ear_;
   bool drawn_ = false;
+  Drawn words_;  // --check-pages: as it is with its words
 };
 
 }  // namespace rekit::window

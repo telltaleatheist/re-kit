@@ -31,6 +31,7 @@ struct Options {
   int width = 1280, height = 720;
   std::string drop_words;  // said in the box that takes a dragged file; "": the window takes none
   bool hidden = false;  // a test's: no window, no sound, no focus, no graphics card
+  bool check = false;   // check.h's: hidden, and check() is taken
 };
 
 struct Action {
@@ -76,6 +77,7 @@ struct Handlers {  // called inside tick() alone
   // page.json, or what is in it). When the last doesn't come up either: failed().
   std::function<void(size_t n)> up;
   std::function<void(size_t n, const std::string& code, const std::string& words)> passed;
+  std::function<void(const std::string& wrong)> checked;  // check()'s question has been looked at: "" it can be read
 };
 
 class Link;
@@ -111,6 +113,9 @@ class Window {
   void rest(bool yes);
   unsigned long long handle() const { return handle_; }  // the system's window, for a file window to be over: HWND, X11's number; 0 none
   void test(std::string line);
+  // With Options.check: "size W H"; "question JSON": shown, looked at (checked()) and taken away; "next": the pages after
+  // these, which are passed over as "checked".
+  void check(std::string line);
 
   // Sleeps until something comes for tick(), wake() is called or the time is over. On the Mac the window's own work is
   // done in here, so the launcher's loop is: wait, tick, its own work. Nothing in it has to look again and again.
@@ -143,6 +148,8 @@ class Window {
 // The interface's actions and what each takes (docs/plan-launcher-pages.md, 2.3). "" when the input is right, else what
 // is wrong with it; *known false for a name that isn't one.
 std::string check_action(std::string_view name, const std::string& input, bool* known);
+
+std::vector<std::string> action_names();
 
 // An action's answers.
 std::string ok(std::string_view job = {});

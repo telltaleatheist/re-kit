@@ -111,11 +111,11 @@ bool Host::hello(std::string_view rest) {
   if (word(&rest) != "hello" || word(&rest) != std::to_string(kFace) || !read_json(std::string(rest), &v)) return failed("version", "the launcher is from another version than its window"), false;
   o_.data = field(v, "data"), o_.title = field(v, "title"), o_.app_id = field(v, "app_id"), o_.icon = field(v, "icon"), o_.drop = field(v, "drop");
   o_.width = std::max(320, std::atoi(field(v, "width").c_str())), o_.height = std::max(240, std::atoi(field(v, "height").c_str()));
-  o_.hidden = field(v, "hidden") == "true";
+  o_.hidden = field(v, "hidden") == "true", o_.check = o_.hidden && field(v, "check") == "true";
 
   if (const detail::Json* all = v.at("pages"))
     for (const detail::Json& p : all->items) o_.pages.emplace_back(field(p, "at"), field(p, "sha256"));
-  pages_ = std::make_unique<Pages>();
+  pages_ = std::make_unique<Pages>(), pages_->check = o_.check;
   if (!use_pages()) return false;
 
   std::error_code ec;
@@ -256,10 +256,27 @@ void Host::line(const std::string& whole) {
     if (view_) view_->come_to_front();
   } else if (what == "close") {
     end();
+  } else if (what == "check" && o_.check && view_ && !ending_) {
+    check(rest);
   } else if (what == "test" && test_) {
     test_->line(rest);
   } else {
     log("the launcher said something this window doesn't know: %s", std::string(what.substr(0, 40)).c_str());
+  }
+}
+
+// A check of the pages (window/check.h).
+void Host::check(std::string_view rest) {
+  const std::string_view what = word(&rest);
+  if (what == "size") {
+    size_[0] = std::atoi(std::string(word(&rest)).c_str()), size_[1] = std::atoi(std::string(rest).c_str());
+    if (view_->browser()) view_->browser()->GetHost()->WasResized();
+  } else if (what == "question") {
+    put_over(std::string(rest), [](const std::string& answer) {  // "proved <words>": what can't be seen
+      say("checked " + (answer.rfind("proved", 0) == 0 ? one_line(answer.substr(std::min<size_t>(answer.size(), 7)), 500) : "it can't be shown")), get()->take_over();
+    });
+  } else if (what == "next") {
+    next_pages("checked", "");
   }
 }
 

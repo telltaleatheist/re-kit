@@ -34,6 +34,7 @@ class Pages {
 
   void question(const std::string& json);
   std::string ask_script();  // ask.js, with the question in it
+  bool check = false;        // each question proves that it can be read (window/check.h)
   int slow_ms = 0;  // a test's: how long that stylesheet takes
   std::string questions();  // the launcher's stylesheet for them
 

@@ -65,6 +65,7 @@ for (;;) { window.wait(ms); window.tick(); /* its own work */ }
 | `up <n>` | `Options.pages`' n-th came up |
 | `passed <n> <code> <words>` | it didn't, and the next is tried |
 | `failed <code> <words>` | it can't go on |
+| `checked <words>` | only with `Options.check`: the question can be read (no words), or what is wrong with it |
 | `log <words>` | |
 
 A test build has `test` both ways (`cef/test_tool.h`). A package must be built with `REKIT_WINDOW_TEST=OFF`, which leaves it out.
@@ -244,6 +245,21 @@ The profile's form was tried on Ubuntu 24.04 with the prototype, also inside an 
 
 The window ends when its link does, whatever ended the launcher. On Windows a job object ends it as well, with all of
 Chromium's processes. Started by hand, the window program says what it is and ends.
+
+## Checking a package before it is published
+
+`check_pages` (`launcher/src/window/check.h`, the library `rekit_window_check`) is the launcher's `--check-pages`
+(plan-launcher-pages.md, 3.7). It opens a window hidden with `Options.check` and shows each question of
+`docs/examples/questions.json`:
+
+- `Window::check` sends the line `check`: `size W H`; `question JSON`, one question shown, looked at and taken away; `next`, the
+  same pages opened once more for the second run.
+- `Handlers.checked` gets the answer to each question: nothing when it can be read, or what is wrong.
+- Inside the window's process, `ask.js` draws the question with its words and then without (`html.wordless`), and says where they
+  were. `cef/over.cc` keeps a picture of each, and `words_seen.h` compares the two inside every word's rectangle.
+- Without `Options.check` a page and the window know none of it.
+
+The made-up state and questions (`made_up.h`) are the ones `page-picture` shows.
 
 ## A picture of a page
 

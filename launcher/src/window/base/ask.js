@@ -1,6 +1,7 @@
 // The base's own box over the page: a question, or the place to let a dragged file go. Served with the question and the
 // launcher's stylesheet ("" for none) by cef/pages.cc; the words and the buttons are put in here, whatever the style.
-(q, style) => {
+// `check`: it is being tried before the pages are published (window/check.h).
+(q, style, check) => {
   "use strict";
   const send = request => window.launcherQuery({request, onSuccess() {}, onFailure() {}});
   const put = (into, tag, name, words) => {
@@ -145,14 +146,42 @@
 
   let link = null;
   const plain = why => (link && (link.remove(), link = null, send(`style ${why}`)), wrong());  // the default style from here on
+  // Its words, a line each, drawn and then left out: where the two pictures are the same, a word can't be seen. A long text
+  // is gone through. The launcher compares them (cef/over.cc), more slowly when some seem to be missing.
+  const prove = async () => {
+    const asks = request => new Promise((done, fail) => window.launcherQuery({request, onSuccess: done, onFailure: fail}));
+    const frames = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+    await document.fonts.ready;
+    opening().forEach(a => a.finish()), document.getAnimations().forEach(a => a.pause());
+    const rects = s => { const r = document.createRange(); r.selectNodeContents(s); return r.getClientRects(); };  // the letters', not their box
+    const words = [...ask.querySelectorAll(".ask-words")].filter(s => s.textContent.trim());
+    for (let last = -1; text.scrollTop > last;) {
+      last = text.scrollTop;
+      const field = text.getBoundingClientRect();
+      const lines = words.flatMap(s => [...rects(s)].filter(r => !text.contains(s) || (r.top >= field.top - 1 && r.bottom <= field.bottom + 1)).map(r => ({s, r})));
+      let left = lines;
+      for (const ms of [60, 250, 600]) {
+        await frames(), await asks(`words ${ms}`);
+        document.documentElement.classList.add("wordless");
+        await frames();
+        const same = JSON.parse(await asks(`wordless ${ms} ${JSON.stringify(left.map(l => [l.r.left, l.r.top, l.r.right, l.r.bottom].map(v => Math.round(v * devicePixelRatio))))}`));
+        document.documentElement.classList.remove("wordless");
+        left = same.map(i => left[i]);
+        if (!left.length) break;
+      }
+      if (left.length) return `"${left[0].s.textContent.slice(0, 40)}" can't be seen in what is drawn`;
+      text.scrollBy({top: field.height * .7, behavior: "instant"});
+    }
+    return "";
+  };
   const show = () => {
     if (shown) return;
     document.documentElement.className = "shown";
     for (const a of document.getAnimations()) a.currentTime = 0, a.play();
     first?.focus();
     shown = performance.now();
-    requestAnimationFrame(() => requestAnimationFrame(() => send("drawn")));
-    const again = () => { if (opening().length) return; const why = wrong(); if (why && link) plain(why); };
+    requestAnimationFrame(() => requestAnimationFrame(() => (send("drawn"), check && prove().then(why => send(`proved ${why}`), e => send(`proved ${e}`)))));
+    const again = () => { if (opening().length || document.documentElement.classList.contains("wordless")) return; const why = wrong(); if (why && link) plain(why); };
     addEventListener("resize", again), setInterval(again, 1000);  // a style that changes by itself later
   };
   const start = () => {

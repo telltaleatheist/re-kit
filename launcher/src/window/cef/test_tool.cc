@@ -136,7 +136,7 @@ class Tool : public TestTool, public CefDevToolsMessageObserver {
   }
 
   bool picture(const std::string& file) {
-    View::Pixels p = h_->view()->pixels();
+    Drawn p = h_->view()->pixels();
     if (h_->over() && h_->over()->view()->pixels().bgra.size() == p.bgra.size()) {
       const std::vector<unsigned char>& over = h_->over()->view()->pixels().bgra;
       for (size_t i = 0; i < p.bgra.size(); ++i) p.bgra[i] = static_cast<unsigned char>(std::min(255, over[i] + p.bgra[i] * (255 - over[i | 3]) / 255));  // multiplied by its alpha already

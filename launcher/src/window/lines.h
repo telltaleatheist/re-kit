@@ -1,7 +1,7 @@
 #pragma once
 // What goes between the launcher and its window: lines of text, "<what> <name> <JSON>". A newline ends a line and is
-// never inside one. Launcher to window: hello, begin, state, picture, answer, event, ask, unask, input, rest, front, close, test. Window to launcher:
-// hello, action, error, answered, dropped, using, handle, drawn, front, close, failed, log, test.
+// never inside one. Launcher to window: hello, begin, state, picture, answer, event, ask, unask, input, rest, front, close, check, test. Window to launcher:
+// hello, action, error, answered, dropped, using, handle, drawn, front, close, failed, log, checked, test.
 #include <condition_variable>
 #include <deque>
 #include <functional>

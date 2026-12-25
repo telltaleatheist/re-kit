@@ -23,7 +23,7 @@ struct Hello {  // the launcher's first line
   std::string drop;  // what is said while a file is dragged over, "" when none is taken
   std::vector<std::pair<std::string, std::string>> pages;  // best first: a folder, or a package and its sum
   int width = 1280, height = 720;
-  bool hidden = false;
+  bool hidden = false, check = false;
 };
 
 // What someone who starts the window's program by hand is told.
@@ -90,6 +90,7 @@ class Host : public CefMessageRouterBrowserSide::Handler {
   void flush();
   void put_over(const std::string& json, std::function<void(const std::string& answer)> then);
   void take_over();
+  void check(std::string_view line);
   void rest(bool yes);
   void try_rest();
   void files_over(const std::vector<std::string>& files);

@@ -38,6 +38,12 @@ const char* type_words(char type) {
 }
 }  // namespace
 
+std::vector<std::string> action_names() {
+  std::vector<std::string> all;
+  for (const Takes& t : kActions) all.push_back(t.name);
+  return all;
+}
+
 std::string check_action(std::string_view name, const std::string& input, bool* known) {
   const Takes* const end = std::end(kActions);
   const Takes* a = std::find_if(std::begin(kActions), end, [&](const Takes& t) { return name == t.name; });

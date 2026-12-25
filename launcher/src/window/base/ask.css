@@ -13,6 +13,9 @@
   html, body, .ask, .ask * { filter: none !important; mix-blend-mode: normal !important; perspective: none !important; offset: none !important; }
   .ask-words::before, .ask-words::after { content: none !important; }
   .ask-text { overflow-y: auto !important; }
+  /* --check-pages: the same without its words */
+  html.wordless .ask-words { -webkit-text-fill-color: transparent !important; -webkit-text-stroke-color: transparent !important; text-shadow: none !important; text-decoration-color: transparent !important; }
+  html.wordless * { transition: none !important; }
 }
 
 @layer base {

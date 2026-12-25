@@ -214,7 +214,7 @@ std::vector<Keeper::Set> Keeper::order() {
   const std::lock_guard l(m_);
   load();
   if (order_.empty()) {
-    order_.assign(kept_.begin(), kept_.end());
+    if (!s_.own_only) order_.assign(kept_.begin(), kept_.end());
     Set own;
     own.number = own_.number, own.launcher = own_.launcher, own.at = s_.own;
     order_.push_back(std::move(own));

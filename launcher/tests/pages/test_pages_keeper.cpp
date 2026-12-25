@@ -245,3 +245,18 @@ TEST(launcher_pages_keeper_of_a_development_build) {
   p.app("3.0.0", 13, "3.0.0");
   EXPECT(start(p) == "14 own13");
 }
+
+// --own-pages: a way past a package that comes up but doesn't work. The next start has it again.
+TEST(launcher_pages_keeper_of_a_start_with_its_own_pages) {
+  Place p("own_pages");
+  EXPECT(p.put(14).empty() && start(p) == "14 own13");
+  p.setup.own_only = true;
+  EXPECT(start(p) == "own13" && start(p) == "own13" && p.files() == "14");
+  Keeper k(p.setup);
+  k.order(), k.up(0);
+  EXPECT(k.said() == "pages 13; 14 waiting");
+  const std::string z = zip(page_json(15, "3.0.0"));  // the one that puts it right is fetched all the same
+  EXPECT(k.wanted({entry(15, "3.0.0", z)}) && k.take(entry(15, "3.0.0", z), z).empty());
+  p.setup.own_only = false;
+  EXPECT(start(p) == "15 14 own13");
+}

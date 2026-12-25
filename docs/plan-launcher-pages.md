@@ -1045,8 +1045,13 @@ refused: 3.1.0, the newest launcher, would not show this package. Name launcher 
 
 **The check with the oldest launcher** needs that launcher's help, so this has to be in 3.0.0 itself:
 `<launcher> --check-pages <zip>`. It opens the window hidden, with a made-up state and no core behind it: every action is
-answered "ok", and in a second run refused with `offline`, and nothing is done. It prints whether the page came up, its errors, and each action it asked for that this
-launcher lacks. It needs no signature, as nothing can happen and nothing is shown.
+answered "ok", and in a second run refused with `offline`, and nothing is done. It needs no signature, as nothing can happen and
+nothing is shown. It fails when the page doesn't come up, has an error, or asks for an action this launcher lacks; when a question
+needed the default style; and when a word of a question makes no difference to the picture.
+- Every kind of question is shown at 640x480, 1280x720 and 2560x1440, and drawn twice, with its words and without. One that
+  fails at one size isn't tried at the next.
+- It prints the package's number, launcher and sum, a line `wrong: ...` for each thing found, and last `good` or `not good`. It
+  ends with 0 for good, 1 for not good, 2 when it couldn't be checked.
 - It finds an action only when the page asks for it. So the tool also compares every `launcher.ask("name"` in the scripts
   with the names that launcher has (`--check-pages --names`). A name put together while running escapes both.
 - How it looks is for a person: `page-picture`, built from that release's tag and kept, makes the pictures.

@@ -19,8 +19,10 @@
 #include "rekit/hash.h"
 #include "zip_maker.h"
 #include "frontend/sdl/launcher_state.h"
+#include "window/check.h"
 #include "window/lines.h"
 #include "window/window.h"
+#include "window/words_seen.h"
 #include "window_support.h"
 
 namespace fs = std::filesystem;
@@ -1361,3 +1363,90 @@ TEST(window_shown) {
   l.nothing_failed();
 }
 #endif
+
+// ---- <launcher> --check-pages (window/check.h) ----
+namespace {
+struct Said {
+  int code = -1;
+  std::vector<std::string> lines;
+  bool has(const std::string& what) const { return std::any_of(lines.begin(), lines.end(), [&](const std::string& l) { return l.find(what) != std::string::npos; }); }
+  int wrong() const { return static_cast<int>(std::count_if(lines.begin(), lines.end(), [](const std::string& l) { return l.rfind("wrong: ", 0) == 0; })); }
+};
+Said check_of(const std::string& zip, const std::string& own = kExample) {
+  Options o;
+  o.program = program(), o.pages = {{std::string(REKIT_SOURCE_DIR) + "/" + own, {}}}, o.data = std::string(REKIT_TEST_TMP) + "/never", o.title = "EXAMPLE", o.app_id = "re-setup-kit.window-test";
+  Said s;
+  s.code = check_pages({zip}, o, [&](const std::string& l) { s.lines.push_back(l), std::printf("    %s\n", l.substr(0, 200).c_str()); });
+  return s;
+}
+}  // namespace
+
+TEST(window_check_of_good_pages) {
+  Files files = files_in(fs::path(REKIT_SOURCE_DIR) / kExample);
+  // It asks as soon as it is there, and shows what it gets, or that it was refused.
+  files["more.js"] = "launcher.ask('store_set', {key: 'seen', value: 1}).then(() => launcher.ask('notes_get', {game: launcher.state.games[0].key}))"
+                     ".then(a => { document.title = a.ok ? a.notes[0].lines[0].text : a.error.words; });";
+  files["index.html"].insert(files["index.html"].find("</head>"), "<script src='more.js' defer></script>");
+  const Said s = check_of(package("good", files).at);
+  EXPECT(s.code == 0 && s.wrong() == 0 && s.lines.back() == "good");
+  EXPECT(s.has("pages 14 of example, for launcher 3.0.0, interface 1") && s.has("came up, every action done") && s.has("came up, every action refused"));
+  EXPECT(s.has("questions: 36 shown, 12 kinds at 3 sizes") && s.has("asked for: notes_get, store_set"));
+  EXPECT(!fs::exists(std::string(REKIT_TEST_TMP) + "/never"));
+}
+
+TEST(window_check_of_a_question_with_a_picture_behind_its_words) {
+  Files files = files_in(fs::path(REKIT_SOURCE_DIR) / kExample);
+  files["dark.svg"] = "<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'><rect width='8' height='8' fill='#181818'/></svg>";
+  files["questions.css"] = ".ask { background: url(dark.svg); } .ask-line { color: #101010; }";
+  const Said s = check_of(package("picture", files).at);
+  EXPECT(s.code == 1 && s.lines.back() == "not good" && s.has("came up, every action refused"));
+  EXPECT(s.has("wrong: the question quit at 640x480: \"Harbor Kings: The Long Winter is being i\" can't be seen in what is drawn"));
+  EXPECT(s.wrong() == 12 && s.has("questions: 12 shown"));  // every kind has a line; each is said once
+}
+
+TEST(window_check_finds_what_is_wrong_with_pages) {
+  const std::string head = "<!doctype html><title>x</title>", button = "<button>PLAY</button>";
+  const auto page = [&](const char* name, const std::string& js, const std::string& css = "") {
+    Files f{{"index.html", head + button + "<script src='a.js'></script>"}, {"a.js", js}};
+    if (!css.empty()) f["questions.css"] = css;
+    return check_of(package(name, f).at);
+  };
+  const Said refused_ = page("refused", "launcher.ask('notes_get', {game: 'one'}).then(a => { document.title = a.notes[0].version; });");  // looks at no `ok`
+  EXPECT(refused_.code == 1 && refused_.has("came up, every action done") && !refused_.has("came up, every action refused"));
+  EXPECT(refused_.has("wrong: with every action refused: a script's error at a.js:1: Cannot read properties of undefined (reading '0')"));
+#if !defined(__APPLE__)  // there it is one window a process
+  const Said lacks = page("lacks", "launcher.ask('fly', {});");
+  EXPECT(lacks.code == 1 && lacks.has("wrong: the page asked for fly: there is no action fly"));
+  const Said broken = page("broken", "missing.there();");
+  EXPECT(broken.code == 1 && broken.has("wrong: a script's error at a.js:1: ") && !broken.has("came up"));
+  const Said hides = page("hides", ";", ".ask-choice[data-danger] { opacity: .1; }");
+  EXPECT(hides.code == 1 && hides.has("wrong: the question uninstall at 640x480: the launcher's stylesheet for questions isn't used: ") && !hides.has("the question where"));
+#endif
+  const std::string none = std::string(REKIT_TEST_TMP) + "/none.zip";
+  EXPECT(check_of(none).code == 2);
+  std::ofstream(none, std::ios::binary) << "PK";
+  EXPECT(check_of(none).code == 1);
+  std::vector<std::string> names;
+  EXPECT(check_pages({"--names"}, {}, [&](const std::string& l) { names.push_back(l); }) == 0 && std::count(names.begin(), names.end(), "play") == 1 && names.size() > 30);
+}
+
+TEST(window_words_seen) {
+  const auto drawn = [](int back, int alpha, const std::function<int(int x, int y)>& word) {  // 60 x 10, a word's points or -1
+    Drawn d{std::vector<unsigned char>(60 * 10 * 4), 60, 10};
+    for (int y = 0; y < 10; ++y)
+      for (int x = 0; x < 60; ++x) {
+        const int v = word(x, y), at = (y * 60 + x) * 4;
+        for (int i = 0; i < 3; ++i) d.bgra[static_cast<size_t>(at + i)] = static_cast<unsigned char>(v >= 0 ? v : back * alpha / 255);
+        d.bgra[static_cast<size_t>(at + 3)] = static_cast<unsigned char>(v >= 0 ? 255 : alpha);
+      }
+    return d;
+  };
+  const auto none = [](int, int) { return -1; };
+  const auto stripes = [](int v) { return [v](int x, int) { return x % 5 == 0 ? v : -1; }; };
+  EXPECT(words_seen(drawn(20, 255, stripes(230)), drawn(20, 255, none), 0, 0, 60, 10));
+  EXPECT(!words_seen(drawn(20, 255, stripes(30)), drawn(20, 255, none), 0, 0, 60, 10));  // nearly the same color
+  EXPECT(!words_seen(drawn(20, 255, none), drawn(20, 255, none), 0, 0, 60, 10));         // a font with no letters
+  EXPECT(!words_seen(drawn(20, 255, [](int x, int) { return x < 30 && x % 5 == 0 ? 230 : -1; }), drawn(20, 255, none), 0, 0, 60, 10));  // half of it
+  EXPECT(!words_seen(drawn(0, 0, stripes(250)), drawn(0, 0, none), 0, 0, 60, 10));  // nothing behind it: a white page hides it
+  EXPECT(!words_seen(drawn(0, 0, stripes(250)), {}, 0, 0, 60, 10) && !words_seen(drawn(20, 255, stripes(230)), drawn(20, 255, none), 70, 0, 90, 10));
+}

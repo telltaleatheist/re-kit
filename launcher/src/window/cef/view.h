@@ -11,6 +11,7 @@
 #include "include/views/cef_overlay_controller.h"
 #include "include/views/cef_window.h"
 #include "window/cef/host.h"
+#include "window/words_seen.h"
 
 namespace rekit::window {
 
@@ -45,8 +46,7 @@ class View : public CefClient,
   std::function<void(const std::vector<std::string>& files)> on_files;  // dragged over it
   bool takes_drops = false;
   CefRefPtr<CefBrowser> browser() { return browser_; }
-  struct Pixels { std::vector<unsigned char> bgra; int w = 0, h = 0; };
-  const Pixels& pixels() const { return pixels_; }  // a hidden run's
+  const Drawn& pixels() const { return pixels_; }  // a hidden run's
 
   CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
   CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
@@ -118,7 +118,7 @@ class View : public CefClient,
   CefRefPtr<CefRegistration> taking_;  // of the picture
   bool away_ = false;
   bool closing_ = false;
-  Pixels pixels_;
+  Drawn pixels_;
   std::vector<double> ended_;  // when its page's process ended
   IMPLEMENT_REFCOUNTING(View);
 };

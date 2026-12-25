@@ -24,8 +24,8 @@
 #endif
 
 #include "json.h"
-#include "page_picture_state.h"  // docs/examples/launcher-state.json
 #include "window/lines.h"
+#include "window/made_up.h"
 #include "window/window.h"
 
 namespace fs = std::filesystem;
@@ -86,32 +86,9 @@ bool read(const std::string& file, std::string* text, Json* v) {
   return v->type == Json::kObject || (bad(file + " isn't an object"), false);
 }
 
-std::string json(const Json& v) {
-  std::string s;
-  switch (v.type) {
-    case Json::kNull: return "null";
-    case Json::kBool: return v.b ? "true" : "false";
-    case Json::kNumber: return v.s;
-    case Json::kString: return text_of(v.s);
-    case Json::kArray:
-      for (const Json& i : v.items) s += (s.empty() ? "" : ",") + json(i);
-      return "[" + s + "]";
-    case Json::kObject:
-      for (const auto& [k, i] : v.fields) s += (s.empty() ? "" : ",") + text_of(k) + ":" + json(i);
-      return "{" + s + "}";
-  }
-  return s;
-}
-
-Json* field(Json* in, const std::string& key) {
-  for (auto& [k, v] : in->fields)
-    if (k == key) return &v;
-  return nullptr;
-}
-
 struct Asked {
   std::string pages, picture, art, question;
-  Json state;
+  MadeUp made_up;
   std::vector<std::string> presses;
   int width = 1280, height = 720, wait = 500;
 };
@@ -137,16 +114,7 @@ int take(Asked& a, const fs::path& home) {
   Handlers h;
   h.action = [&](const Action& x, const Answer& answer) {
     std::printf("asked: %s %s\n", x.name.c_str(), x.input.c_str());
-    Json in;
-    if (x.name == "store_set" && Reader(x.input).value(&in)) {  // the one a page can't show itself without
-      Json& store = *field(&a.state, "store");
-      const std::string key = field(&in, "key")->s;
-      if (Json* have = field(&store, key)) *have = *field(&in, "value");
-      else store.fields.push_back({key, *field(&in, "value")});
-      store.fields.erase(std::remove_if(store.fields.begin(), store.fields.end(), [](const auto& f) { return f.second.type == Json::kNull; }), store.fields.end());
-      w->state("store", json(store));
-    }
-    answer.give(ok());
+    answer.give(a.made_up.answer(w, x));
     return true;
   };
   h.page_error = [&](const std::string& words) { ++errors, std::fprintf(stderr, "error: %s\n", words.c_str()); };
@@ -181,7 +149,7 @@ int take(Asked& a, const fs::path& home) {
   if (!a.art.empty())
     for (const auto& f : fs::recursive_directory_iterator(fs::u8path(a.art)))
       if (f.is_regular_file()) window.picture(utf8(fs::relative(f.path(), fs::u8path(a.art)).replace_extension()), utf8(fs::absolute(f.path())));
-  for (const auto& [part, v] : a.state.fields) window.state(part, json(v));
+  a.made_up.give(&window);
   window.begin();
   if (!tool("ready 1", "1")) return why("the page hasn't drawn after 30 seconds");
   for (const std::string& p : a.presses) window.input(p), pause(150);
@@ -196,12 +164,11 @@ int take(Asked& a, const fs::path& home) {
 }
 
 int run(const std::vector<std::string>& args) {
-  if (args.size() == 1 && args[0] == "--made-up-state") return std::fputs(kMadeUpState, stdout), 0;
+  if (args.size() == 1 && args[0] == "--made-up-state") return std::fputs(MadeUp::text(), stdout), 0;
   if (args.size() < 2) return std::fputs(kHow, stderr), 1;
   Asked a;
   Json own;
   std::string text;
-  Reader(kMadeUpState).value(&a.state);
   std::vector<std::string> plain;
   for (size_t i = 0; i < args.size(); ++i) {
     if (args[i].rfind("--", 0)) {
@@ -213,7 +180,7 @@ int run(const std::vector<std::string>& args) {
     if (name == "--state") {
       if (!read(v, &text, &own)) return 1;
       for (auto& [part, value] : own.fields) {
-        Json* const to = field(&a.state, part);
+        Json* const to = field(&a.made_up.state, part);
         if (!to) return bad(v + ": launcher.state has no \"" + part + "\"");
         *to = value;
       }
@@ -230,7 +197,7 @@ int run(const std::vector<std::string>& args) {
       }
     } else if (name == "--question") {
       if (!read(v, &a.question, &own)) return 1;
-      field(&a.state, "asking")->type = Json::kBool, field(&a.state, "asking")->b = true;
+      field(&a.made_up.state, "asking")->type = Json::kBool, field(&a.made_up.state, "asking")->b = true;
     } else if (name == "--wait") {
       a.wait = std::clamp(std::atoi(v.c_str()), 0, 60000);
     } else {

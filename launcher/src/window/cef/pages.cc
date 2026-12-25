@@ -173,7 +173,7 @@ void Pages::question(const std::string& json) {
 
 std::string Pages::ask_script() {
   std::lock_guard<std::mutex> l(m_);
-  return "(" + std::string(kAskScript) + ")(JSON.parse(" + text_of(question_) + "), " + text_of(questions_) + ");\n";
+  return "(" + std::string(kAskScript) + ")(JSON.parse(" + text_of(question_) + "), " + text_of(questions_) + (check ? ", true" : "") + ");\n";
 }
 
 std::string Pages::whole() {
