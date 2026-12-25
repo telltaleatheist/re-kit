@@ -91,6 +91,7 @@ int main(int argc, char** argv) {
     return 0;
   }
   if (what == "everything") got = locks.everything();
+  if (what.rfind("window", 0) == 0) got.refused = !locks.only_window(0);
   if (what == "starts") got = locks.change(more, Locks::kInstalled), child(argv[0], dir);
   say(got.refused ? "refused" : "ok");
   until_told();

@@ -299,6 +299,7 @@ launcher.state = {
   input: {using: "pad",             // mouse | keys | pad
     hints: {press: "A", back: "B", more: "X", extra: "Y", tab_left: "LB", tab_right: "RB"}},   // 2.7
   picking: false,                   // the system's file window is open: the page waits
+  picking_what?: "file",            // file | folder
   asking: false,                    // the base is showing a question over the page (2.4)
   games: [Game], jobs: [Job], groups: [Group], finder?: Finder, controls?: Controls,
   settings: [Setting], banner: {hidden: false, items: [BannerItem]},
@@ -324,7 +325,8 @@ there only because a listed game needs one, or its page is open.
                                     // from: launcher | linked | package (came with the launcher)
   linked_too: false,                // another copy is linked beside the launcher's own
   newest?: {version: "1.13.0", download_bytes: 43000000},
-  update?: {version: "1.13.0", held: false},   // held: downloaded, waits for the game to close
+  update?: {version: "1.13.0", held: false,    // held: downloaded, waits for the game to close
+            alone: false},                     // true: for all users, so UPDATE ALL can't have it: its own UPDATE asks Windows
   last_played?: "2026-12-23",       // a date, kept on this computer only and never sent
   next: {action: "play", input: {}, can: true, missing: []},   // the one thing to offer first; can: as below
   can: {play: true, update: false, uninstall: "Close the game first."},
@@ -388,7 +390,8 @@ Finder = {game: "mw3", words: "MechWarrior 3 needs your own copy of the game. Sh
   found: [{id: "c1", name: "Mech3", words: "MechWarrior 3 1.2", folder: "D:/", in_use: true, in_place: false,
            lacks: ["music"]}],      // name: the file's or folder's own
   refused?: Error,                  // why the last pick was no good
-  can_add: ["music"], can_download: true, takes_folder: true}  // takes_folder false: PICK A FILE alone
+  can_add: ["music"], can_download: true, takes_folder: true,  // takes_folder false: PICK A FILE alone
+  can_search: true}                 // false: one is under way, or other work is
 
 Controls = {game: "chr", devices: [{id: "d0", name: "Keyboard", status: "usual", words: "The game's keys"}],  // set_up | usual | unknown
   setting_up?: {device: "d1", words: "PRESS FIRE", step: 3, steps: 12, can_skip: true,
@@ -426,8 +429,8 @@ all. `data_folders` replaces `data_folder` and `data_movable`: Pirate's Moon has
 `from`, `to`, `skipped` and `movies_convert`, a setting's `brief`, a controller's three statuses, `setting_up`'s
 `layout` and `stop`, and a line under a question's choice (`more`, 2.4).
 
-**Filled by a later step** of [plan-launcher-core.md](plan-launcher-core.md), and empty or null until then: `input` (13);
-`store` (BT-187: the part that keeps it is there, `core/store.h`); `installed.bytes` (8); a job's bytes, speed and time left, and jobs
+**Filled by a later step** of [plan-launcher-core.md](plan-launcher-core.md), and empty or null until then: `input` (null until
+the window says it: `App::input`, BT-187); `installed.bytes` (8); a job's bytes, speed and time left, and jobs
 that have ended (7), but for the rows of UPDATE ALL; the `code` and `values` of a sentence that hasn't moved to the table
 yet, a message's most of all (`code` is then empty and `words` is there).
 
@@ -735,6 +738,7 @@ for the other launcher's words.
 | `update`, alone | the launcher's own update: its download, and its putting in place at a start or an end | until it is done |
 | `open`, shared | every open launcher or command | while it is open. Moving the data folder needs it alone |
 | `move`, alone | who tries to get `open` alone | while the data moves |
+| `window`, alone | the launcher whose window is open (`Locks::only_window`). A command, a check and an update's helper never ask for it. One started by an update waits a while for the old one's to go | while it is open, also in the folder its data moves to |
 
 The second one is refused, it never waits: `busy_elsewhere`, "MechWarrior 3 is being installed by another launcher. Try
 again when it has ended." The game's `can` says so too, PLAY's as well while files go in. Where the game runs from another

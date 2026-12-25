@@ -43,6 +43,10 @@ class Locks {
   LockGot play(const std::string& game);      // shared by every launcher it runs from
   LockGot download(const std::string& game);  // its release's file coming, the game itself free
   LockGot own_update(int wait_ms = 250);      // the launcher's own: its download, and its putting in place
+  // One window for each data folder: true, this launcher's now, for as long as it is open, in the folder it moves to as
+  // well. False: another launcher has its window there, still after `wait_ms`. A command, a check and an update's helper
+  // never ask for it, so they are never in the way of one.
+  bool only_window(int wait_ms);
   // The data folder itself, to move it: no other launcher open in it. Two that ask at once: one wins or both are refused.
   LockGot everything();
 
@@ -74,7 +78,7 @@ class Locks {
   std::string folder_;
   bool said_ = false;                      // that there are no locks here
   std::map<std::string, std::weak_ptr<File>> mine_;
-  LockHold open_;
+  LockHold open_, window_;
   std::map<std::string, std::string> seen_, others_;  // each game's count; the games another has, and what for
   std::vector<std::string> owed_;          // counts not raised yet
   std::vector<std::function<void()>> kept_;

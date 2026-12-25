@@ -64,6 +64,7 @@ struct Game {
   struct Update {
     std::string version;
     bool held = false;
+    bool alone = false;  // not in UPDATE ALL: its Setup asks for Windows' permission
   };
   std::optional<Update> update;
   struct Next {
@@ -106,7 +107,7 @@ struct Finder {
   std::vector<Found> found;
   std::optional<Error> refused;
   std::vector<std::string> can_add;
-  bool can_download = false, takes_folder = true;
+  bool can_download = false, takes_folder = true, can_search = true;
 };
 struct Controls {
   std::string game;
@@ -130,6 +131,11 @@ struct Message {
   int id = 0;
   std::string kind, code, words;  // kind: good | info | bad
 };
+// What the player uses, and what its buttons are called; the window knows (App::input).
+struct Input {
+  std::string using_ = "mouse";  // mouse | keys | pad
+  std::string press, back, more, extra, tab_left, tab_right;
+};
 struct State {
   std::string name, title, version, system;
   std::optional<bool> online;
@@ -144,6 +150,9 @@ struct State {
   std::vector<DataFolder> data_folders;
   bool front = false, full_screen = false, quiet = false;
   bool picking = false, asking = false;
+  std::string picking_what;  // file | folder, "" not known
+  std::optional<Input> input;
+  std::string store = "{}";  // JSON
   std::vector<Game> games;
   std::vector<Job> jobs;
   std::vector<Group> groups;

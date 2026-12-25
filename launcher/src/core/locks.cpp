@@ -213,9 +213,11 @@ LockGot Locks::download(const std::string& game) { return take(of_game(game) + "
 LockGot Locks::own_update(int wait_ms) { return take("update", kAlone, wait_ms); }
 
 bool Locks::open(const std::string& data_folder, int wait_ms) {
+  bool moved = false;
   {
     std::lock_guard<std::recursive_mutex> g(m_);
     if (folder_ != data_folder) {
+      moved = true;
       folder_ = data_folder;
       mine_.clear(), others_.clear(), owed_.clear(), said_ = false;
       seen_ = counts();
@@ -223,8 +225,16 @@ bool Locks::open(const std::string& data_folder, int wait_ms) {
     open_.reset();
   }
   LockGot got = take("open", kShared, wait_ms);
+  if (!got.refused && window_ && moved && !only_window(0)) std::printf("mw3: launcher: locks: another launcher has its window in %s too\n", folder_.c_str());
   std::lock_guard<std::recursive_mutex> g(m_);
   open_ = std::move(got.hold);
+  return !got.refused;
+}
+
+bool Locks::only_window(int wait_ms) {
+  LockGot got = take("window", kAlone, wait_ms);
+  std::lock_guard<std::recursive_mutex> g(m_);
+  window_ = std::move(got.hold);
   return !got.refused;
 }
 

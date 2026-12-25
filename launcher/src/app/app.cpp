@@ -184,6 +184,17 @@ void App::step() {
   settle();
 }
 
+int App::idle_ms() const {
+  constexpr int kSoon = 50, kLater = 1000;
+  using J = core::Job;
+  bool soon = done_ || jobs_.now() || jobs_.now(J::kBackground) || jobs_.now(J::kOwnDownload) || runs_.any() || checks_.asking() || rechecking_ ||
+              own_update_.checking() || catalog_.asking() || finder_.asking() || finder_.searching() || controllers_.asking() || screen_ == kControls ||
+              notes_ask_ || !then_.empty() || (wanted_ && !still_open()) || picking() || needs_wait_ >= 0;
+  for (int i = 0; i < upgrades::update::game_count() && !soon; ++i) soon = checking(i) || installs_.waits(i);
+  const Uint64 now = SDL_GetTicks();
+  return soon ? kSoon : others_at_ <= now ? 1 : std::min(kLater, static_cast<int>(others_at_ - now));
+}
+
 void App::leave(const std::function<void()>& waiting) {
   finder_.leave(), controllers_.leave(), jobs_.leave();
   settle();

@@ -172,6 +172,28 @@ TEST(launcher_core_locks_let_one_move_the_data) {
   EXPECT(late.everything().refused);
 }
 
+TEST(launcher_core_locks_let_one_window_open) {
+  const std::string dir = fresh("core_locks_window"), to = fresh("core_locks_window_moved");
+  Locks a, b;
+  EXPECT(a.open(dir) && b.open(dir) && a.only_window(0) && a.only_window(0));
+  EXPECT(!b.only_window(0));  // open there all the same, as a command is
+  {
+    const auto began = std::chrono::steady_clock::now();
+    std::thread goes([&] { std::this_thread::sleep_for(std::chrono::milliseconds(300)), a.open(to); });  // moved: its window with it
+    EXPECT(b.only_window(5000) && std::chrono::steady_clock::now() - began < std::chrono::seconds(4));
+    goes.join();
+  }
+  Locks c;
+  EXPECT(c.open(to) && !c.only_window(0));
+  Other other(dir, "window");  // killed: nothing is left behind
+  EXPECT(other.said() == "refused");
+  { Locks gone; EXPECT(b.open(to) && gone.open(dir)); }
+  Other next(dir, "window2");
+  EXPECT(next.said() == "ok" && b.open(dir) && !b.only_window(0));
+  next.end("die");
+  EXPECT(b.only_window(5000));
+}
+
 TEST(launcher_core_locks_lose_no_setting) {
   const std::string dir = fresh("core_locks_save");
   Locks locks;

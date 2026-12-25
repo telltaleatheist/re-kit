@@ -91,7 +91,7 @@ std::string json(const Game& g) {
        })},
       {"linked_too", b(g.linked_too)},
       {"newest", maybe(g.newest, [](const Game::Newest& v) { return json_object({{"version", t(v.version)}, {"download_bytes", n(v.bytes)}}); })},
-      {"update", maybe(g.update, [](const Game::Update& u) { return json_object({{"version", t(u.version)}, {"held", b(u.held)}}); })},
+      {"update", maybe(g.update, [](const Game::Update& u) { return json_object({{"version", t(u.version)}, {"held", b(u.held)}, {"alone", b(u.alone)}}); })},
       {"last_played", g.last_played.empty() ? kNull : t(g.last_played)},
       {"next", json_object({{"action", t(g.next.action)}, {"input", values(g.next.input)},
                            {"can", g.next.can ? "true" : g.next.why.empty() ? "false" : t(g.next.why)}, {"missing", texts(g.next.missing)}})},
@@ -110,7 +110,7 @@ std::string json(const Finder& f) {
                          return json_object({{"id", t(c.id)}, {"name", t(c.name)}, {"words", t(c.words)}, {"version", t(c.version)}, {"folder", t(c.folder)},
                                              {"in_use", b(c.in_use)}, {"in_place", b(c.in_place)}, {"lacks", texts(c.lacks)}});
                        })},
-                      {"refused", maybe(f.refused, [](const Error& e) { return json(e); })}, {"can_add", texts(f.can_add)}, {"can_download", b(f.can_download)}, {"takes_folder", b(f.takes_folder)}});
+                      {"refused", maybe(f.refused, [](const Error& e) { return json(e); })}, {"can_add", texts(f.can_add)}, {"can_download", b(f.can_download)}, {"takes_folder", b(f.takes_folder)}, {"can_search", b(f.can_search)}});
 }
 std::string json(const Controls& c) {
   return json_object({{"game", t(c.game)}, {"devices", all(c.devices, [](const Controls::Device& d) {
@@ -181,7 +181,11 @@ std::string to_json(const State& s) {
        })},
       {"front", b(s.front)}, {"full_screen", b(s.full_screen)}, {"quiet", b(s.quiet)}});
   return json_object({
-      {"launcher", launcher}, {"input", kNull}, {"picking", b(s.picking)}, {"asking", b(s.asking)},
+      {"launcher", launcher}, {"input", maybe(s.input, [](const Input& i) {
+         return json_object({{"using", t(i.using_)}, {"hints", json_object({{"press", t(i.press)}, {"back", t(i.back)}, {"more", t(i.more)}, {"extra", t(i.extra)},
+                                                                         {"tab_left", t(i.tab_left)}, {"tab_right", t(i.tab_right)}})}});
+       })},
+      {"picking", b(s.picking)}, {"picking_what", s.picking_what.empty() ? kNull : t(s.picking_what)}, {"asking", b(s.asking)},
       {"games", all(s.games, [](const Game& g) { return json(g); })}, {"jobs", all(s.jobs, [](const Job& j) { return json(j); })},
       {"groups", all(s.groups, [](const Group& g) {
          return json_object({{"id", t(g.id)}, {"words", t(g.words)}, {"part", t(g.part)}, {"fraction", n(g.fraction)}, {"can_cancel", b(g.can_cancel)}});
@@ -195,7 +199,7 @@ std::string to_json(const State& s) {
       {"messages", all(s.messages, [](const Message& m) {
          return json_object({{"id", n(m.id)}, {"kind", t(m.kind)}, {"code", t(m.code)}, {"values", "{}"}, {"words", t(m.words)}, {"game", kNull}});
        })},
-      {"store", "{}"}});
+      {"store", s.store}});
 }
 
 std::string to_json(const Question& q) {

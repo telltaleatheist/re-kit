@@ -28,6 +28,7 @@ namespace {
 
 using rekit::detail::Json;
 namespace core = sdlfe::core;
+namespace state = sdlfe::state;
 
 std::string read(const fs::path& p) {
   std::ifstream in(p, std::ios::binary);
@@ -57,6 +58,7 @@ class Desk : public sdlfe::app::App {
   std::vector<std::string> opened;
   int pick = 0;  // the system's file window: whose; 0 none open
   bool folder = false, full = false;
+  std::optional<state::Input> hints;
   void picks(const std::string& path) { picked(std::exchange(pick, 0), path); }
   void picks_none() { pick = 0; }
   bool files_after_install(const char* key) {  // as an install's end goes on
@@ -68,6 +70,8 @@ class Desk : public sdlfe::app::App {
   void pick_file(int what, Picks) override { pick = what, folder = false; }
   void pick_folder(int what) override { pick = what, folder = true; }
   bool picking() const override { return pick != 0; }
+  std::string picking_what() const override { return folder ? "folder" : "file"; }
+  std::optional<state::Input> input() const override { return hints; }
   void open(const std::string& target) override { opened.push_back(target); }
   void set_full_screen(bool on) override { full = on; }
 };
@@ -810,6 +814,28 @@ TEST(app_another_launcher_killed_half_way) {
   theirs = {};
   EXPECT(w.until([&] { return w.game_state("kite").installed && w.game_state("kite").status == "ready"; }));
   EXPECT(fs::exists(in / "rebuild-game.txt") && !fs::exists(aside));
+}
+
+// What the window the pages are in tells the state, and how long its loop may sleep.
+TEST(app_and_its_window) {
+  World w("window");
+  w.game("moth", World::status("moth", "ready"));
+  w.start();
+  const auto json = [&] { return state::to_json(w.desk->fill()); };
+  EXPECT(has(json(), "\"input\": null") && has(json(), "\"store\": {}") && has(json(), "\"picking_what\": null"));
+  w.desk->hints = state::Input{"pad", "A", "B", "X", "Y", "LB", "RB"};
+  SAID(w.act("store_set", "{\"key\": \"last\", \"value\": [1, \"a\"]}"), "ok");
+  Json all;
+  EXPECT(rekit::detail::parse_json(json(), &all) && all.at("input")->at("using")->s == "pad" && all.at("input")->at("hints")->at("tab_right")->s == "RB");
+  EXPECT(all.at("store")->at("last")->items.at(1).s == "a");
+  auto a = w.ask("locate", kMoth);
+  EXPECT(has(json(), "\"picking_what\": \"file\"") && w.desk->idle_ms() == 50);
+  w.desk->picks("");
+  w.of(a);
+  // Nothing under way: until the next look at what others did. Something: soon.
+  EXPECT(w.until([&] { return w.desk->idle_ms() > 500; }) && w.desk->idle_ms() <= 1000);
+  SAID(w.act("play", kMoth), "ok");
+  EXPECT(w.desk->idle_ms() == 50);
 }
 
 // An update asked for while its game is still being asked how it is: answered then, and nothing stands still meanwhile.

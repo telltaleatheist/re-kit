@@ -165,6 +165,9 @@ class App {
   // Then again and again: the games' answers, then what goes on by itself. Between the two the screens take their input.
   void answers();
   void step();
+  // After step(): how long nothing here is due, for a loop that sleeps. Short while a program, a thread or a server is
+  // waited for; else until another launcher's changes are looked at again (once a second), by when all else due is too.
+  int idle_ms() const;
   void leave(const std::function<void()>& waiting);  // before the end; `waiting`: a game started from this AppImage runs on
   bool done() const { return done_; }
 
@@ -196,6 +199,8 @@ class App {
   virtual void pick_file(int what, Picks) { (void)what; }  // the system's file window; picked() with what comes of it
   virtual void pick_folder(int what) { (void)what; }
   virtual bool picking() const { return false; }  // one is open, or about to be
+  virtual std::string picking_what() const { return {}; }  // "file" or "folder"
+  virtual std::optional<state::Input> input() const { return {}; }
   virtual std::string fitted(const std::string& s, int size, int width) const { return (void)size, (void)width, s; }  // a path or name with its middle cut out
   virtual std::vector<std::string> wrapped(const std::string& s) const { return {s}; }  // an update's notes, a log line each
   virtual bool let_to_front(SDL_Process* game) { return (void)game, false; }  // over the launcher's window

@@ -71,7 +71,7 @@ state::Game App::fill_game(int i, const std::string& featured) {
     if (const upgrades::update::Asset* a = check.asset(); a && a->size > 0) g.newest->bytes = static_cast<double>(a->size);
   }
   if (here && !games_[i].beside && check.kind == GC::kNewer)
-    g.update = state::Game::Update{upgrades::update::game_version(check.release.tag), jobs_.updating(i) && jobs_.updating(i)->held};
+    g.update = state::Game::Update{upgrades::update::game_version(check.release.tag), jobs_.updating(i) && jobs_.updating(i)->held, by_setup(i) && setup_copy_[i].all_users};
 
   // Its status, and what a player can do first.
   const Blocked b = blocked(i);
@@ -222,6 +222,7 @@ std::optional<state::Finder> App::fill_finder() {
   const rekit::SetupMessage words = find_words(i);
   f.game = entry(i).key, f.words = words.find_words;
   f.pick_words = words.find_sub, f.searching = looks || finder_.asking() || (by_name_ && then_.count(i)), f.searched = finder_.game() == i && finder_.searched(), f.takes_folder = words.folders;
+  f.can_search = !f.searching && !work();
   if (screen_ == kCopies)
     for (const Copy& c : finder_.copies())
       f.found.push_back({"c" + std::to_string(f.found.size() + 1), fs::path(c.path).filename().string(), (files_pm_ ? "Pirate's Moon " : "MechWarrior 3 ") + c.version,
@@ -338,7 +339,8 @@ state::State App::fill() {
   if (kPmAt >= 0 && !o_.pm_write_dir.empty()) s.data_folders.push_back({entry(kPmAt).key, o_.pm_write_dir, true, elsewhere(o_.pm_write_dir, pm_usual())});
   const Window w = window();
   s.front = w.front, s.full_screen = w.full_screen, s.quiet = runs_.any() || w.hidden;
-  s.picking = picking(), s.asking = asking();
+  s.picking = picking(), s.picking_what = s.picking ? picking_what() : std::string(), s.asking = asking();
+  s.input = input(), s.store = o_.write_dir.empty() ? "{}" : store_.all(o_.write_dir);
 
   const std::string featured = featured_game();
   std::vector<int> games = shown_games();
