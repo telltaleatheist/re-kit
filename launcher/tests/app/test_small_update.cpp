@@ -65,6 +65,7 @@ struct World {
   std::vector<std::string> urls;
 
   explicit World(const std::string& n) : root(fs::path(REKIT_TEST_TMP) / ("small-" + n)), here(root / fs::u8path("h\xC3\xA9re")), pkg(root / "pkg"), dir(root / "tmp"), data(root / "data") {
+    sdlfe::stop_asking(false);  // an App that ended in an earlier test set it
     fs::remove_all(root);
     chromium = {{kFolder + "libcef.dll", "chromium " + n + std::string(200000, 'c')}, {kFolder + "locales/en-US.pak", "words"}, {kFolder + "resources.pak", "more"}};
     for (const auto& [p, t] : chromium) list += sum(t) + "  " + p + "\n", write(here / fs::u8path(p), t);
