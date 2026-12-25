@@ -24,7 +24,9 @@ add_library(rekit_launcher STATIC
   src/frontend/sdl/settings_buttons.cpp
   src/frontend/sdl/data_folder_start.cpp
   src/frontend/sdl/launcher_pins.cpp
+  src/frontend/sdl/file_ask.cpp
   src/frontend/sdl/pad_input.cpp
+  src/frontend/sdl/setup_pads.cpp
   src/frontend/sdl/plain_box.cpp
   src/frontend/sdl/launcher_pick_start.cpp
   src/frontend/sdl/crash_report.cpp

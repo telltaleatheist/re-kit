@@ -14,7 +14,8 @@
 #include "frontend/sdl/log_start.h"
 #include "frontend/sdl/sdl_focus.h"
 #include "frontend/sdl/launcher_folder.h"
-#include "frontend/sdl/launcher_pick_start.h"
+#include "frontend/sdl/file_ask.h"
+#include "frontend/sdl/setup_pads.h"
 #include "frontend/sdl/font_search.h"
 #include "frontend/sdl/text_fit.h"
 
@@ -178,21 +179,6 @@ struct Text {
   }
 };
 
-// The pickers' filters: every file shown (2026-11-24: a filter hid the downloads, or every zip from ADD FROM
-// MY DISC); what a pick is comes from its content.
-// The first shows every file and is the one a picker opens with; the others narrow a full folder.
-const SDL_DialogFileFilter kGameFiles[] = {{"All files", "*"},
-                                           {"Downloads (.zip .7z .rar)", "zip;7z;rar;tar;gz;tgz;xz"},
-                                           {"Disc and disk images (.iso .cue .adf)", "iso;cue;bin;img;adf;ima;dsk"},
-                                           {"Programs (.exe)", "exe"}};
-constexpr int kGameFilesCount = 4;
-// INSTALL FROM A DOWNLOADED FILE's: a game's own download for this computer (sdl_games.h).
-const SDL_DialogFileFilter kPackageFiles[] = {{"A game's download (.zip, .dmg, .AppImage)", "*"}};
-const SDL_DialogFileFilter kDiscFiles[] = {{"All files", "*"},
-                                           {"Downloads (.zip .7z .rar)", "zip;7z;rar;tar;gz;tgz;xz"},
-                                           {"Disc images (.cue .iso)", "cue;iso;bin;img"}};
-constexpr int kDiscFilesCount = 3;
-
 // ---- the screens ----
 
 struct Button {
@@ -239,23 +225,7 @@ const char* ask_look(const std::string& question) {
          : question == "graphics" || question == "unchecked_file" ? "ask long" : "ask";
 }
 
-// A picked file or folder from SDL's dialogs (their answers come through a
-// callback, on another thread on some systems).
-struct Pick {
-  std::mutex m;
-  int what = 0;  // the button that asked
-  std::string path;
-  bool answered = false, cancelled = false;
-  static void SDLCALL done(void* user, const char* const* list, int) {
-    auto* p = static_cast<Pick*>(user);
-    std::lock_guard<std::mutex> g(p->m);
-    p->answered = true;
-    if (list && list[0]) p->path = list[0];
-    else p->cancelled = true;
-  }
-};
-
-class Launcher : public App {
+class Launcher : public App, private FileAsk, private SetupPads {
  public:
   explicit Launcher(const LauncherOptions& o) : App(o) {}
   ~Launcher() override {
@@ -290,7 +260,7 @@ class Launcher : public App {
   std::string pad_back_words() const override { return rekit::sdl::pad_back_words(); }
   void controls_opened(const rekit::Toml& settings) override;
   void controls_starts(int device) override;
-  core::ControllersEvents::Learnt controls_learn(size_t n, const std::string& mapping) override;
+  core::ControllersEvents::Learnt controls_learn(size_t n, const std::string& mapping) override { return learn(n, mapping); }
   void controls_asks() override { sync_ui(); }
   void controls_ended(int device) override { ctl_layout(kCtlSetUp + device); }
 
@@ -319,8 +289,6 @@ class Launcher : public App {
     bool fits = true;               // above the frame's bottom at this size
   };
   NotesLayout notes_layout();
-  void ask_file(int what, const SDL_DialogFileFilter* filters, int n);
-  void ask_folder(int what);
   void open_picker();
   int quit_from_ = -1;  // the button picked before the box, picked again after it
   std::atomic<bool> system_quits_{false};
@@ -378,30 +346,11 @@ class Launcher : public App {
   int page_first_missing_ = 0;  // its first missing row's button (the banner's SET UP focuses it)
   // CONTROLLERS (BT-164, rekit/controls.h, docs/controls.md): a kit game's controller setup on the launcher's screens,
   // its recipe asked of the game (--controls), saved in the game's own file as the in-game page saves it.
-  struct CtlPad {
-    SDL_JoystickID id = 0;
-    SDL_Gamepad* gp = nullptr;   // a pad SDL knows
-    SDL_Joystick* js = nullptr;  // one it doesn't: the generic pass first
-  };
-  std::vector<CtlPad> ctl_pads_;  // each of controllers_.controllers(), as SDL has it
-  rekit::sdl::InputReader ctl_rd_;
-  void ctl_find_pads();
   void ctl_layout(int id);
-  bool ctl_event(const SDL_Event& e);
   void restore_window();
   std::vector<UiPanel> panels_;     // the main screen's (layout)
   int sel_panel_ = -1;
   std::vector<std::pair<std::string, std::string>> cover_names_;
-  Pick pick_;
-  bool asking_ = false;
-  Uint64 ask_at_ = 0;      // when the picker was asked for (its timing in the log)
-  bool ask_shown_ = false;  // the panel took the window's focus
-  // The ask waits a frame: the system's call blocks (a second on the Mac, 9 s
-  // seen on a cold start), so the screen says so first (docs/launcher.md).
-  bool ask_pending_ = false, ask_is_folder_ = false;
-  bool ask_link_ = false;  // a game page's LINK: the picker starts where its copy likely is (launcher_pick_start.h)
-  const SDL_DialogFileFilter* ask_filters_ = nullptr;
-  int ask_filter_count_ = 0;
 
   // What only the checks do: buttons, keys, a mouse and a pad pressed for them, each asked for by a variable of the
   // family's or a --launcher- option (launcher_checks.inl). A player's start does none of it.
@@ -1419,46 +1368,6 @@ void Launcher::save_frame(const std::string& path) {
   sync_ui();
 }
 
-void Launcher::ask_file(int what, const SDL_DialogFileFilter* filters, int n) {
-  {
-    std::lock_guard<std::mutex> g(pick_.m);
-    pick_.what = what, pick_.path.clear(), pick_.answered = pick_.cancelled = false;
-  }
-  asking_ = ask_pending_ = true, ask_shown_ = ask_is_folder_ = false;
-  ask_link_ = what == kGameLink || what == kGameLocate;
-  ask_filters_ = filters, ask_filter_count_ = n;
-}
-
-void Launcher::ask_folder(int what) {
-  {
-    std::lock_guard<std::mutex> g(pick_.m);
-    pick_.what = what, pick_.path.clear(), pick_.answered = pick_.cancelled = false;
-  }
-  asking_ = ask_pending_ = ask_is_folder_ = true, ask_shown_ = false;
-  ask_link_ = false;
-}
-
-// The system's picker, once the frame with its notice is on screen (run).
-void Launcher::open_picker() {
-  check_shot("LAUNCHER_PICKER_SHOT");
-  ask_pending_ = false, ask_at_ = SDL_GetTicksNS();
-  std::printf("mw3: launcher: the %s picker asked for\n", ask_is_folder_ ? "folder" : "file");
-  if (!check_picker()) {
-    std::string start;  // only for the system's picker: a check reads nothing of the computer's
-    if (ask_link_ && page_game_ >= 0) {
-      const upgrades::update::Game g = upgrades::update::game_at(page_game_);
-      const sdlfe::pick_start::Start s = sdlfe::pick_start::find(g, sdlfe::pick_start::looks());
-      std::printf("mw3: launcher: games: %s: the picker starts at %s (%s)\n", upgrades::update::game_info(g).key,
-                  s.path.empty() ? "its own default" : s.path.c_str(), s.source.c_str());
-      start = s.path;
-    }
-    if (!sdlfe::open_picker({ask_is_folder_ ? sdlfe::PickerKind::kOpenFolder : sdlfe::PickerKind::kOpenFile, Pick::done,
-                             &pick_, win_, ask_filters_, ask_filter_count_, start.empty() ? nullptr : start.c_str()}))
-      std::printf("mw3: launcher: no picker in a run no player is at: cancelled\n");
-  }
-  std::printf("mw3: launcher: the picker's call took %.0f ms\n", static_cast<double>(SDL_GetTicksNS() - ask_at_) / 1e6);
-}
-
 void Launcher::nav(int action) {
   const int n = static_cast<int>(buttons_.size());
   const int at = focus_ >= 0 ? focus_ : hot_;
@@ -1549,31 +1458,6 @@ void Launcher::pad_tick() {
   pad_move(pad_dir_, false);
 }
 
-void Launcher::ctl_find_pads() {
-  int n = 0;
-  SDL_JoystickID* ids = SDL_GetJoysticks(&n);
-  std::vector<CtlPad> pads;
-  std::vector<core::Controller> named;
-  std::string said;
-  for (int k = 0; ids && k < n; ++k) {
-    if (vpad_ && !SDL_IsJoystickVirtual(ids[k])) continue;  // a check (LAUNCHER_VPAD) sees its own pad only
-    CtlPad c;
-    c.id = ids[k];
-    const char* name = SDL_GetJoystickNameForID(ids[k]);
-    if (SDL_IsGamepad(ids[k])) {
-      c.gp = SDL_GetGamepadFromID(ids[k]);
-      if (!c.gp) c.gp = SDL_OpenGamepad(ids[k]);  // closed with the subsystem
-    }
-    c.js = c.gp ? SDL_GetGamepadJoystick(c.gp) : SDL_GetJoystickFromID(ids[k]);
-    if (!c.js) c.js = SDL_OpenJoystick(ids[k]);
-    pads.push_back(c), named.push_back({rekit::sdl::joystick_guid(ids[k]), name && *name ? name : "Controller", c.gp != nullptr});
-    said += (said.empty() ? "" : ", ") + named.back().name + (c.gp ? "" : " (unknown)");
-  }
-  SDL_free(ids);
-  ctl_pads_ = std::move(pads), controllers_.set_controllers(std::move(named));
-  std::printf("mw3: launcher: controls: controllers: %s\n", said.empty() ? "none" : said.c_str());
-}
-
 // CONTROLLERS laid out again, a key's or a pad's focus kept: on `id` (CANCEL while one is set up; after, the device's
 // SET UP), else where it was.
 void Launcher::ctl_layout(int id) {
@@ -1584,26 +1468,6 @@ void Launcher::ctl_layout(int id) {
   for (int want : {id, was})
     for (size_t b = 0; b < buttons_.size() && focus_ < 0; ++b)
       if (buttons_[b].id == want && buttons_[b].enabled) focus_ = static_cast<int>(b);
-}
-
-// An input while one is set up: the device's (true: taken); the mouse's never (CANCEL stays clickable). A pad other than
-// the one set up: its B or Back stops a keyboard's setup.
-bool Launcher::ctl_event(const SDL_Event& e) {
-  const int dev = controllers_.device();
-  if (dev < 0) return false;
-  const uint64_t now = SDL_GetTicks();
-  const auto in = [&](rekit::Input::Device d, const std::string& name, bool down) { controllers_.input({d, name}, down, now); };
-  const bool key = e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP;
-  if (dev == 0) {
-    if (key && !(e.type == SDL_EVENT_KEY_DOWN && e.key.repeat)) in(rekit::Input::kKeyboard, SDL_GetKeyName(e.key.key), e.type == SDL_EVENT_KEY_DOWN);
-    else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && (rekit::sdl::pad_press(e.gbutton.which, e.gbutton.button) == rekit::sdl::PadPress::kBack || e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK))
-      controllers_.cancel("a controller's B");
-    return key || (e.type >= SDL_EVENT_JOYSTICK_AXIS_MOTION && e.type < SDL_EVENT_FINGER_DOWN);
-  }
-  if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_ESCAPE && !e.key.repeat) return controllers_.cancel("Esc"), true;
-  const CtlPad c = ctl_pads_[static_cast<size_t>(dev - 1)];
-  ctl_rd_.pad(e, c.id, c.gp, controllers_.layout(), in);
-  return key || (e.type >= SDL_EVENT_JOYSTICK_AXIS_MOTION && e.type < SDL_EVENT_FINGER_DOWN);
 }
 
 // A pad's d-pad held, its left stick and its shoulders (BT-164); its A, B, Start and Back as before (the run loop).
@@ -1732,7 +1596,7 @@ void Launcher::pick_file(int what, Picks kind) {
 
 void Launcher::controls_opened(const rekit::Toml& settings) {
   rekit::sdl::add_gamepad_mappings(settings, [](const std::string& l) { std::printf("mw3: launcher: %s\n", l.c_str()); });
-  ctl_find_pads();
+  ctl_find_pads(controllers_, vpad_ != 0);
   const bool keys = focus_ >= 0;
   status_.clear(), screen_ = kControls;
   layout();
@@ -1748,12 +1612,10 @@ void Launcher::controls_starts(int device) {
   ctl_layout(kCtlCancel);
 }
 
-core::ControllersEvents::Learnt Launcher::controls_learn(size_t n, const std::string& mapping) {
-  using E = core::ControllersEvents;
-  if (SDL_AddGamepadMapping(mapping.c_str()) < 0) return E::kRefused;
-  CtlPad& c = ctl_pads_[n];
-  if (SDL_IsGamepad(c.id)) c.gp = SDL_OpenGamepad(c.id), c.js = c.gp ? SDL_GetGamepadJoystick(c.gp) : c.js;
-  return c.gp ? E::kKnown : E::kStillUnknown;
+// The system's picker, once the frame with its notice is on screen (run).
+void Launcher::open_picker() {
+  check_shot("LAUNCHER_PICKER_SHOT");
+  FileAsk::open_picker(win_, page_game_, [this] { return check_picker(); });
 }
 
 LauncherChoice Launcher::run() {
@@ -1941,9 +1803,9 @@ LauncherChoice Launcher::run() {
         if (!quit_box_) dropped(e.drop.data);
         continue;
       }
-      if (screen_ == kControls && ctl_event(e)) continue;  // a device being set up takes its own inputs
+      if (screen_ == kControls && ctl_event(e, controllers_)) continue;  // a device being set up takes its own inputs
       if (screen_ == kControls && (e.type == SDL_EVENT_JOYSTICK_ADDED || e.type == SDL_EVENT_JOYSTICK_REMOVED) && !controllers_.capture()) {
-        ctl_find_pads(), layout();
+        ctl_find_pads(controllers_, vpad_ != 0), layout();
         continue;
       }
       if (e.type == SDL_EVENT_MOUSE_MOTION) {
