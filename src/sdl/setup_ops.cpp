@@ -161,10 +161,7 @@ std::string search_copy(const Game& g, const std::string& program_dir, const std
   if (g.file_in_place)
     if (const OwnFile f = own_file(user_folder); f.state == OwnFile::kReady) return f.path;
   if (g.search) return g.search();
-  for (const std::string& place : install_candidates(g.hints, program_dir)) {
-    const Found f = find_source(place, g.rules);
-    if (f.kind != Found::kNothing && f.game == g.id) return place;
-  }
+  if (const std::string at = find_in_places(install_candidates_in_time(g.hints, program_dir), g.rules, g.id, g.hints.place_ms); !at.empty()) return at;
   // No installed copy: a disc in a drive, then a disc image or download in Downloads, the Desktop or Documents,
   // named by the hints' file names and sizes alone (search.h). Only what could be found is looked for: a disc clue,
   // or known files an archive reader can open (BT-103: on the Mac a look in Downloads asks the player).
@@ -175,8 +172,7 @@ std::string search_copy(const Game& g, const std::string& program_dir, const std
     return true;
   };
   if (g.hints.scan_drives && has_disc_clue(g.rules))
-    for (const std::string& place : disc_drive_candidates())
-      if (ours(place)) return place;
+    if (const std::string at = find_on_drives(g.rules, g.id, g.hints.place_ms); !at.empty()) return at;
   SearchHints hints = g.hints;
   hints.scan_usb = hints.scan_usb || g.file_list.on;
   return looks_in_downloads(g) ? find_download(hints, ours) : std::string();

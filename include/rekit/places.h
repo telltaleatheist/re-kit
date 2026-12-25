@@ -29,4 +29,7 @@ std::vector<std::string> usb_places();
 // (/dev/...), not a network's.
 std::vector<Place> mounted_places(const std::string& mountinfo);
 
+// `folder` is where `mountinfo` says a disc's file system (iso9660, udf, or an image a fuse program mounted) is mounted.
+bool disc_mounted(const std::string& mountinfo, const std::string& folder);
+
 }  // namespace rekit

@@ -676,6 +676,19 @@ other places, and opens only a file that could be the game's, the known ones fir
 A place gets five seconds (`SearchHints::place_ms`), then what was read is judged: a
 network folder that stopped answering doesn't hold the search.
 
+**A drive that is huge or doesn't answer (BT-279).** A game that came on a disc is also
+looked for on the mounted drives (the folders of `/media`, `/run/media` and `/mnt`; on
+Windows the disc drives; on the Mac none). It counts when the game's own files are at the
+drive's top or in one of its folders, one level down (`find_on_drives`). The files are
+asked for by name: no folder is walked, neither here nor when a folder is picked
+(`disc_source.cpp`), so a drive of millions of files costs a few listings. Each drive has a
+thread and five seconds, a disc twenty (it may have to spin up). The folders a game may be
+installed in are asked the same way, one after another (`find_in_places`): one that doesn't
+answer is passed over with those beside it. The look is still made before the window opens
+and at SEARCH AGAIN, so a drive that never answers is five seconds without a window, or
+with one that stands still. A folder on the drive is found one level down, not deeper;
+deeper ones are picked by hand.
+
 **Checks.** `REKIT_PLACES=<folder>` stands in for every place and drive, and a test
 run (`RE_KIT_TEST`) without it has none. The kit's tests always set it.
 

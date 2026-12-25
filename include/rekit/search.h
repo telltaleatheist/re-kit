@@ -4,6 +4,8 @@
 #include <string>
 #include <vector>
 
+#include "rekit/sources.h"
+
 // Where an old game may be installed (from mw3-re): its installer's registry
 // values, its default folders, the usual hand-picked ones, the Wine, Proton
 // and Lutris prefixes and the Mac's CrossOver and Whisky bottles, and the
@@ -86,7 +88,23 @@ std::string find_download(const SearchHints& hints, const std::function<bool(con
 // /run/media/$USER, /media, /mnt; links skipped). REKIT_DISC_DRIVES names a folder whose subfolders stand in for them
 // (checks). The caller checks which game each holds. On the Mac none unless REKIT_DISC_DRIVES is set: a removable
 // volume under /Volumes makes macOS ask for access.
-std::vector<std::string> disc_drive_candidates();
+// Only the folders holding them are listed, each for `place_ms` at most: a drive itself is not asked here.
+std::vector<std::string> disc_drive_candidates(int place_ms = 5000);
+
+// The first of disc_drive_candidates() with `game` in it: its files (`rules`' clues) at its top, else in one of its
+// folders, one level down ("" none). Each is asked by its own thread for `place_ms`, a disc (its file system, or a disc
+// drive on Windows) four times that as it may have to spin up; one that doesn't answer by then is left behind, said on
+// stderr (DESIGN.md, A drive that is huge or doesn't answer). `rules.readers` are not used: a drive's dumps aren't
+// looked for.
+std::string find_on_drives(const SourceRules& rules, const std::string& game, int place_ms = 5000);
+
+// The first of `places` (install_candidates) that holds `game`. One that doesn't answer in `place_ms` is passed over, and
+// with it the other folders beside it.
+std::string find_in_places(const std::vector<std::string>& places, const SourceRules& rules, const std::string& game,
+                           int place_ms = 5000);
+
+// install_candidates, waited for four times `hints.place_ms` at most (then none).
+std::vector<std::string> install_candidates_in_time(const SearchHints& hints, const std::string& program_dir);
 
 // The folder an installer's value names: a folder, or a program's full path
 // (InstallShield's App Paths default), quotes and spaces trimmed.

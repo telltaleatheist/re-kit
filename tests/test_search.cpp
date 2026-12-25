@@ -1,16 +1,26 @@
 // The install search (rekit/search.h) on Linux and the Mac: Wine and bottle
 // prefixes under a made-up home, the home folder's own, the program's folder.
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
+#include <memory>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
+
+#if defined(__linux__)
+#include <fcntl.h>
+#include <sys/stat.h>
+#endif
 
 #include "check.h"
 #include "rekit/search.h"
 #include "rekit/archive.h"
+#include "rekit/places.h"
 #include "rekit/sdl/setup_screen.h"
 #include "../src/sdl/setup_ops.h"
 #include <fstream>
@@ -232,6 +242,189 @@ TEST(search_disc_drives_stand_in_folders) {
   else unsetenv("REKIT_DISC_DRIVES");
 #endif
   EXPECT(d.size() == 1 && has(d, root + "/CDROM1"));
+}
+
+// BT-279: the drives are asked for the game's files by name, never walked, and one that doesn't answer is left behind.
+namespace {
+struct EnvIs {
+  std::string name, before;
+  bool had = false;
+  static void set(const std::string& n, const std::string& v, bool on) {
+#if defined(_WIN32)
+    _putenv_s(n.c_str(), on ? v.c_str() : "");
+#else
+    on ? setenv(n.c_str(), v.c_str(), 1) : unsetenv(n.c_str());
+#endif
+  }
+  EnvIs(const std::string& n, const std::string& v) : name(n) {
+    if (const char* was = std::getenv(n.c_str())) before = was, had = true;
+    set(n, v, true);
+  }
+  ~EnvIs() { set(name, before, had); }
+};
+void put_text(const fs::path& p, const std::string& text) {
+  fs::create_directories(p.parent_path());
+  std::ofstream(p, std::ios::binary) << text;
+}
+rekit::SourceRules drive_rules() {
+  rekit::SourceRules r;
+  const auto judge = [](const std::vector<uint8_t>& b) {
+    rekit::Identity id;
+    if (std::string(b.begin(), b.end()) == "the game") id.game = "demo", id.rank = 1;
+    else id.why = "another game's";
+    return id;
+  };
+  r.clues.push_back({rekit::Clue::kInstall, "DEMO.EXE", 1u << 20, judge});
+  r.clues.push_back({rekit::Clue::kDisc, "Setup/Data1.hdr", 1u << 20, judge});
+  return r;
+}
+double seconds_of(const std::function<void()>& f) {
+  const auto t = std::chrono::steady_clock::now();
+  f();
+  return std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count();
+}
+std::string plain(const std::string& p) { return fs::path(p).generic_string(); }
+}  // namespace
+
+TEST(search_drives_finds_the_game_at_the_top_and_one_folder_down) {
+  const fs::path root = fs::path(REKIT_TEST_TMP) / "drives-find";
+  fs::remove_all(root);
+  const EnvIs env("REKIT_DISC_DRIVES", root.string());
+  const rekit::SourceRules r = drive_rules();
+  put_text(root / "a" / "Games" / "Deeper" / "setup" / "data1.hdr", "the game");  // two down: picked by hand
+  put_text(root / "b" / "Other" / "setup" / "data1.hdr", "not it");
+  EXPECT(rekit::find_on_drives(r, "demo").empty());
+  put_text(root / "b" / "My disc" / "SETUP" / "DATA1.HDR", "the game");
+  EXPECT(plain(rekit::find_on_drives(r, "demo")) == plain((root / "b" / "My disc").string()));
+  EXPECT(rekit::find_on_drives(r, "other").empty());
+  put_text(root / "a" / "Installed" / "demo.exe", "the game");
+  EXPECT(plain(rekit::find_on_drives(r, "demo")) == plain((root / "a" / "Installed").string()));
+  put_text(root / "c" / "setup" / "data1.hdr", "the game");  // a drive's top before any folder
+  EXPECT(plain(rekit::find_on_drives(r, "demo")) == plain((root / "c").string()));
+#if defined(__linux__)
+  // Two folders of the same letters: the one that has it.
+  for (const char* empty : {"Setup", "setup", "SETUp", "SETup", "SEtup", "setUP", "seTUP", "sETUP"}) fs::create_directories(root / "d" / empty);
+  put_text(root / "d" / "SETUP" / "DATA1.HDR", "the game");
+  EXPECT(rekit::find_source((root / "d").string(), r).kind == rekit::Found::kDisc);
+#endif
+}
+
+TEST(search_drives_does_not_walk_a_huge_drive) {
+  const fs::path root = fs::path(REKIT_TEST_TMP) / "drives-huge";
+  fs::remove_all(root);
+  for (int d = 0; d < 40; ++d)
+    for (int s = 0; s < 10; ++s) {
+      const fs::path at = root / "big" / ("folder " + std::to_string(d)) / ("in " + std::to_string(s));
+      fs::create_directories(at);
+      for (int f = 0; f < 25; ++f) std::ofstream(at / ("file" + std::to_string(f))) << 'x';
+    }
+  // At its top a file with the clue's name that is another game's: that has to be read, the rest not.
+  put_text(root / "big" / "setup" / "data1.hdr", "not it");
+  put_text(root / "disc" / "setup" / "data1.hdr", "the game");
+  const EnvIs env("REKIT_DISC_DRIVES", root.string());
+#if defined(__linux__)
+  // Read, a folder older in access than in change gets a new access time (relatime).
+  const fs::path deep = root / "big" / "folder 7" / "in 3", near = root / "big" / "folder 7";
+  const auto age = [](const fs::path& p) {
+    const timespec t[2] = {{1000000000, 0}, {1100000000, 0}};
+    utimensat(AT_FDCWD, p.c_str(), t, 0);
+  };
+  const auto read_at = [](const fs::path& p) {
+    struct stat st{};
+    stat(p.c_str(), &st);
+    return st.st_atim.tv_sec;
+  };
+  age(deep), age(near);
+#endif
+  std::string at;
+  const double took = seconds_of([&] { at = rekit::find_on_drives(drive_rules(), "demo"); });
+  EXPECT(plain(at) == plain((root / "disc").string()));
+  EXPECT(took < 5);
+#if defined(__linux__)
+  EXPECT(read_at(near) != 1000000000);  // access times are kept here, and one level down was looked at
+  EXPECT(read_at(deep) == 1000000000);
+#endif
+  fs::remove_all(root);
+}
+
+TEST(search_leaves_a_drive_and_a_folder_that_never_answer) {
+  const fs::path root = fs::path(REKIT_TEST_TMP) / "drives-dead";
+  fs::remove_all(root);
+  fs::create_directories(root / "a dead one");
+  put_text(root / "disc" / "setup" / "data1.hdr", "the game");
+  const EnvIs env("REKIT_DISC_DRIVES", root.string()), test("RE_KIT_TEST", "1");
+  std::string at;
+  {
+    const EnvIs stall("REKIT_SEARCH_STALL", (root / "a dead one").string());
+    const double took = seconds_of([&] { at = rekit::find_on_drives(drive_rules(), "demo", 300); });
+    EXPECT(plain(at) == plain((root / "disc").string()) && took >= 0.3 && took < 10);
+  }
+  // Where it may be installed: the ones beside a dead one aren't waited for.
+  const fs::path dead = root / "nas";
+  for (int i = 0; i < 60; ++i) fs::create_directories(dead / std::to_string(100 + i));
+  put_text(root / "disk" / "Demo" / "DEMO.EXE", "the game");
+  std::vector<std::string> places;
+  for (int i = 0; i < 60; ++i) places.push_back((dead / std::to_string(100 + i)).string());
+  places.push_back((root / "disk" / "Demo").string());
+  const EnvIs stall("REKIT_SEARCH_STALL", dead.string());
+#if defined(_WIN32)
+  // One drive letter: all of it is passed over with the dead one.
+  EXPECT(seconds_of([&] { at = rekit::find_in_places(places, drive_rules(), "demo", 300); }) < 10 && at.empty());
+  places.erase(places.begin(), places.end() - 1);
+  EXPECT(rekit::find_in_places(places, drive_rules(), "demo", 300) == places.back());
+#else
+  const double took = seconds_of([&] { at = rekit::find_in_places(places, drive_rules(), "demo", 300); });
+  EXPECT(at == places.back() && took >= 0.3 && took < 10);
+#endif
+  // Even the list of them.
+  EXPECT(seconds_of([&] {
+           rekit::SearchHints h;
+           h.place_ms = 50;
+           EXPECT(rekit::install_candidates_in_time(h, dead.string()).empty());
+         }) < 10);
+  EXPECT(rekit::find_in_places({(root / "none").string()}, drive_rules(), "demo", 300).empty());
+}
+
+#if defined(__linux__)
+TEST(search_leaves_a_mnt_that_never_answers) {
+  const EnvIs drives("REKIT_DISC_DRIVES", ""), test("RE_KIT_TEST", "1"), stall("REKIT_SEARCH_STALL", "/mnt");
+  unsetenv("REKIT_DISC_DRIVES");
+  EXPECT(seconds_of([] {
+           for (const std::string& d : rekit::disc_drive_candidates(300)) EXPECT(d.rfind("/mnt/", 0) != 0);
+         }) < 10);
+}
+#endif
+
+// The rules handed over may hold what is gone when a drive answers at last: its judge isn't asked then.
+TEST(search_asks_no_judge_after_it_is_over) {
+  const fs::path root = fs::path(REKIT_TEST_TMP) / "drives-late";
+  fs::remove_all(root);
+  // The late one reads its file through a judge that holds it up: a second drive's judge waits for the first's.
+  put_text(root / "a" / "setup" / "data1.hdr", "the game");
+  put_text(root / "b" / "setup" / "data1.hdr", "the game");
+  const EnvIs env("REKIT_DISC_DRIVES", root.string());
+  auto asked = std::make_shared<std::atomic<int>>(0);
+  rekit::SourceRules r;
+  r.clues.push_back({rekit::Clue::kDisc, "setup/data1.hdr", 1u << 20, [asked](const std::vector<uint8_t>&) {
+    ++*asked;
+    std::this_thread::sleep_for(std::chrono::milliseconds(700));
+    rekit::Identity id;
+    id.game = "other", id.rank = 1;
+    return id;
+  }});
+  EXPECT(rekit::find_on_drives(r, "demo", 200).empty());
+  const int then = *asked;
+  std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+  EXPECT(then == 1 && *asked == 1);
+}
+
+TEST(search_knows_a_disc_by_its_mount) {
+  const std::string m =
+      "36 35 11:0 / /mnt/My\\040disc ro - iso9660 /dev/sr0 ro\n37 35 7:1 / /media/me/DVD ro - udf /dev/loop1 ro\n"
+      "38 35 0:50 / /mnt/image ro - fuse.fuseiso fuseiso ro\n39 35 8:1 / /mnt/disk rw - ext4 /dev/sda1 rw\n"
+      "40 35 0:51 / /mnt/nas rw - nfs4 server:/x rw\n";
+  EXPECT(rekit::disc_mounted(m, "/mnt/My disc") && rekit::disc_mounted(m, "/media/me/DVD") && rekit::disc_mounted(m, "/mnt/image"));
+  EXPECT(!rekit::disc_mounted(m, "/mnt/disk") && !rekit::disc_mounted(m, "/mnt/nas") && !rekit::disc_mounted(m, "/mnt"));
 }
 
 #if !defined(_WIN32) && !defined(__APPLE__) && REKIT_HAVE_LIBARCHIVE

@@ -4,6 +4,7 @@
 #include "rekit/places.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <condition_variable>
@@ -11,6 +12,8 @@
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -18,6 +21,7 @@
 #include <thread>
 
 #include "narrow.h"
+#include "source_modules.h"
 
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
@@ -133,6 +137,111 @@ int known_rank(const SearchHints& h, const std::string& lname, uint64_t size) {
   }
   return best;
 }
+
+// REKIT_SEARCH_STALL (checks): this folder and those in it answer nothing for a minute.
+void stall_at(const fs::path& place) {
+  const char* s = std::getenv("RE_KIT_TEST") ? std::getenv("REKIT_SEARCH_STALL") : nullptr;
+  if (s && *s && (place == fs::path(s) || place.parent_path() == fs::path(s))) std::this_thread::sleep_for(std::chrono::minutes(1));
+}
+void say_left(const std::string& place) { std::fprintf(stderr, "rekit: %s didn't answer in time: the search went on without it\n", place.c_str()); }
+
+// `ask` on a thread of its own, waited for `ms` at most: false (nothing given) when it took longer.
+template <class T, class Ask>
+bool in_time(int ms, Ask ask, T* out) {
+  struct Answer {
+    std::mutex m;
+    std::condition_variable cv;
+    bool done = false;
+    T value;
+  };
+  auto a = std::make_shared<Answer>();
+  std::thread([a, ask] {
+    T value;
+    try {
+      value = ask();
+    } catch (const std::exception&) {
+    }
+    std::lock_guard<std::mutex> g(a->m);
+    a->value = std::move(value), a->done = true;
+    a->cv.notify_all();
+  }).detach();
+  std::unique_lock<std::mutex> g(a->m);
+  if (!a->cv.wait_for(g, std::chrono::milliseconds(ms), [&] { return a->done; })) return false;
+  *out = std::move(a->value);
+  return true;
+}
+
+// The game's rules for looks on threads that may be left behind: its judges run one at a time, and none once this is gone.
+struct Judges {
+  struct Gate {
+    std::mutex m;
+    std::atomic<bool> shut{false};
+  };
+  std::shared_ptr<Gate> gate = std::make_shared<Gate>();
+  SourceRules rules;
+  explicit Judges(const SourceRules& r) : rules(r) {
+    for (Clue& c : rules.clues)
+      c.judge = [gate = gate, judge = c.judge](const std::vector<uint8_t>& b) {
+        std::lock_guard<std::mutex> g(gate->m);
+        return gate->shut ? Identity{} : judge(b);
+      };
+  }
+  Judges(const Judges&) = delete;
+  Judges& operator=(const Judges&) = delete;
+  ~Judges() {
+    gate->shut = true;
+    std::lock_guard<std::mutex> g(gate->m);  // one at work ends first
+  }
+};
+
+// One drive's look for the game: its top, then its folders (BT-279).
+struct DriveLook {
+  SourceRules rules;
+  std::string game, place;
+  std::vector<std::string> others;  // the drives, not looked at again as a folder of this one
+  bool disc = false;
+  std::mutex m;
+  std::condition_variable cv;
+  bool done = false;
+  std::string top, below;
+
+  bool ours(const std::string& at) {
+    stall_at(at);
+    const Found f = find_source(at, rules);
+    return f.kind != Found::kNothing && f.game == game;
+  }
+  // The drive's folders by name: no links, none hidden.
+  std::vector<std::string> folders() {
+    std::vector<std::string> out;
+    std::error_code ec;
+    for (auto it = fs::directory_iterator(place, fs::directory_options::skip_permission_denied, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+      std::error_code e;
+      std::string name, at;
+      if (!it->is_symlink(e) && it->is_directory(e) && narrow(it->path().filename(), &name) && name.rfind('.', 0) != 0 && narrow(it->path(), &at)) out.push_back(at);
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+  }
+  void run() {
+#if defined(_WIN32)
+    SetThreadErrorMode(SEM_FAILCRITICALERRORS, nullptr);
+#endif
+    std::string at_top, in;
+    try {
+      if (ours(place)) at_top = place;
+      if (at_top.empty())
+        for (const std::string& at : folders())
+          if (std::find(others.begin(), others.end(), at) == others.end() && ours(at)) {
+            in = at;
+            break;
+          }
+    } catch (const std::exception&) {
+    }
+    std::lock_guard<std::mutex> g(m);
+    top = at_top, below = in, done = true;
+    cv.notify_all();
+  }
+};
 
 // One place's look (Downloads, a drive), read on a thread nothing waits for past its time: a network folder that stopped
 // answering holds the thread, not the search.
@@ -328,7 +437,8 @@ std::string find_download(const SearchHints& h, const std::function<bool(const s
   return {};
 }
 
-std::vector<std::string> disc_drive_candidates() {
+std::vector<std::string> disc_drive_candidates(int place_ms) {
+  (void)place_ms;
   std::vector<std::string> out;
   auto add = [&](const std::string& d) {
     if (!d.empty() && std::find(out.begin(), out.end(), d) == out.end()) out.push_back(d);
@@ -361,10 +471,103 @@ std::vector<std::string> disc_drive_candidates() {
   }
   parents.push_back("/media");
   parents.push_back("/mnt");
-  for (const std::string& p : parents)
-    for (const Entry& e : listing(p))
+  for (const std::string& p : parents) {
+    std::vector<Entry> in;
+    if (!in_time(place_ms, [p] { return stall_at(p), listing(p); }, &in)) say_left(p);
+    for (const Entry& e : in)
       if (e.dir) add(e.path);
+  }
 #endif
+  return out;
+}
+
+std::string find_on_drives(const SourceRules& rules, const std::string& game, int place_ms) {
+  detail::default_modules();
+  std::vector<std::string> places = disc_drive_candidates(place_ms);
+  const Judges judges(rules);
+  SourceRules ours = judges.rules;
+  ours.readers.clear(), ours.reader_extensions.clear();
+  std::vector<std::shared_ptr<DriveLook>> looks;
+  const auto began = std::chrono::steady_clock::now();
+  std::string mounts;
+#if defined(__linux__)
+  mounts = [] {
+    std::ifstream f("/proc/self/mountinfo", std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+  }();
+#endif
+  for (const std::string& place : places) {
+    auto look = std::make_shared<DriveLook>();
+    look->rules = ours, look->game = game, look->place = place, look->others = places;
+#if defined(_WIN32)
+    look->disc = std::getenv("REKIT_DISC_DRIVES") == nullptr;
+#else
+    look->disc = disc_mounted(mounts, place);
+#endif
+    std::thread([look] { look->run(); }).detach();
+    looks.push_back(look);
+  }
+  std::string below;
+  for (const auto& look : looks) {
+    std::unique_lock<std::mutex> g(look->m);
+    if (!look->cv.wait_until(g, began + std::chrono::milliseconds(place_ms) * (look->disc ? 4 : 1), [&] { return look->done; })) say_left(look->place);
+    if (!look->top.empty()) return look->top;
+    if (below.empty()) below = look->below;
+  }
+  return below;
+}
+
+std::string find_in_places(const std::vector<std::string>& places, const SourceRules& rules, const std::string& game, int place_ms) {
+  detail::default_modules();
+  const Judges judges(rules);
+  struct Look {
+    std::mutex m;
+    std::condition_variable cv;
+    bool answered = false, done = false, ours = false;
+  };
+  const auto beside = [](const std::string& p) {
+    const fs::path at(p);
+    return at.root_name().empty() ? at.parent_path() : at.root_path();  // on Windows the drive or the share
+  };
+  std::set<fs::path> dead;
+  for (const std::string& place : places) {
+    if (dead.count(beside(place))) continue;
+    auto look = std::make_shared<Look>();
+    std::thread([look, place, game, ours = judges.rules] {
+#if defined(_WIN32)
+      SetThreadErrorMode(SEM_FAILCRITICALERRORS, nullptr);
+#endif
+      bool found = false;
+      try {
+        stall_at(place);
+        std::error_code ec;
+        const fs::directory_iterator first(fs::path(place), fs::directory_options::skip_permission_denied, ec);
+        {
+          std::lock_guard<std::mutex> g(look->m);
+          look->answered = true;
+        }
+        look->cv.notify_all();
+        const Found f = find_source(place, ours);
+        found = f.kind != Found::kNothing && f.game == game;
+      } catch (const std::exception&) {
+      }
+      std::lock_guard<std::mutex> g(look->m);
+      look->answered = look->done = true, look->ours = found;
+      look->cv.notify_all();
+    }).detach();
+    std::unique_lock<std::mutex> g(look->m);
+    bool in = look->cv.wait_for(g, std::chrono::milliseconds(place_ms), [&] { return look->answered; });
+    if (in && !rules.readers.empty()) look->cv.wait(g, [&] { return look->done; });  // a reader may read a whole dump
+    else if (in) in = look->cv.wait_for(g, std::chrono::milliseconds(place_ms) * 4, [&] { return look->done; });
+    if (!in) dead.insert(beside(place)), say_left(place);
+    else if (look->ours) return place;
+  }
+  return {};
+}
+
+std::vector<std::string> install_candidates_in_time(const SearchHints& hints, const std::string& program_dir) {
+  std::vector<std::string> out;
+  if (!in_time(hints.place_ms * 4, [hints, program_dir] { return stall_at(program_dir), install_candidates(hints, program_dir); }, &out)) say_left("the installed games' folders");
   return out;
 }
 

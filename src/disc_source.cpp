@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <sstream>
 
@@ -12,9 +13,11 @@
 #include "rekit/disc.h"
 #include "rekit/disc_images.h"
 #include "rekit/nrg.h"
+#include "narrow.h"
 #include "source_modules.h"
 
 namespace rekit {
+namespace fs = std::filesystem;
 namespace {
 
 std::string lower(std::string s) {
@@ -209,7 +212,53 @@ bool image_entry(ArchiveReader::ReadFn stream, const std::string& entry, const s
   return true;
 }
 
+// A folder's file at `rel` in any case ("" when it has none): only the folders on the way are listed (BT-279).
+fs::path file_in(const fs::path& dir, const std::string& rel) {
+  const size_t cut = rel.find('/');
+  const std::string part = rel.substr(0, cut), rest = cut == std::string::npos ? std::string() : rel.substr(cut + 1);
+  std::error_code ec;
+  const auto take = [&](const fs::path& at) {
+    std::error_code e;
+    if (rest.empty()) return fs::is_regular_file(at, e) ? at : fs::path();
+    return !fs::is_symlink(at, e) && fs::is_directory(at, e) ? file_in(at, rest) : fs::path();
+  };
+  if (const fs::path at = take(dir / part); !at.empty()) return at;
+  const std::string want = lower(part);
+  for (auto it = fs::directory_iterator(dir, fs::directory_options::skip_permission_denied, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+    std::string name;
+    if (!narrow(it->path().filename(), &name) || name == part || lower(name) != want) continue;
+    if (const fs::path at = take(it->path()); !at.empty()) return at;
+  }
+  return {};
+}
+
+bool folder_on_disk(const std::string& path, const SourceRules& rules, std::vector<Found>* finds, std::string* detail) {
+  for (const Clue& c : rules.clues) {
+    if (c.kind != Clue::kDisc) continue;
+    const fs::path at = file_in(path, c.path);
+    std::error_code ec;
+    const uint64_t size = at.empty() ? 0 : static_cast<uint64_t>(fs::file_size(at, ec));
+    if (at.empty() || ec || size > c.limit) continue;
+    std::vector<uint8_t> b(static_cast<size_t>(size));
+    std::ifstream in(at, std::ios::binary);
+    Identity id;
+    if (in.read(reinterpret_cast<char*>(b.data()), static_cast<std::streamsize>(b.size()))) id = c.judge(b);
+    else id.why = c.path + " could not be read";
+    if (id.game.empty()) {
+      if (!id.why.empty()) *detail += "  " + id.why + "\n";
+      continue;
+    }
+    Found f;
+    take(f, id);
+    f.kind = Found::kDisc;
+    finds->push_back(f);
+  }
+  return true;
+}
+
 bool on_disk(const std::string& path, const SourceRules& rules, std::vector<Found>* finds, std::string* detail) {
+  std::error_code ec;
+  if (fs::is_directory(path, ec)) return folder_on_disk(path, rules, finds, detail);
   Disc disc;
   std::string err;
   if (!disc.open(path, &err)) return false;

@@ -140,37 +140,57 @@ fs::path downloads_in(const fs::path& home) {
 
 }  // namespace
 
-std::vector<Place> mounted_places(const std::string& mountinfo) {
-  std::vector<Place> out;
-  std::vector<std::string> seen;  // every mount in those folders: one inside another is reached through that one
+namespace {
+struct Mount {
+  std::string at, type, source;
+};
+std::vector<Mount> mounts(const std::string& mountinfo) {
+  std::vector<Mount> out;
   std::istringstream lines(mountinfo);
   for (std::string line; std::getline(lines, line);) {
     // "36 35 8:1 / /media/me/STICK rw - vfat /dev/sda1 rw": the 5th field, and the 2nd after " - "
     std::istringstream in(line);
-    std::string f[5], type, source;
+    std::string f[5];
+    Mount m;
     for (std::string& x : f) in >> x;
     const size_t dash = line.find(" - ");
     if (dash == std::string::npos || f[4].empty()) continue;
     std::istringstream rest(line.substr(dash + 3));
-    rest >> type >> source;
-    std::string at;
+    rest >> m.type >> m.source;
     for (size_t i = 0; i < f[4].size(); ++i) {  // a space is \040
       if (f[4][i] == '\\' && i + 3 < f[4].size()) {
         int c = 0;
         for (int k = 1; k <= 3; ++k) c = c * 8 + (f[4][i + static_cast<size_t>(k)] - '0');
-        at += static_cast<char>(c), i += 3;
+        m.at += static_cast<char>(c), i += 3;
       } else {
-        at += f[4][i];
+        m.at += f[4][i];
       }
     }
-    bool under = false;
-    for (const char* p : {"/media/", "/run/media/", "/mnt/"}) under = under || at.rfind(p, 0) == 0;
-    if (!under || std::any_of(seen.begin(), seen.end(), [&](const std::string& s) { return at == s || at.rfind(s + "/", 0) == 0; })) continue;
-    seen.push_back(at);
-    if (type == "tmpfs" || type == "overlay") continue;  // the system's own, no drive
-    out.push_back({u8(fs::path(at).filename()), at, true, source.rfind("/dev/", 0) == 0});
+    out.push_back(m);
   }
   return out;
+}
+}  // namespace
+
+std::vector<Place> mounted_places(const std::string& mountinfo) {
+  std::vector<Place> out;
+  std::vector<std::string> seen;  // every mount in those folders: one inside another is reached through that one
+  for (const Mount& m : mounts(mountinfo)) {
+    bool under = false;
+    for (const char* p : {"/media/", "/run/media/", "/mnt/"}) under = under || m.at.rfind(p, 0) == 0;
+    if (!under || std::any_of(seen.begin(), seen.end(), [&](const std::string& s) { return m.at == s || m.at.rfind(s + "/", 0) == 0; })) continue;
+    seen.push_back(m.at);
+    if (m.type == "tmpfs" || m.type == "overlay") continue;  // the system's own, no drive
+    out.push_back({u8(fs::path(m.at).filename()), m.at, true, m.source.rfind("/dev/", 0) == 0});
+  }
+  return out;
+}
+
+bool disc_mounted(const std::string& mountinfo, const std::string& folder) {
+  bool disc = false;  // the last one mounted there counts
+  for (const Mount& m : mounts(mountinfo))
+    if (m.at == folder) disc = m.type == "iso9660" || m.type == "udf" || (m.type.rfind("fuse", 0) == 0 && m.type.find("iso") != std::string::npos);
+  return disc;
 }
 
 std::vector<Place> list_places(bool with_drives) {
