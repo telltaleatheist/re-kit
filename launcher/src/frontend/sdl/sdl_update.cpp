@@ -100,7 +100,7 @@ void stop_asking(bool stop) { g_stop_asking = stop; }
 
 namespace {
 #if defined(_WIN32)
-const char* const kExitHandle = "mw3.exit_handle";  // start_quiet's own handle on the process
+const char* const kExitHandle = "rekit.exit_handle";  // start_quiet's own handle on the process
 void SDLCALL close_exit_handle(void*, void* h) { CloseHandle(static_cast<HANDLE>(h)); }
 #endif
 }  // namespace
@@ -153,7 +153,7 @@ SDL_Process* create_process(SDL_PropertiesID props) {
 #else
     if (p || tries == 4 || std::strncmp(SDL_GetError(), "posix_spawn() failed", 20) != 0) return p;
     ++g_start_retries;
-    std::printf("mw3: launcher: a program did not start (%s): tried again\n", SDL_GetError());
+    std::printf(REKIT_LOG "launcher: a program did not start (%s): tried again\n", SDL_GetError());
     SDL_Delay(static_cast<Uint32>(10 * tries));
 #endif
   }
@@ -365,7 +365,7 @@ bool curl_download(const std::string& url, const std::string& to, uint64_t size,
     const bool dropped = code == 6 || code == 7 || code == 18 || code == 28 || code == 35 || code == 52 || code == 55 || code == 56;
     if (resume && no_resume && !restarted) {  // the server will not continue it: once more from the start
       restarted = true, resume = false, fs::remove(part, ec);
-      std::printf("mw3: launcher: download: %s will not resume; starting it over\n", url.c_str());
+      std::printf(REKIT_LOG "launcher: download: %s will not resume; starting it over\n", url.c_str());
       continue;
     }
     const uint64_t now = got_bytes();
@@ -374,7 +374,7 @@ bool curl_download(const std::string& url, const std::string& to, uint64_t size,
       break;
     }
     before = now, resume = now > 0;
-    std::printf("mw3: launcher: download: %s stopped at %llu bytes (curl %d); trying again in 5 s\n", url.c_str(),
+    std::printf(REKIT_LOG "launcher: download: %s stopped at %llu bytes (curl %d); trying again in 5 s\n", url.c_str(),
                 static_cast<unsigned long long>(now), code);
     for (int w = 0; w < 50; ++w) {  // 5 s, a cancel still heard
       if (stop()) return drop(), *cancelled = true, *error = "canceled", false;
@@ -416,7 +416,7 @@ std::string host_of(const std::string& url) {
 std::string fetched_words(const Fetched& f, const std::string& name) {
   static const char* const kWhy[] = {"ok", "canceled", "no SHA256SUMS", "SHA256SUMS not fetched", "no SHA256SUMS line",
                                      "stopped", "does not match its sum", "SHA256SUMS not trusted"};  // its sum: SHA256SUMS' or the signed catalog's (BT-97)
-  std::printf("mw3: launcher: download of %s: %s%s%s\n", name.c_str(), kWhy[f.why], f.error.empty() ? "" : ": ", f.error.c_str());
+  std::printf(REKIT_LOG "launcher: download of %s: %s%s%s\n", name.c_str(), kWhy[f.why], f.error.empty() ? "" : ": ", f.error.c_str());
   switch (f.why) {
     case Fetched::kCancelled: return "The download was canceled. Nothing was installed.";
     case Fetched::kMismatch: return "The download arrived damaged, so nothing was installed. Try again.";
@@ -476,7 +476,7 @@ bool take_kept(const std::string& keep, const std::string& part, const std::stri
       if ((now = bytes()) == last) break;
     }
     if (!size || bytes() <= size) {
-      std::printf("mw3: launcher: download: going on from the %llu bytes kept\n", static_cast<unsigned long long>(bytes()));
+      std::printf(REKIT_LOG "launcher: download: going on from the %llu bytes kept\n", static_cast<unsigned long long>(bytes()));
       return true;
     }
   }
@@ -526,9 +526,9 @@ Fetched download_checked(const upgrades::update::Release& r, const std::string& 
       if (!signed_ok && !unsigned_ok[k]) {
         l.why = Fetched::kUnsigned, l.line.clear();
         l.error = sig ? "its SHA256SUMS.sig does not check against the launcher's keys" : "its SHA256SUMS is not signed";
-        std::printf("mw3: launcher: %s: %s from %s: %s\n", log, name.c_str(), host_of(sums->url).c_str(), l.error.c_str());
+        std::printf(REKIT_LOG "launcher: %s: %s from %s: %s\n", log, name.c_str(), host_of(sums->url).c_str(), l.error.c_str());
       } else if (!signed_ok) {
-        std::printf("mw3: launcher: %s: %s's SHA256SUMS from %s: unsigned, taken (a home sources.json allows that of)\n", log, name.c_str(), host_of(sums->url).c_str());
+        std::printf(REKIT_LOG "launcher: %s: %s's SHA256SUMS from %s: unsigned, taken (a home sources.json allows that of)\n", log, name.c_str(), host_of(sums->url).c_str());
       }
     }
     return l;
@@ -537,7 +537,7 @@ Fetched download_checked(const upgrades::update::Release& r, const std::string& 
   Fetched first;
   bool failed_once = false;
   const auto fail = [&](const Fetched& f, size_t k, const std::string& what) {
-    std::printf("mw3: launcher: %s: %s from %s: %s%s\n", log, name.c_str(), host_of(find(*homes[k], name)->url).c_str(), what.c_str(),
+    std::printf(REKIT_LOG "launcher: %s: %s from %s: %s%s\n", log, name.c_str(), host_of(find(*homes[k], name)->url).c_str(), what.c_str(),
                 k + 1 < homes.size() ? "; trying the next home" : "");
     if (!failed_once) first = f, failed_once = true;
   };
@@ -570,7 +570,7 @@ Fetched download_checked(const upgrades::update::Release& r, const std::string& 
     const bool resumed = !part.empty() && take_kept(keep, part, want + " " + std::to_string(file->size), file->size, progress);
     // Not its file after going on with a kept part: this home once more, from its start (none is kept now).
     const auto again = [&](const std::string& is) {
-      if (resumed) std::printf("mw3: launcher: %s: %s, gone on with from what was kept, is %s, not %s: got again from its start\n", log, name.c_str(), is.c_str(), want.c_str()), --k;
+      if (resumed) std::printf(REKIT_LOG "launcher: %s: %s, gone on with from what was kept, is %s, not %s: got again from its start\n", log, name.c_str(), is.c_str(), want.c_str()), --k;
       return resumed;
     };
     if (!curl_download(file->url, path, file->size, progress, &error, &cancelled, allow_file, part)) {
@@ -605,7 +605,7 @@ Fetched download_checked(const upgrades::update::Release& r, const std::string& 
       fail(f, k, "it is " + got + (file->sha256.empty() ? ", SHA256SUMS says " : ", the signed catalog says ") + want);
       continue;
     }
-    if (k > 0) std::printf("mw3: launcher: %s: %s downloaded from %s\n", log, name.c_str(), host_of(file->url).c_str());
+    if (k > 0) std::printf(REKIT_LOG "launcher: %s: %s downloaded from %s\n", log, name.c_str(), host_of(file->url).c_str());
     Fetched ok;
     ok.why = Fetched::kOk, ok.sha256 = got, ok.github = k == 0 && r.first_home;
     return ok;
@@ -803,7 +803,7 @@ std::string no_room(const Wants& wants, const std::string& what) {
     std::string where = "your disk";
     if (auto p = d.at.begin(); std::distance(p, d.at.end()) > 2 && *++p == "Volumes") where = "the disk " + (++p)->string();  // the Mac's others
 #endif
-    std::printf("mw3: launcher: update: no room: %s: %llu bytes wanted, %llu free, %llu of them for other downloads\n", d.at.string().c_str(),
+    std::printf(REKIT_LOG "launcher: update: no room: %s: %llu bytes wanted, %llu free, %llu of them for other downloads\n", d.at.string().c_str(),
                 static_cast<unsigned long long>(needs), static_cast<unsigned long long>(left), static_cast<unsigned long long>(d.others));
     return "There isn't enough free space for " + what + ". It needs " + size_words(needs) + " on " + where + ", which has " + size_words(left) + " free" +
            (d.others ? ", and another download needs " + size_words(d.others) + " of that." : ".");
@@ -864,7 +864,7 @@ Downloaded download_update(const upgrades::update::Release& r, const std::string
     Downloaded s = download_small(r, *package, *file, dir, asked, data);
     if (next_withdrawn(r)) return drop_download(s.path), forget_download(data), d.words = kWithdrawn, d;
     if (s.ok || s.cancelled) return s;
-    std::printf("mw3: launcher: update: %s left: %s: %s instead\n", file->name.c_str(), s.detail.c_str(), package->name.c_str());
+    std::printf(REKIT_LOG "launcher: update: %s left: %s: %s instead\n", file->name.c_str(), s.detail.c_str(), package->name.c_str());
     std::lock_guard<std::mutex> lock(g_small_mutex);
     g_small_fits[package->small_file.keeps] = false;
   }
@@ -980,7 +980,7 @@ bool is_our_app(const fs::path& app) {
 void take_old_app(const fs::path& old, const std::string& target, const std::string& dir) {
   std::error_code ec;
   if (dir.empty()) fs::remove_all(old, ec);
-  else rekit::keep::drop_app(old, "Contents/MacOS/" + sdlfe::family::get().program, target, dir, fs::path(target).filename(), "mw3: launcher: update");
+  else rekit::keep::drop_app(old, "Contents/MacOS/" + sdlfe::family::get().program, target, dir, fs::path(target).filename(), REKIT_LOG "launcher: update");
 }
 }  // namespace
 
@@ -1063,7 +1063,7 @@ bool start_detached(const std::string& program, const std::vector<std::string>& 
   SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, true);
   SDL_Process* p = create_process(props);
   SDL_DestroyProperties(props);
-  if (!p) return std::printf("mw3: launcher: %s didn't start: %s\n", program.c_str(), SDL_GetError()), false;
+  if (!p) return std::printf(REKIT_LOG "launcher: %s didn't start: %s\n", program.c_str(), SDL_GetError()), false;
   SDL_DestroyProcess(p);
   return true;
 }
@@ -1157,7 +1157,7 @@ void rename_waiting(const fs::path& from, const fs::path& to, std::error_code& e
   for (size_t i = 0;; ++i) {
     fs::rename(from, to, ec);
     if (!ec || !held_for_now(ec) || i == std::size(kWaitMs)) return;
-    std::printf("mw3: launcher: update: %s is held (%s): try %zu failed, waiting %d ms\n", from.filename().u8string().c_str(),
+    std::printf(REKIT_LOG "launcher: update: %s is held (%s): try %zu failed, waiting %d ms\n", from.filename().u8string().c_str(),
                 ec.message().c_str(), i + 1, kWaitMs[i]);
     std::fflush(stdout);
     std::this_thread::sleep_for(std::chrono::milliseconds(kWaitMs[i]));
@@ -1172,7 +1172,7 @@ Installed install_portable(const std::string& zip, const std::string& dir) {
   std::error_code ec;
   const fs::path base = fs::u8path(dir), staged = base / kPortableStaging;
   std::string error;
-  std::printf("mw3: launcher: update: a portable copy at %s, replaced from %s\n", dir.c_str(), fs::path(zip).filename().string().c_str());
+  std::printf(REKIT_LOG "launcher: update: a portable copy at %s, replaced from %s\n", dir.c_str(), fs::path(zip).filename().string().c_str());
   if (!games::unzip_staged(zip, staged.string(), &error)) {
     games::clear_staged(staged.string());
     return in.words = "The update could not be unpacked (" + error + "): nothing was changed.", in;
@@ -1219,7 +1219,7 @@ Installed put_portable(const fs::path& staged, const fs::path& base) {
     }
     keep_held();
     games::clear_staged(staged.string());
-    std::printf("mw3: launcher: update: undone: %s\n", why.c_str());
+    std::printf(REKIT_LOG "launcher: update: undone: %s\n", why.c_str());
     return in.words = "The update could not be put in place (" + why + "): this copy is as it was.", in;
   };
   for (const fs::path& rel : files) {
@@ -1256,7 +1256,7 @@ Installed put_portable(const fs::path& staged, const fs::path& base) {
   keep_held();
   const size_t left = held.size();
   games::clear_staged(staged.string());
-  std::printf("mw3: launcher: update: %zu files put in place, %zu old ones left for the next start\n", done.size(), left);
+  std::printf(REKIT_LOG "launcher: update: %zu files put in place, %zu old ones left for the next start\n", done.size(), left);
   in.ok = true;
   in.words = "Updated in place: the " + sdlfe::family::get().launcher + " starts again now.";
   in.restart = (base / kLauncherExe).u8string();
@@ -1274,7 +1274,7 @@ static void clear_old_downloads(const fs::path& dl, const char* mark, int hours 
   for (const auto& e : fs::directory_iterator(dl, ec)) {
     if (mark && e.path().filename() == mark) continue;
     if (e.is_regular_file(ec) && e.last_write_time(ec) < hour_ago && fs::remove(e.path(), ec))
-      std::printf("mw3: launcher: the old download %s removed\n", e.path().string().c_str());
+      std::printf(REKIT_LOG "launcher: the old download %s removed\n", e.path().string().c_str());
     else ++left;
   }
   if (left == 0 && fs::is_directory(dl, ec)) {
@@ -1303,7 +1303,7 @@ void clear_update_leftovers(const std::string& dir) {
       if (!ours) continue;
       if (fs::is_directory(left, ec)) take_old_app(left, target, dir);
       else fs::remove(left, ec);
-      if (!fs::exists(fs::symlink_status(left, ec))) std::printf("mw3: launcher: update: the old copy %s removed\n", left.string().c_str());
+      if (!fs::exists(fs::symlink_status(left, ec))) std::printf(REKIT_LOG "launcher: update: the old copy %s removed\n", left.string().c_str());
     }
 #endif
   if (!portable_copy()) return;
@@ -1321,7 +1321,7 @@ void clear_update_leftovers(const std::string& dir) {
   }
   write_aside_list(base, still);
   games::clear_staged((base / kPortableStaging).string());
-  if (removed) std::printf("mw3: launcher: update: %zu files the last update replaced, removed\n", removed);
+  if (removed) std::printf(REKIT_LOG "launcher: update: %zu files the last update replaced, removed\n", removed);
 }
 
 #if defined(_WIN32)
@@ -1351,12 +1351,12 @@ bool silent_setup_args(std::vector<std::string>* args) {
   if (dir.empty()) return false;
   const char* scope = registered_scope();
   if (!scope) {
-    std::printf("mw3: launcher: update: this copy (%s) is not a Setup's registered install: the Setup shows its pages\n", dir.c_str());
+    std::printf(REKIT_LOG "launcher: update: this copy (%s) is not a Setup's registered install: the Setup shows its pages\n", dir.c_str());
     return false;
   }
   // /SILENT: its progress window only (so an all-users copy's administrator prompt has a window behind it).
   *args = {"/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", scope, "/DIR=" + dir, "/RELAUNCH"};
-  std::printf("mw3: launcher: update: the Setup runs without its pages (%s, into %s), then this launcher opens again\n", scope, dir.c_str());
+  std::printf(REKIT_LOG "launcher: update: the Setup runs without its pages (%s, into %s), then this launcher opens again\n", scope, dir.c_str());
   return true;
 }
 }  // namespace
@@ -1407,7 +1407,7 @@ Installed install_update(const std::string& download, bool sum_checked, const st
       if (nl > at) setup_args.push_back(all.substr(at, nl - at));
       at = nl + 1;
     }
-    std::printf("mw3: launcher: update: the Setup started with %zu arguments (MW3_UPDATE_SETUP_ARGS)\n", setup_args.size());
+    std::printf(REKIT_LOG "launcher: update: the Setup started with %zu arguments (%s)\n", setup_args.size(), sdlfe::family::var("UPDATE_SETUP_ARGS").c_str());
   }
   // A player's update (2026-11-29): the Setup without its pages, into this copy's own folder and scope, and the
   // launcher opened again by the Setup's own [Run] entry (installer.iss, /RELAUNCH). A copy not found in either
@@ -1441,7 +1441,7 @@ Installed install_update(const std::string& download, bool sum_checked, const st
   fs::create_directories(mnt, ec);
   std::string said;
   const std::vector<std::string> args = dmg_attach_args(mnt.string(), download, sum_checked);
-  std::printf("mw3: launcher: update: %s attached %s\n", fs::path(download).filename().string().c_str(),
+  std::printf(REKIT_LOG "launcher: update: %s attached %s\n", fs::path(download).filename().string().c_str(),
               std::find(args.begin(), args.end(), "-noverify") != args.end() ? "without hdiutil's own check (its SHA-256 checked)" : "with hdiutil's own check");
   if (run_tool(args, sdlfe::settings::whole(sdlfe::settings::kDmgMountSeconds), &said) != 0) {
     fs::remove(mnt, ec);
@@ -1508,7 +1508,7 @@ std::vector<upgrades::update::Answer> ask_lists(const std::vector<ReleaseList>& 
   }
   for (std::thread& t : asks) t.join();
   for (size_t i = 0; i < lists.size(); ++i)  // said in the lists' order
-    std::printf("mw3: launcher: %s at %s: %s\n", log.c_str(), lists[i].url.c_str(), answers[i].json.empty() ? answers[i].fetch_error.c_str() : "answered");
+    std::printf(REKIT_LOG "launcher: %s at %s: %s\n", log.c_str(), lists[i].url.c_str(), answers[i].json.empty() ? answers[i].fetch_error.c_str() : "answered");
   return answers;
 }
 
@@ -1518,12 +1518,12 @@ std::vector<upgrades::update::Answer> ask_lists(const std::vector<ReleaseList>& 
 upgrades::update::Verdict check_for_updates(const std::string& current) {
   std::string not_next, too_old;
   if (upgrades::update::Verdict v; upgrades::update::judge_launcher_next(current, upgrades::update::this_platform(), &v, &not_next, &too_old)) {
-    std::printf("mw3: launcher: update check: %s from the catalog's next, nothing asked\n", v.release.tag.c_str());  // BT-206
+    std::printf(REKIT_LOG "launcher: update check: %s from the catalog's next, nothing asked\n", v.release.tag.c_str());  // BT-206
     return v;
   }
-  if (!not_next.empty()) std::printf("mw3: launcher: update check: the next one not offered: %s\n", not_next.c_str());
+  if (!not_next.empty()) std::printf(REKIT_LOG "launcher: update check: the next one not offered: %s\n", not_next.c_str());
   if (upgrades::update::Verdict v; upgrades::update::judge_launcher_latest(current, upgrades::update::this_platform(), &v)) {
-    std::printf("mw3: launcher: update check: %s from the catalog, nothing asked\n", v.release.tag.c_str());  // BT-97
+    std::printf(REKIT_LOG "launcher: update check: %s from the catalog, nothing asked\n", v.release.tag.c_str());  // BT-97
     return v.too_old = too_old, v;
   }
   const char* api = sdlfe::family::env("UPDATE_API");
@@ -1758,7 +1758,7 @@ void drop_stage(const std::string& dir, const std::string& why) {
   std::error_code ec;
   if (read_stage(dir, &s)) clear_staged_app(s.staged, s.target, dir);
   fs::remove(stage_note(dir), ec);
-  std::printf("mw3: launcher: update: the staged %s thrown away: %s\n", s.tag.empty() ? "copy" : s.tag.c_str(), why.c_str());
+  std::printf(REKIT_LOG "launcher: update: the staged %s thrown away: %s\n", s.tag.empty() ? "copy" : s.tag.c_str(), why.c_str());
 }
 
 bool stage_update(const std::string& dir, const upgrades::update::Release& r, const std::function<bool()>& go_on, std::string* words) {
@@ -1899,7 +1899,7 @@ bool apply_stage_at_start(const std::string& dir, int argc, char** argv) {
       if (me.empty() || !same_file(me.u8string(), (fs::u8path(s.target) / kLauncherExe).u8string())) return false;  // another copy: not the Setup's
       // This program is a file the Setup replaces: it quits at once, and the Setup opens the new one at its end.
       std::ofstream(reopen_note(dir), std::ios::binary) << "reopen\n";
-      std::printf("mw3: launcher: update: the Setup the last exit started is still running: it opens the launcher when it ends\n");
+      std::printf(REKIT_LOG "launcher: update: the Setup the last exit started is still running: it opens the launcher when it ends\n");
       return true;
     }
     fs::remove(reopen_note(dir), ec);
@@ -1921,7 +1921,7 @@ bool apply_stage_at_start(const std::string& dir, int argc, char** argv) {
   const fs::path staged = fs::u8path(s.staged), target = fs::u8path(s.target);
   const fs::path program = s.program.empty() ? staged : staged / fs::u8path(s.program);
   if (rekit::sha256_path_hex(program) != s.sha256) return failed("its program does not match the sum taken when it was staged");
-  std::printf("mw3: launcher: update: updating the launcher to %s\n", upgrades::update::plain_version(s.tag).c_str());
+  std::printf(REKIT_LOG "launcher: update: updating the launcher to %s\n", upgrades::update::plain_version(s.tag).c_str());
   std::error_code ec;
   std::string restart;
   switch (way) {
@@ -1967,7 +1967,7 @@ bool apply_stage_at_start(const std::string& dir, int argc, char** argv) {
   }
   fs::remove(stage_note(dir), ec);
   write_update_note(dir, own_version(), upgrades::update::plain_version(s.tag), true);
-  std::printf("mw3: launcher: update: %s put in place in %llu ms: starting it\n", s.tag.c_str(), static_cast<unsigned long long>(SDL_GetTicks() - t0));
+  std::printf(REKIT_LOG "launcher: update: %s put in place in %llu ms: starting it\n", s.tag.c_str(), static_cast<unsigned long long>(SDL_GetTicks() - t0));
   std::fflush(stdout);
   if (sdlfe::family::env("UPDATE_NO_RESTART")) return true;  // checks: nothing started
   std::vector<std::string> args(argv + 1, argv + argc);
@@ -1980,7 +1980,7 @@ bool apply_stage_at_start(const std::string& dir, int argc, char** argv) {
   execv(restart.c_str(), av.data());
   const int why_not = errno;
   RunLog::take_back();
-  std::printf("mw3: launcher: update: the new copy could not be started (%s): this one goes on\n", std::strerror(why_not));
+  std::printf(REKIT_LOG "launcher: update: the new copy could not be started (%s): this one goes on\n", std::strerror(why_not));
   return false;
 #else
   return start_detached(restart, args);
@@ -2017,7 +2017,7 @@ void apply_stage_at_exit(const std::string& dir) {
   s.started = true;
   write_stage(dir, s);
   write_update_note(dir, own_version(), upgrades::update::plain_version(s.tag), true);
-  std::printf("mw3: launcher: update: %s's Setup started silently at exit\n", s.tag.c_str());
+  std::printf(REKIT_LOG "launcher: update: %s's Setup started silently at exit\n", s.tag.c_str());
 #else
   (void)dir;
 #endif

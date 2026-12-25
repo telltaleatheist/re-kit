@@ -307,8 +307,8 @@ struct App::Actions {
   static Answer keep_setting(Call& c, const settings::Key& k, double value) {
     std::vector<std::string> lines;
     const bool saved = c.a.save_setting(k.id, value, &lines);
-    std::printf("mw3: launcher: setting %s: %s%s\n", k.name, settings::on(k.id) ? "on" : "off", saved ? ", saved" : ", not saved");
-    for (const std::string& l : lines) std::printf("mw3: launcher: settings: %s\n", l.c_str());
+    std::printf(REKIT_LOG "launcher: setting %s: %s%s\n", k.name, settings::on(k.id) ? "on" : "off", saved ? ", saved" : ", not saved");
+    for (const std::string& l : lines) std::printf(REKIT_LOG "launcher: settings: %s\n", l.c_str());
     c.a.changed();
     return saved ? ok() : c.a.refused("failed", words_of("not_saved"));
   }

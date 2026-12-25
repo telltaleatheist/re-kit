@@ -25,7 +25,7 @@ void App::begin() {
   starting_ = true;
   if (locks_->folder() != o_.write_dir && !locks_->open(o_.write_dir)) {
     status_ = kMovingElsewhere, status_good_ = false, done_ = true;
-    return void(std::printf("mw3: launcher: %s\n", kMovingElsewhere));
+    return void(std::printf(REKIT_LOG "launcher: %s\n", kMovingElsewhere));
   }
   resolve_games();
 }
@@ -36,12 +36,12 @@ void App::look_at_others() {
   others_at_ = SDL_GetTicks() + 1000;
   bool draw = false;
   if (locks_->write_kept()) {
-    std::printf("mw3: launcher: locks: every game read again, with what was saved\n");
+    std::printf(REKIT_LOG "launcher: locks: every game read again, with what was saved\n");
     for (int i = 0; i < upgrades::update::game_count(); ++i) others_did_.insert(i);
     status_ = "Your changes are saved.", status_good_ = true, kept_said_ = false, draw = true;
   } else if (locks_->saves_kept() && !std::exchange(kept_said_, true)) {
     status_ = "Your change is in use, but not saved yet: another launcher is busy with the settings. It is saved as soon as that one lets go.";
-    std::printf("mw3: launcher: %s\n", status_.c_str());
+    std::printf(REKIT_LOG "launcher: %s\n", status_.c_str());
     status_good_ = false, draw = true;
   }
   for (const std::string& key : locks_->news())
@@ -49,12 +49,12 @@ void App::look_at_others() {
   for (auto at = others_did_.begin(); at != others_did_.end();) {
     const int i = *at;
     if (const auto by = jobs_.elsewhere(i)) {  // at it now: read once it has ended
-      std::printf("mw3: launcher: games: %s: %s\n", game_key(i).c_str(), by->words.c_str());
+      std::printf(REKIT_LOG "launcher: games: %s: %s\n", game_key(i).c_str(), by->words.c_str());
     } else if (jobs_.changing(i) || running(i) || (work() && work()->game == i)) {
       ++at;
       continue;
     } else {
-      std::printf("mw3: launcher: games: %s: changed by another launcher: read again\n", game_key(i).c_str());
+      std::printf(REKIT_LOG "launcher: games: %s: changed by another launcher: read again\n", game_key(i).c_str());
       read_places(i), mend_game(i), resolve_game(i, true);
     }
     draw = true, at = others_did_.erase(at);
@@ -106,7 +106,7 @@ void App::look(bool wait_for_all) {
   mw3_program_ = has(kMw3At) ? program_tag(kMw3At) : std::string();
   if (has(kPmAt)) pm_program_ = program_tag(kPmAt);
   if (mw1_remake_) mw1_program_ = program_tag(kMw1At);  // MechWarrior 1 Remake's, from a mw1-vX.Y.Z tag on mw1
-  if (kMw3At >= 0) std::printf("mw3: launcher: programs: MechWarrior 3 %s", mw3_program_.empty() ? "unknown" : mw3_program_.c_str());
+  if (kMw3At >= 0) std::printf(REKIT_LOG "launcher: programs: MechWarrior 3 %s", mw3_program_.empty() ? "unknown" : mw3_program_.c_str());
   if (has(kPmAt)) std::printf(", Pirate's Moon %s", pm_program_.empty() ? "unknown" : pm_program_.c_str());
   if (mw1_remake_) std::printf(", MechWarrior 1 %s", mw1_program_.empty() ? "unknown" : mw1_program_.c_str());
   if (kMw3At >= 0) std::printf("\n");
@@ -120,7 +120,7 @@ void App::look(bool wait_for_all) {
     if (noted) {
       c.src = github ? "github" : "mirror";
       if (c.to == sdlfe::own_version()) counts_.own(c);
-      else std::printf("mw3: launcher: counts: an update note to %s, but this is %s: not sent\n", c.to.c_str(), sdlfe::own_version().c_str());
+      else std::printf(REKIT_LOG "launcher: counts: an update note to %s, but this is %s: not sent\n", c.to.c_str(), sdlfe::own_version().c_str());
     }
     // Its own install, or an update put in place by hand (docs/launcher.md, Counts), from its version record.
     std::string last;
@@ -164,7 +164,7 @@ void App::step() {
   group_.look();
   if (quit_box_ && !quit_loses_work()) close_quit_box("the work ended: the launcher stays open");
   if (quit_box_ && quit_by_itself_ != goes_on_by_itself()) {  // handed over (or UPDATE ALL's next) under the question
-    std::printf("mw3: launcher: quit: now: %s\n", quit_words().c_str());
+    std::printf(REKIT_LOG "launcher: quit: now: %s\n", quit_words().c_str());
     changed();
   }
   look_at_others();
@@ -220,13 +220,13 @@ void App::find_install() {
   install_ = {};
   const rekit::Status& s = games_[kMw3At].status;
   if (s.state != rekit::Status::kReady || s.where.empty()) {
-    std::printf("mw3: launcher: no MechWarrior 3 install found\n");
+    std::printf(REKIT_LOG "launcher: no MechWarrior 3 install found\n");
     return;
   }
   const std::string v = s.data.empty() ? "unknown" : s.data;
   install_ = {true, s.where, v, own::found_words(v, s.where, false), s.note == "found by the search, not set up yet"};
-  if (install_.elsewhere) std::printf("mw3: launcher: the game files at %s: offered to copy them in\n", s.where.c_str());
-  std::printf("mw3: launcher: %s\n", install_.summary.c_str());
+  if (install_.elsewhere) std::printf(REKIT_LOG "launcher: the game files at %s: offered to copy them in\n", s.where.c_str());
+  std::printf(REKIT_LOG "launcher: %s\n", install_.summary.c_str());
 }
 
 // The older programs' path (b2, docs/launcher-split.md): mw3 without "setup": 1, or the game's own find screen.
@@ -239,11 +239,11 @@ void App::find_install_older() {
   std::string dir = games_[kMw3At].known && s.state == rekit::Status::kReady ? s.where : std::string();
   if (dir.empty() && !o_.cfg_install.empty() && fs::is_directory(o_.cfg_install, ec)) dir = o_.cfg_install;
   if (dir.empty()) {
-    std::printf("mw3: launcher: no MechWarrior 3 install found\n");
+    std::printf(REKIT_LOG "launcher: no MechWarrior 3 install found\n");
     return;
   }
   install_ = {true, dir, s.data, own::found_words(s.data, dir, false), false};
-  std::printf("mw3: launcher: MechWarrior 3 at %s (an older program: not checked)\n", dir.c_str());
+  std::printf(REKIT_LOG "launcher: MechWarrior 3 at %s (an older program: not checked)\n", dir.c_str());
 }
 
 // The launcher's own update asked at the start (2026-11-23), quietly: a thread, the main screen never waiting
@@ -252,7 +252,7 @@ void App::find_install_older() {
 // asks first, so it is drawn.
 void App::start_self_check() {
   if ((o_.hidden || !o_.shot.empty()) && !sdlfe::family::sdl_env("UPDATE_API") && !sdlfe::live_check()) {
-    std::printf("mw3: launcher: update check at the start: not asked in a check run\n");
+    std::printf(REKIT_LOG "launcher: update check at the start: not asked in a check run\n");
     return;
   }
   if (!o_.shot.empty()) {
@@ -300,7 +300,7 @@ core::OwnUpdateEvents App::own_events() {
   core::OwnUpdateEvents on;
   on.may_stage = [this] {
     if (o_.write_dir.empty()) return false;
-    if (!settings::on(settings::kAutoUpdateLauncher)) return std::printf("mw3: launcher: update: not staged (update_launcher_automatically is off)\n"), false;
+    if (!settings::on(settings::kAutoUpdateLauncher)) return std::printf(REKIT_LOG "launcher: update: not staged (update_launcher_automatically is off)\n"), false;
     return (!o_.hidden && o_.shot.empty()) || sdlfe::family::sdl_env("UPDATE_STAGE");  // checks: MW3_UPDATE_STAGE
   };
   on.staged = [this](bool ok, const std::string& words) {
@@ -341,7 +341,7 @@ void App::start_catalog_fetch(const char* why) {
   bool allow_file = false;
   if (catalog_.asking() || here_.write_dir.empty() || !catalog::may_fetch(check_run_, &allow_file)) return;
   catalog_.next_at(SDL_GetTicks() + catalog_every_ms());
-  std::printf("mw3: launcher: catalog: fetched again (%s)\n", why);
+  std::printf(REKIT_LOG "launcher: catalog: fetched again (%s)\n", why);
   catalog_.begin([check_run = check_run_, h = here_, allow_file] {
     if (const char* d = check_run ? sdlfe::family::sdl_env("CATALOG_FETCH_DELAY_MS") : nullptr) SDL_Delay(static_cast<Uint32>(std::atoi(d)));  // checks: a slow fetch
     return catalog::fetch(h, allow_file);
@@ -363,7 +363,7 @@ void App::take_catalog() {
   if (!catalog_.asking() && !catalog_.pending()) counts_start(true);  // the fetched catalog nothing newer: the one in use
   if (!catalog_.pending()) return;
   if (const char* w = catalog_waits_for()) {
-    if (catalog_.waits(w)) std::printf("mw3: launcher: catalog: a newer one waits: %s\n", w);
+    if (catalog_.waits(w)) std::printf(REKIT_LOG "launcher: catalog: a newer one waits: %s\n", w);
     return;
   }
   catalog_.used();
@@ -390,20 +390,20 @@ void App::use_pages(PagesFrom from) {
   const std::string dir = catalog::pages_dir(o_.write_dir), name = sdlfe::family::get().pages;
   const bool own_only = o_.own_pages || dir.empty() || name.empty();
   pages_ = std::make_unique<rekit::pages::Keeper>(rekit::pages::Keeper::Setup{dir, name, own_version(), from.interface_no, from.own, std::move(from.keys), own_only});
-  if (o_.own_pages) std::printf("mw3: launcher: pages: those it came with, for this start (--own-pages)\n");
+  if (o_.own_pages) std::printf(REKIT_LOG "launcher: pages: those it came with, for this start (--own-pages)\n");
   if (!own_only && ((!o_.hidden && o_.shot.empty()) || sdlfe::family::sdl_env("PAGES_FETCH")))  // checks: MW3_PAGES_FETCH
     fetch_ = std::make_unique<rekit::pages::Fetch>(pages_.get(), settings::on(settings::kAutoUpdateLauncher), std::move(from.get));
 }
 
 void App::pages_up(size_t n) {
   pages_->up(n);
-  std::printf("mw3: launcher: %s\n", pages_said().c_str());
+  std::printf(REKIT_LOG "launcher: %s\n", pages_said().c_str());
   changed();
 }
 
 void App::pages_passed(size_t n, const std::string& code, const std::string& words) {
   pages_->passed(n, code, words);
-  std::printf("mw3: launcher: its pages %zu didn't come up, the next are tried (%s: %s)\n", n + 1, code.c_str(), words.c_str());
+  std::printf(REKIT_LOG "launcher: its pages %zu didn't come up, the next are tried (%s: %s)\n", n + 1, code.c_str(), words.c_str());
   changed();
 }
 
@@ -422,7 +422,7 @@ void App::take_pages() {
   auto ended = fetch_->tick(SDL_GetTicks());
   if (!ended && pages_asked_ && !fetch_->asking()) ended.emplace();  // stopped: the data folder moves, or they were taken back
   if (!ended) return;
-  for (const std::string& l : ended->lines) std::printf("mw3: launcher: %s\n", l.c_str());
+  for (const std::string& l : ended->lines) std::printf(REKIT_LOG "launcher: %s\n", l.c_str());
   if (std::exchange(pages_asked_, false)) {
     status_ = ended->came ? "The launcher's new screens are here. You see them the next time it starts." : "The launcher's new screens couldn't be downloaded. Try again later.";
     status_good_ = ended->came;
@@ -461,7 +461,7 @@ void App::offline_words() {
   for (int i = 0; i < upgrades::update::game_count(); ++i) installed = installed || !game_bin(i).empty();
   const std::string was = empty_words_;
   empty_words_ = checks_.offline() && !installed ? kOffline : "";
-  if (empty_words_ != was && !empty_words_.empty()) std::printf("mw3: launcher: %s\n", kOffline);
+  if (empty_words_ != was && !empty_words_.empty()) std::printf(REKIT_LOG "launcher: %s\n", kOffline);
   if (checks_.offline() && !installed && status_.rfind("Couldn't check", 0) == 0) status_.clear();  // said once, in the middle
   static const char* const kLine = "Can't connect to the internet. Check your connection or firewall, then press CHECK FOR UPDATES to try again.";
   if (!empty_words_.empty() && !shown_games().empty()) status_ = kLine, status_good_ = false;  // the list has a coming game: no middle
@@ -505,7 +505,7 @@ void App::auto_update_games() {
       } else {
         auto_tried_[i] = true;
       }
-      std::printf("mw3: launcher: games: %s: not updated in the background: %s\n", game_info(game_at(i)).key, by_hand->log.c_str());
+      std::printf(REKIT_LOG "launcher: games: %s: not updated in the background: %s\n", game_info(game_at(i)).key, by_hand->log.c_str());
       continue;
     }
     if (checks_[i].kind != GameCheck::kNewer || games_[i].source != kOwnCopy || !games_[i].has_own || checking(i)) continue;
@@ -514,7 +514,7 @@ void App::auto_update_games() {
     const core::Started s = installs_.update_by_itself(i);
     if (s.job) return;
     if (s.refused && s.refused->code == "busy_elsewhere") {  // its turn again later
-      std::printf("mw3: launcher: games: %s: not updated in the background yet: %s\n", game_info(g).key, s.refused->words.c_str());
+      std::printf(REKIT_LOG "launcher: games: %s: not updated in the background yet: %s\n", game_info(g).key, s.refused->words.c_str());
       return auto_tried_[i] = false, void(auto_at_ = SDL_GetTicks() + 30000);
     }
   }
@@ -588,7 +588,7 @@ void App::find_mw1() {
   mw1_remake_ = has(kMw1At);
   if (!mw1_remake_) return;
   mw1_exe_ = game_bin(kMw1At);
-  std::printf("mw3: launcher: MechWarrior 1 at %s\n", mw1_exe_.c_str());
+  std::printf(REKIT_LOG "launcher: MechWarrior 1 at %s\n", mw1_exe_.c_str());
 }
 
 void App::mw1_follow() { mw1_game_ = mw1_served() ? (kit_set_up(kMw1At) ? games_[kMw1At].status.where : std::string()) : o_.cfg_mw1_game; }
@@ -608,22 +608,22 @@ void App::find_pm() {
   if (!status_for(kPmAt) || (!ready && !o_.cfg_pm_install.empty())) return find_pm_older();
   pm_found_.clear();
   if (!ready) {
-    std::printf("mw3: launcher: no Pirate's Moon install found\n");
+    std::printf(REKIT_LOG "launcher: no Pirate's Moon install found\n");
     return;
   }
   if (s.note == "found by the search, not set up yet") {
     pm_found_ = s.where;
-    std::printf("mw3: launcher: Pirate's Moon found at %s: offered, not taken\n", s.where.c_str());
+    std::printf(REKIT_LOG "launcher: Pirate's Moon found at %s: offered, not taken\n", s.where.c_str());
     return;
   }
   pm_dir_ = s.where;
   std::error_code ec;
   if (o_.cfg_pm_install.empty() || !fs::equivalent(o_.cfg_pm_install, s.where, ec)) {
     if (!o_.cfg_pm_install.empty())
-      std::printf("mw3: launcher: Pirate's Moon in our folder %s, not %s: ours in use\n", s.where.c_str(), o_.cfg_pm_install.c_str());
+      std::printf(REKIT_LOG "launcher: Pirate's Moon in our folder %s, not %s: ours in use\n", s.where.c_str(), o_.cfg_pm_install.c_str());
     keep("pm_install", s.where);
   }
-  std::printf("mw3: launcher: Pirate's Moon at %s: ready\n", pm_dir_.c_str());
+  std::printf(REKIT_LOG "launcher: Pirate's Moon at %s: ready\n", pm_dir_.c_str());
 }
 
 // b6, the launcher alone: an older Pirate's Moon (no "setup": 1), or a served one that names none while mw3.cfg's
@@ -638,17 +638,17 @@ void App::find_pm_older() {
   if (dir.empty() && !own::any_case(ours, "Mech3.exe").empty()) {
     dir = ours;
     if (!o_.cfg_pm_install.empty() && !fs::equivalent(o_.cfg_pm_install, ours, ec))
-      std::printf("mw3: launcher: Pirate's Moon in our folder %s, not %s: ours in use\n", ours.c_str(), o_.cfg_pm_install.c_str());
+      std::printf(REKIT_LOG "launcher: Pirate's Moon in our folder %s, not %s: ours in use\n", ours.c_str(), o_.cfg_pm_install.c_str());
     if (o_.cfg_pm_install.empty() || !fs::equivalent(o_.cfg_pm_install, ours, ec))
       keep("pm_install", ours);
   }
   if (dir.empty() && !o_.cfg_pm_install.empty() && fs::is_directory(o_.cfg_pm_install, ec)) dir = o_.cfg_pm_install;
   if (dir.empty()) {
-    std::printf("mw3: launcher: no Pirate's Moon install found\n");
+    std::printf(REKIT_LOG "launcher: no Pirate's Moon install found\n");
     return;
   }
   pm_dir_ = dir;
-  std::printf("mw3: launcher: Pirate's Moon at %s (not checked here)\n", pm_dir_.c_str());
+  std::printf(REKIT_LOG "launcher: Pirate's Moon at %s (not checked here)\n", pm_dir_.c_str());
 }
 
 std::string App::output_file(int i, const char* end) const {
@@ -661,7 +661,7 @@ void App::told(const std::optional<core::Refused>& no) {
   if (!no) return;
   refusal_ = no->code;
   if (no->code == "too_old") return older_game(own_files_game());  // b6: only a game that serves its setup
-  if (!no->words.empty()) status_ = no->words, status_good_ = no->good, std::printf("mw3: launcher: %s\n", status_.c_str());
+  if (!no->words.empty()) status_ = no->words, status_good_ = no->good, std::printf(REKIT_LOG "launcher: %s\n", status_.c_str());
   changed();
 }
 
@@ -743,7 +743,7 @@ void App::picked(int what, const std::string& path) {
     const int game = where ? where->game : files_game();
     if (game < 0) return changed();
     const std::string dir = fs::path(sdlfe::games::game_folder_in(path, upgrades::update::game_at(game))).make_preferred().string();
-    std::printf("mw3: launcher: %s goes into %s\n", upgrades::update::game_info(upgrades::update::game_at(game)).name, dir.c_str());
+    std::printf(REKIT_LOG "launcher: %s goes into %s\n", upgrades::update::game_info(upgrades::update::game_at(game)).name, dir.c_str());
     if (where) where->folder = dir;
     else if (auto* files = std::get_if<core::UseFiles>(&asked_)) finder_.set_folder(dir), files_into_changed(files);
     status_.clear(), folder_changed();
@@ -763,7 +763,7 @@ void App::log_update_notes(const upgrades::update::Verdict& v) {
   std::vector<Notes> show = notes_to_show(v.notes, REKIT_LAUNCHER_VERSION, v.release.tag);
   if (show.empty()) show.push_back({v.release.tag, v.release.notes});
   const auto say = [this](const std::string& line) {
-    for (const std::string& w : wrapped(line)) std::printf("mw3: launcher: update notes: %s\n", w.c_str());
+    for (const std::string& w : wrapped(line)) std::printf(REKIT_LOG "launcher: update notes: %s\n", w.c_str());
   };
   for (const Notes& n : show) {
     if (show.size() > 1) say("VERSION " + plain_version(n.tag));
@@ -775,7 +775,7 @@ void App::log_update_notes(const upgrades::update::Verdict& v) {
 // to install. TRY AGAIN checks again (the packages installed meanwhile), BACK to the main screen.
 void App::show_vulkan(const std::string& game) {
   const std::string help = vulkan_help(vulkan_, game);
-  std::printf("mw3: launcher: %s\n", help.c_str());
+  std::printf(REKIT_LOG "launcher: %s\n", help.c_str());
   ask(core::Graphics{game, help}), changed();
 }
 
@@ -797,18 +797,18 @@ bool App::quit_loses_work() const {
 bool App::goes_on_by_itself() const { return work() && work()->by_itself; }
 
 void App::ask_quit(const char* how) {
-  if (quit_box_) return void(std::printf("mw3: launcher: quit: %s: asked already\n", how));
+  if (quit_box_) return void(std::printf(REKIT_LOG "launcher: quit: %s: asked already\n", how));
   if (!quit_loses_work()) return void(done_ = true);
   end_wait(0);
   quit_opens(), quit_box_ = true;
-  std::printf("mw3: launcher: quit: %s: asked: %s\n", how, quit_words().c_str());
+  std::printf(REKIT_LOG "launcher: quit: %s: asked: %s\n", how, quit_words().c_str());
   changed();
   quit_asked();
 }
 
 void App::close_quit_box(const char* why) {
   quit_box_ = false;
-  std::printf("mw3: launcher: quit: %s\n", why);
+  std::printf(REKIT_LOG "launcher: quit: %s\n", why);
   changed();
 }
 
@@ -885,7 +885,7 @@ core::ControllersEvents App::controllers_events() {
     return core::ControllersGame{g.key, g.name, game_bin(i), ctl_offered(i), running(i)};
   };
   on.opened = [this](int i, const rekit::Toml& settings) {
-    std::printf("mw3: launcher: controls: %s, %zu entries, file %s\n", upgrades::update::game_info(upgrades::update::game_at(i)).key, controllers_.entries(), controllers_.file().c_str());
+    std::printf(REKIT_LOG "launcher: controls: %s, %zu entries, file %s\n", upgrades::update::game_info(upgrades::update::game_at(i)).key, controllers_.entries(), controllers_.file().c_str());
     controls_opened(settings);
   };
   on.not_opened = [this](int, const core::Refused& r) { status_ = r.words, status_good_ = r.good, refusal_ = r.code, changed(); };
@@ -914,7 +914,7 @@ void App::dropped(const std::string& path) {
   else if (asked<core::NoMusic>()) what = kAddDisc;
   else if (screen_ == kGamePage && !page_confirm_)  // LOCATE's, while it is offered: a release's file is installed (BT-176)
     what = work() || running(page_game_) || games_[page_game_].source == kBeside ? kGameLink : kGameLocate;
-  std::printf("mw3: launcher: dropped: %s%s\n", path.c_str(), what ? "" : " (nothing asked for here)");
+  std::printf(REKIT_LOG "launcher: dropped: %s%s\n", path.c_str(), what ? "" : " (nothing asked for here)");
   if (what) picked(what, path);
 }
 
@@ -1003,7 +1003,7 @@ void App::activate(int id) {
       // It ended as this was pressed: never thrown away; the box goes once the game has answered.
       if (work() && work()->done && !jobs_.finish()) return;
       if (!quit_loses_work()) return close_quit_box("the work had ended");
-      std::printf("mw3: launcher: quit: %s\n", quit_by_itself_ ? "QUIT" : "QUIT AND STOP");
+      std::printf(REKIT_LOG "launcher: quit: %s\n", quit_by_itself_ ? "QUIT" : "QUIT AND STOP");
       done_ = true;
       break;
     case kData:
@@ -1018,7 +1018,7 @@ void App::activate(int id) {
     case kRemoveOld: told(data_move_.remove_old()); break;
     case kVulkanAgain:
       vulkan_ = vulkan_check();
-      std::printf("mw3: launcher: Vulkan checked again: %s\n", vulkan_ == Vulkan::kOk ? "found" : "still missing");
+      std::printf(REKIT_LOG "launcher: Vulkan checked again: %s\n", vulkan_ == Vulkan::kOk ? "found" : "still missing");
       if (const auto* g = asked<core::Graphics>()) {
         const std::string game = g->game;
         if (vulkan_ != Vulkan::kOk) return show_vulkan(game);
@@ -1177,7 +1177,7 @@ void App::activate(int id) {
         std::string error;
         if (!sdlfe::games::claim_game_folder(where.folder, upgrades::update::game_at(i), &error)) {
           status_ = (where.what == core::Where::kFiles ? "Nothing was downloaded: " : "Nothing was installed: ") + error + ".", status_good_ = false, refusal_ = "no_write";
-          std::printf("mw3: launcher: %s\n", status_.c_str());
+          std::printf(REKIT_LOG "launcher: %s\n", status_.c_str());
           changed();
           break;
         }
@@ -1185,7 +1185,7 @@ void App::activate(int id) {
       if (where.what == core::Where::kFiles) {  // a files row's DOWNLOAD: kept for its next one and the card's own fetch, then fetched
         const std::string key = std::string("files_") + upgrades::update::game_info(upgrades::update::game_at(i)).key;
         games_.set_files_place(i, where.folder == game_root(i) ? std::string() : where.folder), keep(key, games_[i].files_place);
-        std::printf("mw3: launcher: games: %s's game files go into %s\n", upgrades::update::game_info(upgrades::update::game_at(i)).key,
+        std::printf(REKIT_LOG "launcher: games: %s's game files go into %s\n", upgrades::update::game_info(upgrades::update::game_at(i)).key,
                     (fs::path(where.folder) / "install").make_preferred().string().c_str());
         return fetch_files(i);
       }

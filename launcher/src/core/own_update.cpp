@@ -71,11 +71,11 @@ void OwnUpdate::stop() {
 void OwnUpdate::answered(const Verdict& v, bool asked) {
   failed_ = v.kind == Verdict::kFailed;
   too_old_ = work_.too_old(v, asked);
-  if (!too_old_.empty()) std::printf("mw3: launcher: update: %s\n", too_old_.c_str());
-  std::printf("mw3: launcher: update%s: %s\n", asked ? "" : " check at the start", v.words.c_str());  // at the start a failure is in the log only
+  if (!too_old_.empty()) std::printf(REKIT_LOG "launcher: update: %s\n", too_old_.c_str());
+  std::printf(REKIT_LOG "launcher: update%s: %s\n", asked ? "" : " check at the start", v.words.c_str());  // at the start a failure is in the log only
   if (v.kind != Verdict::kNewer) return;
   newer_ = std::make_shared<const Verdict>(v);
-  std::printf("mw3: launcher: UPDATE AVAILABLE %s (in UPDATE ALL, bottom left)\n", u::plain_version(v.release.tag).c_str());
+  std::printf(REKIT_LOG "launcher: UPDATE AVAILABLE %s (in UPDATE ALL, bottom left)\n", u::plain_version(v.release.tag).c_str());
   stage();
 }
 
@@ -84,7 +84,7 @@ void OwnUpdate::stage() {
   if (stage_ != kNone || !on_.may_stage()) return;
   LockGot got;
   if (Locks* l = jobs_->locks()) got = l->own_update();
-  if (got.refused) return void(std::printf("mw3: launcher: update: another launcher is at it: not downloaded here\n"));
+  if (got.refused) return void(std::printf(REKIT_LOG "launcher: update: another launcher is at it: not downloaded here\n"));
   stage_ = kComing;
   Job& job = jobs_->begin(Job::kUpdateStage, -1, Job::kOwnDownload);
   job.locks.push_back(std::move(got.hold));
@@ -96,7 +96,7 @@ void OwnUpdate::stage() {
   job.start("The launcher's update", [r = newer_->release, stage = work_.stage, dir = work_.folder(), staged, w = &job](const own::ProgressFn&) {
     own::Result out;
     *staged = stage(dir, r, [w] { return !w->cancel; }, &out.summary);
-    std::printf("mw3: launcher: update: %s\n", out.summary.c_str());
+    std::printf(REKIT_LOG "launcher: update: %s\n", out.summary.c_str());
     return out.ok = *staged, out;
   });
 }
@@ -105,7 +105,7 @@ const char* OwnUpdate::status() const { return stage_ == kComing ? "downloading"
 
 bool OwnUpdate::taken_back() {
   if (!newer_ || !work_.taken_back(newer_->release)) return false;
-  std::printf("mw3: launcher: update: %s was taken back\n", newer_->release.tag.c_str());
+  std::printf(REKIT_LOG "launcher: update: %s was taken back\n", newer_->release.tag.c_str());
   newer_.reset();
   if (stage_ != kComing) stage_ = kNone;  // one still coming stops by itself (stage)
   return true;
@@ -125,7 +125,7 @@ std::optional<Refused> OwnUpdate::install() {
   auto next = std::make_shared<std::string>();
   auto github = std::make_shared<bool>(false);
   job.end = [this, release, next, github](const Job::Ended& e) {
-    std::printf("mw3: launcher: update: %s\n", e.r.summary.c_str());
+    std::printf(REKIT_LOG "launcher: update: %s\n", e.r.summary.c_str());
     if (e.r.ok) work_.note(release, *github);  // before the new one starts: it counts itself, never this one
     if (e.closing) return;
     on_.ended(e.r);
@@ -144,7 +144,7 @@ std::optional<Refused> OwnUpdate::install() {
     r.ok = d.ok, r.cancelled = d.cancelled, r.summary = d.words;
     if (!d.ok) return r;
     *github = d.github;
-    std::printf("mw3: launcher: update: %s\n", d.words.c_str());
+    std::printf(REKIT_LOG "launcher: update: %s\n", d.words.c_str());
     f(own::Progress{"Installing", 0.95, ""});
     const OwnUpdateWork::In in = work.install(dir, d.path);
     r.ok = in.ok, r.summary = in.words;

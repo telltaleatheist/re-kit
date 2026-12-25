@@ -24,7 +24,7 @@ void App::run_mw1_remake() {
 // went in b5. Its update is the way on: UPDATE when one is known, else said (CHECK FOR UPDATES finds it).
 void App::mw1_too_old() {
   using GC = upgrades::update::GameCheck;
-  std::printf("mw3: launcher: MechWarrior 1 Remake %s cannot be given its MechWarrior (1989): %s\n",
+  std::printf(REKIT_LOG "launcher: MechWarrior 1 Remake %s cannot be given its MechWarrior (1989): %s\n",
               mw1_program_.empty() ? "(unknown)" : mw1_program_.c_str(), checks_[kMw1At].kind == GC::kNewer ? "its update offered" : "said");
   if (checks_[kMw1At].kind == GC::kNewer && !work()) return install_game(kMw1At);
   status_ = "This MechWarrior 1 Remake is older than the launcher: update it to set up your MechWarrior (1989).";
@@ -39,7 +39,7 @@ void App::older_game(int i, int play) {
   if (!games_[i].known) return not_answered(i, play);  // its status unknown: not older (mech1-remake-re #2)
   using GC = upgrades::update::GameCheck;
   const std::string name = upgrades::update::game_info(upgrades::update::game_at(i)).name;
-  std::printf("mw3: launcher: %s does not set up its game files here: %s\n", name.c_str(),
+  std::printf(REKIT_LOG "launcher: %s does not set up its game files here: %s\n", name.c_str(),
               checks_[i].kind == GC::kNewer ? "its update offered" : "said");
   if (checks_[i].kind == GC::kNewer && !work()) return install_game(i);
   status_ = "This " + name + " is older than the launcher: update it to set up its game files.";
@@ -120,8 +120,8 @@ core::Programs App::run_programs() {
       // program's instead (core::Runs), which stays for an AppImage.
       // FIX (bug), 2026-11-28: unset, not "", when it does not watch: the games test the name alone (getenv non-null), and
       // "" reached them as set, so a game run from its own folder crashed with no box from either program.
-      if (ask.in_our_mount) SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "MW3_LAUNCHER_WATCHES", "1", true);
-      else SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(), "MW3_LAUNCHER_WATCHES");
+      if (ask.in_our_mount) SDL_SetEnvironmentVariable(SDL_GetEnvironment(), sdlfe::family::var("LAUNCHER_WATCHES").c_str(), "1", true);
+      else SDL_UnsetEnvironmentVariable(SDL_GetEnvironment(), sdlfe::family::var("LAUNCHER_WATCHES").c_str());
     }
     SDL_Process* started = nullptr;
     {
@@ -156,7 +156,7 @@ core::RunEvents App::run_events() {
     // The box only for a player, never a hidden run's (pointer_hands_off.h). Said in the log always once we wait to end.
     const bool box = !o_.hidden && !platform::pointer_hands_off();
     if (leaving) std::printf("%s: %s\n", sdlfe::family::get().program.c_str(), text.c_str());
-    else if (box) std::printf("mw3: launcher: %s%s\n", a.name.c_str(), signal.c_str());
+    else if (box) std::printf(REKIT_LOG "launcher: %s%s\n", a.name.c_str(), signal.c_str());
     if (box) crash_box(a.name, text);
   };
   on.ended = [this](const core::RunEnd& e) { game_ended(e); };
@@ -167,7 +167,7 @@ core::RunEvents App::run_events() {
 // found or picked, then played), or why on the status line when it describes none; never started as if ready.
 void App::kit_unreadable(int i) {
   const std::string name = asked_name(i), why = games_[i].why;
-  std::printf("mw3: launcher: games: %s: its status could not be read again (%s): its setup offered, not started\n",
+  std::printf(REKIT_LOG "launcher: games: %s: its status could not be read again (%s): its setup offered, not started\n",
               upgrades::update::game_info(upgrades::update::game_at(i)).key, why.c_str());
   if (!by_name_) open_kit_files(i, true);
   if (screen_ == kSetupScreen) return;
@@ -200,8 +200,8 @@ void App::start_pm() {
   if (play_waits(kPmAt, kPm)) return;
   own::Result r;
   const std::vector<std::string> notes = pm_notes(&r);
-  std::printf("mw3: launcher: %s\n", r.summary.c_str());
-  for (const std::string& w : notes) std::printf("mw3: launcher: note: %s\n", w.c_str());
+  std::printf(REKIT_LOG "launcher: %s\n", r.summary.c_str());
+  for (const std::string& w : notes) std::printf(REKIT_LOG "launcher: note: %s\n", w.c_str());
   if (!r.ok) {
     status_ = r.summary, status_good_ = false;
     screen_ = kMain, changed();
@@ -225,7 +225,7 @@ bool App::notes_once(const std::vector<std::string>& notes, std::string* crc_kep
   *crc_kept = crc;
   keep(key, crc);
   notes_ = notes;
-  std::printf("mw3: launcher: %s's notes shown\n", pm_after_notes_ ? "Pirate's Moon" : "MechWarrior 3");
+  std::printf(REKIT_LOG "launcher: %s's notes shown\n", pm_after_notes_ ? "Pirate's Moon" : "MechWarrior 3");
   play_after_notes_ = true, status_.clear();
   screen_ = kNotes, changed();
   check_notes_ok();
@@ -240,8 +240,8 @@ bool App::mw3_ready() {
   if (status_for(kMw3At, install_.dir)) {  // b2: its status's start check (notes_once of its notes); what stops it, mw3's
     const rekit::Status& s = games_[kMw3At].status;
     const std::vector<std::string> warnings(s.notes.begin(), s.notes.begin() + s.notes_once);
-    std::printf("mw3: launcher: %s\n", own::start_found_words(install_.dir, false).c_str());
-    for (const std::string& w : warnings) std::printf("mw3: launcher: note: %s\n", w.c_str());
+    std::printf(REKIT_LOG "launcher: %s\n", own::start_found_words(install_.dir, false).c_str());
+    for (const std::string& w : warnings) std::printf(REKIT_LOG "launcher: note: %s\n", w.c_str());
     files_pm_ = pm_after_notes_ = false;
     return !notes_once(warnings, &o_.cfg_mw3_notes, "mw3_notes");
   }
@@ -333,12 +333,12 @@ void App::game_ended(const core::RunEnd& e) {
   const auto rest = [this, i, kit, early = e.at_start, at, line = status_, name, secs = e.seconds] {
     const bool offer = kit ? kit_serves(i) : can_open_files(i) && status_for(i);
     if (early && offer && screen_ == at && (at == kMain || at == kGamePage) && !work() && !wait_.on() && !quit_box_ && !box_open()) {
-      std::printf("mw3: launcher: %s failed %.1f s after its start: its game files offered\n", name.c_str(), secs);
+      std::printf(REKIT_LOG "launcher: %s failed %.1f s after its start: its game files offered\n", name.c_str(), secs);
       if (kit) open_kit_files(i, true);  // its setup's own screen, PLAY again from there (its describe failing: said in the log)
       else open_files(i);
       status_ = line, status_good_ = false;
     }
-    if (early) std::printf("mw3: launcher: status line: %s\n", line.c_str());
+    if (early) std::printf(REKIT_LOG "launcher: status line: %s\n", line.c_str());
     if (o_.quit_after_game && !runs_.any()) done_ = true;
   };
   if (kit) then_[i] = rest;
@@ -358,18 +358,18 @@ void App::notes_refresh() {
   const rekit::Status& s = games_[kMw3At].status;
   lacks_music_ = std::find(s.lacks.begin(), s.lacks.end(), "music") != s.lacks.end();
   lacks_movies_ = std::find(s.lacks.begin(), s.lacks.end(), "movies") != s.lacks.end();
-  if (!s.lacks.empty()) std::printf("mw3: launcher: games: mw3: lacks %s\n", own_join(s.lacks).c_str());
+  if (!s.lacks.empty()) std::printf(REKIT_LOG "launcher: games: mw3: lacks %s\n", own_join(s.lacks).c_str());
   const std::string md = media();
   const std::string dir = (md.empty() ? fs::path("music") : fs::path(md) / "music").make_preferred().string();
   const size_t once = static_cast<size_t>(s.notes_once);
   mw3_check_notes_.assign(s.notes.begin(), s.notes.begin() + static_cast<std::ptrdiff_t>(once));
   for (size_t k = once; k < s.notes.size(); ++k) {
     std::string n = s.notes[k];
-    std::printf("mw3: launcher: note: %s\n", n.c_str());
+    std::printf(REKIT_LOG "launcher: note: %s\n", n.c_str());
     if (const size_t at = n.find(dir); at != std::string::npos) n.replace(at, dir.size(), fitted(dir, 14, 440));
     notes_.push_back(n);
   }
-  for (const std::string& n : mw3_check_notes_) std::printf("mw3: launcher: note: %s\n", n.c_str()), notes_.push_back(n);
+  for (const std::string& n : mw3_check_notes_) std::printf(REKIT_LOG "launcher: note: %s\n", n.c_str()), notes_.push_back(n);
 }
 
 void App::notes_refresh_older() { mw3_check_notes_.clear(); }  // b6: an older program has no notes here

@@ -48,7 +48,7 @@ Only only_launcher(core::Locks* locks, const Came& what) {
   bool asked = false;
   for (const Uint64 since = SDL_GetTicks();;) {
     if (locks->only_window(asked ? 100 : 0)) {
-      if (asked) fs::remove(ask, ec), std::printf("mw3: launcher: the one before it has ended: %.1f s waited\n", static_cast<double>(SDL_GetTicks() - since) / 1000);
+      if (asked) fs::remove(ask, ec), std::printf(REKIT_LOG "launcher: the one before it has ended: %.1f s waited\n", static_cast<double>(SDL_GetTicks() - since) / 1000);
       return say(folder, "open"), Only::kFirst;
     }
     if (!asked) {
@@ -61,7 +61,7 @@ Only only_launcher(core::Locks* locks, const Came& what) {
         f << "end\n";
       }
       fs::rename(half, ask, ec);
-      if (ec) return std::printf("mw3: launcher: the other launcher can't be asked: %s\n", ec.message().c_str()), Only::kNoAnswer;
+      if (ec) return std::printf(REKIT_LOG "launcher: the other launcher can't be asked: %s\n", ec.message().c_str()), Only::kNoAnswer;
       asked = true;
     } else if (!fs::exists(ask, ec) && !ec) {
       return Only::kHanded;

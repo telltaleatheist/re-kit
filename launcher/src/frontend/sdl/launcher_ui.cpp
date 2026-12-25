@@ -82,7 +82,7 @@ struct System : Rml::SystemInterface {
   double GetElapsedTime() override { return static_cast<double>(SDL_GetTicksNS() - start) / 1e9; }
   void JoinPath(Rml::String& out, const Rml::String&, const Rml::String& path) override { out = path; }
   bool LogMessage(Rml::Log::Type type, const Rml::String& message) override {
-    if (type <= Rml::Log::LT_WARNING) std::fprintf(stderr, "mw3: launcher: ui: %s\n", message.c_str());
+    if (type <= Rml::Log::LT_WARNING) std::fprintf(stderr, REKIT_LOG "launcher: ui: %s\n", message.c_str());
     return true;
   }
 };
@@ -165,10 +165,10 @@ struct Renderer : Rml::RenderInterface {
   Rml::TextureHandle LoadTexture(Rml::Vector2i& size, const Rml::String& source) override {
     const size_t q = source.find('?');
     static const bool said = sdlfe::family::sdl_env("LAUNCHER_PICTURES") != nullptr;  // the checks: every picture asked for
-    if (said) std::printf("mw3: launcher: picture asked: %s\n", source.substr(0, q).c_str());
+    if (said) std::printf(REKIT_LOG "launcher: picture asked: %s\n", source.substr(0, q).c_str());
     SDL_Surface* s = picture(dir, source.substr(0, q));
     if (!s && !art.empty()) s = picture(art, source.substr(0, q));
-    if (!s) return std::printf("mw3: launcher: picture %s not found\n", source.substr(0, q).c_str()), Rml::TextureHandle{};
+    if (!s) return std::printf(REKIT_LOG "launcher: picture %s not found\n", source.substr(0, q).c_str()), Rml::TextureHandle{};
     uint8_t* row = static_cast<uint8_t*>(s->pixels);
     for (int y = 0; y < s->h && !straight; ++y, row += s->pitch)
       for (int x = 0; x < s->w; ++x) {

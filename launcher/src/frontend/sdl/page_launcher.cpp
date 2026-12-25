@@ -185,15 +185,15 @@ class PageLauncher : public App, private FileAsk, private SetupPads {
 rekit::window::Handlers PageLauncher::handlers() {
   rekit::window::Handlers h;
   h.action = [this](const rekit::window::Action& a, const rekit::window::Answer& answer) {
-    std::printf("mw3: launcher: page: %s %s\n", a.name.c_str(), a.name == "store_set" ? "" : a.input.substr(0, 200).c_str());
+    std::printf(REKIT_LOG "launcher: page: %s %s\n", a.name.c_str(), a.name == "store_set" ? "" : a.input.substr(0, 200).c_str());
     act(a.name, a.input, [answer](const std::string& said) { answer.give(said); });
     tell();  // before its answer (window.h)
     return true;
   };
   h.answered = [this](const std::string& question, const std::string& choice) {
-    std::printf("mw3: launcher: page: %s: %s\n", question.c_str(), choice.c_str());
+    std::printf(REKIT_LOG "launcher: page: %s: %s\n", question.c_str(), choice.c_str());
     asked_json_.clear();  // its box is gone: the same one, still open, is put again
-    if (!answer(question, choice)) std::printf("mw3: launcher: page: %s: not open any more\n", question.c_str());
+    if (!answer(question, choice)) std::printf(REKIT_LOG "launcher: page: %s: not open any more\n", question.c_str());
     tell();
   };
   h.dropped = [this](const std::vector<std::string>& files) {
@@ -207,21 +207,21 @@ rekit::window::Handlers PageLauncher::handlers() {
   h.key = [this](const std::string& code, bool down) {
     if (!setting_up_keys()) return;
     const std::string name = key_name(code);
-    if (name.empty()) std::printf("mw3: launcher: controls: the key %s has no name\n", code.c_str());
+    if (name.empty()) std::printf(REKIT_LOG "launcher: controls: the key %s has no name\n", code.c_str());
     else controllers_.input({rekit::Input::kKeyboard, name}, down, SDL_GetTicks()), stale_ = true;
   };
   h.close = [this] { ask_quit("the window's close button"); };
   h.failed = [this](const std::string& code, const std::string& words) {
-    std::fprintf(stderr, "mw3: launcher: its window can't go on (%s: %s)\n", code.c_str(), words.c_str());
+    std::fprintf(stderr, REKIT_LOG "launcher: its window can't go on (%s: %s)\n", code.c_str(), words.c_str());
     failed_ = code, failed_words_ = words;
   };
   h.up = [this](size_t n) {
-    std::printf("mw3: launcher: its pages have come up (%zu) %.0f ms after the start\n", n + 1, since_start());
+    std::printf(REKIT_LOG "launcher: its pages have come up (%zu) %.0f ms after the start\n", n + 1, since_start());
     pages_up(n), crash_report_note(pages_said());
     if (portable_copy()) small_update::clear_other_chromium(fs::u8path(o_.program_dir), REKIT_WINDOW_CHROMIUM);  // this one's works
   };
   h.passed = [this](size_t n, const std::string& code, const std::string& words) { pages_passed(n, code, words), crash_report_note(pages_said()); };
-  h.log = [](const std::string& line) { std::printf("mw3: launcher: %s\n", line.c_str()); };
+  h.log = [](const std::string& line) { std::printf(REKIT_LOG "launcher: %s\n", line.c_str()); };
   h.test = [this](const std::string& reply) {
     if (check_) std::ofstream(std::string(check_) + "/said", std::ios::app | std::ios::binary) << reply << "\n";
   };
@@ -246,7 +246,7 @@ bool PageLauncher::open_window() {
   w.width = o_.win_w, w.height = o_.win_h;
   w.hidden = o_.hidden;
   w.drop_words = kDropWords;
-  std::printf("mw3: launcher: its screens are the web pages in %s\n", w.pages.front().at.c_str());
+  std::printf(REKIT_LOG "launcher: its screens are the web pages in %s\n", w.pages.front().at.c_str());
   told_.clear(), art_.clear(), asked_json_.clear(), rests_ = keys_ = false;  // a new window knows nothing
   if (!window_.open(w)) return false;  // Handlers.failed says why at the next tick
   tell();
@@ -275,7 +275,7 @@ void PageLauncher::put_question() {
   if (json == asked_json_) return;
   if (!asked_json_.empty()) window_.unask();
   asked_json_ = json;
-  if (q && !window_.ask(json)) std::fprintf(stderr, "mw3: launcher: the question %s can't be shown\n", q->id.c_str());
+  if (q && !window_.ask(json)) std::fprintf(stderr, REKIT_LOG "launcher: the question %s can't be shown\n", q->id.c_str());
 }
 
 // Each game's pictures under the state's names for them: the launcher's own, else the fetched catalog's.
@@ -310,7 +310,7 @@ void PageLauncher::events() {
   SDL_Event e;
   while (SDL_PollEvent(&e)) {
     if (e.type == SDL_EVENT_QUIT) {  // the Mac's Cmd+Q and Dock, or the computer's (sdl_quit.h)
-      if (system_quits_) done_ = true, std::printf("mw3: launcher: quit: told to by the system: not asked\n");
+      if (system_quits_) done_ = true, std::printf(REKIT_LOG "launcher: quit: told to by the system: not asked\n");
       else ask_quit("the app's Quit");
       continue;
     }
@@ -341,7 +341,7 @@ std::optional<state::Input> PageLauncher::input() const {
 }
 
 void PageLauncher::controls_opened(const rekit::Toml& settings) {
-  rekit::sdl::add_gamepad_mappings(settings, [](const std::string& l) { std::printf("mw3: launcher: %s\n", l.c_str()); });
+  rekit::sdl::add_gamepad_mappings(settings, [](const std::string& l) { std::printf(REKIT_LOG "launcher: %s\n", l.c_str()); });
   ctl_find_pads(controllers_, own_pads());
   App::controls_opened(settings);
 }
@@ -378,7 +378,7 @@ std::string PageLauncher::plain_box(const state::Question& q) {
   boxes_.erase(0, end + 1);
   std::string words;
   for (const std::string& l : q.lines) words += l + " ";
-  std::printf("mw3: launcher: box: %s: %s(%s)\n", q.title.c_str(), words.c_str(), pressed.c_str());
+  std::printf(REKIT_LOG "launcher: box: %s: %s(%s)\n", q.title.c_str(), words.c_str(), pressed.c_str());
   return pressed;
 }
 
@@ -395,7 +395,7 @@ std::string PageLauncher::update_plainly() {
   const std::string what = "Updating the " + family::get().launcher;
   SDL_Window* w = nullptr;
   SDL_Renderer* r = nullptr;
-  if (!o_.hidden && !SDL_CreateWindowAndRenderer(what.c_str(), 640, 110, 0, &w, &r)) std::fprintf(stderr, "mw3: launcher: no window for the update's progress: %s\n", SDL_GetError());
+  if (!o_.hidden && !SDL_CreateWindowAndRenderer(what.c_str(), 640, 110, 0, &w, &r)) std::fprintf(stderr, REKIT_LOG "launcher: no window for the update's progress: %s\n", SDL_GetError());
   while (!done_ && work()) {
     go_on();
     if (!r) continue;
@@ -421,7 +421,7 @@ std::string PageLauncher::own_program() const {
 
 bool PageLauncher::start_again() {
   const std::string program = own_program();
-  std::printf("mw3: launcher: it starts again\n");
+  std::printf(REKIT_LOG "launcher: it starts again\n");
   if (check_) std::ofstream(std::string(check_) + "/do", std::ios::trunc);  // the next one begins with none
   return start_detached(program, o_.game_args);  // its own folder and window
 }
@@ -436,7 +436,7 @@ void PageLauncher::without_window() {
     state::Question q = window_failed(code, family::get().launcher, failed_words_);
     if (!wrong.empty()) q.lines = {wrong};
     const std::string pressed = plain_box(q);
-    std::printf("mw3: launcher: its window can't go on (%s): %s\n", code.c_str(), pressed.c_str());
+    std::printf(REKIT_LOG "launcher: its window can't go on (%s): %s\n", code.c_str(), pressed.c_str());
     if (pressed == "update") {
       wrong = update_plainly();
     } else if (pressed == "again") {
@@ -458,16 +458,16 @@ void PageLauncher::others() {
   if (SDL_GetTicks() - came_at_ < static_cast<Uint64>(kComeMs) || o_.locks->folder().empty()) return;
   came_at_ = SDL_GetTicks();
   for (const Came& c : others_came(o_.locks->folder())) {
-    std::printf("mw3: launcher: started again: this one comes to the front\n");
+    std::printf(REKIT_LOG "launcher: started again: this one comes to the front\n");
     window_.front();
     for (const std::string& g : c.games) play_at_start(g);
   }
 }
 
 void PageLauncher::play_at_start(const std::string& key) {
-  std::printf("mw3: launcher: %s asked for on the command line\n", key.c_str());
+  std::printf(REKIT_LOG "launcher: %s asked for on the command line\n", key.c_str());
   act("play", "{\"game\": \"" + key + "\"}", [this, key](const std::string& answer) {
-    std::printf("mw3: launcher: %s asked for on the command line: %s\n", key.c_str(), answer.c_str());
+    std::printf(REKIT_LOG "launcher: %s asked for on the command line: %s\n", key.c_str(), answer.c_str());
     upgrades::update::detail::Json a;
     upgrades::update::detail::Reader(answer).value(&a);
     const auto* error = a.at("error");
@@ -479,7 +479,7 @@ void PageLauncher::play_at_start(const std::string& key) {
 void PageLauncher::follow() {
   const bool keys = setting_up_keys(), rests = runs_.any() && !runs_.any_starting();
   if (std::exchange(keys_, keys) != keys) window_.keys(keys);
-  if (std::exchange(rests_, rests) != rests) window_.rest(rests), std::printf("mw3: launcher: the page %s\n", rests ? "rests: a game runs" : "is wanted again");
+  if (std::exchange(rests_, rests) != rests) window_.rest(rests), std::printf(REKIT_LOG "launcher: the page %s\n", rests ? "rests: a game runs" : "is wanted again");
   pads_.listen(front_ && !asking_ && !runs_.any_starting() && !(screen_ == kControls && controllers_.capture() && !asking()));
   pads_.tick();
   if (screen_ == kControls && !asking()) controllers_.tick(SDL_GetTicks());
@@ -497,7 +497,7 @@ bool PageLauncher::let_to_front(SDL_Process* game) {
 }
 
 void PageLauncher::open(const std::string& target) {
-  std::printf("mw3: launcher: opens %s\n", target.c_str());
+  std::printf(REKIT_LOG "launcher: opens %s\n", target.c_str());
   if (o_.hidden) return;
   std::string url = target;
 #if !defined(_WIN32)
@@ -510,7 +510,7 @@ void PageLauncher::open(const std::string& target) {
     }
   }
 #endif
-  if (!SDL_OpenURL(url.c_str())) std::fprintf(stderr, "mw3: launcher: it can't be opened: %s\n", SDL_GetError());
+  if (!SDL_OpenURL(url.c_str())) std::fprintf(stderr, REKIT_LOG "launcher: it can't be opened: %s\n", SDL_GetError());
 }
 
 void PageLauncher::pick_file(int what, Picks kind) {
@@ -559,7 +559,7 @@ void PageLauncher::look_at_pick() {
     cancelled = pick_.cancelled, what = pick_.what, path = pick_.path;
   }
   asking_ = false, stale_ = true;
-  std::printf("mw3: launcher: the picker answered (%s) %.0f ms after it was asked for\n", cancelled ? "cancelled" : "a pick", static_cast<double>(SDL_GetTicksNS() - ask_at_) / 1e6);
+  std::printf(REKIT_LOG "launcher: the picker answered (%s) %.0f ms after it was asked for\n", cancelled ? "cancelled" : "a pick", static_cast<double>(SDL_GetTicksNS() - ask_at_) / 1e6);
   if (!cancelled) picked(what, path);
 }
 
@@ -595,7 +595,7 @@ void PageLauncher::check_pad(const std::string& line) {
 void PageLauncher::run() {
   begin();
   look(false);
-  std::printf("mw3: launcher: the statuses and the install search done %.0f ms after the start\n", since_start());
+  std::printf(REKIT_LOG "launcher: the statuses and the install search done %.0f ms after the start\n", since_start());
   const bool first_start = first_notes();
   if (install_.ok && !install_.elsewhere && first_start) screen_ = kNotes, mw3_notes_seen();  // a find elsewhere: after its copy
   if (vulkan_ != Vulkan::kOk) show_vulkan(kMw3Name);
@@ -607,7 +607,7 @@ void PageLauncher::run() {
   needs_follow();  // as found: only what moves from now on
   if (check_) std::ofstream(std::string(check_) + "/pid") << process() << "\n";
   open_window();
-  std::printf("mw3: launcher: its window asked for %.0f ms after the start\n", since_start());
+  std::printf(REKIT_LOG "launcher: its window asked for %.0f ms after the start\n", since_start());
   for (const auto& [wanted, at] : {std::pair{o_.play, kMw3At}, {o_.play_pm, kPmAt}, {o_.play_mw1, kMw1At}})
     if (wanted && at >= 0) play_at_start(family::known_games().at(static_cast<size_t>(at)).key);
   while (!done_) {

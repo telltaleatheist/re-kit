@@ -272,7 +272,8 @@ std::optional<state::Finder> App::fill_finder() {
   f.game = entry(i).key, f.words = words.find_words;
   f.pick_words = words.find_sub, f.searching = looks || finder_.asking() || (by_name_ && then_.count(i)), f.searched = finder_.game() == i && finder_.searched(), f.takes_folder = words.folders;
   f.can_search = !f.searching && !work();
-  f.copies_words = kCopiesWords, f.file_words = kCopiesFile, f.folder_words = kCopiesFolder, f.in_use = files_in_use(i);
+  if (own_path(i)) f.copies_words = kCopiesWords, f.file_words = kCopiesFile, f.folder_words = kCopiesFolder;  // the others' are in pick_words
+  f.in_use = files_in_use(i);
   f.keeps_data = own_path(i) && (i == kPmAt || !o_.write_dir_fixed);
   if (screen_ == kCopies)
     for (const Copy& c : finder_.copies())

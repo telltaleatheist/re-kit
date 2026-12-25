@@ -19,12 +19,12 @@ void Counts::update(const CountsTo& to, const Count& c) {
                     : to.counts.empty()                          ? "the catalog names no counts address"
                     : to.check_run && to.counts_stand_in.empty() ? "a check run"
                                                                  : nullptr;
-  if (why) return (void)std::printf("mw3: launcher: counts: %s %s %s to %s not sent (%s)\n", c.kind.c_str(), c.game.c_str(), c.from.c_str(), c.to.c_str(), why);
+  if (why) return (void)std::printf(REKIT_LOG "launcher: counts: %s %s %s to %s not sent (%s)\n", c.kind.c_str(), c.game.c_str(), c.from.c_str(), c.to.c_str(), why);
   const std::string& base = to.counts_stand_in.empty() ? to.counts : to.counts_stand_in;
   threads_.emplace_back([send = send_, url = rekit::count_url(base, c.kind, c.game, c.from, c.to, version_, c.via, c.src, family_)] {
     std::string error;
-    if (send(url, 3, &error)) std::printf("mw3: launcher: counts: sent %s\n", url.c_str());
-    else std::printf("mw3: launcher: counts: not sent (%s): %s\n", error.c_str(), url.c_str());
+    if (send(url, 3, &error)) std::printf(REKIT_LOG "launcher: counts: sent %s\n", url.c_str());
+    else std::printf(REKIT_LOG "launcher: counts: not sent (%s): %s\n", error.c_str(), url.c_str());
   });
 }
 
@@ -35,7 +35,7 @@ std::string Counts::report_base(const CountsTo& to, const char* what) const {
                     : to.report.empty()           ? "the catalog names no report address"
                     : to.check_run                ? "a check run"
                                                   : nullptr;
-  if (why) return std::printf("mw3: launcher: report: %s not sent (%s)\n", what, why), "";
+  if (why) return std::printf(REKIT_LOG "launcher: report: %s not sent (%s)\n", what, why), "";
   return to.report_stand_in.empty() ? to.report : to.report_stand_in;
 }
 
@@ -45,9 +45,9 @@ void Counts::send_report(const CountsTo& to, const std::string& url, const std::
     std::string error;
     if (send(url, 5, &error)) {
       report::mark_sent(dir, subject, today);
-      std::printf("mw3: launcher: report: sent %s\n", url.c_str());
+      std::printf(REKIT_LOG "launcher: report: sent %s\n", url.c_str());
     } else {
-      std::printf("mw3: launcher: report: not sent (%s): %s\n", error.c_str(), url.c_str());
+      std::printf(REKIT_LOG "launcher: report: not sent (%s): %s\n", error.c_str(), url.c_str());
     }
   });
 }
@@ -61,7 +61,7 @@ void Counts::start(const CountsTo& to, const std::vector<report::Game>& games, b
   if (base.empty()) return;
   const report::Date today = clock_.utc_today();
   const std::string url = report::start_url(base, family_, version_, report::flags_for(to.dir, "launcher", today), games, rekit::own_traffic());
-  if (url.empty()) return (void)std::printf("mw3: launcher: report: the start's not sent (this version, %s, is not a report value)\n", version_.c_str());
+  if (url.empty()) return (void)std::printf(REKIT_LOG "launcher: report: the start's not sent (this version, %s, is not a report value)\n", version_.c_str());
   send_report(to, url, "launcher", today);
 }
 
@@ -71,7 +71,7 @@ void Counts::play(const CountsTo& to, const report::Game& game) {
   if (base.empty()) return;
   const report::Date today = clock_.utc_today();
   const std::string url = report::play_url(base, family_, version_, report::flags_for(to.dir, subject, today), game, rekit::own_traffic());
-  if (url.empty()) return (void)std::printf("mw3: launcher: report: %s not sent (its key or version is not a report value)\n", what.c_str());
+  if (url.empty()) return (void)std::printf(REKIT_LOG "launcher: report: %s not sent (its key or version is not a report value)\n", what.c_str());
   send_report(to, url, subject, today);
 }
 

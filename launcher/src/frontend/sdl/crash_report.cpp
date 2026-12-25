@@ -164,7 +164,7 @@ void own_path() {
 void crash_report_install(const std::string& program, const std::string& log, bool box) {
   set_text(program, log);
   std::snprintf(g_title, sizeof g_title, "%s", sdlfe::family::get().box_title.c_str());
-  g_box = box && !std::getenv("MW3_LAUNCHER_WATCHES");
+  g_box = box && !sdlfe::family::env("LAUNCHER_WATCHES");
   g_test = sdlfe::family::env("CRASH_TEST") != nullptr;
   std::set_terminate(on_terminate);
 #if defined(_WIN32)
@@ -208,9 +208,9 @@ bool crash_box_main(int argc, char** argv) {
 }
 
 void fatal_box(const std::string& message, bool hidden) {
-  std::fprintf(stderr, "mw3: %s\n", message.c_str());
+  std::fprintf(stderr, REKIT_LOG "%s\n", message.c_str());
   if (!hidden && !SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, sdlfe::family::get().box_title.c_str(), message.c_str(), nullptr))
-    std::fprintf(stderr, "mw3: no message box either: %s\n", SDL_GetError());
+    std::fprintf(stderr, REKIT_LOG "no message box either: %s\n", SDL_GetError());
 }
 
 }  // namespace sdlfe

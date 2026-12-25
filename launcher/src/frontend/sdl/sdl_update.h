@@ -75,7 +75,7 @@ struct ReleaseList {
 std::vector<ReleaseList> release_lists(const char* env, const std::string& repo, int github_per_page);
 // The same for a given list of homes (release_lists passes the catalog in use's, active_homes).
 std::vector<ReleaseList> home_lists(const std::vector<upgrades::update::CatalogHome>& homes, const std::string& repo, int github_per_page);
-// Each list asked in turn (`seconds` each), its answer logged as "mw3: launcher: <log> at <url>: answered".
+// Each list asked in turn (`seconds` each), its answer logged as "launcher: <log> at <url>: answered".
 std::vector<upgrades::update::Answer> ask_lists(const std::vector<ReleaseList>& lists, int seconds, bool allow_file, const std::string& log);
 
 // The package's releases lists (both repos, both homes; MW3_UPDATE_API names others, file:// JSON in checks)

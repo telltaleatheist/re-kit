@@ -76,7 +76,7 @@ constexpr const char* kFileName = "launcher-settings.json";
 constexpr int kFormatVersion = 1;
 
 // The shipped file (`shipped_dir`'s, may be "") then the player's (`data_dir`'s, may be ""), each over the defaults
-// and clamped. Returns the log lines (each without the "mw3: launcher: " prefix): what was read, what was clamped or
+// and clamped. Returns the log lines (each without REKIT_LOG "launcher: "): what was read, what was clamped or
 // ignored. A missing file says nothing.
 std::vector<std::string> load(const std::string& shipped_dir, const std::string& data_dir);
 // One file's text over the values in use (load's step, and the checks'); `from` names it in the lines.

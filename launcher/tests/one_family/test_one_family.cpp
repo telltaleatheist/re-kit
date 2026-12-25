@@ -128,20 +128,18 @@ struct World {
 #endif
 };
 
-// BattleTech's words in `text`, each once: "" none. Its log lines still begin with "mw3: " (BT-178), and this checkout's
-// folders may be named anything.
+// `text` without the paths to this checkout, whose folders may be named anything: each path and the folders over it, as
+// the launcher cuts a long path in its middle.
+std::string without_ours(std::string text) {
+  for (const std::string& path : {std::string(REKIT_TEST_TMP_ROOT), std::string(ASSETS)})
+    for (std::string ours = path; ours.find_last_of("/\\") != std::string::npos && ours.find_last_of("/\\") > 2; ours.resize(ours.find_last_of("/\\")))
+      for (size_t at = text.find(ours); at != std::string::npos; at = text.find(ours, at)) text.replace(at, ours.size(), "@");
+  return text;
+}
+
+// BattleTech's words in `text`, each once: "" none.
 std::string foreign(std::string text) {
-  for (const std::string& ours : {std::string(REKIT_TEST_TMP_ROOT), std::string(ASSETS)})
-    for (size_t at = text.find(ours); at != std::string::npos; at = text.find(ours, at)) text.replace(at, ours.size(), "@");
-  std::string t, out;
-  size_t at = 0;
-  while (at < text.size()) {
-    size_t end = text.find('\n', at);
-    if (end == std::string::npos) end = text.size();
-    std::string line = text.substr(at, end - at);
-    if (line.rfind("mw3: ", 0) == 0) line.erase(0, 5);
-    t += line + "\n", at = end + 1;
-  }
+  std::string t = without_ours(std::move(text)), out;
   std::transform(t.begin(), t.end(), t.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
   for (const char* w : {"battletech", "microprose", "mechwarrior", "mech", "mw3", "mw1", "pirate", "inception", "revenge", "pilot", "remake"})
     if (has(t, w)) {
@@ -338,7 +336,7 @@ TEST(one_family_launcher_names_a_forgotten_key) {
   EXPECT(r.code == 1 && has(r.log, "the built-in family.json: window_title\n") && !has(r.log, "crashed"));
 }
 
-// Its name once in its update's title, and none of MechWarrior 3's words where the first launcher's were (BT-227): a file
+// Its name once with its update, and none of MechWarrior 3's words where the first launcher's were (BT-227): a file
 // that holds no game of its, its games folder's mark, and the temporary files its questions go through.
 TEST(one_family_launcher_says_its_own_name_once) {
   World w("name");
@@ -349,8 +347,8 @@ TEST(one_family_launcher_says_its_own_name_once) {
                                          << "{\"name\": \"SHA256SUMS\", \"size\": 10, \"browser_download_url\": \"file:///nowhere/s\"}]}]";
   const World::Ran r = w.start({{"ZEPHYR_UPDATE_API", "file://" + slashed(w.root / "release.json")}, {"ZEPHYR_CURL_ARGS_TO", (w.root / "curl").string()}},
                                {"--launcher-shot", (w.root / "shot.bmp").string(), "--launcher-screen", "update"});
-  const std::string asked = read(w.root / "curl");
-  const bool once = has(r.state, "\"ZEPHYR LAUNCHER 9.9.9\""), temp = has(asked, "Zephyr-answer-") && !has(asked, "mw3-");
+  const std::string asked = without_ours(read(w.root / "curl"));
+  const bool once = has(r.state, "\"name\": \"Zephyr launcher\"") && has(r.state, "\"update\": {\"version\": \"9.9.9\""), temp = has(asked, "Zephyr-answer-") && !has(asked, "mw3-");
   if (!once || !temp) std::printf("%s\n%s\n%s\n", r.log.c_str(), r.state.c_str(), asked.c_str());
   EXPECT(r.code == 0 && once && temp);
 

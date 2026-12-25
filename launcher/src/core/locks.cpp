@@ -157,7 +157,7 @@ LockGot Locks::take(const std::string& name, How how, int wait_ms, const char* d
     }
     if (got == File::kNone) {
       if (!std::exchange(said_, true))
-        std::printf("mw3: launcher: locks: none in %s (%s): two launchers at once are not kept apart\n", (fs::path(folder_) / kFolder).string().c_str(), why.c_str());
+        std::printf(REKIT_LOG "launcher: locks: none in %s (%s): two launchers at once are not kept apart\n", (fs::path(folder_) / kFolder).string().c_str(), why.c_str());
       return {};
     }
     if (std::chrono::steady_clock::now() < until) continue;
@@ -225,7 +225,7 @@ bool Locks::open(const std::string& data_folder, int wait_ms) {
     open_.reset();
   }
   LockGot got = take("open", kShared, wait_ms);
-  if (!got.refused && window_ && moved && !only_window(0)) std::printf("mw3: launcher: locks: another launcher has its window in %s too\n", folder_.c_str());
+  if (!got.refused && window_ && moved && !only_window(0)) std::printf(REKIT_LOG "launcher: locks: another launcher has its window in %s too\n", folder_.c_str());
   std::lock_guard<std::recursive_mutex> g(m_);
   open_ = std::move(got.hold);
   return !got.refused;
@@ -354,7 +354,7 @@ bool Locks::save(std::function<void()> write) {
   if (!kept_.empty()) return kept_.push_back(std::move(write)), write_kept();  // in their order
   const LockGot got = take("launcher", kAlone, kSaveWaitMs);
   if (!got.refused) return write(), true;
-  std::printf("mw3: launcher: locks: another launcher has the settings: a change is kept, and saved once it lets go\n");
+  std::printf(REKIT_LOG "launcher: locks: another launcher has the settings: a change is kept, and saved once it lets go\n");
   kept_.push_back(std::move(write));
   return false;
 }
@@ -378,7 +378,7 @@ bool Locks::write_kept() {
   if (got.refused) return false;
   const auto all = std::exchange(kept_, {});
   for (const auto& write : all) write();
-  std::printf("mw3: launcher: locks: %zu kept changes saved\n", all.size());
+  std::printf(REKIT_LOG "launcher: locks: %zu kept changes saved\n", all.size());
   return true;
 }
 
@@ -388,7 +388,7 @@ void Locks::write_kept_at_end() {
   const LockGot got = take("launcher", kAlone, kSaveWaitMs);
   const auto all = std::exchange(kept_, {});
   for (const auto& write : all) write();
-  std::printf("mw3: launcher: locks: %zu kept changes saved at the end%s\n", all.size(), got.refused ? ", the other launcher still at it" : "");
+  std::printf(REKIT_LOG "launcher: locks: %zu kept changes saved at the end%s\n", all.size(), got.refused ? ", the other launcher still at it" : "");
 }
 
 }  // namespace sdlfe::core

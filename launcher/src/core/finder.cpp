@@ -143,9 +143,9 @@ std::optional<Refused> Finder::list() {
   ask(game, g, {"--copies"}, 60, [this, game, key = g.key](const Ask& a) {
     copies_ = a.copies, searched_ = true;
     for (const Copy& c : copies_)
-      std::printf("mw3: launcher: copy %s: %s%s%s\n", c.path.c_str(), c.version.c_str(), c.in_use ? ", in use" : "",
+      std::printf(REKIT_LOG "launcher: copy %s: %s%s%s\n", c.path.c_str(), c.version.c_str(), c.in_use ? ", in use" : "",
                   c.missing.empty() ? ", nothing missing" : (", missing " + join(c.missing, " and ")).c_str());
-    if (!a.answered || !a.said.ok) std::printf("mw3: launcher: games: %s: --copies: %s\n", key.c_str(), a.said.summary.c_str());
+    if (!a.answered || !a.said.ok) std::printf(REKIT_LOG "launcher: games: %s: --copies: %s\n", key.c_str(), a.said.summary.c_str());
     on_.listed(game);
   });
   return {};
@@ -284,7 +284,7 @@ std::optional<Refused> Finder::serve(Job::Kind kind, int game, const FinderGame&
     return game;
   };
   job.end = [said, then = std::move(then)](const Job::Ended& e) { then(e, *said); };
-  std::printf("mw3: launcher: games: %s: --setup %s\n", g.key.c_str(), args.front().c_str());
+  std::printf(REKIT_LOG "launcher: games: %s: --setup %s\n", g.key.c_str(), args.front().c_str());
   args.insert(args.end(), g.args.begin(), g.args.end());
   const bool look = kind == Job::kLook;
   job.start(title, [w = work_, bin = g.bin, args, said, look, into, first = clear(game, !look)](const own::ProgressFn& f) {

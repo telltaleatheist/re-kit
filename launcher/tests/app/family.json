@@ -19,6 +19,7 @@
   "settings_file": "meadow.cfg",
   "counts_host": "example.invalid",
   "report_name": "meadow",
+  "log_word": "meadow",
   "saves_words": "saves",
   "pages": "meadow",
   "setup_app_id": "00000000-0000-4000-8000-0000000FEED0",

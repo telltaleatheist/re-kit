@@ -14,11 +14,11 @@ Job::~Job() {
 
 void Job::start(std::string t, std::function<own::Result(const own::ProgressFn&)> op) {
   title = std::move(t);
-  if (line == kPlayer) std::printf("mw3: launcher: work: %s\n", title.c_str());  // the checks follow it
+  if (line == kPlayer) std::printf(REKIT_LOG "launcher: work: %s\n", title.c_str());  // the checks follow it
   th_ = std::thread([this, op = std::move(op)] {
     own::Result r = op([this](const own::Progress& p) {
       std::lock_guard<std::mutex> g(m_);
-      if (p.stage != progress_.stage && line == kPlayer) std::printf("mw3: launcher: work stage: %s\n", p.stage.c_str());  // the checks: its words
+      if (p.stage != progress_.stage && line == kPlayer) std::printf(REKIT_LOG "launcher: work stage: %s\n", p.stage.c_str());  // the checks: its words
       progress_ = p;
       return !cancel.load();
     });
@@ -211,7 +211,7 @@ void Jobs::run_end(Job::Line line, bool closing) {
   const Job::Ended e{j->result(), closing, j->alone_, j->taken_by_ != 0};
   if (line == Job::kPlayer) {
     if (ending_) ending_(*j, e.r);
-    std::printf("mw3: launcher: %s%s%s\n", e.r.summary.c_str(), e.r.detail.empty() ? "" : " | ", e.r.detail.c_str());
+    std::printf(REKIT_LOG "launcher: %s%s%s\n", e.r.summary.c_str(), e.r.detail.empty() ? "" : " | ", e.r.detail.c_str());
   }
   if (j->end) j->end(e);
 }

@@ -29,7 +29,7 @@ void SetupPads::ctl_find_pads(core::Controllers& controllers, bool virtual_only)
   }
   SDL_free(ids);
   ctl_pads_ = std::move(pads), controllers.set_controllers(std::move(named));
-  std::printf("mw3: launcher: controls: controllers: %s\n", said.empty() ? "none" : said.c_str());
+  std::printf(REKIT_LOG "launcher: controls: controllers: %s\n", said.empty() ? "none" : said.c_str());
 }
 
 // An input while one is set up: the device's (true: taken); the mouse's never (CANCEL stays clickable). A pad other than

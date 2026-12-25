@@ -76,11 +76,11 @@ void say_in_use(const std::string& write_dir) {
   std::string homes, where;
   for (const u::CatalogHome& h : u::active_homes()) homes += (homes.empty() ? "" : ", ") + h.key;
   for (const std::string& s : sources(write_dir)) where += (where.empty() ? "" : ", ") + s;
-  std::printf("mw3: launcher: catalog: homes: %s\n", homes.empty() ? "(none)" : homes.c_str());
-  std::printf("mw3: launcher: catalog: asked at %s\n", where.c_str());
+  std::printf(REKIT_LOG "launcher: catalog: homes: %s\n", homes.empty() ? "(none)" : homes.c_str());
+  std::printf(REKIT_LOG "launcher: catalog: asked at %s\n", where.c_str());
   for (const u::CatalogGame& g : u::active_catalog().games) {
-    if (!g.original.empty()) std::printf("mw3: launcher: catalog: %s names an original download\n", g.key.c_str());
-    if (!g.compact.empty()) std::printf("mw3: launcher: catalog: %s names a compact download\n", g.key.c_str());
+    if (!g.original.empty()) std::printf(REKIT_LOG "launcher: catalog: %s names an original download\n", g.key.c_str());
+    if (!g.compact.empty()) std::printf(REKIT_LOG "launcher: catalog: %s names a compact download\n", g.key.c_str());
   }
 }
 
@@ -114,7 +114,7 @@ void write_learned(const std::string& write_dir, const core::FetchedList& taken)
   fs::rename(part, file, ec);
   if (ec) fs::remove(part, ec);
   else
-    std::printf("mw3: launcher: catalog: its keys taken (%d next, %d revoked)\n", static_cast<int>(next.size()), static_cast<int>(revoked.size()));
+    std::printf(REKIT_LOG "launcher: catalog: its keys taken (%d next, %d revoked)\n", static_cast<int>(next.size()), static_cast<int>(revoked.size()));
 }
 
 std::string read_file(const fs::path& p) {
@@ -123,9 +123,9 @@ std::string read_file(const fs::path& p) {
 }
 
 void say_left_out(const std::string& log, const std::vector<std::string>& ignored) {
-  for (const std::string& i : ignored) std::printf("mw3: launcher: catalog: %s: left out: %s\n", log.c_str(), i.c_str());
+  for (const std::string& i : ignored) std::printf(REKIT_LOG "launcher: catalog: %s: left out: %s\n", log.c_str(), i.c_str());
 }
-void say_not_used(const std::string& log, const std::string& why) { std::printf("mw3: launcher: catalog: %s: not used: %s\n", log.c_str(), why.c_str()); }
+void say_not_used(const std::string& log, const std::string& why) { std::printf(REKIT_LOG "launcher: catalog: %s: not used: %s\n", log.c_str(), why.c_str()); }
 
 // A signed list read; its ignored entries said in the log under `log`.
 std::optional<core::FetchedList> read(const core::SignedList& l, const std::string& version, const std::string& log) {
@@ -153,9 +153,9 @@ void fetch_picture(const std::string& base, const std::string& name, const std::
   if (fs::exists(dir / name, ec) && rekit::sha256_path_hex(dir / name) == sum) return;
   std::string png, error;
   if (!sdlfe::curl_get(base + name, sdlfe::settings::whole(sdlfe::settings::kArtSeconds), &png, &error, allow_file) || !is_png(png))
-    return void(std::printf("mw3: launcher: catalog: art %s not fetched: %s\n", name.c_str(), error.empty() ? "not a PNG" : error.c_str()));
+    return void(std::printf(REKIT_LOG "launcher: catalog: art %s not fetched: %s\n", name.c_str(), error.empty() ? "not a PNG" : error.c_str()));
   if (rekit::sha256_hex(reinterpret_cast<const uint8_t*>(png.data()), png.size()) != sum)
-    return void(std::printf("mw3: launcher: catalog: art %s not kept: not the catalog's sha256\n", name.c_str()));
+    return void(std::printf(REKIT_LOG "launcher: catalog: art %s not kept: not the catalog's sha256\n", name.c_str()));
   const fs::path part = dir / (name + ".part");
   { std::ofstream(part, std::ios::binary) << png; }
   fs::rename(part, dir / name, ec);
@@ -172,7 +172,7 @@ void fetch_art(const core::FetchedList& l, const std::string& url, const fs::pat
       std::error_code ec;
       if (name.empty() || fs::exists(carried / name, ec)) continue;
       if (!sum.empty()) fetch_picture(base, name, sum, dir, allow_file);
-      else std::printf("mw3: launcher: catalog: art %s not fetched: the catalog gives no sha256 for it\n", name.c_str());  // nobody vouches for it
+      else std::printf(REKIT_LOG "launcher: catalog: art %s not fetched: the catalog gives no sha256 for it\n", name.c_str());  // nobody vouches for it
     }
   for (const rekit::LauncherBanner& b : l.catalog().launcher_banner)
     for (const rekit::LauncherBanner::Picture& p : b.pictures) fetch_picture(base, p.file, p.sha256, dir, allow_file);
@@ -208,7 +208,7 @@ void write_kept(const std::string& write_dir, const std::string& key, const core
     fs::rename(part, *to, ec);
     if (ec) return (void)fs::remove(part, ec);
   }
-  std::printf("mw3: launcher: catalog: %s's entry kept beside the cache\n", key.c_str());
+  std::printf(REKIT_LOG "launcher: catalog: %s's entry kept beside the cache\n", key.c_str());
 }
 
 // The kept entries of games still here put back in `c` where it lacks their key (their family too, when missing);
@@ -228,7 +228,7 @@ bool put_back_kept(const Here& h, core::UsableCatalog* c) {
     const std::string why = h.here ? h.here(key) : std::string();
     if (why.empty()) {
       fs::remove(f, ec), fs::remove(f.string() + ".sig", ec);
-      std::printf("mw3: launcher: catalog: %s forgotten: not in the catalog, and not installed or linked here\n", key.c_str());
+      std::printf(REKIT_LOG "launcher: catalog: %s forgotten: not in the catalog, and not installed or linked here\n", key.c_str());
       continue;
     }
     const std::string text = read_file(f), sig = read_file(f.string() + ".sig");
@@ -245,8 +245,8 @@ bool put_back_kept(const Here& h, core::UsableCatalog* c) {
     }
     if (!k || !c->put_back(*k)) continue;
     added = true;
-    std::printf("mw3: launcher: catalog: %s kept: %s\n", key.c_str(), why.c_str());
-    if (!l) std::printf("mw3: launcher: catalog: %s kept: %s: it plays and uninstalls, and nothing is downloaded or updated from it\n", key.c_str(),
+    std::printf(REKIT_LOG "launcher: catalog: %s kept: %s\n", key.c_str(), why.c_str());
+    if (!l) std::printf(REKIT_LOG "launcher: catalog: %s kept: %s: it plays and uninstalls, and nothing is downloaded or updated from it\n", key.c_str(),
                         sig.empty() ? "saved without a signature" : "its signature does not check against the launcher's keys");
   }
   return added;
@@ -376,14 +376,14 @@ bool fetch(const Here& h, bool allow_file) {
   }
   for (std::thread& t : asks) t.join();
   for (const Asked& a : asked)
-    std::printf("mw3: launcher: catalog at %s: %s\n", a.url.c_str(),
+    std::printf(REKIT_LOG "launcher: catalog at %s: %s\n", a.url.c_str(),
                 a.handled ? a.said.c_str() : ("not waited for: " + best_url + " answered with revision " + std::to_string(best ? best->revision() : 0) + ", the cache's " + std::to_string(floor)).c_str());
   if (!best) return false;
   std::error_code ec;
   fs::create_directories(dir, ec);
   // An unsigned cache is replaced by a signed catalog of any revision.
   if (const auto cached = read_quietly(signed_cache(h.write_dir), h.version); cached && cached->revision() >= best->revision()) {
-    std::printf("mw3: launcher: catalog: revision %d, the cache's is %d: kept\n", best->revision(), cached->revision());
+    std::printf(REKIT_LOG "launcher: catalog: revision %d, the cache's is %d: kept\n", best->revision(), cached->revision());
     fetch_art(*cached, best_url, dir, h.carried, allow_file);  // art a failed fetch missed
     return false;
   }
@@ -396,7 +396,7 @@ bool fetch(const Here& h, bool allow_file) {
   }
   sdlfe::note_next(u::next_id(best->catalog().launcher_next));
   write_learned(h.write_dir, *best);
-  std::printf("mw3: launcher: catalog: revision %d cached\n", best->revision());
+  std::printf(REKIT_LOG "launcher: catalog: revision %d cached\n", best->revision());
   return true;
 }
 
@@ -410,7 +410,7 @@ void check_cached_art(const Here& h) {
       if (name.empty() || fs::exists(carried / name, ec) || !fs::exists(dir / name, ec)) continue;
       if (!sum.empty() && rekit::sha256_path_hex(dir / name) == sum) continue;
       fs::remove(dir / name, ec);
-      std::printf("mw3: launcher: catalog: art %s in the cache: %s: removed\n", name.c_str(), sum.empty() ? "no sha256 for it" : "not its sha256");
+      std::printf(REKIT_LOG "launcher: catalog: art %s in the cache: %s: removed\n", name.c_str(), sum.empty() ? "no sha256 for it" : "not its sha256");
     }
 }
 
@@ -420,37 +420,37 @@ void at_start(const Here& h, bool check_run) {
     const char* file = check_run ? sdlfe::family::env("SOURCES_FILE") : nullptr;
     std::string said;
     u::use_sources(u::load_sources(file ? std::string(file) : std::string(), file != nullptr, &said));
-    std::printf("mw3: launcher: %s\n", said.c_str());
-    if (u::active_sources().keys.empty()) std::printf("mw3: launcher: catalog: sources.json lists no key: no fetched catalog is taken\n");
+    std::printf(REKIT_LOG "launcher: %s\n", said.c_str());
+    if (u::active_sources().keys.empty()) std::printf(REKIT_LOG "launcher: catalog: sources.json lists no key: no fetched catalog is taken\n");
     if (!h.write_dir.empty()) read_learned(h.write_dir);
   }
   const char* start = check_run ? sdlfe::family::env("CATALOG_START") : nullptr;  // checks: "late" or "none" (header)
   if (start && (std::strcmp(start, "late") == 0 || std::strcmp(start, "none") == 0)) {
-    std::printf("mw3: launcher: catalog: the start's fetch %s (MW3_CATALOG_START)\n", start[0] == 'l' ? "left to the launcher's own" : "not made");
+    std::printf(REKIT_LOG "launcher: catalog: the start's fetch %s (%s)\n", start[0] == 'l' ? "left to the launcher's own" : "not made", sdlfe::family::var("CATALOG_START").c_str());
   } else if (check_run && sdlfe::live_check()) {  // a release checked without a window: the real addresses, https only
-    std::printf("mw3: launcher: catalog: a live check: the real addresses asked\n");
+    std::printf(REKIT_LOG "launcher: catalog: a live check: the real addresses asked\n");
     fetch(h, false);
   } else if (check_run && (sdlfe::family::env("CATALOG_URL") || sdlfe::family::env("SOURCES_FILE"))) {
     fetch(h, true);
   } else if (check_run) {
-    std::printf("mw3: launcher: catalog: not asked in a check run\n");
+    std::printf(REKIT_LOG "launcher: catalog: not asked in a check run\n");
   }
   const core::BuiltInList& builtin = u::builtin_list();
   const int mine = builtin.catalog().revision;
   bool not_signed = false;
   const std::optional<core::SignedList> cached = signed_cache(h.write_dir, &not_signed);
-  if (not_signed) std::printf("mw3: launcher: catalog: the cache is not signed: not used\n");
+  if (not_signed) std::printf(REKIT_LOG "launcher: catalog: the cache is not signed: not used\n");
   const std::optional<core::FetchedList> fetched = cached ? read(*cached, h.version, "the cache") : std::nullopt;
   const core::Revisions::Kind kind = g_revisions.at_start(fetched ? &*fetched : nullptr, builtin);
   const bool from_cache = kind == core::Revisions::kNewer, same = kind == core::Revisions::kSame;
   core::UsableCatalog c(builtin);
   if (!fetched) {
-    std::printf("mw3: launcher: catalog: the built-in one (revision %d)\n", mine);
+    std::printf(REKIT_LOG "launcher: catalog: the built-in one (revision %d)\n", mine);
   } else if (same) {
     c = core::UsableCatalog(builtin, *fetched);
-    std::printf("mw3: launcher: catalog: the built-in one (revision %d), with the fetched one's newest releases\n", mine);
+    std::printf(REKIT_LOG "launcher: catalog: the built-in one (revision %d), with the fetched one's newest releases\n", mine);
   } else if (!from_cache) {
-    std::printf("mw3: launcher: catalog: the cache's revision %d is not newer than the built-in %d: the built-in one\n", fetched->revision(), mine);
+    std::printf(REKIT_LOG "launcher: catalog: the cache's revision %d is not newer than the built-in %d: the built-in one\n", fetched->revision(), mine);
   } else {
     std::vector<std::string> ignored;
     c = core::UsableCatalog(builtin, *fetched, &ignored);
@@ -460,15 +460,15 @@ void at_start(const Here& h, bool check_run) {
   const bool put_back = put_back_kept(h, &c);
   if (!from_cache && !same && !put_back) {
   } else if (!u::use_catalog(c)) {
-    std::printf("mw3: launcher: catalog: the built-in one (the games were looked up already)\n");
+    std::printf(REKIT_LOG "launcher: catalog: the built-in one (the games were looked up already)\n");
   } else {
     if (same) g_revisions.same_taken();
     if (from_cache) {
       std::lock_guard<std::mutex> lock(g_used_mutex);
       g_used = cached;
     }
-    if (from_cache) std::printf("mw3: launcher: catalog: revision %d, fetched (%d games)\n", fetched->revision(), u::game_count());
-    else if (put_back) std::printf("mw3: launcher: catalog: the built-in one and the kept entries (%d games)\n", u::game_count());
+    if (from_cache) std::printf(REKIT_LOG "launcher: catalog: revision %d, fetched (%d games)\n", fetched->revision(), u::game_count());
+    else if (put_back) std::printf(REKIT_LOG "launcher: catalog: the built-in one and the kept entries (%d games)\n", u::game_count());
   }
   if (!h.write_dir.empty()) check_cached_art(h);
   say_in_use(h.write_dir);
@@ -492,14 +492,14 @@ bool apply_newer(const Here& h) {
   refresh_kept(h, *fetched);
   put_back_kept(h, &c);
   if (!u::replace_catalog(c)) {
-    std::printf("mw3: launcher: catalog: revision %d not put in use: it lacks a game the launcher knows\n", fetched->revision());
+    std::printf(REKIT_LOG "launcher: catalog: revision %d not put in use: it lacks a game the launcher knows\n", fetched->revision());
     return false;
   }
   {
     std::lock_guard<std::mutex> lock(g_used_mutex);
     g_used = cached;
   }
-  std::printf("mw3: launcher: catalog: revision %d in use (fetched while open, %d games)\n", fetched->revision(), u::game_count());
+  std::printf(REKIT_LOG "launcher: catalog: revision %d in use (fetched while open, %d games)\n", fetched->revision(), u::game_count());
   check_cached_art(h);
   say_in_use(h.write_dir);
   return true;

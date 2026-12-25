@@ -209,7 +209,7 @@ int main(int argc, char** argv) {
     while (now.size() > 1 && now.back() == '/') now.pop_back();
     if (!free || (now != o.write_dir && !o.locks->open(o.write_dir = now))) {
       const char* words = "Another launcher is moving your data folder. Open this one again when that has ended.";
-      std::printf("mw3: launcher: %s\n", words);
+      std::printf(REKIT_LOG "launcher: %s\n", words);
       if (!hidden_log && !o.hidden) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, sdlfe::family::get().launcher.c_str(), words, nullptr);
       SDL_Quit();
       return 1;
@@ -224,12 +224,12 @@ int main(int argc, char** argv) {
       const sdlfe::Only is = sdlfe::only_launcher(o.locks.get(), what);
       if (is == sdlfe::Only::kFirst) break;
       if (is == sdlfe::Only::kHanded) {
-        std::printf("mw3: launcher: one is open already: it comes to the front\n");
+        std::printf(REKIT_LOG "launcher: one is open already: it comes to the front\n");
         SDL_Quit();
         return 0;
       }
       const std::string words = "The " + sdlfe::family::get().launcher + " is open already, but it doesn't answer. It may be busy: try again in a moment. If that doesn't help, restart the computer.";
-      std::printf("mw3: launcher: %s\n", words.c_str());
+      std::printf(REKIT_LOG "launcher: %s\n", words.c_str());
       const SDL_MessageBoxButtonData buttons[] = {{SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Close"}, {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, "Try again"}};
       const SDL_MessageBoxData box = {SDL_MESSAGEBOX_INFORMATION, nullptr, sdlfe::family::get().launcher.c_str(), words.c_str(), 2, buttons, nullptr};
       int pressed = 0;
@@ -255,19 +255,19 @@ int main(int argc, char** argv) {
   }
 #endif
   std::printf("%s %s, write dir %s\n", sdlfe::family::get().program_words.c_str(), REKIT_LAUNCHER_VERSION, o.write_dir.c_str());
-  if (portable.on) std::printf("mw3: launcher: portable: its own files in %s, the games in %s\n", portable.data.c_str(), sdlfe::own::portable_root().c_str());
-  else if (portable.marked) std::printf("mw3: launcher: %s\n", rekit::portable_note(portable, {}, "the launcher", o.write_dir).c_str());
-  if (after_update) std::printf("mw3: launcher: update: now %s, opened again by its Setup\n", REKIT_LAUNCHER_VERSION);
-  if (update_env_given) std::printf("mw3: launcher: %s from whatever started it not passed on\n", sdlfe::kUpdateAvailableEnv);
+  if (portable.on) std::printf(REKIT_LOG "launcher: portable: its own files in %s, the games in %s\n", portable.data.c_str(), sdlfe::own::portable_root().c_str());
+  else if (portable.marked) std::printf(REKIT_LOG "launcher: %s\n", rekit::portable_note(portable, {}, "the launcher", o.write_dir).c_str());
+  if (after_update) std::printf(REKIT_LOG "launcher: update: now %s, opened again by its Setup\n", REKIT_LAUNCHER_VERSION);
+  if (update_env_given) std::printf(REKIT_LOG "launcher: %s from whatever started it not passed on\n", sdlfe::kUpdateAvailableEnv);
   // Windows before 10 version 1903 ignores the manifest's UTF-8 code page: said once (re-setup-kit's code_page.h).
-  if (const std::string note = rekit::code_page_note(); !note.empty()) std::printf("mw3: launcher: %s\n", note.c_str());
+  if (const std::string note = rekit::code_page_note(); !note.empty()) std::printf(REKIT_LOG "launcher: %s\n", note.c_str());
   if (!hidden_log && !o.write_dir.empty()) sdlfe::crash_report_install(sdlfe::family::get().program.c_str(), o.write_dir + "/" + sdlfe::family::get().program + ".log", true);
-  if (!appimage_kept.empty()) std::printf("mw3: launcher: kept from the programs it starts (the AppImage's): %s\n", appimage_kept.c_str());
+  if (!appimage_kept.empty()) std::printf(REKIT_LOG "launcher: kept from the programs it starts (the AppImage's): %s\n", appimage_kept.c_str());
   // Pirate's Moon's folder in place before its saved path is read (family_move; its old nested folder mw3pm's own).
   if (!write_dir_given && !sdlfe::family::env("USUAL_FOLDER") && sdlfe::kPmAt >= 0) sdlfe::own::usual_folder("Pirate's Moon");
   read_config(o.write_dir, o);
   if (const sdlfe::core::LockGot alone = o.locks->own_update(2000); alone.refused) {
-    std::printf("mw3: launcher: update: another launcher is at it: nothing put in place at this start\n");
+    std::printf(REKIT_LOG "launcher: update: another launcher is at it: nothing put in place at this start\n");
   } else {
     if (!o.write_dir.empty() && sdlfe::apply_stage_at_start(o.write_dir, argc, argv)) {  // BT-136: a staged update put in place and started
       SDL_Quit();

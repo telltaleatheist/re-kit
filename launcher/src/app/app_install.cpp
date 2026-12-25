@@ -20,8 +20,8 @@ int App::needed_by(int i) const {
 void App::start_games_check() {
   if ((o_.hidden || !o_.shot.empty()) && !sdlfe::family::sdl_env("GAMES_API") && !sdlfe::live_check()) {  // a shot is a check run too
     for (int i = 0; i < upgrades::update::game_count(); ++i) checks_[i].kind = upgrades::update::GameCheck::kFailed, checks_[i].words = "not asked in a check run";
-    std::printf("mw3: launcher: games: not asked in a check run\n");
-    if (sdlfe::family::sdl_env("LAUNCHER_OFFLINE")) checks_.set_offline(true), offline_words(), std::printf("mw3: launcher: offline: only the installed games listed\n");  // checks
+    std::printf(REKIT_LOG "launcher: games: not asked in a check run\n");
+    if (sdlfe::family::sdl_env("LAUNCHER_OFFLINE")) checks_.set_offline(true), offline_words(), std::printf(REKIT_LOG "launcher: offline: only the installed games listed\n");  // checks
     return;
   }
   if (!o_.shot.empty()) {  // a shot is drawn once: its answers first
@@ -85,7 +85,7 @@ void App::start_job(const std::string& name, std::vector<job::Part> parts) {
   for (const job::Part& p : parts) said += (said.empty() ? "" : ", ") + p.key + (p.bytes ? " " + job::mb(p.bytes) : std::string());
   job_ = std::make_unique<job::Job>(name, std::move(parts)), ++job_count_;
   job_said_.clear(), job_logged_ms_ = 0;
-  std::printf("mw3: launcher: job: %s: %s (%s in all)\n", name.c_str(), said.c_str(), job::mb(job_->total()).c_str());
+  std::printf(REKIT_LOG "launcher: job: %s: %s (%s in all)\n", name.c_str(), said.c_str(), job::mb(job_->total()).c_str());
 }
 
 void App::job_drop(int i, const std::string& why) {
@@ -93,7 +93,7 @@ void App::job_drop(int i, const std::string& why) {
   const std::string key = upgrades::update::game_info(upgrades::update::game_at(i)).key;
   if (!job_->has("original:" + key)) return;
   job_->drop("original:" + key, why), job_->drop("setup:" + key, why);
-  std::printf("mw3: launcher: job: original:%s left out: %s (%s in all)\n", key.c_str(), why.c_str(), job::mb(job_->total()).c_str());
+  std::printf(REKIT_LOG "launcher: job: original:%s left out: %s (%s in all)\n", key.c_str(), why.c_str(), job::mb(job_->total()).c_str());
 }
 
 // The bar brought up to date from the work under way, each frame; logged as its part changes and once a second.
@@ -112,7 +112,7 @@ void App::job_tick() {
     if (group_.needs_wait() || upd_box_ == kRunBox) return;
     const job::View v = job_->view(now);
     const std::string in = job::mb(job_->got());
-    std::printf("mw3: launcher: job: ended at %s of %s: %s | %s (%.3f)\n", in.substr(0, in.size() - 3).c_str(), job::mb(job_->total()).c_str(),
+    std::printf(REKIT_LOG "launcher: job: ended at %s of %s: %s | %s (%.3f)\n", in.substr(0, in.size() - 3).c_str(), job::mb(job_->total()).c_str(),
                 v.line.c_str(), v.part.c_str(), v.fraction);
     job_.reset();
     return;
@@ -127,7 +127,7 @@ void App::job_tick() {
   const job::View v = job_->view(now);
   const Uint64 ms = SDL_GetTicks();
   if (v.part != job_said_ || ms >= job_logged_ms_ + settings::get(settings::kProgressLogSeconds) * 1000) {
-    std::printf("mw3: launcher: job: %s | %s (%.3f)\n", v.line.c_str(), v.part.c_str(), v.fraction);
+    std::printf(REKIT_LOG "launcher: job: %s | %s (%.3f)\n", v.line.c_str(), v.part.c_str(), v.fraction);
     job_said_ = v.part, job_logged_ms_ = ms;
   }
   check_cancel_at(phase);
@@ -137,11 +137,11 @@ void App::take_games_check() {
   const bool was = checks_.offline();
   if (!checks_.take([this](int i) { return tag_of(i); }, [this](int i, const upgrades::update::GameCheck& c) {
         keep_notes(i, c.notes, c.from_catalog);
-        std::printf("mw3: launcher: games: %s: %s\n", upgrades::update::game_info(upgrades::update::game_at(i)).key,
+        std::printf(REKIT_LOG "launcher: games: %s: %s\n", upgrades::update::game_info(upgrades::update::game_at(i)).key,
                     no_downloads(i) ? "not asked: its kept entry is not signed" : c.words.c_str());
       }))
     return;
-  if (checks_.offline() != was) std::printf("mw3: launcher: %s\n", was ? "online again: every game listed" : "offline: only the installed games listed");
+  if (checks_.offline() != was) std::printf(REKIT_LOG "launcher: %s\n", was ? "online again: every game listed" : "offline: only the installed games listed");
   offline_words();
   if (screen_ == kMain) changed();
   recheck_done();
@@ -183,7 +183,7 @@ void App::recheck_done() {
   else status_ = "Couldn't check " + unasked + ". Check your connection and try again.", status_good_ = false;
   if (!own_update_.too_old().empty()) status_ += " " + own_update_.too_old();
   offline_words();  // offline with nothing installed: that, not "up to date"
-  std::printf("mw3: launcher: updates: %s\n", status_.c_str());
+  std::printf(REKIT_LOG "launcher: updates: %s\n", status_.c_str());
   if (screen_ != kMain || work() || upd_box_ != kNoBox) return;
   changed();  // the button: UPDATE ALL (N) or CHECK FOR UPDATES; nothing opens by itself
   if (std::exchange(upd_open_after_check_, false) && update_count() > 0) open_update_box();  // a shot's (updatebox)
@@ -210,7 +210,7 @@ void App::open_update_box() {
   if (upd_rows_.empty()) return recheck();
   upd_box_ = kAskBox, upd_launcher_go_ = false, group_.clear();
   for (const UpdateRow& r : upd_rows_)
-    std::printf("mw3: launcher: update all: %s %s%s\n", r.name.c_str(), r.to.c_str(), r.running ? " (running: can't be ticked)" : r.alone ? " (its Setup for all users asks for permission: can't be ticked)" : "");
+    std::printf(REKIT_LOG "launcher: update all: %s %s%s\n", r.name.c_str(), r.to.c_str(), r.running ? " (running: can't be ticked)" : r.alone ? " (its Setup for all users asks for permission: can't be ticked)" : "");
   changed();
 }
 
@@ -266,7 +266,7 @@ core::GroupRun::On App::group_events() {
     upd_box_ = kEndBox;
     std::string said;
     for (const UpdateRow& r : upd_rows_) said += (said.empty() ? "" : "; ") + r.name + " " + r.to + ": " + update_words(r);
-    std::printf("mw3: launcher: update all: ended: %s\n", said.c_str());
+    std::printf(REKIT_LOG "launcher: update all: ended: %s\n", said.c_str());
     changed();
   };
   return on;
@@ -278,7 +278,7 @@ void App::update_row_said(const Item& i) {
   const auto r = std::find_if(upd_rows_.begin(), upd_rows_.end(), [&](const UpdateRow& u) { return u.game == i.game; });
   if (r == upd_rows_.end()) return;
   const bool going = i.state == G::kWorking, waits = going && group_.background();
-  std::printf("mw3: launcher: update all: %s %s: %s\n", r->name.c_str(), r->to.c_str(), waits ? "updating in the background: waited for" : going ? "at work" : update_words(*r).c_str());
+  std::printf(REKIT_LOG "launcher: update all: %s %s: %s\n", r->name.c_str(), r->to.c_str(), waits ? "updating in the background: waited for" : going ? "at work" : update_words(*r).c_str());
   if (waits) return changed();
   const std::string key = i.game < 0 ? std::string("launcher") : std::string("game:") + upgrades::update::game_info(upgrades::update::game_at(i.game)).key;
   if (going || !job_ || !job_->has(key)) return;
@@ -394,7 +394,7 @@ bool App::ask_needs(int i, bool play) {
       w = w.substr(0, w.find('\n'));
       if (!w.empty() && w.back() == ':') w.pop_back();
       if (!w.empty()) w[0] = static_cast<char>(std::tolower(static_cast<unsigned char>(w[0])));
-      std::printf("mw3: launcher: needs: %s needs %s, which cannot be installed from here now (%s)\n", e.key.c_str(), key.c_str(), w.c_str());
+      std::printf(REKIT_LOG "launcher: needs: %s needs %s, which cannot be installed from here now (%s)\n", e.key.c_str(), key.c_str(), w.c_str());
       need.why = w;
     }
     lacking.push_back(std::move(need));
@@ -403,7 +403,7 @@ bool App::ask_needs(int i, bool play) {
   if (!needs.waits.empty()) {
     needs_wait_ = i, needs_wait_play_ = play;
     status_ = "Checking " + needs.waits + "...", status_good_ = true;
-    std::printf("mw3: launcher: needs: %s waits for %s's check\n", e.key.c_str(), needs.waits.c_str());
+    std::printf(REKIT_LOG "launcher: needs: %s waits for %s's check\n", e.key.c_str(), needs.waits.c_str());
     changed();
     return true;
   }
@@ -412,7 +412,7 @@ bool App::ask_needs(int i, bool play) {
   uint64_t bytes = 0;  // up to this much downloaded: the packages, and original files not found yet
   for (const job::Part& p : needs_parts(needs)) bytes += p.bytes;
   needs.words = core::needs_words(needs, job::mb(bytes));
-  std::printf("mw3: launcher: needs: %s\n", needs.words.c_str());
+  std::printf(REKIT_LOG "launcher: needs: %s\n", needs.words.c_str());
   ask(std::move(needs)), status_.clear();
   changed();
   check_needs();
@@ -529,7 +529,7 @@ core::InstallEvents App::install_events() {
     const auto bg = jobs_.take(i);  // BT-174
     if (!bg) return search;
     auto_tried_[bg->game] = false;
-    std::printf("mw3: launcher: games: %s: its background update stopped\n", game_info(game_at(bg->game)).key);
+    std::printf(REKIT_LOG "launcher: games: %s: its background update stopped\n", game_info(game_at(bg->game)).key);
     return [bg, search](const own::ProgressFn& f) { return bg->end_first(f) && (!search || search(f)); };
   };
   on.work_begins = [this](int i, bool update) {
@@ -574,7 +574,7 @@ core::InstallEvents App::install_events() {
 // (and the launcher's pm_install=) follow them.
 void App::finish_move(int i, const sdlfe::games::Moved& m) {
   if (m.words.empty()) return;
-  std::printf("mw3: launcher: games: %s: %s\n", upgrades::update::game_info(upgrades::update::game_at(i)).key, m.words.c_str());
+  std::printf(REKIT_LOG "launcher: games: %s: %s\n", upgrades::update::game_info(upgrades::update::game_at(i)).key, m.words.c_str());
 }
 
 // The older copy at `older` moved into L now, on this thread (a stop left it half done): never under an ask of its program.
@@ -582,7 +582,7 @@ void App::move_older(int i, const std::string& to, const std::string& older) {
   const bool ended = games_.hold(i).wait(kAskEndMs);
   games_.release(i);
   if (ended) finish_move(i, sdlfe::games::finish_move(to, upgrades::update::game_at(i), older, repoint(i)));
-  else std::printf("mw3: launcher: games: %s: not moved: %s\n", upgrades::update::game_info(upgrades::update::game_at(i)).key, work_stuck(i).c_str());
+  else std::printf(REKIT_LOG "launcher: games: %s: not moved: %s\n", upgrades::update::game_info(upgrades::update::game_at(i)).key, work_stuck(i).c_str());
 }
 
 std::string App::work_stuck(int i) const {
@@ -638,7 +638,7 @@ void App::game_installed(const sdlfe::games::Done& d, const std::optional<core::
   if ((c.kind == GameCheck::kNewer || c.kind == GameCheck::kUpToDate) && games_[i].has_own)  // an older one from a file: its UPDATE is back
     c.kind = compare_game(c.release.tag, games_[i].own.tag) > 0 ? GameCheck::kNewer : GameCheck::kUpToDate;
   if (const std::string kept = kept_line(i); !kept.empty() && auto_games() && !games_[i].beside && !by_setup(i)) status_ += " " + kept;
-  std::printf("mw3: launcher: games: %s now %s at %s\n", game_info(d.game).key, games_[i].own.tag.c_str(), prog.c_str());
+  std::printf(REKIT_LOG "launcher: games: %s now %s at %s\n", game_info(d.game).key, games_[i].own.tag.c_str(), prog.c_str());
 }
 
 // A game just installed whose catalog entry lists its original files (2026-11-26, docs/launcher.md, Games on demand)
@@ -652,7 +652,7 @@ bool App::get_original(int i) {
   const CatalogGame& e = catalog_game(game_at(i));
   if (e.original.empty() && e.compact.empty()) return false;
   if (catalog_.start_waits()) {  // a cached catalog may still list sources the live one no longer does
-    std::printf("mw3: launcher: original: %s: not fetched yet: the start's catalog fetch has not finished\n", e.key.c_str());
+    std::printf(REKIT_LOG "launcher: original: %s: not fetched yet: the start's catalog fetch has not finished\n", e.key.c_str());
     return false;
   }
   rekit::Status s;
@@ -672,31 +672,31 @@ bool App::get_original(int i) {
   if ((original_auto_ || just) && games_[i].known) {
     s = games_[i].status;  // just read (auto_original): nothing asked on this thread, the window never waits
   } else if (just ? (why = games_[i].why, true) : !sdlfe::games::kit_status(game_bin(i), &s, status_args(i), 10, &why)) {
-    std::printf("mw3: launcher: original: %s: not fetched: its status did not answer (%s)\n", e.key.c_str(), why.c_str());
+    std::printf(REKIT_LOG "launcher: original: %s: not fetched: its status did not answer (%s)\n", e.key.c_str(), why.c_str());
     return job_drop(i, e.name + " did not say whether it has its game files: GAME FILES on its page finds them"), false;
   }
   games_.set_status(i, s);  // kept: a game installed this run has its card follow it (GET GAME FILES)
   if (s.state != rekit::Status::kMissing) {  // ready, or some there (incomplete): its own GAME FILES, never replaced unasked
-    std::printf("mw3: launcher: original: %s: not fetched: it has its game files\n", e.key.c_str());
+    std::printf(REKIT_LOG "launcher: original: %s: not fetched: it has its game files\n", e.key.c_str());
     return job_drop(i, e.name + " has its game files already: nothing more to download"), false;
   }
   if (s.setup < rekit::kServedSetup) {
-    std::printf("mw3: launcher: original: %s: not fetched: its setup is not one the launcher drives\n", e.key.c_str());
+    std::printf(REKIT_LOG "launcher: original: %s: not fetched: its setup is not one the launcher drives\n", e.key.c_str());
     return job_drop(i, e.name + " sets its game files up itself: GAME FILES on its page"), false;
   }
   const std::vector<CatalogGame::Original> sources = original_sources(e, s.version);
   if (sources.empty()) {
-    std::printf("mw3: launcher: original: %s: not fetched: its compact copies need a newer game than %s\n", e.key.c_str(), s.version.c_str());
+    std::printf(REKIT_LOG "launcher: original: %s: not fetched: its compact copies need a newer game than %s\n", e.key.c_str(), s.version.c_str());
     return job_drop(i, e.name + " needs updating before its game files can be downloaded"), false;
   }
   std::vector<core::LockHold> held;
   if (const auto no = jobs_.claim(i, core::Locks::kSetUp, &held)) {
-    std::printf("mw3: launcher: original: %s: not fetched: %s\n", e.key.c_str(), no->words.c_str());
+    std::printf(REKIT_LOG "launcher: original: %s: not fetched: %s\n", e.key.c_str(), no->words.c_str());
     original_no_ = no;
     if (!original_auto_) refusal_ = no->code, status_ = no->words, status_good_ = false;
     return job_drop(i, "another launcher is at " + e.name), false;
   }
-  std::printf("mw3: launcher: original: %s: getting its original game files (%d sources: %d original, %d compact)%s\n", e.key.c_str(),
+  std::printf(REKIT_LOG "launcher: original: %s: getting its original game files (%d sources: %d original, %d compact)%s\n", e.key.c_str(),
               static_cast<int>(sources.size()), static_cast<int>(e.original.size()), static_cast<int>(sources.size() - e.original.size()),
               original_auto_ ? ", on its card" : "");
   original_tried_[i] = true, original_failed_[i].clear();
@@ -717,7 +717,7 @@ bool App::get_original(int i) {
   core::Job* w = &job;
   const int search = settings::whole(settings::kSearchSeconds);  // the player's own copy looked for first, as FIND does
   const bool shared = s.setup >= sdlfe::games::kServedShared;  // only a game that says it answers --shared is asked it
-  if (!shared) std::printf("mw3: launcher: original: %s: --shared not asked: its setup (%d) does not serve it\n", e.key.c_str(), s.setup);
+  if (!shared) std::printf(REKIT_LOG "launcher: original: %s: --shared not asked: its setup (%d) does not serve it\n", e.key.c_str(), s.setup);
   sdlfe::games::expect_claim(folder);
   job.start("GETTING THE ORIGINAL GAME FILES", [done, bin, sources, more, folder, w, search, shared](const own::ProgressFn& f) {
     const upgrades::update::Game g = done->game;
@@ -800,7 +800,7 @@ bool App::auto_original() {
     if (original_tried_[i] || game_bin(i).empty() || running(i) || games_.asking(i) || !games_[i].known) continue;
     if (games_[i].status.state != rekit::Status::kMissing || !can_fetch_original(i)) continue;
     original_auto_ = true;
-    std::printf("mw3: launcher: original: %s: its game files are missing: fetched without a press\n",
+    std::printf(REKIT_LOG "launcher: original: %s: its game files are missing: fetched without a press\n",
                 upgrades::update::game_info(upgrades::update::game_at(i)).key);
     if (get_original(i)) return true;
     original_auto_ = false, original_tried_[i] = true;
@@ -827,15 +827,15 @@ void App::got_original(const core::Job::Ended& e, int i, const sdlfe::games::Don
     std::string said = r.summary;  // plain words (get_original's failure_words, the kit's own); the details logged
     while (!said.empty() && (said.back() == '.' || said.back() == ' ')) said.pop_back();
     original_failed_[i] = r.cancelled ? "Getting the game files was canceled" : said;
-    std::printf("mw3: launcher: original: %s: not set up: %s\n", key.c_str(), r.summary.c_str());
+    std::printf(REKIT_LOG "launcher: original: %s: not set up: %s\n", key.c_str(), r.summary.c_str());
     if (!said.empty()) said[0] = static_cast<char>(std::tolower(static_cast<unsigned char>(said[0])));
     status_ = name + " is installed. " +
               (r.cancelled ? std::string("Getting its original game files was canceled") : "Its original game files could not be fetched: " + said) +
               ". GET GAME FILES on its card tries again, or finds your own copy.";
     status_good_ = r.cancelled, status_code_ = {status_, r.code};
-    std::printf("mw3: launcher: %s\n", status_.c_str());
+    std::printf(REKIT_LOG "launcher: %s\n", status_.c_str());
   } else {
-    std::printf("mw3: launcher: original: %s: set up at %s\n", key.c_str(), where.c_str());
+    std::printf(REKIT_LOG "launcher: original: %s: set up at %s\n", key.c_str(), where.c_str());
     save_files_from(key, d.from, where);
     status_ = r.summary.empty() ? name + "'s original game files are in." : r.summary, status_good_ = true;
     if (i == kMw3At && !where.empty()) {

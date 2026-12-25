@@ -19,6 +19,7 @@
   "settings_file": "zephyr.cfg",
   "counts_host": "example.invalid",
   "report_name": "zephyr",
+  "log_word": "zephyr",
   "saves_words": "saves",
   "setup_app_id": "00000000-0000-4000-8000-00000000BEEF",
   "self_repos": [

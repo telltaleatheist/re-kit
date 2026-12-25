@@ -97,7 +97,7 @@ Done run_setup(UpdateFile* file, u::Game g, const std::string& tag, const std::s
   std::string line;
   for (const std::string& a : args) argv.push_back(a.c_str()), line += " " + a;
   argv.push_back(nullptr);
-  std::printf("mw3: launcher: games: %s: its own Setup runs: %s%s\n", u::game_info(g).key, file->path.c_str(), line.c_str());
+  std::printf(REKIT_LOG "launcher: games: %s: its own Setup runs: %s%s\n", u::game_info(g).key, file->path.c_str(), line.c_str());
   const SDL_PropertiesID props = SDL_CreateProperties();
   SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, argv.data());
   SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_NULL);
@@ -106,7 +106,7 @@ Done run_setup(UpdateFile* file, u::Game g, const std::string& tag, const std::s
   SDL_Process* p = create_process(props);
   SDL_DestroyProperties(props);
   if (!p) {
-    std::printf("mw3: launcher: games: %s: its Setup did not start: %s\n", u::game_info(g).key, SDL_GetError());
+    std::printf(REKIT_LOG "launcher: games: %s: its Setup did not start: %s\n", u::game_info(g).key, SDL_GetError());
     return d.words = "Nothing was changed: " + name + "'s Setup could not be started.", d;
   }
   if (by_itself) *by_itself = true;
@@ -115,14 +115,14 @@ Done run_setup(UpdateFile* file, u::Game g, const std::string& tag, const std::s
     if (progress && !progress(1, step)) {
       SDL_DestroyProcess(p);  // the wait only: it runs on, from its file
       file->path.clear();
-      std::printf("mw3: launcher: games: %s: stopped waiting for its Setup, which goes on\n", u::game_info(g).key);
+      std::printf(REKIT_LOG "launcher: games: %s: stopped waiting for its Setup, which goes on\n", u::game_info(g).key);
       return d.cancelled = true, d.words = name + "'s Setup goes on by itself; look again in a moment.", d;
     }
     SDL_Delay(50);
   }
   SDL_DestroyProcess(p);
   const std::string now = identify(prog, g, true);
-  std::printf("mw3: launcher: games: %s: its Setup ended with code %d; the copy says %s\n", u::game_info(g).key, code, now.empty() ? "nothing" : now.c_str());
+  std::printf(REKIT_LOG "launcher: games: %s: its Setup ended with code %d; the copy says %s\n", u::game_info(g).key, code, now.empty() ? "nothing" : now.c_str());
   if (code == 0 && !now.empty() && u::compare_game(now, tag) == 0) {
     d.ok = true, d.program = prog, d.github = file->github, d.words = name + " is updated to " + want + ".";
     return d;

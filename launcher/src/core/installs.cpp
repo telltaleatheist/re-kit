@@ -100,7 +100,7 @@ Started Installs::install(int game, const std::optional<Where>& given) {
   if (const auto runs = on_.running(game)) {  // never under a running game; begun when it exits
     waits_[game] = true;
     const std::string words = *runs + " updates when it closes.";
-    std::printf("mw3: launcher: %s\n", words.c_str());
+    std::printf(REKIT_LOG "launcher: %s\n", words.c_str());
     return {0, std::nullopt, words};
   }
   if ((*games_)[game].checking) on_.answer_needed(game), a = on_.about(game);  // just linked or put in: whether it updates itself is its answer
@@ -133,9 +133,9 @@ Started Installs::install(int game, const std::optional<Where>& given) {
     if (const std::string is_at = files_.copy_dir(a.root, a.id); is_at != root) {
       if (folder && files_.can_place(root, a.id, &why)) {
         older = is_at;
-        std::printf("mw3: launcher: games: %s: the update goes into %s; the copy at %s then goes\n", a.key.c_str(), root.c_str(), is_at.c_str());
+        std::printf(REKIT_LOG "launcher: games: %s: the update goes into %s; the copy at %s then goes\n", a.key.c_str(), root.c_str(), is_at.c_str());
       } else {
-        std::printf("mw3: launcher: games: %s: %s, so the update stays in %s\n", a.key.c_str(), folder ? why.c_str() : "no game's folder", is_at.c_str());
+        std::printf(REKIT_LOG "launcher: games: %s: %s, so the update stays in %s\n", a.key.c_str(), folder ? why.c_str() : "no game's folder", is_at.c_str());
         root = a.root, folder = files_.copy_dir(root, a.id) == root;
       }
     }
@@ -146,11 +146,11 @@ Started Installs::install(int game, const std::optional<Where>& given) {
   if (at.source == Game::kLinked && !asks && !setup && folder && a.in_place && !files_.can_place(root, a.id, &why)) {
     by_hand = "Nothing was changed: the launcher didn't install this copy of " + a.name +
               ". Put the new version in its folder yourself, or move the copy elsewhere and press DOWNLOAD.";
-    std::printf("mw3: launcher: games: %s: not updated: %s\n", a.key.c_str(), why.c_str());
+    std::printf(REKIT_LOG "launcher: games: %s: not updated: %s\n", a.key.c_str(), why.c_str());
   }
   on_.work_begins(game, update);
   job.job_key = "game:" + a.key;
-  if (asks) std::printf("mw3: launcher: games: %s: the %s copy updates itself (its status serves --update)\n", a.key.c_str(), at.source == Game::kLinked ? "linked" : "launcher's");
+  if (asks) std::printf(REKIT_LOG "launcher: games: %s: the %s copy updates itself (its status serves --update)\n", a.key.c_str(), at.source == Game::kLinked ? "linked" : "launcher's");
   const std::string bin = asks || setup ? at.bin : std::string();
   const std::string runs = asks || setup || at.source == Game::kOwnCopy ? at.bin : std::string();  // the program in the folder it changes
   job.start(upper((update ? "UPDATING " : "DOWNLOADING ") + a.name),
@@ -241,7 +241,7 @@ Started Installs::update_by_itself(int game) {
   auto done = std::make_shared<games::Done>();
   job.end = [this, game, key = a.key, asks, from, to, done, w = &job](const Job::Ended& e) {
     if (e.closing || (e.taken && !e.r.ok && !w->by_itself)) return;
-    std::printf("mw3: launcher: games: %s: background update: %s\n", key.c_str(), e.r.summary.c_str());
+    std::printf(REKIT_LOG "launcher: games: %s: background update: %s\n", key.c_str(), e.r.summary.c_str());
     if (e.taken && !e.r.ok) return on_.look_again(game);  // its helper has it, and nobody waits for that
     if (!e.r.ok) return e.r.cancelled ? void() : on_.ended_by_itself(game, false, from, to, e.r);
     // Taken over, it went in all the same; the player's work may have changed the game since, so it is read again.
@@ -250,7 +250,7 @@ Started Installs::update_by_itself(int game) {
     if (!asks) on_.counted({"update", key, from, to, done->github ? "github" : "mirror"});  // else the game counted itself
     if (!e.taken) on_.ended_by_itself(game, true, from, to, e.r);
   };
-  std::printf("mw3: launcher: games: %s: %s downloads in the background (%s)\n", a.key.c_str(), a.release.tag.c_str(),
+  std::printf(REKIT_LOG "launcher: games: %s: %s downloads in the background (%s)\n", a.key.c_str(), a.release.tag.c_str(),
               asks ? "the game updates itself once it is closed" : "put in place once it is closed");
   job.start("UPDATING " + upper(a.name), [files = files_, a, done, w = &job, asks, bin = at.bin](const own::ProgressFn& f) {
     Job::Put put = Job::kStopped;
@@ -258,7 +258,7 @@ Started Installs::update_by_itself(int game) {
     std::string no;
     const auto may_put = [&] {
       put = w->wait_to_put([&] { return !files.installed(a.place, a.id) ? Job::kGone : !bin.empty() && files.program_running(bin) ? Job::kRuns : Job::kClosed; },
-                           [&] { std::printf("mw3: launcher: games: %s: its update waits for the game to be closed\n", a.key.c_str()); });
+                           [&] { std::printf(REKIT_LOG "launcher: games: %s: its update waits for the game to be closed\n", a.key.c_str()); });
       if (put == Job::kGo && !asks) no = own_update_words(a.place, a.name, true, &own);  // one that updates itself takes that lock itself
       return put == Job::kGo && no.empty();
     };
@@ -306,7 +306,7 @@ Started Installs::uninstall(const UninstallAsk& ask) {
   };
   // The launcher's copy of a game that removes itself (BT-99, "uninstall": 1): asked, its saves kept.
   const bool asks = at.source == Game::kOwnCopy && at.known && at.status.uninstall >= rekit::kServedUninstall;
-  if (asks) std::printf("mw3: launcher: games: %s: the launcher's copy removes itself (its status serves --uninstall)\n", a.key.c_str());
+  if (asks) std::printf(REKIT_LOG "launcher: games: %s: the launcher's copy removes itself (its status serves --uninstall)\n", a.key.c_str());
   const auto stop = on_.files_will_change(i);  // else it would put the game back
   job.start(upper("UNINSTALLING " + a.name), [files = files_, a, fdir = ask.files, asks, bin = at.bin, stop, w = &job,
                                                ending = hold(job, i)](const own::ProgressFn& f) {
@@ -418,7 +418,7 @@ std::optional<Refused> Installs::locate(int game, const std::string& pick, std::
   const About a = on_.about(game);
   const std::string prog = files_.program_of_pick(pick, a.id);
   const std::string v = prog.empty() ? std::string() : files_.identify(prog, a.id);
-  std::printf("mw3: launcher: games: %s: link %s: %s\n", a.key.c_str(), pick.c_str(), v.empty() ? "not this game" : (prog + " " + v).c_str());
+  std::printf(REKIT_LOG "launcher: games: %s: link %s: %s\n", a.key.c_str(), pick.c_str(), v.empty() ? "not this game" : (prog + " " + v).c_str());
   if (v.empty()) return Refused{"not_this_game", "That isn't the rebuilt " + a.name + ". For your own copy of the original game, use GAME FILES."};
   if (files_.launchers_own(prog)) return Refused{"launchers_own", "That is a copy the launcher installed: there is nothing to link.", true};
   on_.keep("link_" + a.key, prog), on_.keep("unlinked_" + a.key, "");
@@ -437,7 +437,7 @@ std::optional<Refused> Installs::unlink(int game) {
   const std::string key = on_.about(game).key, prog = (*games_)[game].linked;
   on_.keep("link_" + key, ""), on_.keep("unlinked_" + key, prog);
   drop_waiting(game, "its copy was unlinked");
-  std::printf("mw3: launcher: games: %s: unlinked %s\n", key.c_str(), prog.c_str());
+  std::printf(REKIT_LOG "launcher: games: %s: unlinked %s\n", key.c_str(), prog.c_str());
   on_.look_again(game);
   return std::nullopt;
 }
@@ -448,7 +448,7 @@ bool Installs::changing(int game) const {
 
 void Installs::drop_waiting(int game, const char* why) {
   if (!std::exchange(waits_[game], false)) return;
-  std::printf("mw3: launcher: games: %s: its waiting update is dropped: %s\n", on_.about(game).key.c_str(), why);
+  std::printf(REKIT_LOG "launcher: games: %s: its waiting update is dropped: %s\n", on_.about(game).key.c_str(), why);
 }
 
 Installs::Turn Installs::turn(int game) {

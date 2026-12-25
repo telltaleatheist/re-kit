@@ -21,7 +21,7 @@ LogStart log_start(bool log_exists, int tries, const std::function<unsigned long
 
 std::string log_start_note(const LogStart& s, const std::string& old_name) {
   if (!s.append) return {};
-  return "mw3: the last start's log could not be moved to " + old_name + " (error " + std::to_string(s.error) + " after " +
+  return REKIT_LOG "the last start's log could not be moved to " + old_name + " (error " + std::to_string(s.error) + " after " +
          std::to_string(s.tries) + (s.tries == 1 ? " try" : " tries") + "): it is kept above, and this start's lines follow it";
 }
 

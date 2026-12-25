@@ -1,5 +1,6 @@
 #include "frontend/sdl/sdl_child.h"
 
+#include "frontend/sdl/family.h"
 #include "frontend/sdl/log_start.h"
 #include "rekit/sdl/child.h"
 
@@ -56,7 +57,7 @@ void mark_ready() {
   g_ready = true;
   set_ready_status("");
   if (std::FILE* f = std::fopen(g_ready_file.c_str(), "wb")) std::fclose(f);
-  std::printf("mw3: first frame shown %llu ms after the start (the launcher told)\n",
+  std::printf(REKIT_LOG "first frame shown %llu ms after the start (the launcher told)\n",
               static_cast<unsigned long long>(SDL_GetTicks()));
 }
 
@@ -76,11 +77,12 @@ bool log_to_file(const std::string& write_dir, const std::string& name) {
   // programs, seen on the PC with the old process gone). The last start's log is never emptied: when it cannot
   // be moved this start's lines are appended to it, after a line that says so (log_start.h).
   wchar_t from[32] = L"";
-  const bool restarted = GetEnvironmentVariableW(wide(kRestartedFromEnv).c_str(), from, 32) > 0;
+  const std::wstring from_name = wide(family::var(kRestartedFrom));
+  const bool restarted = GetEnvironmentVariableW(from_name.c_str(), from, 32) > 0;
   DWORD waited_ms = 0;
   bool was_alive = false;
   if (restarted) {
-    SetEnvironmentVariableW(wide(kRestartedFromEnv).c_str(), nullptr);  // this start's alone, not its children's
+    SetEnvironmentVariableW(from_name.c_str(), nullptr);  // this start's alone, not its children's
     if (HANDLE p = OpenProcess(SYNCHRONIZE, FALSE, static_cast<DWORD>(wcstoul(from, nullptr, 10)))) {
       const DWORD t0 = GetTickCount();
       was_alive = WaitForSingleObject(p, 2000) != WAIT_FAILED;
@@ -101,7 +103,7 @@ bool log_to_file(const std::string& write_dir, const std::string& name) {
   std::setvbuf(stderr, nullptr, _IONBF, 0);
   if (s.append) std::printf("\n%s\n", log_start_note(s, name + ".old.log").c_str());
   if (restarted)
-    std::printf("mw3: started again from process %ls (%s, %lu ms); the last log moved at try %d\n", from,
+    std::printf(REKIT_LOG "started again from process %ls (%s, %lu ms); the last log moved at try %d\n", from,
                 was_alive ? "waited for its end" : "already gone", static_cast<unsigned long>(waited_ms), s.moved ? s.tries : 0);
   return true;
 #else

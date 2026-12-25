@@ -70,6 +70,8 @@ A family's repo (mw3-re for BattleTech, retro-re for the retro family) holds onl
     for none), the root record (`root_record`) and the settings file (`settings_file`), all required;
   - its name in the usage report and the counts (`report_name`: `battletech`; BT-190, BT-218), required: the counts' site
     takes only the names it knows, so a new family's is added there first;
+  - the first word of its launcher's log lines (`log_word`: `mw3`; BT-178), required. BattleTech's never changes: scripts and
+    reports look for it;
   - what its games keep of a player's (`saves_words`: `pilots, saves`; BT-177), required, for "Your pilots, saves, settings
     and mods are kept.";
   - whose web pages it takes when they are updated on their own (`pages`: `battletech`; plan-launcher-pages.md, 3), left out: none;

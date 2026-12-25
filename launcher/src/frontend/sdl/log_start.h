@@ -14,7 +14,7 @@ namespace sdlfe {
 // The restarted program is told the process it comes from (its id, decimal)
 // by this environment variable, set by restart_into on Windows: the new start
 // waits for that process to end before it moves the log.
-constexpr const char* kRestartedFromEnv = "MW3_RESTARTED_FROM";
+constexpr const char* kRestartedFrom = "RESTARTED_FROM";  // after the family's prefix (family.h, var)
 
 // The exit code of a run that ended by starting the program again as a new process (Windows: restart_into;
 // elsewhere the process itself goes on, by exec). A launcher still watching that run reads it as "the game

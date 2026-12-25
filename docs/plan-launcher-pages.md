@@ -394,7 +394,8 @@ Group = {id: "g2", words: "MechWarrior 3: 287 of 668 MB · 4.1 MB/s · about 2 m
 Finder = {game: "mw3", words: "MechWarrior 3 needs your own copy of the game. Show us your disc, ...",
   pick_words: "a disc image, a download, or Mech3.exe",
   copies_words: "Pick the copy to use: ...", file_words: "An image, a .zip, or Mech3.exe",   // over the copies found,
-  folder_words: "An installed copy's, or the disc's",                                       // and under its two buttons
+  folder_words: "An installed copy's, or the disc's",                                       // and under its two buttons (these three are empty
+                                    // for a game that finds its own copy: its words are in pick_words)
   in_use?: "Using MechWarrior 3 1.2 at C:/MW3. No music.",
   keeps_data: true,                 // its saves are in a data folder of the launcher's (data_folders)
   searching: false, searched: true,

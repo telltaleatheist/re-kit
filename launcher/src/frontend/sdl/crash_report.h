@@ -7,7 +7,7 @@ namespace sdlfe {
 
 // The handlers for a crash and for an uncaught exception. `log` is named in
 // the box; with `box` false only the log says it (hidden runs do not install
-// this at all; MW3_LAUNCHER_WATCHES: the launcher shows the box, see
+// this at all; <prefix>LAUNCHER_WATCHES: the launcher shows the box, see
 // Launcher::watch_game). MW3_CRASH_TEST=1 ends with exit code 70 after the
 // log line, for the test.
 void crash_report_install(const std::string& program, const std::string& log, bool box);

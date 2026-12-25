@@ -53,11 +53,11 @@ void Launcher::check_presses() {
     if (id < 0)  // a game not in the banner (2.5.0): its cover picked first, so its buttons are there next time
       for (const auto& [n, key] : cover_names_)
         if (picked_ != key && (name == n || name == n + " UPDATE" || name == n + " SETTINGS" || name == n + " CANCEL"))
-          picked_ = key, std::printf("mw3: launcher: picked %s for %s\n", key.c_str(), name), layout();
+          picked_ = key, std::printf(REKIT_LOG "launcher: picked %s for %s\n", key.c_str(), name), layout();
     if (id >= 0 && (!when || fs::exists(when, ec))) {
       press_done_ = true;
-      if (original_auto_ && work()) std::printf("mw3: launcher: pressed %s (its card: %s)\n", name, original_line().c_str());
-      else std::printf("mw3: launcher: pressed %s\n", name);
+      if (original_auto_ && work()) std::printf(REKIT_LOG "launcher: pressed %s (its card: %s)\n", name, original_line().c_str());
+      else std::printf(REKIT_LOG "launcher: pressed %s\n", name);
       activate(id);
     }
   }
@@ -77,7 +77,7 @@ void Launcher::check_presses() {
     } else if (press_then_ < names.size())
       for (const Button& b : buttons_)
         if (b.enabled && b.log_name() == names[press_then_]) {
-          std::printf("mw3: launcher: pressed %s\n", names[press_then_++].c_str());
+          std::printf(REKIT_LOG "launcher: pressed %s\n", names[press_then_++].c_str());
           activate(b.id);
           break;
         }
@@ -126,7 +126,7 @@ void Launcher::nav_steps(const char* steps) {
       nav(s == "next" ? 1 : s == "prev" ? -1 : s == "press" ? 2 : s == "back" ? 3 : 0);
     const int f = focus_;
     if (f >= 0 && f < static_cast<int>(buttons_.size()) && s != "press" && s != "back")
-      std::printf("mw3: launcher: focus %s\n", buttons_[f].log_name().c_str());
+      std::printf(REKIT_LOG "launcher: focus %s\n", buttons_[f].log_name().c_str());
     at = comma + 1;
   }
 }
@@ -141,20 +141,20 @@ void Launcher::update_hooks() {
   const char* when = sdlfe::family::sdl_env("LAUNCHER_UPDATE_WHEN");
   std::error_code ec;
   if ((all || go) && upd_box_ == kNoBox && update_count() > 0 && (!when || fs::exists(when, ec)) && !std::exchange(upd_hooked_, true)) {
-    std::printf("mw3: launcher: pressed UPDATE ALL (%d)\n", update_count());
+    std::printf(REKIT_LOG "launcher: pressed UPDATE ALL (%d)\n", update_count());
     open_update_box();
     const char* off = sdlfe::family::sdl_env("LAUNCHER_UPDATE_UNTICK");
     for (UpdateRow& r : upd_rows_)
       if ((!all && r.game >= 0) || (off && r.game >= 0 && std::strcmp(off, upgrades::update::game_info(upgrades::update::game_at(r.game)).key) == 0))
         r.ticked = false;
     layout();
-    std::printf("mw3: launcher: pressed UPDATE ALL (the box's)\n");
+    std::printf(REKIT_LOG "launcher: pressed UPDATE ALL (the box's)\n");
     activate(kUpdateAll);
   }
   if (sdlfe::family::sdl_env("LAUNCHER_UPDATE_ALONE") && own_update_.newer() && !std::exchange(upd_hooked_, true)) return told(own_update_.install());  // as a page asks
   if (sdlfe::family::sdl_env("LAUNCHER_UPDATE_LAUNCHER") && upd_box_ == kEndBox && !upd_launcher_go_)
     for (const Button& b : buttons_)
-      if (b.id == kUpdateLauncher && b.enabled) return std::printf("mw3: launcher: pressed UPDATE LAUNCHER\n"), activate(kUpdateLauncher);
+      if (b.id == kUpdateLauncher && b.enabled) return std::printf(REKIT_LOG "launcher: pressed UPDATE LAUNCHER\n"), activate(kUpdateLauncher);
 }
 
 // MW3_LAUNCHER_MOUSE (checks): "move 712,130;click 712,130;wheel -2;down 800,120;up 800,300;still 712,130" (a click with
@@ -170,7 +170,7 @@ void Launcher::mouse_steps() {
   if (step.rfind("wait ", 0) == 0 && !fs::exists(step.substr(5), ec)) return;  // held until that file is there
   left = end == std::string::npos ? std::string() : left.substr(end + 1);
   if (step == "close" || step == "quit") {  // the window's X; the Mac's Cmd+Q or its Dock's Quit
-    std::printf("mw3: launcher: step %s\n", step.c_str());
+    std::printf(REKIT_LOG "launcher: step %s\n", step.c_str());
     SDL_Event e{};
     e.type = step == "close" ? SDL_EVENT_WINDOW_CLOSE_REQUESTED : SDL_EVENT_QUIT;
     if (step == "close") e.window.windowID = SDL_GetWindowID(win_);
@@ -179,7 +179,7 @@ void Launcher::mouse_steps() {
   }
   if (step.rfind("key ", 0) == 0) {  // a key pressed, by SDL's name for it ("key Escape")
     const int at = focus_ >= 0 ? focus_ : hot_;
-    std::printf("mw3: launcher: %s, at %s\n", step.c_str(), at >= 0 && at < static_cast<int>(buttons_.size()) ? buttons_[at].log_name().c_str() : "(none)");
+    std::printf(REKIT_LOG "launcher: %s, at %s\n", step.c_str(), at >= 0 && at < static_cast<int>(buttons_.size()) ? buttons_[at].log_name().c_str() : "(none)");
     SDL_Event e{};
     e.type = SDL_EVENT_KEY_DOWN, e.key.windowID = SDL_GetWindowID(win_), e.key.key = SDL_GetKeyFromName(step.c_str() + 4), e.key.down = true;
     SDL_PushEvent(&e);
@@ -205,7 +205,7 @@ void Launcher::mouse_steps() {
       e.button.clicks = v_clicks;
     SDL_PushEvent(&e);
   };
-  std::printf("mw3: launcher: mouse: %s, over %s\n", step.c_str(), hot_ >= 0 ? buttons_[hot_].log_name().c_str() : "nothing");
+  std::printf(REKIT_LOG "launcher: mouse: %s, over %s\n", step.c_str(), hot_ >= 0 ? buttons_[hot_].log_name().c_str() : "nothing");
   if (v == "wheel") return push(SDL_EVENT_MOUSE_WHEEL);
   if (v != "still") push(SDL_EVENT_MOUSE_MOTION);  // still: a click with no move before it
   if (v == "down" || v == "click" || v == "dclick" || v == "still") push(SDL_EVENT_MOUSE_BUTTON_DOWN);
@@ -228,13 +228,13 @@ void Launcher::vpad_steps() {
       if (std::sscanf(ids, "%x:%x", &v, &p) == 2) d.vendor_id = static_cast<Uint16>(v), d.product_id = static_cast<Uint16>(p);
     }
     vpad_ = SDL_AttachVirtualJoystick(&d);
-    std::printf("mw3: launcher: virtual pad %s\n", vpad_ ? "attached" : SDL_GetError());
+    std::printf(REKIT_LOG "launcher: virtual pad %s\n", vpad_ ? "attached" : SDL_GetError());
     if (sdlfe::family::sdl_env("LAUNCHER_VJOY")) {  // and a joystick SDL has no layout for (CONTROLLERS' generic pass)
       SDL_VirtualJoystickDesc r;
       SDL_INIT_INTERFACE(&r);
       r.type = SDL_JOYSTICK_TYPE_UNKNOWN, r.naxes = 4, r.nbuttons = 12, r.nhats = 1, r.name = "Launcher check joystick";
       vjoy_ = SDL_AttachVirtualJoystick(&r);
-      std::printf("mw3: launcher: virtual joystick %s\n", vjoy_ ? "attached" : SDL_GetError());
+      std::printf(REKIT_LOG "launcher: virtual joystick %s\n", vjoy_ ? "attached" : SDL_GetError());
     }
     vpad_wait_ = 10;
     return;
@@ -257,7 +257,7 @@ void Launcher::vpad_steps() {
   if (vpad_logged_ != vpad_at_ && vpad_at_ > 0) {  // the last step's focus, once
     vpad_logged_ = vpad_at_;
     const int f = focus_ >= 0 ? focus_ : hot_;
-    std::printf("mw3: launcher: pad focus %s%s\n", f >= 0 && f < static_cast<int>(buttons_.size()) ? buttons_[f].log_name().c_str() : "(none)",
+    std::printf(REKIT_LOG "launcher: pad focus %s%s\n", f >= 0 && f < static_cast<int>(buttons_.size()) ? buttons_[f].log_name().c_str() : "(none)",
                 notes_shown() ? (" (notes at line " + std::to_string(ui_.notes_top()) + ")").c_str() : "");
   }
   if (vpad_at_ > all.size()) return;
@@ -272,7 +272,7 @@ void Launcher::vpad_steps() {
     hold = c == std::string::npos ? 700 : std::strtoull(s.c_str() + c + 1, nullptr, 10);
     s = s.substr(5, c == std::string::npos ? std::string::npos : c - 5);
   }
-  std::printf("mw3: launcher: pad step %s\n", s.c_str());
+  std::printf(REKIT_LOG "launcher: pad step %s\n", s.c_str());
   if (s == "unplug") {  // the next frame plugs one in again
     SDL_DetachVirtualJoystick(vpad_), vpad_ = 0;
     return;
@@ -316,7 +316,7 @@ void Launcher::check_game_install() {
 void Launcher::check_cancel_at(int phase) {
   if (const char* at = sdlfe::family::sdl_env("LAUNCHER_CANCEL_AT"); at && phase == 1 && work()->got > 0 && work()->job_key == at &&
       !std::exchange(job_cancel_pressed_, true)) {
-    std::printf("mw3: launcher: CANCEL pressed during %s\n", at);
+    std::printf(REKIT_LOG "launcher: CANCEL pressed during %s\n", at);
     activate(kCancel);
   }
 }

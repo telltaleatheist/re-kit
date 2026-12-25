@@ -180,7 +180,7 @@ constexpr const char* kStopped = "canceled";  // unpack's error for a CANCEL or 
 std::string nothing_installed(const std::string& error, Done* d) {
   if (error == kStopped) return d->cancelled = true, "Canceled. Nothing was installed.";
   if (!says_full(error)) return "Nothing was installed: " + error + ".";
-  std::printf("mw3: launcher: games: nothing installed: %s\n", error.c_str());
+  std::printf(REKIT_LOG "launcher: games: nothing installed: %s\n", error.c_str());
   return d->code = kDiskFull, failure_words(error) + ". Nothing was installed.";
 }
 
@@ -295,7 +295,7 @@ bool from_dmg(const std::string& file, const fs::path& into, const std::function
   std::string said;
   const std::vector<std::string> args = dmg_attach_args(mnt.string(), file, sum_checked);
   const bool skips = std::find(args.begin(), args.end(), "-noverify") != args.end();
-  std::printf("mw3: launcher: games: %s attached %s\n", fs::path(file).filename().string().c_str(),
+  std::printf(REKIT_LOG "launcher: games: %s attached %s\n", fs::path(file).filename().string().c_str(),
               skips ? "without hdiutil's own check (its SHA-256 checked)" : "with hdiutil's own check (a file not checked against trusted sums)");
   if (run_program(args, sdlfe::settings::whole(sdlfe::settings::kDmgMountSeconds), &said) != 0) {
     fs::remove(mnt, ec);
@@ -336,7 +336,7 @@ bool from_appimage(const std::string& file, const fs::path& into, const std::fun
   if (stopped) return *error = kStopped, false;
   if (code != 0 || !fs::is_directory(into / "squashfs-root", ec)) {
     while (!said.empty() && (said.back() == '\n' || said.back() == '\r')) said.pop_back();
-    std::printf("mw3: launcher: games: --appimage-extract said: %s\n", said.c_str());
+    std::printf(REKIT_LOG "launcher: games: --appimage-extract said: %s\n", said.c_str());
     return *error = why, false;
   }
   return true;
@@ -377,7 +377,7 @@ void list_package(const fs::path& staged) {
   std::error_code ec;
   if (fs::exists(staged / rekit::kFilesManifest, ec)) return;
   std::string why;
-  if (!rekit::write_manifest(staged.string(), {{kStagingMark, ""}}, nullptr, &why)) std::printf("mw3: launcher: games: no file list written: %s\n", why.c_str());
+  if (!rekit::write_manifest(staged.string(), {{kStagingMark, ""}}, nullptr, &why)) std::printf(REKIT_LOG "launcher: games: no file list written: %s\n", why.c_str());
 }
 
 // What in an older copy is data, not its program (2026-11-28: "remove the old one, transfer old saves over"): install/,
@@ -532,7 +532,7 @@ class Owned {
   mutable std::map<fs::path, std::string> seals_;
 };
 
-std::string who(u::Game g) { return std::string("mw3: launcher: games: ") + u::game_info(g).key; }  // a log line's start
+std::string who(u::Game g) { return std::string(REKIT_LOG "launcher: games: ") + u::game_info(g).key; }  // a log line's start
 
 // A copy done with (`d`: put aside, or an older launcher's .<key>.old): first what is not the program's goes back to
 // `into` (its own place; "kept files" when that is taken, is inside an app, or when no list tells whose it is), then
@@ -545,7 +545,7 @@ bool drop_copy(const fs::path& d, const fs::path& into, u::Game g) {
   return drop(d, mine, [&](const fs::path& f) {
     if (!mine.has_list() && !said) {
       said = true;
-      std::printf("mw3: launcher: games: %s: %s has no list of its files that can be read: what can't be told to be the program's is kept\n", u::game_info(g).key, say(d).c_str());
+      std::printf(REKIT_LOG "launcher: games: %s: %s has no list of its files that can be read: what can't be told to be the program's is kept\n", u::game_info(g).key, say(d).c_str());
     }
     const bool own_place = app_of(f).empty() && (mine.has_list() || !in_use);
     const fs::path kept = kept_place(into, f);
@@ -654,7 +654,7 @@ bool mend_folder(const fs::path& dir, u::Game g) {
     const auto lock = rekit::FolderLock::take(dir.string(), &busy);
     if (!lock) return false;
     const rekit::FolderMend m = rekit::mend_folder_update(dir.string());
-    for (const std::string& line : m.said) std::printf("mw3: launcher: games: %s: %s\n", u::game_info(g).key, line.c_str());
+    for (const std::string& line : m.said) std::printf(REKIT_LOG "launcher: games: %s: %s\n", u::game_info(g).key, line.c_str());
     if (m.state == rekit::FolderMend::kNotYet) return false;
   }
   const fs::path aside = dir / kAside, part = dir / kPart;
@@ -662,8 +662,8 @@ bool mend_folder(const fs::path& dir, u::Game g) {
     if (fs::is_directory(fs::symlink_status(p, ec)) && fs::is_empty(p, ec)) remove_one(p, ec);
   if (fs::is_regular_file(aside / kStagingMark, ec) || (there(aside) && marked_for(dir, g))) {
     if (!is_ours(dir, g) || half_back(dir, g)) {
-      if (!put_back(dir, g)) return std::printf("mw3: launcher: games: %s: a stopped swap in %s can't all be put back yet (a program of it still running?)\n", u::game_info(g).key, say(dir).c_str()), false;
-      std::printf("mw3: launcher: games: %s: a stopped swap in %s put back as it was\n", u::game_info(g).key, say(dir).c_str());
+      if (!put_back(dir, g)) return std::printf(REKIT_LOG "launcher: games: %s: a stopped swap in %s can't all be put back yet (a program of it still running?)\n", u::game_info(g).key, say(dir).c_str()), false;
+      std::printf(REKIT_LOG "launcher: games: %s: a stopped swap in %s put back as it was\n", u::game_info(g).key, say(dir).c_str());
       drop_copy(aside, dir, g);  // its mark, and folders left empty
     } else if (const fs::path gone = free_gone(dir); !move_to(aside, gone, ec)) {
       drop_copy(aside, dir, g);
@@ -672,7 +672,7 @@ bool mend_folder(const fs::path& dir, u::Game g) {
   if (fs::is_regular_file(part / kStagingMark, ec)) remove_marked(part);
   for (const fs::path& gone : gone_in(dir))
     if ((fs::is_empty(gone, ec) || fs::is_regular_file(gone / kStagingMark, ec) || marked_for(dir, g)) && !drop_copy(gone, dir, g))
-      std::printf("mw3: launcher: games: %s: %s could not all go yet (a program of it still running?)\n", u::game_info(g).key, say(gone).c_str());
+      std::printf(REKIT_LOG "launcher: games: %s: %s could not all go yet (a program of it still running?)\n", u::game_info(g).key, say(gone).c_str());
   return !there(aside);
 }
 
@@ -689,7 +689,7 @@ bool mend_place(const fs::path& root, u::Game g) {
     if (!whole) {
       drop_copy(old, is_ours(root, g) ? root : to, g);
     } else if (move_to(old, to, ec)) {
-      std::printf("mw3: launcher: games: %s: a stopped swap in %s put back as it was\n", key.c_str(), say(root).c_str());
+      std::printf(REKIT_LOG "launcher: games: %s: a stopped swap in %s put back as it was\n", key.c_str(), say(root).c_str());
     } else {
       return false;
     }
@@ -783,7 +783,7 @@ bool remove_copy(const fs::path& dir, u::Game g, std::string* error) {
   if (!mend_folder(dir, g)) return *error = stuck(dir), false;
   if (!is_ours(dir, g)) return *error = say(dir) + " holds no copy of the launcher's", false;
   const Owned mine(dir, g);
-  if (!mine.has_list()) std::printf("mw3: launcher: games: %s: %s has no list of its files that can be read: what can't be told to be the program's is kept\n", u::game_info(g).key, say(dir).c_str());
+  if (!mine.has_list()) std::printf(REKIT_LOG "launcher: games: %s: %s has no list of its files that can be read: what can't be told to be the program's is kept\n", u::game_info(g).key, say(dir).c_str());
   std::vector<fs::path> take, moved;
   for (const fs::path& n : copy_entries(dir, g)) {
     std::vector<fs::path> files, folders;
@@ -793,7 +793,7 @@ bool remove_copy(const fs::path& dir, u::Game g, std::string* error) {
       for (const fs::path& f : files) own = own || (f.filename() != fs::path(".DS_Store") && mine(n / f));
     }
     if (own) take.push_back(n);
-    else std::printf("mw3: launcher: games: %s: %s kept (not the program's)\n", u::game_info(g).key, say(dir / n).c_str());
+    else std::printf(REKIT_LOG "launcher: games: %s: %s kept (not the program's)\n", u::game_info(g).key, say(dir / n).c_str());
   }
   std::string why;
   const fs::path gone = free_gone(dir);
@@ -851,7 +851,7 @@ void detach_soon(const std::string& mount) {
     waitpid(pid, &status, 0);  // the shell ends at once; its background part goes on
     code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
   }
-  std::printf("mw3: launcher: games: %s detaching behind the install (%d)\n", mount.c_str(), code);
+  std::printf(REKIT_LOG "launcher: games: %s detaching behind the install (%d)\n", mount.c_str(), code);
 }
 
 int clear_old_mounts() {
@@ -873,7 +873,7 @@ int clear_old_mounts() {
     struct stat in{}, above{};
     const bool mounted = ::stat(e.path().c_str(), &in) == 0 && ::stat(tmp.c_str(), &above) == 0 && in.st_dev != above.st_dev;
     if (mounted) detach_soon(e.path().string());
-    else if (fs::is_empty(e.path(), ec) && fs::remove(e.path(), ec)) std::printf("mw3: launcher: games: removed the empty %s\n", e.path().string().c_str());
+    else if (fs::is_empty(e.path(), ec) && fs::remove(e.path(), ec)) std::printf(REKIT_LOG "launcher: games: removed the empty %s\n", e.path().string().c_str());
     else continue;
     ++cleared;
   }
@@ -914,13 +914,13 @@ std::string root_moved(const std::string& root, const std::string& cfg) {
 #if defined(REKIT_LAUNCHER_PACKAGE)
   const rekit::FolderMove m = rekit::move_once(old.string(), root);
   if (m.kind == rekit::FolderMove::kFailed) {
-    std::fprintf(stderr, "mw3: the games folder: %s; %s stays in use\n", m.error.c_str(), old.string().c_str());
+    std::fprintf(stderr, REKIT_LOG "the games folder: %s; %s stays in use\n", m.error.c_str(), old.string().c_str());
     return old.string();
   }
   if (m.kind == rekit::FolderMove::kMoved) {
     rekit::data_folder::retarget_config(cfg, {{old.string(), root}});
     rekit::remove_if_empty(old.parent_path().string(), 2);  // MicroProse/BattleTech, then MicroProse when empty
-    std::printf("mw3: the games folder: %s moved to %s\n", old.string().c_str(), root.c_str());
+    std::printf(REKIT_LOG "the games folder: %s moved to %s\n", old.string().c_str(), root.c_str());
   }
   return root;
 #else
@@ -1039,8 +1039,8 @@ void record_family_root(const std::string& folder, bool check) {
   rekit::FamilyRoot r;
   r.root = root, r.scope = "user", r.by = "launcher";
   std::string why;
-  if (rekit::write_family_root(r, &why)) std::printf("mw3: launcher: games: the family folder recorded: %s\n", root.c_str());
-  else std::printf("mw3: launcher: games: the family folder could not be recorded: %s\n", why.c_str());
+  if (rekit::write_family_root(r, &why)) std::printf(REKIT_LOG "launcher: games: the family folder recorded: %s\n", root.c_str());
+  else std::printf(REKIT_LOG "launcher: games: the family folder could not be recorded: %s\n", why.c_str());
 }
 
 
@@ -1073,7 +1073,7 @@ Moved finish_move(const std::string& folder, u::Game g, const std::string& old_i
              m;
     }
     if (!copy_checked(from / n, at, &why)) return m.words = "its " + n.string() + " could not be copied into " + folder + " (" + why + "): the older copy at " + old + " stays", m;
-    std::printf("mw3: launcher: games: %s: %s copied into %s and checked\n", u::game_info(g).key, (from / n).string().c_str(), folder.c_str());
+    std::printf(REKIT_LOG "launcher: games: %s: %s copied into %s and checked\n", u::game_info(g).key, (from / n).string().c_str(), folder.c_str());
     m.carried.push_back(n.string());
     if (n == fs::path("install")) m.install_from = (from / "install").string(), m.install_to = at.string();
   }
@@ -1092,7 +1092,7 @@ Moved finish_move(const std::string& folder, u::Game g, const std::string& old_i
       if (const fs::path n = e.path().filename(); n != fs::path(kRootMark) && n != fs::path(".DS_Store")) bare = false;
     if (bare && !ec) {
       for (const char* n : {kRootMark, ".DS_Store"}) fs::remove(up / n, ec);
-      if (fs::remove(up, ec)) std::printf("mw3: launcher: games: the older games folder %s, empty now, removed\n", up.string().c_str());
+      if (fs::remove(up, ec)) std::printf(REKIT_LOG "launcher: games: the older games folder %s, empty now, removed\n", up.string().c_str());
     }
   }
   m.words = "the older copy at " + old + " removed (the new one in " + folder + " answered, its files ready" +
@@ -1163,7 +1163,7 @@ std::vector<u::Answer> game_answers(u::Game g, const char* log) {
 u::GameCheck check(u::Game g, const std::string& installed_tag) {
   // The signed catalog's newest release first (BT-97): nothing asked, unless it has none or lags the installed copy.
   if (u::GameCheck c; u::judge_latest(g, installed_tag, u::this_platform(), &c)) {
-    std::printf("mw3: launcher: games: %s: %s from the catalog, nothing asked\n", u::game_info(g).key, c.release.tag.c_str());
+    std::printf(REKIT_LOG "launcher: games: %s: %s from the catalog, nothing asked\n", u::game_info(g).key, c.release.tag.c_str());
     return c;
   }
   return u::judge_game(g, installed_tag, game_answers(g, "games: "), u::this_platform());
@@ -1214,7 +1214,7 @@ void undo_claim(const std::string& dir) {
   if (ec) return;
   for (const char* m : {rekit::kGameFolderMark, kRootMark}) fs::remove(at / m, ec);
   if (!was_there) fs::remove(at / ".DS_Store", ec), fs::remove(at, ec);
-  std::printf("mw3: launcher: games: %s left as it was: nothing was installed in it\n", at.string().c_str());
+  std::printf(REKIT_LOG "launcher: games: %s left as it was: nothing was installed in it\n", at.string().c_str());
 }
 
 Done install_release(const std::string& root, u::Game g, const u::Release& r, const Progress& progress, const Meter* meter, bool folder,
@@ -1316,7 +1316,7 @@ FileCheck check_file(const std::string& file) {
     return c;
   }
   c.kind = want == c.sha256 ? FileCheck::kMatches : FileCheck::kMismatch;
-  std::printf("mw3: launcher: games: %s %s its SHA256SUMS line (%s)\n", name.c_str(), want == c.sha256 ? "matches" : "does not match", c.sha256.c_str());
+  std::printf(REKIT_LOG "launcher: games: %s %s its SHA256SUMS line (%s)\n", name.c_str(), want == c.sha256 ? "matches" : "does not match", c.sha256.c_str());
   c.words = c.kind == FileCheck::kMatches ? name + " checked: it is the release's file."
                                           : "That file arrived damaged, or is not this release's file. Nothing was installed.";
   return c;
@@ -1371,7 +1371,7 @@ Done install_file(const std::string& root, const std::function<std::string(u::Ga
   const bool in_folder = !folder.empty() && can_place(folder, g, &why);
   if (!folder.empty() && !in_folder) {
     if (!installed(root, g, nullptr, nullptr)) return fail("Nothing was installed: " + why + ".");
-    std::printf("mw3: launcher: games: %s: %s, so the update stays in %s\n", u::game_info(g).key, why.c_str(), root.c_str());
+    std::printf(REKIT_LOG "launcher: games: %s: %s, so the update stays in %s\n", u::game_info(g).key, why.c_str(), root.c_str());
   }
   if (in_folder) {
     if (!marked_for(folder, g) && !claim_game_folder(folder, g, &error)) return fail("Nothing was installed: " + error + ".");
@@ -1592,7 +1592,7 @@ bool kit_setup(const std::string& bin, const std::vector<std::string>& args, int
   if (!started) return out->summary = std::string("It did not start: ") + SDL_GetError() + ".", false;
   if (answered) return true;
   out->cancelled = f.stopping;
-  if (!f.stopping && !f.timed_out) std::printf("mw3: launcher: games: %s ended without an answer, exit %d (0x%08x)\n", bin.c_str(), f.code, static_cast<unsigned>(f.code));
+  if (!f.stopping && !f.timed_out) std::printf(REKIT_LOG "launcher: games: %s ended without an answer, exit %d (0x%08x)\n", bin.c_str(), f.code, static_cast<unsigned>(f.code));
   out->summary = f.stopping ? "Stopped." : f.timed_out ? "Its setup did not answer." : "Its setup " + exit_words(f.code) + "; see " + sdlfe::family::get().program + ".log.";
   return false;
 }
@@ -1656,7 +1656,7 @@ std::unique_ptr<UpdateFile> fetch_update_file(u::Game g, const u::Release& r, co
     out->cancelled = f.why == Fetched::kCancelled;
     out->words = fetched_words(f, file->name), out->code = says_full(f.error) ? kDiskFull : "";
   }
-  std::printf("mw3: launcher: games: %s %s: %s\n", u::game_info(g).key, r.tag.c_str(),
+  std::printf(REKIT_LOG "launcher: games: %s %s: %s\n", u::game_info(g).key, r.tag.c_str(),
               setup ? (out->path.empty() ? "its Setup was not downloaded: " + out->words : std::string("its Setup is downloaded and checked")).c_str()
               : out->path.empty() ? ("no download of the launcher's, the game downloads it: " + out->words).c_str() : "downloaded and checked for --update --from");
   return out;
@@ -1672,7 +1672,7 @@ Done ask_update(const std::string& bin, u::Game g, const std::string& tag, const
   rekit::UpdateMessage step, last;
   bool answered = false;
   Followed f;
-  std::printf("mw3: launcher: games: %s --update --to %s%s\n", bin.c_str(), tag.c_str(),
+  std::printf(REKIT_LOG "launcher: games: %s --update --to %s%s\n", bin.c_str(), tag.c_str(),
               std::find(more.begin(), more.end(), "--from") != more.end() ? " --from (its download)" : "");
   const bool started = follow(bin, args, 0, [&](const std::string& line) {
     rekit::UpdateMessage m;
@@ -1684,23 +1684,23 @@ Done ask_update(const std::string& bin, u::Game g, const std::string& tag, const
       if (by_itself) *by_itself = true;
     }
   }, [&] { return !progress || progress(step.fraction, step.words.empty() ? "Starting the update" : step.words); }, &f);
-  if (!started) return std::printf("mw3: launcher: games: %s did not start: %s\n", bin.c_str(), SDL_GetError()), d.words = name + " did not start, so it was not updated.", d;
+  if (!started) return std::printf(REKIT_LOG "launcher: games: %s did not start: %s\n", bin.c_str(), SDL_GetError()), d.words = name + " did not start, so it was not updated.", d;
   if (!answered) {
     d.cancelled = f.stopping;
-    std::printf("mw3: launcher: games: %s --update ended without an answer, exit %d (0x%08x)\n", bin.c_str(), f.code, static_cast<unsigned>(f.code));
+    std::printf(REKIT_LOG "launcher: games: %s --update ended without an answer, exit %d (0x%08x)\n", bin.c_str(), f.code, static_cast<unsigned>(f.code));
     return d.words = f.stopping ? "Canceled." : "The update did not finish; see " + sdlfe::family::get().program + ".log.", d;
   }
   if (last.cancelled) return d.cancelled = true, d.words = "Canceled.", d;
   if (!last.ok) return d.words = last.why.empty() ? "The update did not finish." : last.why, d;
   const std::string want = u::game_version(tag);
   if (last.pending.empty()) {
-    std::printf("mw3: launcher: games: %s updated itself to %s\n", name.c_str(), last.version.c_str());
+    std::printf(REKIT_LOG "launcher: games: %s updated itself to %s\n", name.c_str(), last.version.c_str());
     return d.ok = true, d.program = bin, d.words = name + " is updated to " + want + ".", d;
   }
   // Handed over (Windows: its Setup or the kit's helper finishes once it has ended). The helper's script removes
   // itself last, finished or not: waited for, never the program it is replacing started (a running copy fails the
   // folder swap). Gone, or never there: finished at once. A game whose line names no helper is asked --status.
-  std::printf("mw3: launcher: games: %s handed its update to its %s; waiting%s%s\n", name.c_str(), last.pending.c_str(),
+  std::printf(REKIT_LOG "launcher: games: %s handed its update to its %s; waiting%s%s\n", name.c_str(), last.pending.c_str(),
               last.helper.empty() ? " (asking its status)" : " for ", last.helper.c_str());
   std::error_code ec;
   const fs::path helper = fs::u8path(last.helper);  // UTF-8, as the line carries it
@@ -1709,7 +1709,7 @@ Done ask_update(const std::string& bin, u::Game g, const std::string& tag, const
   bool said = false;
   for (Uint64 next = 0;;) {
     if (progress && !progress(1, "Finishing the update")) {  // it goes on by itself: only the wait stops
-      std::printf("mw3: launcher: games: %s: stopped waiting for its update\n", name.c_str());
+      std::printf(REKIT_LOG "launcher: games: %s: stopped waiting for its update\n", name.c_str());
       return d.cancelled = true, d.words = "The update goes on by itself; look again in a moment.", d;
     }
     if (SDL_GetTicks() >= next) {
@@ -1725,17 +1725,17 @@ Done ask_update(const std::string& bin, u::Game g, const std::string& tag, const
       }
     }
     if (SDL_GetTicks() >= until) {
-      std::printf("mw3: launcher: games: %s: its update did not finish in %d s (%s)\n", name.c_str(), wait_seconds,
+      std::printf(REKIT_LOG "launcher: games: %s: its update did not finish in %d s (%s)\n", name.c_str(), wait_seconds,
                   last.helper.empty() ? "its status never showed it" : ("its helper " + last.helper + " still there").c_str());
       return d.words = "The update did not finish.", d;
     }
     SDL_Delay(100);
   }
   if (said && u::compare_game(s.version, want) == 0) {
-    std::printf("mw3: launcher: games: %s is %s now (%s)\n", name.c_str(), s.version.c_str(), last.pending.c_str());
+    std::printf(REKIT_LOG "launcher: games: %s is %s now (%s)\n", name.c_str(), s.version.c_str(), last.pending.c_str());
     return d.ok = true, d.program = bin, d.words = name + " is updated to " + want + ".", d;
   }
-  std::printf("mw3: launcher: games: %s's update did not finish: %s\n", name.c_str(),
+  std::printf(REKIT_LOG "launcher: games: %s's update did not finish: %s\n", name.c_str(),
               !said ? "no status after it" : !s.update_failed.empty() ? s.update_failed.c_str() : ("still " + s.version).c_str());
   return d.words = said && !s.update_failed.empty() ? s.update_failed : "The update did not finish.", d;
 }
@@ -1750,7 +1750,7 @@ Done ask_uninstall(const std::string& bin, u::Game g, const std::vector<std::str
   rekit::UpdateMessage step, last;
   bool answered = false;
   Followed f;
-  std::printf("mw3: launcher: games: %s --uninstall\n", bin.c_str());
+  std::printf(REKIT_LOG "launcher: games: %s --uninstall\n", bin.c_str());
   const bool started = follow(bin, args, 0, [&](const std::string& line) {
     rekit::UpdateMessage m;
     if (!rekit::parse_update_message(line, &m)) return;
@@ -1760,7 +1760,7 @@ Done ask_uninstall(const std::string& bin, u::Game g, const std::vector<std::str
   if (!started) return d.words = name + " did not start, so it was not removed.", d;
   if (!answered) {
     d.cancelled = f.stopping;
-    std::printf("mw3: launcher: games: %s --uninstall ended without an answer, exit %d (0x%08x)\n", bin.c_str(), f.code, static_cast<unsigned>(f.code));
+    std::printf(REKIT_LOG "launcher: games: %s --uninstall ended without an answer, exit %d (0x%08x)\n", bin.c_str(), f.code, static_cast<unsigned>(f.code));
     return d.words = f.stopping ? "Canceled." : "The game was not removed; see " + sdlfe::family::get().program + ".log.", d;
   }
   if (last.cancelled) return d.cancelled = true, d.words = "Canceled.", d;
@@ -1768,7 +1768,7 @@ Done ask_uninstall(const std::string& bin, u::Game g, const std::vector<std::str
   std::error_code ec;
   if (!last.pending.empty()) {  // Windows: its helper removes it once the game has ended; the script goes last
     if (by_itself) *by_itself = true;
-    std::printf("mw3: launcher: games: %s handed its removal to its %s; waiting for %s\n", name.c_str(), last.pending.c_str(), last.helper.c_str());
+    std::printf(REKIT_LOG "launcher: games: %s handed its removal to its %s; waiting for %s\n", name.c_str(), last.pending.c_str(), last.helper.c_str());
     const fs::path helper = fs::u8path(last.helper);
     const Uint64 until = SDL_GetTicks() + static_cast<Uint64>(wait_seconds) * 1000;
     while (!last.helper.empty() && fs::exists(helper, ec)) {
@@ -1778,10 +1778,10 @@ Done ask_uninstall(const std::string& bin, u::Game g, const std::vector<std::str
     }
   }
   if (fs::exists(fs::u8path(bin), ec)) {
-    std::printf("mw3: launcher: games: %s is still there after its --uninstall\n", bin.c_str());
+    std::printf(REKIT_LOG "launcher: games: %s is still there after its --uninstall\n", bin.c_str());
     return d.words = "The game was not removed.", d;
   }
-  std::printf("mw3: launcher: games: %s removed itself\n", name.c_str());
+  std::printf(REKIT_LOG "launcher: games: %s removed itself\n", name.c_str());
   return d.ok = true, d.words = name + " was uninstalled.", d;
 }
 
@@ -1839,7 +1839,7 @@ std::string fetch_sources(const std::vector<u::CatalogGame::Original>& sources, 
     if (switched) {  // left for the next one: not the player's cancel
       const u::CatalogGame::Original& next = sources[n + 1];
       const std::string said = s.name + " from " + host_of(s.url) + ": " + watch.why() + ": trying " + next.name + " from " + host_of(next.url);
-      std::printf("mw3: launcher: original: %s\n", said.c_str());
+      std::printf(REKIT_LOG "launcher: original: %s\n", said.c_str());
       *left += (left->empty() ? "" : "; ") + said;
       fs::remove(file, ec), fs::remove(file.string() + ".part", ec);
       continue;
@@ -1857,7 +1857,7 @@ std::string fetch_sources(const std::vector<u::CatalogGame::Original>& sources, 
       return *cancelled = true, "canceled";
     } else if (rekit::sha256_path_hex(file) != s.sha256) bad = "it does not match its SHA-256";
     if (bad.empty()) return *got = file.string(), std::string();
-    std::printf("mw3: launcher: original: %s: %s\n", s.url.c_str(), bad.c_str());
+    std::printf(REKIT_LOG "launcher: original: %s: %s\n", s.url.c_str(), bad.c_str());
     why += (why.empty() ? "" : "; ") + bad;
     fs::remove(file, ec), fs::remove(file.string() + ".part", ec);
   }
@@ -1879,11 +1879,11 @@ Done get_original(const std::string& bin, const std::vector<u::CatalogGame::Orig
     rekit::SetupMessage shared;
     const bool said = kit_setup(bin, args, 0, [&](const rekit::SetupMessage& m) { return !progress || progress(0, m.stage); }, &shared);
     if (said && shared.ok) {
-      std::printf("mw3: launcher: original: copied from another game's install at %s, nothing downloaded\n", shared.where.c_str());
+      std::printf(REKIT_LOG "launcher: original: copied from another game's install at %s, nothing downloaded\n", shared.where.c_str());
       return d.ok = true, d.words = shared.summary.empty() ? "Copied from your other game's files." : shared.summary, d.where = shared.where, d;
     }
     if (shared.cancelled) return d.cancelled = true, d.words = "canceled", d;
-    std::printf("mw3: launcher: original: not shared: %s\n", shared.summary.empty() ? "no answer" : shared.summary.c_str());
+    std::printf(REKIT_LOG "launcher: original: not shared: %s\n", shared.summary.empty() ? "no answer" : shared.summary.c_str());
   }
   // Then the player's own copy, as the game's own search finds it (an installed original, a disc in a drive, an image
   // it knows): a copy of theirs always wins over a download (2026-11-28; 2.0.0's "each game uses your own copy if it
@@ -1900,24 +1900,24 @@ Done get_original(const std::string& bin, const std::vector<u::CatalogGame::Orig
       rekit::SetupMessage look, done;
       if (kit_setup(bin, args, 0, stage, &look) && look.ok) {
         if (look.in_place) {
-          std::printf("mw3: launcher: original: your own copy at %s, in use: nothing downloaded\n", look.where.c_str());
+          std::printf(REKIT_LOG "launcher: original: your own copy at %s, in use: nothing downloaded\n", look.where.c_str());
           return d.ok = true, d.words = look.words, d.where = look.where, d;
         }
         args = {"--install", found.path};
         if (!folder.empty()) args.push_back("--folder"), args.push_back(folder);
         const auto step = [&](const rekit::SetupMessage& m) { return !progress || progress(m.fraction, m.stage); };
         if (kit_setup(bin, args, 0, step, &done) && done.ok) {
-          std::printf("mw3: launcher: original: your own copy at %s set up: nothing downloaded\n", found.path.c_str());
+          std::printf(REKIT_LOG "launcher: original: your own copy at %s set up: nothing downloaded\n", found.path.c_str());
           return d.ok = true, d.words = done.summary, d.where = done.where, d;
         }
         if (done.cancelled) return d.cancelled = true, d.words = "canceled", d;
-        std::printf("mw3: launcher: original: your copy at %s could not be set up (%s): downloaded instead\n", found.path.c_str(), done.summary.c_str());
+        std::printf(REKIT_LOG "launcher: original: your copy at %s could not be set up (%s): downloaded instead\n", found.path.c_str(), done.summary.c_str());
       } else {
         if (look.cancelled) return d.cancelled = true, d.words = "canceled", d;
-        std::printf("mw3: launcher: original: the copy found at %s was not taken (%s)\n", found.path.c_str(), look.summary.c_str());
+        std::printf(REKIT_LOG "launcher: original: the copy found at %s was not taken (%s)\n", found.path.c_str(), look.summary.c_str());
       }
     } else {
-      std::printf("mw3: launcher: original: no copy of yours found%s\n", said ? "" : (" (" + found.summary + ")").c_str());
+      std::printf(REKIT_LOG "launcher: original: no copy of yours found%s\n", said ? "" : (" (" + found.summary + ")").c_str());
     }
   }
   const fs::path dir = originals_dir();
@@ -1942,7 +1942,7 @@ Done get_original(const std::string& bin, const std::vector<u::CatalogGame::Orig
                                         },
                                         &got_name, &cancelled, &left_on_way);
   if (cancelled) return d.cancelled = true, d.words = "canceled", d;
-  if (!left_on_way.empty()) std::printf("mw3: launcher: original: left on the way: %s\n", left_on_way.c_str());
+  if (!left_on_way.empty()) std::printf(REKIT_LOG "launcher: original: left on the way: %s\n", left_on_way.c_str());
   const fs::path got = got_name;
   const auto tidy = [&]() {  // ours alone: the file, then the folder once only the mark is left
     if (!got.empty()) fs::remove(got, ec);

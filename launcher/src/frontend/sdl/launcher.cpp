@@ -639,13 +639,13 @@ void Launcher::layout() {
           p.id = kMw3, p.name = button(i), p.upd = i;
           own_files(p, i);
         }
-        if (!entries_logged_) std::printf("mw3: launcher: entry MECHWARRIOR 3: %s\n", !has(i) ? "Not installed" : sub.c_str());
+        if (!entries_logged_) std::printf(REKIT_LOG "launcher: entry MECHWARRIOR 3: %s\n", !has(i) ? "Not installed" : sub.c_str());
       }
       if (const int i = kPmAt; i >= 0) {  // Pirate's Moon: its program beside this one (a package with it) or installed
         Panel& p = pn[i];
         if (!has(i)) {
           install(p, i, button(i));
-          if (!entries_logged_) std::printf("mw3: launcher: entry PIRATE'S MOON: Not installed\n");
+          if (!entries_logged_) std::printf(REKIT_LOG "launcher: entry PIRATE'S MOON: Not installed\n");
         } else {
           const std::string pm_ready = "Ready, " + official_words(pm_data_, pm_program_, true) + ": " +
                                        versions_words(pm_data_, pm_program_);
@@ -653,14 +653,14 @@ void Launcher::layout() {
           else p.lines = status_lines(pm_ready, pm_dir_);
           fix_keep(p);
           if (!entries_logged_)
-            std::printf("mw3: launcher: entry PIRATE'S MOON: %s\n",
+            std::printf(REKIT_LOG "launcher: entry PIRATE'S MOON: %s\n",
                         (pm_dir_.empty() ? "Not found yet: click to find your game" : pm_ready + pm_dir_).c_str());
           update_line(p, i);
           p.id = kPm, p.name = button(i), p.upd = i;
           own_files(p, i);
         }
       }
-      if (!entries_logged_) std::printf("mw3: launcher: footer %s\n", package_words().c_str());
+      if (!entries_logged_) std::printf(REKIT_LOG "launcher: footer %s\n", package_words().c_str());
       entries_logged_ = true;  // once a run: the lines as first shown
       // MechWarrior 1 Remake: it needs MW3 and Pirate's Moon first (2026-11-16), and the 1989 game's folder.
       const std::string needs = mw1_remake_ ? mw1_needs() : std::string();
@@ -703,7 +703,7 @@ void Launcher::layout() {
       if (!mw1_logged_ && !checking(kMw1At)) {  // the lines the round entries had, for the log and the checks (once known)
         if (kMw1At < 0) {
         } else if (!mw1_remake_) {
-          std::printf("mw3: launcher: entry MECHWARRIOR 1: Not installed\n");
+          std::printf(REKIT_LOG "launcher: entry MECHWARRIOR 1: Not installed\n");
         } else {
           const std::string line = !needs.empty()          ? "Not ready: " + needs
                                    : mw1_game_.empty() && mw1_served() ? "Not found yet: click to find your MechWarrior (1989)"
@@ -711,7 +711,7 @@ void Launcher::layout() {
                                    : mw1_game_.empty()     ? "Not set up: update MechWarrior 1 Remake to find your MechWarrior (1989)"
                                    : mw1_program_.empty()  ? "Ready: " + mw1_game_
                                                            : "Ready, " + mw1_program_ + ": " + mw1_game_;
-          std::printf("mw3: launcher: entry MECHWARRIOR 1: %s\n", line.c_str());
+          std::printf(REKIT_LOG "launcher: entry MECHWARRIOR 1: %s\n", line.c_str());
         }
         auto words = [&](int i) {
           std::string w;
@@ -719,7 +719,7 @@ void Launcher::layout() {
           return w;
         };
         for (int i = 0; i < upgrades::update::game_count(); ++i)
-          if (kit_game(i)) std::printf("mw3: launcher: entry %s: %s\n", button(i), words(i).c_str());
+          if (kit_game(i)) std::printf(REKIT_LOG "launcher: entry %s: %s\n", button(i), words(i).c_str());
         mw1_logged_ = true;
       }
       // The panels (2026-11-24, the download page's look; docs/launcher.md, The panels): one a game, top to bottom
@@ -738,14 +738,14 @@ void Launcher::layout() {
       // game (a cover pressed, else the catalog's featured one, else the first) in the banner above them with its
       // button, its UPDATE and its gear. The other games' buttons wait until they are picked.
       const std::string featured = featured_game();
-      if (featured != featured_logged_) featured_logged_ = featured, std::printf("mw3: launcher: featured %s\n", featured.empty() ? "none" : featured.c_str());
+      if (featured != featured_logged_) featured_logged_ = featured, std::printf(REKIT_LOG "launcher: featured %s\n", featured.empty() ? "none" : featured.c_str());
       size_t sel = 0;
       for (size_t k = 0; k < rows.size(); ++k)
         if (rows[k].entry->key == featured) sel = k;
       for (size_t k = 0; k < rows.size(); ++k)
         if (!picked_.empty() && rows[k].entry->key == picked_) sel = k;
       if (picked_logged_ != (rows.empty() ? std::string() : rows[sel].entry->key))
-        picked_logged_ = rows.empty() ? std::string() : rows[sel].entry->key, std::printf("mw3: launcher: banner %s\n", picked_logged_.c_str());
+        picked_logged_ = rows.empty() ? std::string() : rows[sel].entry->key, std::printf(REKIT_LOG "launcher: banner %s\n", picked_logged_.c_str());
       sel_panel_ = rows.empty() ? -1 : static_cast<int>(sel);
       // A featured game with an end date is a new one (NEW RELEASE); one without, FEATURED.
       const std::string featured_tag = featured_new(featured) ? "NEW RELEASE" : "FEATURED";
@@ -775,7 +775,7 @@ void Launcher::layout() {
         const std::string label = pulling ? "CANCEL" : run ? "RUNNING" : waits ? "CHECKING..." : p.label;
         if (!pulling && !waits)
           if (const std::string said = label + (split && !run ? ", UPDATE" : "") + (p.tip.empty() ? "" : " (" + p.tip + ")"); said != card_logged_[gi])
-            card_logged_[gi] = said, std::printf("mw3: launcher: card %s: %s\n", p.name.c_str(), said.c_str());
+            card_logged_[gi] = said, std::printf(REKIT_LOG "launcher: card %s: %s\n", p.name.c_str(), said.c_str());
         covers[k] = {gi};
         cover_names_.push_back({p.name, rows[k].entry->key});
         if (pulling && k == sel) original_panel_ = static_cast<int>(panels_.size()) - 1;
@@ -1020,7 +1020,7 @@ void Launcher::layout() {
         }
       if (cfg_offered(i)) {  // greyed while the game runs: the game writes its settings when it closes
         Button& b = add(kGameConfigure, "foot", "CONFIGURE", "", !running(i) && !work());
-        if (running(i)) b.tip = "Close the game first", std::printf("mw3: launcher: configure: CONFIGURE greyed: the game is running\n");
+        if (running(i)) b.tip = "Close the game first", std::printf(REKIT_LOG "launcher: configure: CONFIGURE greyed: the game is running\n");
       }
       if (ctl_offered(i)) add(kGameControls, "foot", "CONTROLLERS");
       add(kBack, "foot", "BACK");
@@ -1044,7 +1044,7 @@ void Launcher::layout() {
         Button& b = add(kCtlSetUp + static_cast<int>(d), "plates", "SET UP " + name, run ? "Close the game first" : state, !run);
         if (run) b.tip = "Close the game first";
       }
-      if (run) std::printf("mw3: launcher: controls: SET UP greyed: the game is running\n");
+      if (run) std::printf(REKIT_LOG "launcher: controls: SET UP greyed: the game is running\n");
       add(kBack, "foot", "BACK");
       break;
     }
@@ -1062,7 +1062,7 @@ void Launcher::layout() {
     case kNotes: {
       // Placed after the notes' measured height (notes_layout): the status line and the buttons never land on them.
       const NotesLayout n = notes_layout();
-      std::printf("mw3: launcher: notes: %zu at size %d and width %d, the status line at y %d, ADD FROM MY DISC at %d, OK at %d, %s\n", notes_.size(), n.size,
+      std::printf(REKIT_LOG "launcher: notes: %zu at size %d and width %d, the status line at y %d, ADD FROM MY DISC at %d, OK at %d, %s\n", notes_.size(), n.size,
                   n.width, n.status_y, n.add_y, n.ok_y, n.fits ? "above the buttons" : "into the buttons");  // for the checks
       add_choices(core::question_of(core::BeforePlay{notes_, n.add_y >= 0 ? kAddDiscSub : ""}));
       break;
@@ -1081,20 +1081,20 @@ void Launcher::layout() {
     static const char* const kNames[] = {"main", "find", "confirm", "work", "notes", "data", "copies", "game", "controls"};
     std::string labels;
     for (const Button& b : buttons_) labels += (labels.empty() ? "" : ", ") + b.log_name();
-    std::printf("mw3: launcher: screen %s: %s\n", kNames[screen_], labels.c_str());
-    if (const int g = header_game(); g >= 0) std::printf("mw3: launcher: header %s\n", header_name(g));
+    std::printf(REKIT_LOG "launcher: screen %s: %s\n", kNames[screen_], labels.c_str());
+    if (const int g = header_game(); g >= 0) std::printf(REKIT_LOG "launcher: header %s\n", header_name(g));
     for (const UiPanel& f : screen_ == kGamePage ? files_ : std::vector<UiPanel>()) {  // BT-112/117: its GAME FILES rows
       std::string said;
       for (const UiLine& l : f.lines) said += (said.empty() ? "" : " ") + l.text + (l.keep ? "" : " (dim)");
-      std::printf("mw3: launcher: game files: %s | %s | %s | %s\n", f.title.c_str(), f.tag.c_str(), f.desc.c_str(), said.c_str());
+      std::printf(REKIT_LOG "launcher: game files: %s | %s | %s | %s\n", f.title.c_str(), f.tag.c_str(), f.desc.c_str(), said.c_str());
     }
     for (const Button& b : buttons_)
-      if (screen_ == kGamePage && b.id >= kGameInstall && b.id < kGameInstall + kEach && b.log_name() == "DOWNLOAD") std::printf("mw3: launcher: game files: DOWNLOAD %s\n", b.enabled ? "lit" : "dim");
+      if (screen_ == kGamePage && b.id >= kGameInstall && b.id < kGameInstall + kEach && b.log_name() == "DOWNLOAD") std::printf(REKIT_LOG "launcher: game files: DOWNLOAD %s\n", b.enabled ? "lit" : "dim");
     for (const UiPanel& r : screen_ == kGamePage ? rows_ : std::vector<UiPanel>()) {  // BT-117: THE REBUILD
       std::string said;
       for (const Button& b : buttons_)
         if (b.group == r.buttons) said += (said.empty() ? "" : " ") + b.label + (b.enabled ? "" : " (dim)");
-      std::printf("mw3: launcher: rebuild: %s | %s | %s | %s\n", r.title.c_str(), r.lines[0].text.c_str(), r.lines[1].text.c_str(), said.empty() ? "-" : said.c_str());
+      std::printf(REKIT_LOG "launcher: rebuild: %s | %s | %s | %s\n", r.title.c_str(), r.lines[0].text.c_str(), r.lines[1].text.c_str(), said.empty() ? "-" : said.c_str());
     }
   }
   int kept = -1, beside = -1;  // beside: its button gone (an UPDATE that was made): the first of its row
@@ -1145,7 +1145,7 @@ UiModel Launcher::model() {
   auto cut = [&](const std::string& s, int size, int width, int lines, const char* where) {
     bool was = false;
     const std::string c = clip_lines(s, std::max(1, lines), width * 24 / 25, [&](const std::string& t) { return text_.width(t, size); }, &was);
-    if (was && cut_logged.insert(std::string(where) + "\n" + s).second) std::printf("mw3: launcher: cut to fit (%s): %s\n", where, s.c_str());
+    if (was && cut_logged.insert(std::string(where) + "\n" + s).second) std::printf(REKIT_LOG "launcher: cut to fit (%s): %s\n", where, s.c_str());
     return c;
   };
   for (size_t i = 0; i < buttons_.size(); ++i) {
@@ -1223,7 +1223,7 @@ UiModel Launcher::model() {
         m.variant = "notes", m.page_notes = page_notes_lines(i);
         static std::string logged;  // the lines in the log once a change (the checks read them)
         std::string all;
-        for (const UiLine& l : m.page_notes) all += "mw3: launcher: whats new: " + l.kind + ": " + l.text + "\n";
+        for (const UiLine& l : m.page_notes) all += REKIT_LOG "launcher: whats new: " + l.kind + ": " + l.text + "\n";
         if (all != logged) logged = all, std::fputs(all.c_str(), stdout);
       }
       break;
@@ -1522,7 +1522,7 @@ void Launcher::activate(int id) {
       if (hot && buttons_[b].id == id) hot_ = static_cast<int>(b);
       if (focused && !moved && buttons_[b].group == "banner") focus_ = static_cast<int>(b), moved = true;
     }
-    if (moved) std::printf("mw3: launcher: focus %s\n", buttons_[focus_].log_name().c_str());
+    if (moved) std::printf(REKIT_LOG "launcher: focus %s\n", buttons_[focus_].log_name().c_str());
     return;
   }
   // The banner's SET UP (BT-110/112): the game's page, at its first missing GAME FILES row. A row's DOWNLOAD (its
@@ -1533,7 +1533,7 @@ void Launcher::activate(int id) {
         open_game_page(g);
         for (size_t b = 0; b < buttons_.size(); ++b)
           if (page_first_missing_ && buttons_[b].id == page_first_missing_) focus_ = static_cast<int>(b);
-        if (focus_ >= 0 && focus_ < static_cast<int>(buttons_.size())) std::printf("mw3: launcher: focus %s\n", buttons_[focus_].log_name().c_str());
+        if (focus_ >= 0 && focus_ < static_cast<int>(buttons_.size())) std::printf(REKIT_LOG "launcher: focus %s\n", buttons_[focus_].log_name().c_str());
         return;
       }
   }
@@ -1541,8 +1541,8 @@ void Launcher::activate(int id) {
     std::vector<std::string> lines;
     const settings_list::Row r = settings_list::rows()[static_cast<size_t>(id - kSettingsRow)];
     const bool saved = save_setting(r.id, settings::on(r.id) ? 0 : 1, &lines);
-    std::printf("mw3: launcher: setting %s: %s%s\n", r.name, settings::on(r.id) ? "on" : "off", saved ? ", saved" : ", not saved");
-    for (const std::string& l : lines) std::printf("mw3: launcher: settings: %s\n", l.c_str());
+    std::printf(REKIT_LOG "launcher: setting %s: %s%s\n", r.name, settings::on(r.id) ? "on" : "off", saved ? ", saved" : ", not saved");
+    for (const std::string& l : lines) std::printf(REKIT_LOG "launcher: settings: %s\n", l.c_str());
     settings_focus_ = id;
     return layout();
   }
@@ -1550,13 +1550,13 @@ void Launcher::activate(int id) {
     UpdateRow& r = upd_rows_[id - kUpdateTick];
     if (!r.can_tick()) return;
     r.ticked = !r.ticked, upd_focus_ = id;
-    std::printf("mw3: launcher: update all: %s %s\n", r.name.c_str(), r.ticked ? "ticked" : "unticked");
+    std::printf(REKIT_LOG "launcher: update all: %s %s\n", r.name.c_str(), r.ticked ? "ticked" : "unticked");
     return layout();
   }
   if (id == kSettings) {  // the gear (BT-152): its panel dropped down, or put away (a click outside, Escape, B)
     if (upd_box_ != kNoBox) return;
     settings_open_ = !settings_open_;
-    std::printf("mw3: launcher: settings %s\n", settings_open_ ? "open" : "closed");
+    std::printf(REKIT_LOG "launcher: settings %s\n", settings_open_ ? "open" : "closed");
     if (!settings_open_) settings_focus_ = kSettings;
     return layout();
   }
@@ -1564,7 +1564,7 @@ void Launcher::activate(int id) {
   App::activate(id);
   if (asks_uninstall)
     for (const Button& b : buttons_)
-      if (b.id == kUninstallAll && !own_rest_.others.empty()) std::printf("mw3: launcher: its game files: %s\n", b.sub.c_str());
+      if (b.id == kUninstallAll && !own_rest_.others.empty()) std::printf(REKIT_LOG "launcher: its game files: %s\n", b.sub.c_str());
 }
 
 // Keys or a pad (BT-164, lead review): the focus on the page's main button, the rebuild's DOWNLOAD when it is lit,
@@ -1577,7 +1577,7 @@ void Launcher::open_game_page(int i) {
     if (buttons_[b].kind == "flat tab current" && focus_ < 0) focus_ = static_cast<int>(b);
   for (size_t b = 0; b < buttons_.size(); ++b)
     if (buttons_[b].id == kGameInstall + i && buttons_[b].enabled) focus_ = static_cast<int>(b);
-  if (focus_ >= 0) std::printf("mw3: launcher: focus %s\n", buttons_[focus_].log_name().c_str());
+  if (focus_ >= 0) std::printf(REKIT_LOG "launcher: focus %s\n", buttons_[focus_].log_name().c_str());
 }
 
 void Launcher::quit_asked() {
@@ -1596,7 +1596,7 @@ void Launcher::pick_file(int what, Picks kind) {
 }
 
 void Launcher::controls_opened(const rekit::Toml& settings) {
-  rekit::sdl::add_gamepad_mappings(settings, [](const std::string& l) { std::printf("mw3: launcher: %s\n", l.c_str()); });
+  rekit::sdl::add_gamepad_mappings(settings, [](const std::string& l) { std::printf(REKIT_LOG "launcher: %s\n", l.c_str()); });
   ctl_find_pads(controllers_, vpad_ != 0);
   const bool keys = focus_ >= 0;
   status_.clear(), screen_ = kControls;
@@ -1628,15 +1628,15 @@ LauncherChoice Launcher::run() {
   const std::string dir = assets_dir();
   const Uint64 t_art = SDL_GetTicksNS();
   const std::string font = font_path(dir);
-  std::printf("mw3: launcher: font %s\n", font.empty() ? "none found: its text will be blank" : font.c_str());
+  std::printf(REKIT_LOG "launcher: font %s\n", font.empty() ? "none found: its text will be blank" : font.c_str());
   const std::string body_font = body_font_path(dir);
-  std::printf("mw3: launcher: small lines' font %s\n", body_font.empty() ? "none found" : body_font.c_str());
-  if (!ui_.init(dir, font, body_font)) std::fprintf(stderr, "mw3: launcher: its screens cannot be set up (RmlUi)\n");
+  std::printf(REKIT_LOG "launcher: small lines' font %s\n", body_font.empty() ? "none found" : body_font.c_str());
+  if (!ui_.init(dir, font, body_font)) std::fprintf(stderr, REKIT_LOG "launcher: its screens cannot be set up (RmlUi)\n");
   ui_.art_from(sdlfe::catalog::cache_dir(o_.write_dir));  // a fetched catalog's badges the package does not carry
   const Uint64 t_font = SDL_GetTicksNS();
   look(shot || o_.play_mw1 || o_.play_pm || o_.play || quit_after_ > 0);  // checks, shots: every status known
   const bool vulkan_said = vulkan_ != Vulkan::kOk;
-  std::printf("mw3: launcher: art %.0f ms, font %.0f ms, the statuses and the install search %.0f ms\n", ms(t0, t_art),
+  std::printf(REKIT_LOG "launcher: art %.0f ms, font %.0f ms, the statuses and the install search %.0f ms\n", ms(t0, t_art),
               ms(t_art, t_font), ms(t_font, looked_ns_));
   const bool first_start = first_notes();
   if (shot) {
@@ -1652,7 +1652,7 @@ LauncherChoice Launcher::run() {
     if (o_.screen == "pmnotes" || o_.screen == "pmdisc") {
       files_pm_ = true;
       notes_ = pm_notes(nullptr);
-      for (const std::string& n : notes_) std::printf("mw3: launcher: note: %s\n", n.c_str());
+      for (const std::string& n : notes_) std::printf(REKIT_LOG "launcher: note: %s\n", n.c_str());
       screen_ = kNotes;
     }
     if (o_.screen == "pmdisc") status_ = "No disc in a drive. Pick its image (.cue .iso), a download (.zip) or any file of the disc.";
@@ -1713,31 +1713,31 @@ LauncherChoice Launcher::run() {
     if (const char* size = sdlfe::family::sdl_env("LAUNCHER_SHOT_SIZE")) std::sscanf(size, "%dx%d", &sw, &sh);
     SDL_Surface* canvas = SDL_CreateSurface(std::clamp(sw, 64, 8192), std::clamp(sh, 64, 8192), SDL_PIXELFORMAT_XRGB8888);
     ren_ = canvas ? SDL_CreateSoftwareRenderer(canvas) : nullptr;
-    if (!ren_ || !ui_.attach(ren_)) std::fprintf(stderr, "mw3: launcher: its screens cannot be drawn\n");
+    if (!ren_ || !ui_.attach(ren_)) std::fprintf(stderr, REKIT_LOG "launcher: its screens cannot be drawn\n");
     draw();
     if (const char* y = sdlfe::family::sdl_env("LAUNCHER_LIST_Y")) ui_.scroll_list(static_cast<float>(std::atof(y)));  // checks: a shot scrolled
     draw();
     SDL_RenderPresent(ren_);
     if (sdlfe::family::sdl_env("LAUNCHER_SHOT_GAME") && sel_panel_ >= 0)  // its line, else its description (BT-110)
-      std::printf("mw3: launcher: banner line: %s\n", (panels_[sel_panel_].lines.empty() ? panels_[sel_panel_].desc : panels_[sel_panel_].lines[0].text).c_str());
+      std::printf(REKIT_LOG "launcher: banner line: %s\n", (panels_[sel_panel_].lines.empty() ? panels_[sel_panel_].desc : panels_[sel_panel_].lines[0].text).c_str());
     if (sdlfe::family::sdl_env("LAUNCHER_SHOT_GAME"))  // BT-110b: a blocked card's tip stays off it
-      std::printf("mw3: launcher: header status: %s\n", ui_.text("#top .status").c_str());
+      std::printf(REKIT_LOG "launcher: header status: %s\n", ui_.text("#top .status").c_str());
     if (sdlfe::family::sdl_env("LAUNCHER_SHOT_GAME"))  // checks: where the banner's lines and buttons are drawn (BT-107)
       for (const char* s : {"#banner fit.title", "#banner .ver", "#banner btn", "#banner btn.gear img", "#banner btn fit.label", "btn.cover",
                             "btn.cover .name", "btn.cover .foot", "btn.cover fit.series", "#banner .desc", ".gamepage .tabs", ".gamepage .tabs btn"})
-        for (const std::string& b : ui_.boxes(s)) std::printf("mw3: launcher: box %s: %s\n", s, b.c_str());
+        for (const std::string& b : ui_.boxes(s)) std::printf(REKIT_LOG "launcher: box %s: %s\n", s, b.c_str());
     if (screen_ == kSetupScreen)  // checks (BT-237): the words and the status as drawn, the words' box and what is under it
-      std::printf("mw3: launcher: find words: %s\nmw3: launcher: find status: %s\n", ui_.text(".find .box").c_str(), ui_.text(".find .slot").c_str());
+      std::printf(REKIT_LOG "launcher: find words: %s\n" REKIT_LOG "launcher: find status: %s\n", ui_.text(".find .box").c_str(), ui_.text(".find .slot").c_str());
     if (screen_ == kSetupScreen)
       for (const char* s : {".find .box", ".find .slot", ".find btn"})
-        for (const std::string& b : ui_.boxes(s)) std::printf("mw3: launcher: box %s: %s\n", s, b.c_str());
+        for (const std::string& b : ui_.boxes(s)) std::printf(REKIT_LOG "launcher: box %s: %s\n", s, b.c_str());
     if (settings_open_)  // checks: where the gear and its panel's rows are drawn (BT-152)
       for (const char* s : {"#row btn", "#row btn.gear img", "#drop .box", "#drop btn.switch", "#drop btn.switch fit.label", "#drop btn.switch fit.sub",
                             "#drop btn.switch .toggle"})
-        for (const std::string& b : ui_.boxes(s)) std::printf("mw3: launcher: box %s: %s\n", s, b.c_str());
+        for (const std::string& b : ui_.boxes(s)) std::printf(REKIT_LOG "launcher: box %s: %s\n", s, b.c_str());
     if (hot_ >= 0)
-      std::printf("mw3: launcher: hover %s:%s\n", buttons_[hot_].log_name().c_str(), buttons_[hot_].enabled ? " edge" : "");
-    std::printf("mw3: launcher: first frame drawn %.0f ms after the start (its draw %.1f ms)\n", ms(t0, SDL_GetTicksNS()),
+      std::printf(REKIT_LOG "launcher: hover %s:%s\n", buttons_[hot_].log_name().c_str(), buttons_[hot_].enabled ? " edge" : "");
+    std::printf(REKIT_LOG "launcher: first frame drawn %.0f ms after the start (its draw %.1f ms)\n", ms(t0, SDL_GetTicksNS()),
                 ms(td, SDL_GetTicksNS()));
     SDL_SaveBMP(canvas, o_.shot.c_str());
     ui_.detach();
@@ -1755,7 +1755,7 @@ LauncherChoice Launcher::run() {
   if (o_.hidden) flags |= SDL_WINDOW_HIDDEN;
   win_ = SDL_CreateWindow(sdlfe::family::get().window_title.c_str(), o_.win_w, o_.win_h, flags);
   if (!win_ || !(ren_ = SDL_CreateRenderer(win_, nullptr)) || !ui_.attach(ren_)) {
-    std::fprintf(stderr, "mw3: launcher: no window (%s): straight to the game\n", SDL_GetError());
+    std::fprintf(stderr, REKIT_LOG "launcher: no window (%s): straight to the game\n", SDL_GetError());
     return install_.ok ? LauncherChoice{LauncherChoice::kPlay, install_.dir} : LauncherChoice{};
   }
   // Drawn while its edge is dragged too: the system holds the loop below then (the Mac, Windows) and only asks for the
@@ -1781,13 +1781,13 @@ LauncherChoice Launcher::run() {
       SDL_ConvertEventToRenderCoordinates(ren_, &e);
       if (e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && e.window.windowID == SDL_GetWindowID(win_)) ask_quit("the window's close button");
       if (e.type == SDL_EVENT_QUIT) {  // the Mac's Cmd+Q and Dock, or the computer's (sdl_quit.h)
-        if (system_quits_) done_ = true, std::printf("mw3: launcher: quit: told to by the system: not asked\n");
+        if (system_quits_) done_ = true, std::printf(REKIT_LOG "launcher: quit: told to by the system: not asked\n");
         else ask_quit("the app's Quit");
       }
       if (e.type == SDL_EVENT_GAMEPAD_ADDED) open_pad(e.gdevice.which);  // plugged in at any time: a download, a game's start (BT-175)
       if (asking_ && !ask_shown_ && e.type == SDL_EVENT_WINDOW_FOCUS_LOST) {  // the panel up (a sheet takes the focus)
         ask_shown_ = true;
-        std::printf("mw3: launcher: the picker took the focus %.0f ms after it was asked for\n",
+        std::printf(REKIT_LOG "launcher: the picker took the focus %.0f ms after it was asked for\n",
                     static_cast<double>(SDL_GetTicksNS() - ask_at_) / 1e6);
       }
       if (runs_.any_starting() && !quit_box_) continue;  // a game is starting: the launcher waits for its first frame
@@ -1846,7 +1846,7 @@ LauncherChoice Launcher::run() {
             for (const Button& b : buttons_)
               if (b.group == "banner") {
                 const bool on = b.enabled && b.kind != "gear" && b.kind != "seg";
-                std::printf("mw3: launcher: cover double-clicked: %s%s\n", b.log_name().c_str(), on ? "" : " (off: nothing done)");
+                std::printf(REKIT_LOG "launcher: cover double-clicked: %s%s\n", b.log_name().c_str(), on ? "" : " (off: nothing done)");
                 if (on) activate(b.id);
                 break;
               }
@@ -1891,7 +1891,7 @@ LauncherChoice Launcher::run() {
       }
       if (answered) {
         asking_ = false;
-        std::printf("mw3: launcher: the picker answered (%s) %.0f ms after it was asked for\n", cancelled ? "cancelled" : "a pick",
+        std::printf(REKIT_LOG "launcher: the picker answered (%s) %.0f ms after it was asked for\n", cancelled ? "cancelled" : "a pick",
                     static_cast<double>(SDL_GetTicksNS() - ask_at_) / 1e6);
         if (!cancelled) picked(what, path);
       } else {
@@ -1909,9 +1909,9 @@ LauncherChoice Launcher::run() {
     const Uint64 tb = SDL_GetTicksNS();
     SDL_RenderPresent(ren_);
     const Uint64 tc = SDL_GetTicksNS();
-    if (!frames_) std::printf("mw3: launcher: first frame shown %.0f ms after the start\n", ms(t0, tc));
+    if (!frames_) std::printf(REKIT_LOG "launcher: first frame shown %.0f ms after the start\n", ms(t0, tc));
     if (ask_pending_) {
-      std::printf("mw3: launcher: the picker's notice shown\n");
+      std::printf(REKIT_LOG "launcher: the picker's notice shown\n");
       open_picker();
     }
     mouse_steps();
@@ -1936,9 +1936,9 @@ LauncherChoice Launcher::run() {
   check_shot("LAUNCHER_FRAME_SHOT");
   if (frames_) {
     const double secs = ms(t0, SDL_GetTicksNS()) / 1000.0;
-    std::printf("mw3: launcher: %d frames, %.1f a second; the draw %.2f ms, the present %.2f ms a frame (%s)\n", frames_,
+    std::printf(REKIT_LOG "launcher: %d frames, %.1f a second; the draw %.2f ms, the present %.2f ms a frame (%s)\n", frames_,
                 frames_ / std::max(secs, 0.001), draw_ms_ / frames_, present_ms_ / frames_, ren_ ? SDL_GetRendererName(ren_) : "-");
-    std::printf("mw3: launcher: paced by %s%s\n", vsync_ ? "vsync" : "a timed sleep to ",
+    std::printf(REKIT_LOG "launcher: paced by %s%s\n", vsync_ ? "vsync" : "a timed sleep to ",
                 vsync_ ? "" : (std::to_string(settings::whole(settings::kFramesWithoutVsync)) + " a second").c_str());
   }
   leave([this] {
@@ -1956,7 +1956,7 @@ LauncherChoice Launcher::run() {
     SDL_FlushEvents(SDL_EVENT_WINDOW_FIRST, SDL_EVENT_WINDOW_LAST);
     choice_.window = win_;
     win_ = nullptr;
-    if (choice_.window) std::printf("mw3: launcher: its window goes on to the game\n");
+    if (choice_.window) std::printf(REKIT_LOG "launcher: its window goes on to the game\n");
   }
   return choice_;
 }
@@ -1989,7 +1989,7 @@ LauncherChoice run_launcher(const LauncherOptions& given) {
   // The settings file (docs/launcher-config.md): the shipped one (every key at its default), then the player's in the
   // data folder.
   for (const std::string& line : settings::load(assets_dir(), given.write_dir))
-    std::printf("mw3: launcher: %s\n", line.c_str());
+    std::printf(REKIT_LOG "launcher: %s\n", line.c_str());
   sdlfe::games::clear_old_mounts();  // Mac: a disk image an earlier install's detach left (2.0.1)
   LauncherOptions o = given;
   if (!o.window_given) o.win_w = settings::whole(settings::kWindowWidth), o.win_h = settings::whole(settings::kWindowHeight);

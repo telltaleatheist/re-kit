@@ -19,7 +19,7 @@ void App::resolve_games() {
     games_.set_family(i, folder, why);
   }
   if (!games_[0].family.empty())  // any game's: the first listed
-    std::printf("mw3: launcher: games: the family folder: %s%s\n", fs::path(games_[0].family).parent_path().string().c_str(),
+    std::printf(REKIT_LOG "launcher: games: the family folder: %s%s\n", fs::path(games_[0].family).parent_path().string().c_str(),
                 games_[0].family_why.empty() ? "" : (" (" + games_[0].family_why + ")").c_str());
   for (const auto& [i, wd] : {std::pair<int, std::string>{kMw3At, o_.write_dir}, {kPmAt, pm_wd()}})  // one a stop left
     if (i < 0 || !locks_->mend(game_key(i)).refused) rekit::finish_install_removals(wd, sdlfe::games::kInstallMark);
@@ -41,7 +41,7 @@ void App::read_places(int i) {
 void App::mend_game(int i) {
   const upgrades::update::Game g = upgrades::update::game_at(i);
   const core::LockGot alone = locks_->mend(game_key(i));
-  if (alone.refused) return void(std::printf("mw3: launcher: games: %s: passed over: %s\n", game_key(i).c_str(), jobs_.taken(i, alone).words.c_str()));
+  if (alone.refused) return void(std::printf(REKIT_LOG "launcher: games: %s: passed over: %s\n", game_key(i).c_str(), jobs_.taken(i, alone).words.c_str()));
   sdlfe::games::mend(new_place(i), g);  // a swap a stop left part way (2026-11-28)
   if (games_root_ != new_place(i)) sdlfe::games::mend(games_root_, g);  // an older launcher's <key> there (BT-174)
 }
@@ -69,13 +69,13 @@ void App::resolve_game(int i, bool refresh) {
   if (!games_[i].beside) link = find_link(i);
   games_.set_copies(i, record, has_own ? prog : std::string(), link.program, link.version);
   setup_copy_[i] = games_[i].source == kLinked ? sdlfe::games::setup_copy(g, games_[i].linked, !o_.check || sdlfe::games::setup_stand_ins()) : sdlfe::games::SetupCopy();
-  std::printf("mw3: launcher: games: %s: %s\n", upgrades::update::game_info(g).key,
+  std::printf(REKIT_LOG "launcher: games: %s: %s\n", upgrades::update::game_info(g).key,
               games_[i].source == kBeside    ? "beside this program"
               : games_[i].source == kOwnCopy ? ("installed " + games_[i].own.tag + " (" + games_[i].own.from + ") at " + prog).c_str()
               : games_[i].source == kLinked  ? ("linked " + games_[i].linked_tag + " at " + games_[i].linked).c_str()
                                        : "not installed");
   if (setup_copy_[i])
-    std::printf("mw3: launcher: games: %s: its own Setup's install, for %s\n", upgrades::update::game_info(g).key, setup_copy_[i].all_users ? "all users" : "this user");
+    std::printf(REKIT_LOG "launcher: games: %s: its own Setup's install, for %s\n", upgrades::update::game_info(g).key, setup_copy_[i].all_users ? "all users" : "this user");
   if (refresh && i == kMw3At) mw3_program_ = program_tag(i);
   if (refresh && i == kPmAt) pm_program_ = program_tag(i);
   if (refresh && i == kMw1At) find_mw1(), mw1_program_ = mw1_remake_ ? program_tag(i) : std::string();
@@ -112,7 +112,7 @@ core::FoundCopy App::find_link(int i) {
   core::FoundCopy kept;
   if (!prog.empty()) {
     if (const std::string v = sdlfe::games::identify(prog, g, kit_game(i) || is_appimage(prog)); !v.empty()) kept = {prog, v};
-    else std::printf("mw3: launcher: games: %s: the linked %s is gone or not this game's now\n", key.c_str(), prog.c_str());
+    else std::printf(REKIT_LOG "launcher: games: %s: the linked %s is gone or not this game's now\n", key.c_str(), prog.c_str());
   }
   const std::vector<sdlfe::games::Found> all = sdlfe::games::found_elsewhere(g, record_folder(i), !o_.check);
   std::vector<core::FoundCopy> found;
@@ -121,13 +121,13 @@ core::FoundCopy App::find_link(int i) {
   if (use.program == kept.program) return use;
   keep("link_" + key, use.program);
   if (!kept.program.empty()) {
-    std::printf("mw3: launcher: games: %s: found %s (%s), newer than the linked %s (%s): linked\n", key.c_str(), use.program.c_str(),
+    std::printf(REKIT_LOG "launcher: games: %s: found %s (%s), newer than the linked %s (%s): linked\n", key.c_str(), use.program.c_str(),
                 use.version.c_str(), prog.c_str(), kept.version.c_str());
     return use;
   }
   save([dir = o_.write_dir, key = std::string(key)] { catalog::keep(dir, key); });
   const auto how = std::find_if(all.begin(), all.end(), [&](const sdlfe::games::Found& f) { return f.program == use.program; });
-  std::printf("mw3: launcher: games: %s: found %s (%s), linked\n", key.c_str(), use.program.c_str(), how->how.c_str());
+  std::printf(REKIT_LOG "launcher: games: %s: found %s (%s), linked\n", key.c_str(), use.program.c_str(), how->how.c_str());
   return use;
 }
 
@@ -139,7 +139,7 @@ bool App::gone(int i) {
   std::error_code ec;
   if (bin.empty() || fs::exists(bin, ec)) return false;
   const upgrades::update::GameInfo& g = upgrades::update::game_info(upgrades::update::game_at(i));
-  std::printf("mw3: launcher: games: %s: %s is gone (removed outside the launcher): looked for again\n", g.key, bin.c_str());
+  std::printf(REKIT_LOG "launcher: games: %s: %s is gone (removed outside the launcher): looked for again\n", g.key, bin.c_str());
   resolve_game(i, true);
   status_ = games_[i].source == kNoCopy ? std::string(g.name) + " was removed outside the launcher: it is not installed now."
                                   : std::string(g.name) + "'s copy at " + bin + " is gone: the other copy here is used now.";
@@ -155,7 +155,7 @@ void App::open_game_page(int i) {
   // WHAT'S NEW once after an update (2.2.0): the version the page last knew installed against the one now.
   const std::string key = game_key(i), now = tag_of(i), was = whats_new_.seen(o_.write_dir, key);
   page_notes_ = upgrades::update::land_on_whats_new(was, now);
-  if (page_notes_) std::printf("mw3: launcher: page %s: WHAT'S NEW, updated from %s to %s\n", key.c_str(), was.c_str(), now.c_str());
+  if (page_notes_) std::printf(REKIT_LOG "launcher: page %s: WHAT'S NEW, updated from %s to %s\n", key.c_str(), was.c_str(), now.c_str());
   mark_seen(i);
   start_notes_ask(i);
   changed();
@@ -166,11 +166,11 @@ void App::start_notes_ask(int i) {
   const GC& c = checks_[i];
   if (!c.from_catalog || c.kind != GC::kNewer || tag_of(i).empty() || notes_asked_[i] || notes_ask_) return;
   notes_asked_[i] = true;
-  std::printf("mw3: launcher: page %s: the notes since %s asked of its releases lists\n", upgrades::update::game_info(upgrades::update::game_at(i)).key, tag_of(i).c_str());
+  std::printf(REKIT_LOG "launcher: page %s: the notes since %s asked of its releases lists\n", upgrades::update::game_info(upgrades::update::game_at(i)).key, tag_of(i).c_str());
   if (!o_.shot.empty()) {  // a shot is drawn once: its answer first
     const std::vector<upgrades::update::Notes> n = sdlfe::games::ask_notes(upgrades::update::game_at(i));
     keep_notes(i, n, true);
-    std::printf("mw3: launcher: page %s: %zu releases' notes\n", upgrades::update::game_info(upgrades::update::game_at(i)).key, n.size());
+    std::printf(REKIT_LOG "launcher: page %s: %zu releases' notes\n", upgrades::update::game_info(upgrades::update::game_at(i)).key, n.size());
     return;
   }
   notes_ask_ = std::make_unique<NotesAsk>();
@@ -187,7 +187,7 @@ void App::take_notes_ask() {
   notes_ask_->th.join();
   const int i = notes_ask_->game;
   keep_notes(i, notes_ask_->notes, true);  // what the lists gave, over the cache (a list may be short)
-  std::printf("mw3: launcher: page %s: %zu releases' notes\n", upgrades::update::game_info(upgrades::update::game_at(i)).key, notes_ask_->notes.size());
+  std::printf(REKIT_LOG "launcher: page %s: %zu releases' notes\n", upgrades::update::game_info(upgrades::update::game_at(i)).key, notes_ask_->notes.size());
   notes_ask_.reset();
   if (screen_ == kGamePage && page_game_ == i) changed();
 }
@@ -425,7 +425,7 @@ std::string App::asked_name(int i) const {
 }
 
 void App::log_status(int i) {
-  std::printf("mw3: launcher: games: %s: status %s\n", upgrades::update::game_info(upgrades::update::game_at(i)).key,
+  std::printf(REKIT_LOG "launcher: games: %s: status %s\n", upgrades::update::game_info(upgrades::update::game_at(i)).key,
               games_[i].known ? rekit::state_name(games_[i].status.state).c_str() : ("no answer (" + games_[i].why + ")").c_str());
 }
 
@@ -437,7 +437,7 @@ bool App::ask_later(int i) {
   games_.forget(i, true);
   if (i == kMw1At) mw1_follow();  // as an unknown Remake's
   const core::Question q = question(i, settings::kStatusSecondsPress);
-  std::printf("mw3: launcher: games: %s: status asked on its own thread (%d s)\n",
+  std::printf(REKIT_LOG "launcher: games: %s: status asked on its own thread (%d s)\n",
               upgrades::update::game_info(upgrades::update::game_at(i)).key, q.seconds);
   games_.ask(i, q);
   return true;
@@ -482,7 +482,7 @@ void App::asks_collect(bool lay) {
     if (w.game() == i) wait_.end();
     if (w.game() == i && std::exchange(wait_said_, false) && !games_[i].known) {
       status_ = asked_name(i) + " did not answer the launcher (see " + sdlfe::family::get().program + ".log).", status_good_ = false, refusal_ = "no_answer";
-      if (lay) std::printf("mw3: launcher: %s\n", status_.c_str());
+      if (lay) std::printf(REKIT_LOG "launcher: %s\n", status_.c_str());
     } else if (w.game() == i) {
       status_.clear();
     }
@@ -491,7 +491,7 @@ void App::asks_collect(bool lay) {
     if (w.game() == i && w.press() && here) {
       const bool own = w.press() == kMw3 || w.press() == kPm;  // these two start without an answer too: their own check says why
       if (!w.may_start(SDL_GetTicks(), in_sight())) {
-        std::printf("mw3: launcher: %s answered out of sight: not started\n", asked_name(i).c_str());
+        std::printf(REKIT_LOG "launcher: %s answered out of sight: not started\n", asked_name(i).c_str());
         status_ = asked_name(i) + " is ready: press PLAY.", status_good_ = true;
       } else if (games_[i].known || (own && status_.empty())) {
         activate(w.press());
@@ -536,7 +536,7 @@ void App::not_answered(int i, int play) {
   }
   wait_.begin(i, play, SDL_GetTicks()), wait_said_ = true;
   status_ = "Checking " + asked_name(i) + "...", status_good_ = true;
-  std::printf("mw3: launcher: %s\n", status_.c_str());
+  std::printf(REKIT_LOG "launcher: %s\n", status_.c_str());
   changed();
 }
 
@@ -556,7 +556,7 @@ void App::end_wait(int id) {
   const int i = wait_.game();
   if (!wait_.pressed(id)) return;
   wait_said_ = false, status_.clear();
-  std::printf("mw3: launcher: %s: its PLAY no longer waits: something else was pressed\n", asked_name(i).c_str());
+  std::printf(REKIT_LOG "launcher: %s: its PLAY no longer waits: something else was pressed\n", asked_name(i).c_str());
 }
 
 // MechWarrior 3's status for the launcher's own user folder (they share it), Pirate's Moon's for its own (pm_wd);

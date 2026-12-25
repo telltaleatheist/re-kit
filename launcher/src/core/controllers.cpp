@@ -76,7 +76,7 @@ void Controllers::tell() {
   a->th.join();
   const Recipe& r = a->got;
   if (r.how != Recipe::kRead) {
-    std::printf("mw3: launcher: controls: %s gave no setup (%s)\n", a->about.key.c_str(), r.why.c_str());
+    std::printf(REKIT_LOG "launcher: controls: %s gave no setup (%s)\n", a->about.key.c_str(), r.why.c_str());
     return on_.not_opened(a->game, {r.how == Recipe::kNoAnswer ? "no_answer" : "failed", "This game's controller setup could not be read.", false});
   }
   controls_ = r.controls, file_ = r.file, game_ = a->game, toml_ = rekit::Toml{}, said_.clear();
@@ -117,13 +117,13 @@ void Controllers::begin(int device) {
   layout_ = c && !c->known;
   const rekit::Input::Device kind = !c ? rekit::Input::kKeyboard : layout_ ? rekit::Input::kJoystick : rekit::Input::kPad;
   cap_ = std::make_unique<rekit::Capture>(layout_ ? rekit::generic_capture_steps() : rekit::capture_steps(controls_, kind), kind);
-  std::printf("mw3: launcher: controls: set up %s%s\n", c ? c->name.c_str() : "the keyboard", layout_ ? " (its layout first)" : "");
+  std::printf(REKIT_LOG "launcher: controls: set up %s%s\n", c ? c->name.c_str() : "the keyboard", layout_ ? " (its layout first)" : "");
   on_.starts(device);
 }
 
 void Controllers::cancel(const std::string& why) {
   if (!cap_) return;
-  if (!why.empty()) std::printf("mw3: launcher: controls: setting up stopped (%s)\n", why.c_str());
+  if (!why.empty()) std::printf(REKIT_LOG "launcher: controls: setting up stopped (%s)\n", why.c_str());
   finish(ControllersEvents::kStopped, "");
 }
 
@@ -160,7 +160,7 @@ void Controllers::step() {
     const rekit::CaptureStep& s = cap_->steps()[cap_->at()];
     if (s.label != asked_) {
       asked_ = s.label;
-      std::printf("mw3: launcher: controls: asks %s (step %zu of %zu)\n", s.label.c_str(), cap_->at() + 1, cap_->steps().size());
+      std::printf(REKIT_LOG "launcher: controls: asks %s (step %zu of %zu)\n", s.label.c_str(), cap_->at() + 1, cap_->steps().size());
     }
     return on_.asks();
   }
@@ -170,9 +170,9 @@ void Controllers::step() {
     const std::string before = toml_.text;
     toml_.set(rekit::kMappingTable, c->guid, rekit::toml_quote(mapping));
     const ControllersEvents::Learnt got = on_.learn(static_cast<size_t>(device_ - 1), mapping);
-    std::printf("mw3: launcher: controls: %s's layout %s\n", c->name.c_str(), got == ControllersEvents::kRefused ? "refused by SDL" : "added");
+    std::printf(REKIT_LOG "launcher: controls: %s's layout %s\n", c->name.c_str(), got == ControllersEvents::kRefused ? "refused by SDL" : "added");
     if (got == ControllersEvents::kRefused) toml_.text = before;  // else the next save would keep it
-    else if (!work_.write(file_, toml_.text)) std::printf("mw3: launcher: controls: the layout not saved\n");
+    else if (!work_.write(file_, toml_.text)) std::printf(REKIT_LOG "launcher: controls: the layout not saved\n");
     c->known = got == ControllersEvents::kKnown;
     if (!c->known) return finish(ControllersEvents::kNoLayout, "This controller could not be set up.");
     begin(device_);
@@ -182,8 +182,8 @@ void Controllers::step() {
   rekit::save_capture(&toml_, *cap_, c ? rekit::Input::kPad : rekit::Input::kKeyboard, c ? c->guid : "", c ? c->name : "");
   const std::string who = c ? c->name : "The keyboard";
   const bool saved = work_.write(file_, toml_.text);
-  if (saved) std::printf("mw3: launcher: controls: %s saved in %s\n", who.c_str(), file_.c_str());
-  else std::printf("mw3: launcher: controls: not saved\n");
+  if (saved) std::printf(REKIT_LOG "launcher: controls: %s saved in %s\n", who.c_str(), file_.c_str());
+  else std::printf(REKIT_LOG "launcher: controls: not saved\n");
   finish(saved ? ControllersEvents::kSaved : ControllersEvents::kNotSaved, saved ? who + " is set up." : "Could not save " + file_ + ".");
 }
 

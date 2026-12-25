@@ -14,7 +14,7 @@ void App::ask_use_files(const std::string& path, const std::string& words) {
   f.name = fs::path(path).filename().string();
   if (f.name.empty()) f.name = path;  // a drive's top ("D:\\")
   f.more = kOtherFiles, f.words = words;
-  std::printf("mw3: launcher: found plate: %s (%s)\n", f.name.c_str(), words.c_str());
+  std::printf(REKIT_LOG "launcher: found plate: %s (%s)\n", f.name.c_str(), words.c_str());
   files_into_changed(&f);
   asked_ = std::move(f);
   check_files_to();
@@ -23,7 +23,7 @@ void App::ask_use_files(const std::string& path, const std::string& words) {
 
 void App::files_into_changed(core::UseFiles* f) {
   f->into = files_out();
-  std::printf("mw3: launcher: game files into %s\n", f->into.c_str());
+  std::printf(REKIT_LOG "launcher: game files into %s\n", f->into.c_str());
 }
 
 // These screens have no picture of a game being asked for its words: waited for.
@@ -77,12 +77,12 @@ core::FinderEvents App::finder_events() {
   on.opened = [this](int i, bool) {
     files_pm_ = from_files_ = false, status_.clear();
     check_go_ahead(false);
-    std::printf("mw3: launcher: games: %s: its game files, on the launcher's screens\n", upgrades::update::game_info(upgrades::update::game_at(i)).key);
+    std::printf(REKIT_LOG "launcher: games: %s: its game files, on the launcher's screens\n", upgrades::update::game_info(upgrades::update::game_at(i)).key);
     screen_ = kSetupScreen, changed();
   };
   on.not_opened = [this](int, const core::Refused& no) {
     status_ = no.words, status_good_ = false, refusal_ = no.code;
-    std::printf("mw3: launcher: %s\n", status_.c_str());
+    std::printf(REKIT_LOG "launcher: %s\n", status_.c_str());
     screen_ = kMain, changed();
   };
   on.work_begins = [this] { screen_ = kWorking, changed(); };
@@ -178,7 +178,7 @@ void App::pm_refresh() {
   pm_lacks_music_ = std::find(s.lacks.begin(), s.lacks.end(), "music") != s.lacks.end();
   pm_lacks_sounds_ = std::find(s.lacks.begin(), s.lacks.end(), "full-quality sounds") != s.lacks.end();
   pm_data_ = s.data.empty() ? "unknown" : s.data;
-  if (!s.lacks.empty()) std::printf("mw3: launcher: games: pm: lacks %s\n", own_join(s.lacks).c_str());
+  if (!s.lacks.empty()) std::printf(REKIT_LOG "launcher: games: pm: lacks %s\n", own_join(s.lacks).c_str());
 }
 
 void App::pm_refresh_older() { pm_data_.clear(); }  // b6: an older program, not checked here
@@ -197,9 +197,9 @@ void App::clear_old_files(const std::string& own, const char* what) {
   int kept = 0;
   std::string why;
   if (rekit::remove_install(own, sdlfe::games::kInstallMark, &kept, &why))
-    std::printf("mw3: launcher: the earlier %s in %s is no longer used: removed (%d files that are not the game's kept)\n", what, own.c_str(), kept);
+    std::printf(REKIT_LOG "launcher: the earlier %s in %s is no longer used: removed (%d files that are not the game's kept)\n", what, own.c_str(), kept);
   else
-    std::printf("mw3: launcher: the earlier %s in %s is no longer used, and stays: %s\n", what, own.c_str(), why.c_str());
+    std::printf(REKIT_LOG "launcher: the earlier %s in %s is no longer used, and stays: %s\n", what, own.c_str(), why.c_str());
 }
 
 // A Pirate's Moon found or installed in GAME FILES: saved as pm_install=,
@@ -429,7 +429,7 @@ void App::disc_added(const core::Job::Ended& e, bool pm, bool music) {
   // No count of what came (b3): the status says whether the music is still wanting.
   if (music && !r.cancelled && (pm ? pm_lacks_music_ : lacks_music_)) {  // no error: the game plays without it (2026-11-24)
     asked_ = core::NoMusic{status_};
-    std::printf("mw3: launcher: no music added: %s\n", status_.c_str());
+    std::printf(REKIT_LOG "launcher: no music added: %s\n", status_.c_str());
     status_.clear(), back = kConfirm;
   }
   if (r.ok && !pm && movies_pending()) {  // the movies just added, converted at once; Pirate's Moon has none

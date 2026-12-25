@@ -18,7 +18,7 @@ const rekit::data_folder::Game& data_game() {
   static const rekit::data_folder::Game g = [] {
     rekit::data_folder::Game k;
     const sdlfe::family::Family& f = sdlfe::family::get();
-    k.title = f.box_title, k.configs = {f.settings_file}, k.log_prefix = "mw3: ";
+    k.title = f.box_title, k.configs = {f.settings_file}, k.log_prefix = REKIT_LOG;
     k.plain_names_only = !narrow_paths_utf8();  // before Windows 10 1903 (docs/program.md, The data folder)
     k.path_from_text = [](const std::string& s) { return path_from_config(s); };
     return k;

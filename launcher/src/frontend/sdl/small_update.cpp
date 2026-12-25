@@ -284,7 +284,7 @@ void clear_other_chromium(const fs::path& folder, const std::string& own) {
       if (window_file(e.path().filename().u8string()) && plain_file(e.path())) rest.push_back(e.path());
     for (const fs::path& p : rest) fs::remove(p, ec);
     for (const char* in : {"locales", ""}) fs::remove(*in ? old / in : old, ec);  // when empty
-    std::printf("mw3: launcher: update: the earlier %s removed\n", old.filename().u8string().c_str());
+    std::printf(REKIT_LOG "launcher: update: the earlier %s removed\n", old.filename().u8string().c_str());
   }
 }
 

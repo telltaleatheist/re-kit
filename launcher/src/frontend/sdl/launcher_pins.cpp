@@ -80,7 +80,7 @@ bool repoint_one(const fs::path& lnk, const std::string& own_exe) {
         if (SUCCEEDED(link->GetIconLocation(icon, MAX_PATH * 4, &icon_index)) && icon_path(icon) == lower(slashes(old)))
           link->SetIconLocation(to.wstring().c_str(), icon_index);
         changed = SUCCEEDED(file->Save(nullptr, TRUE));
-        std::printf("mw3: launcher: taskbar pin %s %s (it went to %s, which is gone)\n", lnk.filename().u8string().c_str(),
+        std::printf(REKIT_LOG "launcher: taskbar pin %s %s (it went to %s, which is gone)\n", lnk.filename().u8string().c_str(),
                     changed ? "now goes to this launcher" : "could not be changed", old.c_str());
       }
     }

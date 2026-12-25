@@ -147,7 +147,7 @@ class App {
     jobs_.share(locks_.get(), [](int i) { return core::Jobs::Named{game_key(i), upgrades::update::game_info(upgrades::update::game_at(i)).name}; });
     o_.bins.resize(std::max(o_.bins.size(), sdlfe::family::known_games().size()));  // one a known game, by place
     sdlfe::stop_asking(false);  // an earlier one's quit set it
-    for (const std::string& n : installs_.missing()) std::printf("mw3: launcher: games: nothing can be installed or removed: %s is not set\n", n.c_str());
+    for (const std::string& n : installs_.missing()) std::printf(REKIT_LOG "launcher: games: nothing can be installed or removed: %s is not set\n", n.c_str());
   }
   virtual ~App() {
     stop();
@@ -639,7 +639,7 @@ class App {
   // The same, logged as it is given to the game's start.
   std::string say_update(int i) const {
     const std::string tag = update_available(i);
-    if (!tag.empty()) std::printf("mw3: launcher: %s=%s for its start\n", sdlfe::kUpdateAvailableEnv, tag.c_str());
+    if (!tag.empty()) std::printf(REKIT_LOG "launcher: %s=%s for its start\n", sdlfe::kUpdateAvailableEnv, tag.c_str());
     return tag;
   }
   std::string update_available(int i) const {

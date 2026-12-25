@@ -28,7 +28,7 @@ bool names_usable(const std::string& data, bool ask) {
   if (plain(program) && plain(data)) return true;
   const std::string text = "This version of Windows cannot use a folder whose name has letters outside plain English "
                            "(it needs Windows 10 version 1903 or later):\n\n" + (plain(program) ? data : program);
-  std::fprintf(stderr, "mw3: %s\n", text.c_str());
+  std::fprintf(stderr, REKIT_LOG "%s\n", text.c_str());
   if (ask) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, sdlfe::family::get().box_title.c_str(), text.c_str(), nullptr);
   return false;
 }
@@ -46,7 +46,7 @@ bool data_folder_at_start(std::string* dir, bool ask, bool* pointer) {
       *dir = r.dir;
       return names_usable(r.dir, ask);
     }
-    std::fprintf(stderr, "mw3: %s\n", r.error.c_str());
+    std::fprintf(stderr, REKIT_LOG "%s\n", r.error.c_str());
     if (!ask) return false;
     const SDL_MessageBoxButtonData buttons[] = {{SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, "Try again"},
                                                 {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Quit"}};

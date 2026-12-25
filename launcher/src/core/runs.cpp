@@ -61,7 +61,7 @@ bool Runs::start(RunAsk ask) {
   if (!r.program) {
     const std::string words = ask.name + " did not start: " + why;
     if (signals) std::printf("%s: %s (%s)\n", program_.c_str(), words.c_str(), line.c_str());
-    else std::printf("mw3: launcher: %s\n", words.c_str());
+    else std::printf(REKIT_LOG "launcher: %s\n", words.c_str());
     on_.said(words, false);
     return false;
   }
@@ -69,8 +69,8 @@ bool Runs::start(RunAsk ask) {
   // foreground only to a process the foreground one allows), so it starts with the keyboard and the mouse.
   const bool front = do_.let_to_front(r.program);
   if (signals) std::printf("%s: started %s%s\n", program_.c_str(), line.c_str(), front ? " (it may take the foreground)" : "");
-  else if (ask.kind == RunAsk::kConfigure) std::printf("mw3: launcher: configure %s: %s started%s\n", ask.key.c_str(), line.c_str(), to.c_str());
-  else std::printf("mw3: launcher: %s started%s\n", ask.name.c_str(), to.c_str());
+  else if (ask.kind == RunAsk::kConfigure) std::printf(REKIT_LOG "launcher: configure %s: %s started%s\n", ask.key.c_str(), line.c_str(), to.c_str());
+  else std::printf(REKIT_LOG "launcher: %s started%s\n", ask.name.c_str(), to.c_str());
   r.ready = !signals;
   on_.said(signals ? "Starting " + ask.name + "..." : ask.kind == RunAsk::kConfigure ? "The settings window is open." : ask.name + " is running.", true);
   r.ask = std::move(ask);
@@ -143,14 +143,14 @@ void Runs::over(int game, int code) {
     e.again = true, e.words = name + " started itself again: it runs on, but its panel can't follow it.";
     return on_.ended(e);
   }
-  if (configure) std::printf("mw3: launcher: configure %s: exit %d\n", r.ask.key.c_str(), code);
-  else if (!signals) std::printf("mw3: launcher: %s exited (%d)\n", name.c_str(), code);
+  if (configure) std::printf(REKIT_LOG "launcher: configure %s: exit %d\n", r.ask.key.c_str(), code);
+  else if (!signals) std::printf(REKIT_LOG "launcher: %s exited (%d)\n", name.c_str(), code);
   else std::printf("%s: %s exited (%d) after %.1f s\n", program_.c_str(), name.c_str(), code, e.seconds);
   if (code < 0 && r.ask.in_our_mount) on_.crashed(r.ask, code, false);  // the game's own box is off while we watch
   // Its last lines into our log. Failed at its start (one that signals: before its first frame): its last line said,
   // theirs from this run's log (2026-11-28: "closed with an error (1): see its log" said nothing of why).
   const std::vector<std::string> said = signals || r.ask.output.empty() ? std::vector<std::string>() : last_lines(r.ask.output, 40);
-  if (!said.empty()) std::printf("mw3: launcher: %s's last lines (%s):\n", name.c_str(), r.ask.output.c_str());
+  if (!said.empty()) std::printf(REKIT_LOG "launcher: %s's last lines (%s):\n", name.c_str(), r.ask.output.c_str());
   for (const std::string& l : said) std::printf("  | %s\n", l.c_str());
   e.at_start = code != 0 && !configure && (signals ? !r.ready : e.seconds < kAtStartSeconds);
   std::string why = said.empty() ? std::string() : said.back();

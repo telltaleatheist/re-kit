@@ -236,11 +236,11 @@ void repair_old_names(const std::string& write_dir) {
       if (meant.empty()) continue;
       const fs::path to = p->parent_path() / meant;
       if (fs::exists(to, ec)) {
-        std::printf("mw3: an old name left alone, the right one is taken: %s\n", to_utf8(p->native()).c_str());
+        std::printf(REKIT_LOG "an old name left alone, the right one is taken: %s\n", to_utf8(p->native()).c_str());
         continue;
       }
       fs::rename(*p, to, ec);
-      std::printf(ec ? "mw3: an old name could not be put right: %s\n" : "mw3: an old name put right: %s\n",
+      std::printf(ec ? REKIT_LOG "an old name could not be put right: %s\n" : REKIT_LOG "an old name put right: %s\n",
                   to_utf8(ec ? p->native() : to.native()).c_str());
     }
   }
