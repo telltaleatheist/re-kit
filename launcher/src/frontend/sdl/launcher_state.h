@@ -187,6 +187,7 @@ struct Notes {
 };
 
 std::string to_json(const State& s);
+std::vector<std::pair<std::string, std::string>> parts(const State& s);  // the same, each of its parts on its own
 std::string to_json(const Question& q);
 std::string to_json(const Notes& n);
 

@@ -244,15 +244,15 @@ endif()
 if(PROJECT_IS_TOP_LEVEL AND TARGET rekit_sdl)
   add_subdirectory(launcher/src/app)  # the launcher with no screen, alone: its tests link nothing that could draw
 endif()
+# The launcher's web-page window (launcher/src/window, docs/launcher-window.md). It needs an unpacked CEF (CEF_ROOT).
+option(REKIT_WINDOW "build the launcher's web-page window" OFF)
+if(REKIT_WINDOW)
+  add_subdirectory(launcher/src/window)
+endif()
+
 if(REKIT_LAUNCHER)
   if(NOT TARGET rekit_sdl)
     message(FATAL_ERROR "REKIT_LAUNCHER needs SDL3 (rekit_sdl)")
   endif()
   add_subdirectory(launcher)
-endif()
-
-# The launcher's web-page window (launcher/src/window, docs/launcher-window.md). It needs an unpacked CEF (CEF_ROOT).
-option(REKIT_WINDOW "build the launcher's web-page window" OFF)
-if(REKIT_WINDOW)
-  add_subdirectory(launcher/src/window)
 endif()

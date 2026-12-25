@@ -15,6 +15,7 @@
 #include "frontend/sdl/sdl_focus.h"
 #include "frontend/sdl/launcher_folder.h"
 #include "frontend/sdl/file_ask.h"
+#include "frontend/sdl/page_launcher.h"
 #include "frontend/sdl/setup_pads.h"
 #include "frontend/sdl/font_search.h"
 #include "frontend/sdl/text_fit.h"
@@ -1993,6 +1994,9 @@ LauncherChoice run_launcher(const LauncherOptions& given) {
                            [w = o.write_dir, games_root, check = o.check](const std::string& key) { return game_here(w, games_root, check, key); }};
   const bool check_run = o.hidden || !o.shot.empty();
   catalog::at_start(here, check_run);
+#ifdef REKIT_WINDOW
+  if (o.shot.empty()) return run_page_launcher(o, here, check_run), LauncherChoice{};
+#endif
   LauncherChoice c;
   {
     Launcher l(o);  // stop_asking(false); its fetches after it (start_catalog_fetch)

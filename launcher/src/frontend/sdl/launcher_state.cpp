@@ -172,7 +172,7 @@ Error error(const std::string& code, Values values, std::vector<std::string> nex
   return e;
 }
 
-std::string to_json(const State& s) {
+std::vector<std::pair<std::string, std::string>> parts(const State& s) {
   const auto update = [&](const Game::Update& u) { return json_object({{"version", t(u.version)}, {"status", t(s.update_status)}}); };
   const std::string launcher = json_object({
       {"name", t(s.name)}, {"title", t(s.title)}, {"version", t(s.version)}, {"system", t(s.system)}, {"online", b(s.online)}, {"checking", b(s.checking)},
@@ -180,7 +180,7 @@ std::string to_json(const State& s) {
          return json_object({{"game", t(d.game)}, {"folder", t(d.folder)}, {"movable", b(d.movable)}, {"elsewhere", b(d.elsewhere)}});
        })},
       {"front", b(s.front)}, {"full_screen", b(s.full_screen)}, {"quiet", b(s.quiet)}});
-  return json_object({
+  return {
       {"launcher", launcher}, {"input", maybe(s.input, [](const Input& i) {
          return json_object({{"using", t(i.using_)}, {"hints", json_object({{"press", t(i.press)}, {"back", t(i.back)}, {"more", t(i.more)}, {"extra", t(i.extra)},
                                                                          {"tab_left", t(i.tab_left)}, {"tab_right", t(i.tab_right)}})}});
@@ -199,8 +199,10 @@ std::string to_json(const State& s) {
       {"messages", all(s.messages, [](const Message& m) {
          return json_object({{"id", n(m.id)}, {"kind", t(m.kind)}, {"code", t(m.code)}, {"values", "{}"}, {"words", t(m.words)}, {"game", kNull}});
        })},
-      {"store", s.store}});
+      {"store", s.store}};
 }
+
+std::string to_json(const State& s) { return json_object(parts(s)); }
 
 std::string to_json(const Question& q) {
   return json_object({{"id", t(q.id)}, {"title", t(q.title)}, {"lines", texts(q.lines)}, {"folder", t(q.folder)},
