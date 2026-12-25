@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -1280,6 +1281,26 @@ TEST(window_closes_past_a_stuck_process) {
   EXPECT(now() - closing < 2.5);
   while (!processes_of(::program()).empty() && now() < closing + 5) std::this_thread::sleep_for(std::chrono::milliseconds(50));
   EXPECT(processes_of(::program()).empty());  // none waits for the launcher to end
+}
+
+// Chromium's library makes its memory the program's as it loads: no thread may be without the system's then (BT-273).
+TEST(window_opens_beside_busy_threads) {
+  std::atomic<bool> done{false};
+  std::vector<std::thread> busy;
+  for (int i = 0; i < 6; ++i)
+    busy.emplace_back([&] {
+      while (!done)
+        for (size_t n = 16; n < 5000; n += 48) {
+          char* volatile p = static_cast<char*>(std::malloc(n));
+          p[0] = 1, std::free(p);
+        }
+    });
+  Launcher l;
+  l.window.open(l.options(kExample)), l.give(), l.window.begin();
+  const bool ready = l.ask("ready") == "true";
+  done = true;
+  for (std::thread& t : busy) t.join();
+  EXPECT(ready);
 }
 
 // Chromium never asks macOS about the camera and the microphone: its shutdown would wait for the answer (BT-264).

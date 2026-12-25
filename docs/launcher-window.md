@@ -309,6 +309,17 @@ with the names. `window_failed` then tells the player which.
 The window ends when its link does, whatever ended the launcher. On Windows a job object ends it as well, with all of
 Chromium's processes. Started by hand, the window program says what it is and ends.
 
+### Chromium's memory on the Mac
+
+As Chromium's library loads it makes its own memory allocator the program's. It takes the system's out of the list of
+allocators and puts it back at the end, and a thread that frees something in between ends the whole program
+(`allocator_shim_override_apple_default_zone.h`: "no zone found"). The launcher has threads by then: its log's, the
+catalog's, SDL's and macOS's own. Google Chrome registers a stand-in before it has any (`EarlyMallocZoneRegistration`), and
+Chromium then takes out the stand-in, never the system's. `link_library_mac.mm` does the same before `main`. It goes by the
+stand-in's name, so a new Chromium that calls it something else brings the fault back: `window_opens_beside_busy_threads`
+fails then (without the stand-in it failed 137 times of 140). Nothing happens the other way round: the library is never
+unloaded, and a restart is a new program.
+
 ### Closing on the Mac
 
 There Chromium is in the launcher's own process, and it isn't shut down (`CefShutdown`): once the page is gone it gets no
