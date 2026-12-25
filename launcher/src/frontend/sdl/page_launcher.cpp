@@ -130,6 +130,7 @@ class PageLauncher : public App, private FileAsk, private SetupPads {
   int rest_ms();
   void events();
   void open_pad(SDL_JoystickID id);
+  bool own_pads() const { return o_.hidden || check_; }  // a check, shown or not, opens none of the player's
   void open_the_picker();
   void look_at_pick();
   SDL_Window* over();    // for a file window to be over the launcher's
@@ -291,7 +292,7 @@ void PageLauncher::events() {
     }
     if (e.type == SDL_EVENT_GAMEPAD_ADDED) open_pad(e.gdevice.which);
     if (screen_ == kControls && (e.type == SDL_EVENT_JOYSTICK_ADDED || e.type == SDL_EVENT_JOYSTICK_REMOVED) && !controllers_.capture()) {
-      ctl_find_pads(controllers_, o_.hidden), stale_ = true;
+      ctl_find_pads(controllers_, own_pads()), stale_ = true;
       continue;
     }
     if (e.type < SDL_EVENT_JOYSTICK_AXIS_MOTION || e.type >= SDL_EVENT_FINGER_DOWN || !front_) continue;  // SDL has a key too, on the Mac: the window's is the one
@@ -305,7 +306,7 @@ void PageLauncher::events() {
 }
 
 void PageLauncher::open_pad(SDL_JoystickID id) {
-  if (!o_.hidden || SDL_IsJoystickVirtual(id)) SDL_OpenGamepad(id);  // a check sees its own alone
+  if (!own_pads() || SDL_IsJoystickVirtual(id)) SDL_OpenGamepad(id);  // a check sees its own alone
 }
 
 std::optional<state::Input> PageLauncher::input() const {
@@ -317,7 +318,7 @@ std::optional<state::Input> PageLauncher::input() const {
 
 void PageLauncher::controls_opened(const rekit::Toml& settings) {
   rekit::sdl::add_gamepad_mappings(settings, [](const std::string& l) { std::printf("mw3: launcher: %s\n", l.c_str()); });
-  ctl_find_pads(controllers_, o_.hidden);
+  ctl_find_pads(controllers_, own_pads());
   App::controls_opened(settings);
 }
 

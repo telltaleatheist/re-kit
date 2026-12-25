@@ -333,8 +333,21 @@ made again at the next start. Who takes it away:
 - **`failed`** still ends the launcher: the system's box with update, try again and quit comes next.
 - **A real graphics driver that fails** hasn't been seen: the test ends the graphics process again and again instead, and
   the order of tries with a card is from one run on the Mac.
-- **Never seen yet:** the visible window on the Mac and on Windows, with a question over the page (does the page show
-  through, are the keys the question's), a file dropped on it and the picture kept while a game runs; and the Ubuntu command on a real Ubuntu.
+- **A question hides the page in a real window** (BT-270): its browser isn't see-through there as it is in hidden runs.
+- **Never seen yet:** the visible window on the Mac and on Windows, and the Ubuntu command on a real Ubuntu.
+
+### To try by hand, a few minutes on Windows and on the Mac
+
+1. Open the launcher. The window comes up with its pages, in front. Size it, make it full screen and back.
+2. Press a game's PLAY. The game comes to the front. Quit it: the launcher is back in front, on the page it was on.
+3. While a game runs, start the launcher again. No second one opens, the first comes to the front.
+4. LOCATE on a game's page. The system's file window opens over the launcher's and stays over it. Pick a file; do it again and cancel.
+5. Drag a file over the window. A box says to let go there. Let go on a game's files screen: it is looked at. Drag one away again.
+6. CONTROLLERS, set up the keyboard: use Print Screen, Caps Lock and, on the Mac, Cmd for a button each. Each is taken once. Hold a
+   key: the bar fills and the button is skipped.
+7. The same with a controller. Then move through the pages with it, and play a game: the launcher doesn't move meanwhile.
+8. Press QUIT while a game is being installed: the question comes. Quit again with nothing going on: it is gone within a second.
+   On the Mac also with Cmd+Q and from the Dock.
 
 ## Tests
 
