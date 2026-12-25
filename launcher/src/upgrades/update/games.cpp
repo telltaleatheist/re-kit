@@ -248,6 +248,7 @@ GameCheck judge_game(Game g, const std::string& installed, const std::vector<Ans
   const Release* newest = newest_game(g, h.releases, p);
   if (!newest) {
     c.kind = GameCheck::kNoRelease;
+    for (const Platform o : {Platform::kWindows, Platform::kMac, Platform::kLinux}) c.other_system = c.other_system || newest_game(g, h.releases, o);
     c.words = "No release of " + name + " for this computer yet.";
     return c;
   }

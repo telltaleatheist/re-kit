@@ -224,6 +224,14 @@ void App::use_pm(const std::string& dir, const std::string& summary) {
   check_play(kPm);
 }
 
+std::optional<std::string> App::files_in_use(int i) const {
+  if (i == kPmAt) return pm_dir_.empty() ? std::nullopt : std::optional(pm_in_use());
+  if (i == kMw3At) return install_.ok ? std::optional(in_use()) : std::nullopt;
+  if (!kit_set_up(i)) return {};
+  const rekit::Status& said = games_[i].status;
+  return "In use: " + (said.data.empty() ? std::string() : said.data + ", ") + said.where;
+}
+
 // GAME FILES' line: the install in use and what it lacks.
 std::string App::in_use() const {
   std::string s = "Using MechWarrior 3 " + install_.version + " at " + install_.dir;

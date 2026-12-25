@@ -921,8 +921,8 @@ void Launcher::layout() {
         if (c.in_use) sub = "IN USE \xc2\xb7 " + sub;
         add(kCopy + i, "copies", c.path, sub, !c.in_use).name = c.in_use ? "IN USE" : "COPY " + std::to_string(i + 1);
       }
-      add(kCopyPick, "pick", "PICK A FILE", "An image, a .zip, or Mech3.exe");
-      add(kPickFolder, "pick", "PICK A FOLDER", "An installed copy's, or the disc's");
+      add(kCopyPick, "pick", "PICK A FILE", kCopiesFile);
+      add(kPickFolder, "pick", "PICK A FOLDER", kCopiesFolder);
       add(kBack, "foot", "BACK");
       break;
     }
@@ -1230,7 +1230,7 @@ UiModel Launcher::model() {
     }
     case kCopies:
       m.title = files_pm_ ? "PIRATE'S MOON ON THIS COMPUTER" : "MECHWARRIOR 3 ON THIS COMPUTER";
-      m.words = "Pick the copy to use: it is copied into the game's folder, with its music and movies.";
+      m.words = kCopiesWords;
       break;
     case kNotes: {
       const NotesLayout l = notes_layout();

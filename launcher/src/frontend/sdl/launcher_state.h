@@ -55,6 +55,7 @@ struct Game {
     std::string version, from, folder;  // from: launcher | linked | package
   };
   std::optional<Installed> installed;
+  bool delisted = false;    // no longer in the games list: it plays, and nothing newer comes
   bool linked_too = false;  // another copy is linked beside the launcher's own
   struct Newest {
     std::string version;
@@ -103,6 +104,9 @@ struct Found {
 };
 struct Finder {
   std::string game, words, pick_words;
+  std::string copies_words, file_words, folder_words;  // over the copies found, and under its two buttons
+  Text in_use;             // a sentence: the copy in use and what it lacks
+  bool keeps_data = false;  // this game's saves are in a data folder of the launcher's
   bool searching = false, searched = false;
   std::vector<Found> found;
   std::optional<Error> refused;
@@ -119,6 +123,7 @@ struct Controls {
     std::string device, words;
     int step = 0, steps = 0;  // 0: all answered, being saved
     bool can_skip = false, layout = false;  // layout: its own buttons first, one SDL doesn't know
+    Number hold;       // how far a held button is to skipping this one
     std::string stop;  // what stops it, the controller's button as printed on it
   };
   std::optional<SettingUp> setting_up;

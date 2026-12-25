@@ -18,6 +18,7 @@
 
 #include "app/app.h"
 #include "check.h"
+#include "core/catalog.h"
 #include "frontend/sdl/settings_list.h"
 #include "json.h"
 #include "rekit/game_folder.h"
@@ -52,6 +53,12 @@ void set(const char* name, const std::string& value) {  // for this process, and
 }
 
 // The launcher with no screen: what it would have shown is noted.
+#if defined(__APPLE__)
+#define OTHER_SYSTEM "win64.zip"
+#else
+#define OTHER_SYSTEM "mac.dmg"
+#endif
+
 class Desk : public sdlfe::app::App {
  public:
   using App::App;
@@ -61,6 +68,8 @@ class Desk : public sdlfe::app::App {
   std::optional<state::Input> hints;
   void picks(const std::string& path) { picked(std::exchange(pick, 0), path); }
   void picks_none() { pick = 0; }
+  std::string used() const { return install_.dir; }
+  void key(const char* name, bool down) { controllers_.input({rekit::Input::kKeyboard, name}, down, SDL_GetTicks()); }
   static std::string version() { return own_version(); }
   bool files_after_install(const char* key) {  // as an install's end goes on
     upgrades::update::Game g{};
@@ -316,7 +325,7 @@ TEST(app_install) {
   World w("install");
   w.release("lark", "lark-v1.2.0", "Lark"), w.release("kite", "kite-v2.0.0", "Kite");
   w.start();
-  SAID(w.act("install", kWren), "no_release"), SAID(w.act("install", kMoth), "no_build");
+  SAID(w.act("install", kWren), "no_release"), SAID(w.act("install", kMoth), "no_release");
   // What it needs, then where; no at either.
   auto a = w.ask("install", kLark);
   SAID(w.question(), "needs");
@@ -552,6 +561,7 @@ TEST(app_files) {
   SAID(w.act("files_close", kKite), "ok");
   SAID(w.act("files_open", kKite), "ok");
   EXPECT(w.desk->fill().finder && w.desk->fill().finder->game == "kite" && w.desk->fill().finder->words == "Show us.");
+  EXPECT(!w.desk->fill().finder->in_use && !w.desk->fill().finder->keeps_data);
   SAID(w.act("files_pick", "{\"kind\": \"disc\"}"), "bad_input"), SAID(w.act("files_pick", "{\"kind\": \"folder\"}"), "bad_input");
   SAID(w.act("files_use", "{\"found\": \"c1\"}"), "bad_input"), SAID(w.act("files_add", "{\"kind\": \"file\"}"), "bad_input");
   // Nothing found: said, and no file window opened by itself.
@@ -575,6 +585,7 @@ TEST(app_files) {
   EXPECT(w.quiet() && w.until([&] { return w.game_state("kite").status == "ready"; }));
   EXPECT(has(w.last_message(), "Kite is set up.") && has(w.asked("kite"), "--setup --install"));
   SAID(w.act("files_open", kKite), "ok"), SAID(w.act("files_close", kMoth), "ok");
+  EXPECT(w.desk->fill().finder && w.desk->fill().finder->in_use == "In use: /copy/kite");
   EXPECT(w.desk->fill().finder.has_value());
   SAID(w.act("files_close", kKite), "ok");
   EXPECT(!w.desk->fill().finder);
@@ -595,6 +606,9 @@ TEST(app_files_copies) {
   w.start();
   SAID(w.act("files_open", kOak), "ok"), SAID(w.act("files_search", "{}"), "ok");
   EXPECT(w.until([&] { return w.desk->fill().finder && w.desk->fill().finder->found.size() == 2; }));
+  const auto f = *w.desk->fill().finder;
+  EXPECT(f.in_use == "Using MechWarrior 3 1.2 at " + w.desk->used() + ". No music." && f.keeps_data);
+  EXPECT(has(f.copies_words, "Pick the copy") && !f.file_words.empty() && !f.folder_words.empty());
   SAID(w.act("files_use", "{\"found\": \"c3\"}"), "bad_input"), SAID(w.act("files_use", "{\"found\": \"b\"}"), "bad_input");
   SAID(w.act("files_use", "{\"found\": \"c1\"}"), "ok");  // in use already
   SAID(w.act("files_use", "{\"found\": \"c2\"}"), "ok j");
@@ -685,7 +699,7 @@ TEST(app_controls) {
   World w("controls");
   const std::string file = (w.root / "kite-controls.toml").generic_string();
   w.game("kite", World::status("kite", "ready", ", \"controls\": 1")), w.game("moth", World::status("moth", "ready"));
-  w.put("kite", "controls", "{\"kit\": 1, \"controls\": {\"file\": \"" + file + "\", \"entries\": [{\"id\": \"a\", \"label\": \"A\", \"kind\": \"button\"}]}}");
+  w.put("kite", "controls", "{\"kit\": 1, \"controls\": {\"file\": \"" + file + "\", \"entries\": [{\"id\": \"a\", \"label\": \"A\", \"kind\": \"button\", \"skippable\": true}]}}");
   w.start();
   SAID(w.act("controls_open", kLark), "not_installed"), SAID(w.act("controls_open", kMoth), "too_old");
   SAID(w.act("controls_start", "{\"device\": \"d0\"}"), "bad_input"), SAID(w.act("controls_cancel", "{}"), "ok"), SAID(w.act("controls_close", "{}"), "ok");
@@ -699,7 +713,10 @@ TEST(app_controls) {
   SAID(w.act("controls_start", "{\"device\": \"d7\"}"), "bad_input"), SAID(w.act("controls_start", "{\"device\": \"keys\"}"), "bad_input");
   SAID(w.act("controls_start", "{\"device\": \"d0\", \"game\": \"moth\"}"), "bad_input");
   SAID(w.act("controls_start", "{\"device\": \"d0\", \"game\": \"kite\"}"), "ok"), SAID(w.act("controls_start", "{\"device\": \"d0\"}"), "busy");
-  EXPECT(w.desk->fill().controls->setting_up.has_value());
+  EXPECT(w.desk->fill().controls->setting_up && !w.desk->fill().controls->setting_up->hold);
+  w.desk->key("a", true), SDL_Delay(20);
+  const auto held = w.desk->fill().controls->setting_up->hold;
+  EXPECT(held && *held > 0 && *held < 1);
   SAID(w.act("controls_cancel", "{}"), "ok");
   EXPECT(w.desk->fill().controls && !w.desk->fill().controls->setting_up);
   SAID(w.act("controls_close", "{}"), "ok");
@@ -944,6 +961,25 @@ TEST(app_update_waits_for_its_games_answer) {
   fs::remove(in / "hold-status");
   SAID(w.of(a), "ok j");
   EXPECT(w.quiet());
+  // UPDATE ALL: its row waits for the answer.
+  EXPECT(w.until([&] { return w.game_state("kite").status == "ready"; }));
+  write(in / "hold-status", "x");
+  { const auto theirs = other.change("kite", core::Locks::kUpdated); }
+  w.installed(World::status("kite", "ready"), "kite-v1.5.5");
+  EXPECT(w.until([&] { return w.game_state("kite").status == "checking"; }));
+  const auto all = std::chrono::steady_clock::now();
+  a = w.ask("update_all", "{\"games\": [\"kite\"], \"launcher\": false}");
+  w.until([] { return false; }, 300);
+  const auto row = [&] {
+    for (const state::Job& j : w.desk->fill().jobs)
+      if (j.game == "kite" && j.group) return j;
+    return state::Job{};
+  };
+  EXPECT(row().status == "working" && std::chrono::steady_clock::now() - all < std::chrono::seconds(2));
+  fs::remove(in / "hold-status");
+  SAID(w.of(a), "ok");
+  EXPECT(w.until([&] { return row().status == "failed"; }));  // it began: its file isn't there
+  SAID(w.act("job_close", "{\"job\": \"" + row().id + "\"}"), "ok");
   // Asked again between the uninstall's question and its yes: the same.
   EXPECT(w.until([&] { return w.game_state("kite").status == "ready"; }));
   a = w.ask("uninstall", kKite);
@@ -1083,4 +1119,34 @@ TEST(app_left_waiting) {
   SAID(w.of(a), "no_uninstaller");
   a = w.ask("locate", kKite);
   SAID(w.act("quit", "{}"), "ok"), SAID(w.of(a), "canceled");
+}
+
+// None yet for any system, none for this one, and a game the list no longer has: three names. The last one's entry stays
+// in use for whatever runs after this test.
+TEST(app_no_download_for_three_reasons) {
+  World w("no_download");
+  write(w.root / "rel" / "lark.json", "[{\"tag_name\": \"lark-v1.0.0\", \"draft\": false, \"prerelease\": false, \"body\": \"\", \"assets\": ["
+                                      "{\"name\": \"Lark-lark-v1.0.0-" OTHER_SYSTEM "\", \"size\": 10, \"browser_download_url\": \"file:///x\"}]}]");
+  const std::string list =
+        "{\"catalog\": 1, \"revision\": 9, \"families\": [{\"key\": \"meadow\", \"name\": \"Meadow\", \"order\": 1}], \"games\": [{\"key\": \"finch\", \"family\": \"meadow\", "
+        "\"order\": 9, \"state\": \"released\", \"name\": \"Finch\", \"title\": \"FINCH\", \"heading\": \"FINCH\", \"button\": \"FINCH\", \"description\": \"A game.\", \"repo\": \"finch\", "
+        "\"tag_prefix\": \"finch-v\", \"program\": \"finch\", \"assets\": {\"windows\": \"Finch-{tag}.zip\", \"mac\": \"Finch-{tag}.dmg\", \"linux\": \"Finch-{tag}.AppImage\"}, "
+        "\"badge\": \"emblem.png\", \"min_launcher\": \"0.1.0\"}]}";
+  w.game("finch", World::status("finch", "ready"));
+  core::UsableCatalog c(upgrades::update::builtin_list());
+  std::string bad;
+  std::vector<std::string> ignored;
+  const auto finch = core::KeptEntry::without_downloads("finch", list, upgrades::update::list_rules(Desk::version()), &ignored, &bad);
+  EXPECT(finch.has_value() && ignored.empty());
+  if (!finch) return;
+  EXPECT(c.put_back(*finch) && upgrades::update::replace_catalog(c));
+  w.start();
+  const auto why = [&](const char* key) { const auto g = w.game_state(key); return g.problem ? g.problem->code + ": " + g.problem->words : g.status; };
+  SAID(why("moth"), "no_release: Moth isn't out yet.");
+  SAID(why("lark"), "no_build: There is no download of Lark for this computer yet.");
+  EXPECT(w.until([&] { return w.game_state("finch").status == "ready"; }) && w.game_state("finch").delisted && !w.game_state("lark").delisted);
+  SAID(w.act("unlink", "{\"game\": \"finch\"}"), "ok");
+  SAID(why("finch"), "not_listed: Finch is no longer in the games list.");
+  EXPECT(w.game_state("finch").delisted);
+  SAID(w.act("install", "{\"game\": \"finch\"}"), "not_listed");
 }

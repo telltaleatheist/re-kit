@@ -89,7 +89,7 @@ std::string json(const Game& g) {
       {"installed", maybe(g.installed, [](const Game::Installed& i) {
          return json_object({{"version", t(i.version)}, {"from", t(i.from)}, {"folder", t(i.folder)}, {"bytes", kNull}});
        })},
-      {"linked_too", b(g.linked_too)},
+      {"delisted", b(g.delisted)}, {"linked_too", b(g.linked_too)},
       {"newest", maybe(g.newest, [](const Game::Newest& v) { return json_object({{"version", t(v.version)}, {"download_bytes", n(v.bytes)}}); })},
       {"update", maybe(g.update, [](const Game::Update& u) { return json_object({{"version", t(u.version)}, {"held", b(u.held)}, {"alone", b(u.alone)}}); })},
       {"last_played", g.last_played.empty() ? kNull : t(g.last_played)},
@@ -105,7 +105,8 @@ std::string json(const Job& j) {
                       {"background", b(j.background)}, {"can_cancel", b(j.can_cancel)}, {"error", maybe(j.error, [](const Error& e) { return json(e); })}});
 }
 std::string json(const Finder& f) {
-  return json_object({{"game", t(f.game)}, {"words", t(f.words)}, {"pick_words", t(f.pick_words)}, {"searching", b(f.searching)}, {"searched", b(f.searched)},
+  return json_object({{"game", t(f.game)}, {"words", t(f.words)}, {"pick_words", t(f.pick_words)}, {"copies_words", t(f.copies_words)}, {"file_words", t(f.file_words)}, {"folder_words", t(f.folder_words)},
+                      {"in_use", t(f.in_use)}, {"keeps_data", b(f.keeps_data)}, {"searching", b(f.searching)}, {"searched", b(f.searched)},
                       {"found", all(f.found, [](const Found& c) {
                          return json_object({{"id", t(c.id)}, {"name", t(c.name)}, {"words", t(c.words)}, {"version", t(c.version)}, {"folder", t(c.folder)},
                                              {"in_use", b(c.in_use)}, {"in_place", b(c.in_place)}, {"lacks", texts(c.lacks)}});
@@ -118,7 +119,7 @@ std::string json(const Controls& c) {
                        })},
                       {"setting_up", maybe(c.setting_up, [](const Controls::SettingUp& s) {
                          return json_object({{"device", t(s.device)}, {"words", t(s.words)}, {"step", n(s.step)}, {"steps", n(s.steps)}, {"can_skip", b(s.can_skip)},
-                                             {"layout", b(s.layout)}, {"stop", t(s.stop)}});
+                                             {"layout", b(s.layout)}, {"hold", n(s.hold)}, {"stop", t(s.stop)}});
                        })}});
 }
 
@@ -139,6 +140,7 @@ const Sentence kSentences[] = {
     {"no_build", "There is no download of {name} for this computer yet."},
     {"no_link", "There is no such link."},
     {"no_release", "There is no newer version of {name}."},
+    {"not_listed", "{name} is no longer in the games list."},
     {"not_installed", "{name} isn't installed."},
     {"not_now", "Answer the open question first."},
     {"offline", "{name} can't be downloaded now: the server can't be reached. Check your connection."},

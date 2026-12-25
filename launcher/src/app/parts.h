@@ -29,6 +29,11 @@ inline const char* const kFindWordsPm =
     "or a folder where it's installed. We copy what the game needs into its own user folder; your disc and any "
     "installed copy are left untouched.";
 
+// Its list of copies: over it, and under PICK A FILE and PICK A FOLDER.
+inline constexpr char kCopiesWords[] = "Pick the copy to use: it is copied into the game's folder, with its music and movies.";
+inline constexpr char kCopiesFile[] = "An image, a .zip, or Mech3.exe";
+inline constexpr char kCopiesFolder[] = "An installed copy's, or the disc's";
+
 inline const char* const kMw3Name = "MechWarrior 3";  // in the older path's words
 inline const char* const kFindSub = "A disc image, a download (.zip .iso), or Mech3.exe in an installed copy";
 

@@ -70,6 +70,7 @@ state::Game App::fill_game(int i, const std::string& featured) {
   }
   if (here && !games_[i].beside && check.kind == GC::kNewer)
     g.update = state::Game::Update{upgrades::update::game_version(check.release.tag), jobs_.updating(i) && jobs_.updating(i)->held, by_setup(i) && setup_copy_[i].all_users};
+  g.delisted = no_downloads(i);
 
   // Its status, and what a player can do first.
   const Blocked b = blocked(i);
@@ -77,7 +78,8 @@ state::Game App::fill_game(int i, const std::string& featured) {
   const bool needs = b.id >= kFixGet && b.id < kFixFiles;
   if (!here) {
     g.status = no_downloads(i) ? "unavailable" : coming(i) ? "coming" : check.kind == GC::kAsking ? "checking" : check.kind == GC::kFailed ? "unavailable" : check.kind != GC::kNoRelease ? "available" : "unavailable";
-    if (g.status == "unavailable") g.problem = state::error(check.kind == GC::kFailed ? "offline" : "no_build", name);
+    if (g.status == "unavailable") g.problem = state::error(no_downloads(i) ? "not_listed" : check.kind == GC::kFailed ? "offline" : "no_build", name);
+    if (g.problem && g.problem->code == "no_build" && !check.other_system) g.problem->code = "no_release", g.problem->words = e.name + " isn't out yet.";
   } else {
     const bool silent = own.set.status == "unknown" || (i == kMw1At && !own.linked && !mw1_served());  // it said nothing of its files
     g.status = checking(i) ? "checking" : needs ? "needs_games" : own.linked || silent || (kit_game(i) && games_[i].known && kit_set_up(i)) ? "ready" : "needs_files";
@@ -262,6 +264,8 @@ std::optional<state::Finder> App::fill_finder() {
   f.game = entry(i).key, f.words = words.find_words;
   f.pick_words = words.find_sub, f.searching = looks || finder_.asking() || (by_name_ && then_.count(i)), f.searched = finder_.game() == i && finder_.searched(), f.takes_folder = words.folders;
   f.can_search = !f.searching && !work();
+  f.copies_words = kCopiesWords, f.file_words = kCopiesFile, f.folder_words = kCopiesFolder, f.in_use = files_in_use(i);
+  f.keeps_data = own_path(i) && (i == kPmAt || !o_.write_dir_fixed);
   if (screen_ == kCopies)
     for (const Copy& c : finder_.copies())
       f.found.push_back({"c" + std::to_string(f.found.size() + 1), fs::path(c.path).filename().string(), (files_pm_ ? "Pirate's Moon " : "MechWarrior 3 ") + c.version,
@@ -296,6 +300,7 @@ std::optional<state::Controls> App::fill_controls() {
     if (!cap->done()) {
       const rekit::CaptureStep& s = cap->steps()[cap->at()];
       up.words = (s.stick ? "MOVE THE STICK FOR " : "PRESS ") + s.label, up.can_skip = s.skippable;
+      if (const double held = cap->hold(SDL_GetTicks()); held > 0) up.hold = held;
       up.step = static_cast<int>(cap->at()) + 1, up.steps = static_cast<int>(cap->steps().size());
     }
   }

@@ -138,6 +138,7 @@ struct GameCheck {
   Platform platform = this_platform();
   std::string words;  // for the log and the status line
   std::vector<Notes> notes;  // every release's notes the homes gave, newest first (2.2.0, WHAT'S NEW)
+  bool other_system = false;  // kNoRelease: there is one, for another system only
   bool from_catalog = false;  // judged from the catalog's latest (BT-97): `notes` the newest release's only
 };
 // Over every home's answer for its repo (2026-11-22: git.owenmorgan.com and GitHub): the newest release on

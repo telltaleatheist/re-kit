@@ -353,6 +353,7 @@ class App {
   void notes_refresh();
   void notes_refresh_older();
   std::string in_use() const;
+  std::optional<std::string> files_in_use(int i) const;  // the find screen's line: none when none is in use
   void add_disc(const std::string& source);
   // BT-196 (docs/launcher.md, Quitting while something installs): every way out but the computer's own. Asked while
   // work the player would lose goes on; it goes on behind the box, which closes by itself when that work ends.

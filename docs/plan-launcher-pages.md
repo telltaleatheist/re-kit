@@ -323,6 +323,7 @@ there only because a listed game needs one, or its page is open.
   running: "",                      // "" | "starting" | "running"
   installed?: {version: "1.13.0", from: "launcher", folder: "...", bytes: 61000000},
                                     // from: launcher | linked | package (came with the launcher)
+  delisted: false,                  // no longer in the games list: it plays, and nothing newer comes
   linked_too: false,                // another copy is linked beside the launcher's own
   newest?: {version: "1.13.0", download_bytes: 43000000},
   update?: {version: "1.13.0", held: false,    // held: downloaded, waits for the game to close
@@ -340,7 +341,7 @@ there only because a listed game needs one, or its page is open.
 |---|---|---|
 | `coming` | The list marks it as coming and no release of it was found; the same with no connection | Coming later |
 | `available` | Not installed, can be | Can be installed |
-| `unavailable` | Not installed and can't be now; `problem` says why (offline, nothing for this computer) | |
+| `unavailable` | Not installed and can't be now; `problem.code` says why: `offline`, `no_release` (none is out yet), `no_build` (there is one, for other systems only), `not_listed` (no longer in the games list) | |
 | `checking` | Its own program is being asked, or where it is published | |
 | `needs_files` | Installed, the original files are missing | Needs the player's own copy |
 | `needs_games` | Installed, another game or its files are missing | |
@@ -386,7 +387,12 @@ Group = {id: "g2", words: "Downloading MechWarrior 3", part: "287 of 668 MB", fr
 // all that one press started: its jobs name it, and it has the one line and the one bar
 
 Finder = {game: "mw3", words: "MechWarrior 3 needs your own copy of the game. Show us your disc, ...",
-  pick_words: "a disc image, a download, or Mech3.exe", searching: false, searched: true,
+  pick_words: "a disc image, a download, or Mech3.exe",
+  copies_words: "Pick the copy to use: ...", file_words: "An image, a .zip, or Mech3.exe",   // over the copies found,
+  folder_words: "An installed copy's, or the disc's",                                       // and under its two buttons
+  in_use?: "Using MechWarrior 3 1.2 at C:/MW3. No music.",
+  keeps_data: true,                 // its saves are in a data folder of the launcher's (data_folders)
+  searching: false, searched: true,
   found: [{id: "c1", name: "Mech3", words: "MechWarrior 3 1.2", folder: "D:/", in_use: true, in_place: false,
            lacks: ["music"]}],      // name: the file's or folder's own
   refused?: Error,                  // why the last pick was no good
@@ -395,6 +401,7 @@ Finder = {game: "mw3", words: "MechWarrior 3 needs your own copy of the game. Sh
 
 Controls = {game: "chr", devices: [{id: "d0", name: "Keyboard", status: "usual", words: "The game's keys"}],  // set_up | usual | unknown
   setting_up?: {device: "d1", words: "PRESS FIRE", step: 3, steps: 12, can_skip: true,
+    hold?: 0.4,                     // how far a held button is to skipping this one; null: none held
     layout: false,                  // true: an unknown controller's own buttons are asked first
     stop: "Esc on the keyboard stops it."}}   // or the button that does, as printed on the controller
 
@@ -467,7 +474,7 @@ so a page that only draws the state still shows it.
 | Action | Input | Asks | Fails with |
 |---|---|---|---|
 | `play` | game | `before_play`, `no_music` when they apply | `running`, `needs_files`, `needs_games`, `graphics`, `no_answer`, `busy` |
-| `install` | game, change_folder? | `needs` when others are missing, then `where` (below) | `offline`, `no_release`, `no_build` |
+| `install` | game, change_folder? | `needs` when others are missing, then `where` (below) | `offline`, `no_release`, `no_build`, `not_listed` |
 | `update` | game | | `no_release`. The game runs: no error, done once it closes, `{ok: true, held: true}` |
 | `update_all` | games (keys), launcher (yes or no) | | |
 | `uninstall` | game | `uninstall`, always | `running`, `no_uninstaller` |
