@@ -68,7 +68,7 @@ class Desk : public sdlfe::app::App {
   using App::App;
   std::vector<std::string> opened;
   int pick = 0;  // the system's file window: whose; 0 none open
-  bool folder = false, full = false, front = false;
+  bool folder = false, front = false;
   std::optional<state::Input> hints;
   void picks(const std::string& path) { picked(std::exchange(pick, 0), path); }
   void picks_none() { pick = 0; }
@@ -99,9 +99,8 @@ class Desk : public sdlfe::app::App {
   bool picking() const override { return pick != 0; }
   std::string picking_what() const override { return folder ? "folder" : "file"; }
   std::optional<state::Input> input() const override { return hints; }
-  Window window() const override { return {front, full, false}; }
+  Window window() const override { return {front, false}; }
   void open(const std::string& target) override { opened.push_back(target); }
-  void set_full_screen(bool on) override { full = on; }
 };
 
 struct World {
@@ -257,7 +256,7 @@ TEST(app_every_action_answers) {
   const std::regex one("\\{\"([a-z_]+)\", \"([^\"]*)\"\\}");
   std::vector<std::pair<std::string, std::string>> names;
   for (std::sregex_iterator i(table.begin(), table.end(), one), end; i != end; ++i) names.push_back({(*i)[1], (*i)[2]});
-  EXPECT(names.size() == 36);
+  EXPECT(names.size() == 35);
   for (const auto& [name, takes] : names) {
     const bool later = name == "repair" || name == "banner_hide";
     const std::string bad = later ? "unknown_action" : "bad_input";
@@ -563,10 +562,6 @@ TEST(app_open) {
     std::error_code ec;
     EXPECT(fs::equivalent(w.desk->opened[0], w.at("kite"), ec) && w.desk->opened[1] == w.o.write_dir && w.desk->opened[2] == "https://example.invalid/wind");
   }
-  SAID(w.act("full_screen", "{\"on\": true}"), "ok");
-  EXPECT(w.desk->full);
-  SAID(w.act("full_screen", "{\"on\": false}"), "ok");
-  EXPECT(!w.desk->full);
 }
 
 TEST(app_configure) {

@@ -114,7 +114,7 @@ class PageLauncher : public App, private FileAsk, private SetupPads {
     if (!o_.hidden && !runs_.any()) window_.front();
   }
   void quit_asked() override { window_.front(); }
-  Window window() const override { return {front_, false, !window_.is_open()}; }
+  Window window() const override { return {front_, !window_.is_open()}; }
   void pick_file(int what, Picks kind) override;
   void pick_folder(int what) override { ask_folder(what); }
   bool picking() const override { return asking_; }

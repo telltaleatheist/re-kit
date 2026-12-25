@@ -256,7 +256,7 @@ class Launcher : public App, private FileAsk, private SetupPads {
   void crash_box(const std::string& title, const std::string& words) override { SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title.c_str(), words.c_str(), nullptr); }
   Window window() const override {
     const SDL_WindowFlags f = win_ ? SDL_GetWindowFlags(win_) : 0;
-    return {(f & SDL_WINDOW_INPUT_FOCUS) != 0, (f & SDL_WINDOW_FULLSCREEN) != 0, (f & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED)) != 0};
+    return {(f & SDL_WINDOW_INPUT_FOCUS) != 0, (f & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED)) != 0};
   }
   std::string pad_back_words() const override { return rekit::sdl::pad_back_words(); }
   void controls_opened(const rekit::Toml& settings) override;

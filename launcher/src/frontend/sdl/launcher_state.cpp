@@ -186,7 +186,7 @@ std::vector<std::pair<std::string, std::string>> parts(const State& s) {
       {"update", maybe(s.update, update)}, {"pages", maybe(s.pages, pages)}, {"data_folders", all(s.data_folders, [](const State::DataFolder& d) {
          return json_object({{"game", t(d.game)}, {"folder", t(d.folder)}, {"movable", b(d.movable)}, {"elsewhere", b(d.elsewhere)}});
        })},
-      {"front", b(s.front)}, {"full_screen", b(s.full_screen)}, {"quiet", b(s.quiet)}});
+      {"front", b(s.front)}, {"quiet", b(s.quiet)}});
   return {
       {"launcher", launcher}, {"input", maybe(s.input, [](const Input& i) {
          return json_object({{"using", t(i.using_)}, {"hints", json_object({{"press", t(i.press)}, {"back", t(i.back)}, {"more", t(i.more)}, {"extra", t(i.extra)},

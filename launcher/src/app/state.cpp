@@ -389,7 +389,7 @@ state::State App::fill() {
   if (kMw3At >= 0) s.data_folders.push_back({{}, o_.write_dir, !o_.write_dir_fixed, elsewhere(o_.write_dir, own::usual_folder())});
   if (kPmAt >= 0 && !o_.pm_write_dir.empty()) s.data_folders.push_back({entry(kPmAt).key, o_.pm_write_dir, true, elsewhere(o_.pm_write_dir, pm_usual())});
   const Window w = window();
-  s.front = w.front, s.full_screen = w.full_screen, s.quiet = runs_.any() || w.hidden;
+  s.front = w.front, s.quiet = runs_.any() || w.hidden;
   s.picking = picking(), s.picking_what = s.picking ? picking_what() : std::string(), s.asking = asking();
   s.input = input(), s.store = o_.write_dir.empty() ? "{}" : store_.all(o_.write_dir);
 

@@ -1,5 +1,5 @@
 {
-  "launcher": {"name":"Example launcher","title":"EXAMPLE","version":"1.0.0","system":"windows","online":true,"checking":false,"update":null,"data_folders":[],"front":true,"full_screen":false,"quiet":false},
+  "launcher": {"name":"Example launcher","title":"EXAMPLE","version":"1.0.0","system":"windows","online":true,"checking":false,"update":null,"data_folders":[],"front":true,"quiet":false},
   "input": {"using":"keys","hints":{"press":"Enter","back":"Esc","more":"F1","extra":"F2","tab_left":"","tab_right":""}},
   "picking": false,
   "asking": false,

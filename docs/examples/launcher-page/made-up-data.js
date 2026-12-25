@@ -9,7 +9,7 @@ if (!window.launcher) {
     can: {[action]: true}, files: [], problem: null, settings: [], links: [], unseen_notes: false, ...more});
   const state = {
     launcher: {name: "Example launcher", title: "EXAMPLE", version: "1.0.0", system: "windows", online: true,
-               checking: false, update: null, data_folders: [], front: true, full_screen: false,
+               checking: false, update: null, data_folders: [], front: true,
                quiet: false},
     input: {using: "keys", hints: {press: "Enter", back: "Esc", more: "F1", extra: "F2", tab_left: "", tab_right: ""}},
     picking: false, asking: false, jobs: [], finder: null, controls: null, groups: [], settings: [], messages: [], store: {},

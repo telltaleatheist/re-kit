@@ -159,7 +159,7 @@ struct State {
     bool movable = false, elsewhere = false;
   };
   std::vector<DataFolder> data_folders;
-  bool front = false, full_screen = false, quiet = false;
+  bool front = false, quiet = false;
   bool picking = false, asking = false;
   std::string picking_what;  // file | folder, "" not known
   std::optional<Input> input;

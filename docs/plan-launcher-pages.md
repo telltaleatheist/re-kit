@@ -294,7 +294,6 @@ launcher.state = {
     data_folders: [{game: null, folder: "C:/Users/...", movable: true, elsewhere: false}],   // for showing only
                                     // game: null is the launcher's own; elsewhere: not in its usual place
     front: true,                    // the window is in front
-    full_screen: false,
     quiet: false                    // true: stop moving pictures (a game runs or starts, or the window is hidden)
   },
   input: {using: "pad",             // mouse | keys | pad
@@ -531,7 +530,6 @@ so a page that only draws the state still shows it.
 | `banner_hide` | hidden, item? (left out: all of it) | | |
 | `message_close` | id | | |
 | `store_set` | key, value | | `store_full`, `busy_elsewhere` (another launcher is saving: ask again) |
-| `full_screen` | on (yes or no) | | |
 | `quit` | | `quit` while a job of the player's runs, as when the window is closed | |
 
 The other error codes: `failed` (anything else), `server`, `damaged`, `unsigned`, `disk_full`, `no_write`, `needs_admin`,
@@ -549,7 +547,7 @@ A page asks twice for the same thing? It gets the job already there. While its q
 
 **One thing is asked at a time** (BT-215). While a question or the file window is open, an action that could ask something
 itself, or would change what is on the screen, is refused as `busy`. The others are answered as ever: `cancel`,
-`job_close`, `notes_get`, the settings, `check_updates`, links, folders, messages, the store, `full_screen` and `quit`.
+`job_close`, `notes_get`, the settings, `check_updates`, links, folders, messages, the store and `quit`.
 One that only waits for a program to say something gives way to the next, and is answered `canceled`.
 
 - `files_search` that finds nothing says so and sets `finder.searched`. It never opens the file window by itself.
@@ -890,7 +888,7 @@ All of it is in, from both rounds of comments on the story. Where it came out di
   nothing and asks nothing. New is the same word in a game's status, and the kit letting a single file count.
 - *Reduce motion* needs nothing from the C++ (2.7).
 - *Full screen* has one trap: on the Mac a full-screen launcher made macOS turn on Game Mode, and the file window then
-  took 7 to 12 seconds, so today's launcher never is. BT-186 has to try it first.
+  took 7 to 12 seconds, so today's launcher never is, and pages can't ask for it.
 
 The page decides alone: sorting, filters, favorites, hidden games, the picked game, the banner's timing, its buttons'
 words, UPDATE ALL's box.

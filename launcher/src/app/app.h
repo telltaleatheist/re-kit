@@ -210,9 +210,8 @@ class App {
   virtual std::vector<std::string> wrapped(const std::string& s) const { return {s}; }  // an update's notes, a log line each
   virtual bool let_to_front(SDL_Process* game) { return (void)game, false; }  // over the launcher's window
   virtual void open(const std::string& target) { (void)target; }  // a folder, or an address in the player's browser
-  virtual void set_full_screen(bool on) { (void)on; }
   virtual void crash_box(const std::string& title, const std::string& words) { (void)title, (void)words; }
-  struct Window { bool front = false, full_screen = false, hidden = true; };
+  struct Window { bool front = false, hidden = true; };
   virtual Window window() const { return {}; }
   // CONTROLLERS: the devices are the screens' to read.
   virtual std::string pad_back_words() const { return "B"; }

@@ -394,7 +394,6 @@ struct App::Actions {
     if (r == R::kDone) return ok();
     return c.a.refused(r == R::kFull ? "store_full" : r == R::kNotJson ? kBad : "failed", words_of(r == R::kFull ? "store_full" : "not_saved"));
   }
-  static Answer full_screen(Call& c) { return c.a.set_full_screen(c.at("on")->b), ok(); }
   static Answer quit(Call& c) {
     if (!c.a.quit_box_) c.a.ask_quit("asked for");
     c.a.quits_wanted_.push_back(c.give);
@@ -422,7 +421,7 @@ const App::Actions::Known App::Actions::kAll[] = {
     {"controls_cancel", kAlong, controls_cancel}, {"controls_close", kAsks, controls_close}, {"data_move", kAsks, data_move},
     {"check_updates", kAlong, check_updates}, {"update_launcher", kAsks, update_launcher}, {"open_link", kAlong, open_link},
     {"banner_hide", kAlong, nullptr},  // with the banner's own state
-    {"message_close", kAlong, message_close}, {"store_set", kAlong, store_set}, {"full_screen", kAlong, full_screen}, {"quit", kAlong, quit}};
+    {"message_close", kAlong, message_close}, {"store_set", kAlong, store_set}, {"quit", kAlong, quit}};
 
 void App::act(const std::string& name, const std::string& input, Give give) {
   by_name_ = true;

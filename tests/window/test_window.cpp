@@ -113,7 +113,7 @@ struct Launcher {
 
   // Everything a page reads, once.
   void give() {
-    window.state("launcher", R"({"name":"Example launcher","title":"EXAMPLE","version":"1.0.0","system":"windows","online":true,"checking":false,"update":null,"data_folders":[],"front":true,"full_screen":false,"quiet":false})");
+    window.state("launcher", R"({"name":"Example launcher","title":"EXAMPLE","version":"1.0.0","system":"windows","online":true,"checking":false,"update":null,"data_folders":[],"front":true,"quiet":false})");
     window.state("input", R"({"using":"keys","hints":{"press":"Enter","back":"Esc","more":"F1","extra":"F2","tab_left":"","tab_right":""}})");
     for (const char* part : {"jobs", "groups", "settings", "messages"}) window.state(part, "[]");
     for (const char* part : {"picking", "asking"}) window.state(part, "false");
