@@ -24,8 +24,8 @@ TOOLS="ca-certificates curl g++-12 binutils cmake ninja-build pkg-config python3
 # What SDL looks for: a part whose headers are missing is left out without an error, so these are the parts our packages
 # have (docs/linux-base.md: how the parts are compared).
 SDL="libasound2-dev libpulse-dev libpipewire-0.3-dev libjack-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev
-  libxfixes-dev libxi-dev libxss-dev libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev libdrm-dev
-  libgbm-dev libgl1-mesa-dev libgles2-mesa-dev libegl1-mesa-dev libdbus-1-dev libudev-dev"
+  libxfixes-dev libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev
+  libdrm-dev libgbm-dev libgl1-mesa-dev libgles2-mesa-dev libegl1-mesa-dev libdbus-1-dev libudev-dev"
 # Ubuntu 24.04's headers for two of them, name | place in the archive | sha256: SDL leaves out what the headers don't know,
 # and 22.04's Wayland doesn't know a screen's scale from the desktop, a wheel's small steps or a window that is hidden.
 # SDL loads both libraries itself, from the player's system, and does without what an older one lacks.
@@ -33,6 +33,11 @@ HEADERS=(
   "wayland|pool/main/w/wayland/libwayland-dev_1.22.0-2.1build1_amd64.deb|7e03d8f017d364c7e08d3e294f53ec993e9ffd71e4975cbad11ad07f55047ebe"
   "libdecor|pool/main/libd/libdecor-0/libdecor-0-dev_0.2.2-1build2_amd64.deb|2ca2e75fb606fa224538ebb45e49707736a139680a2778bf4912e9efbdf11cef"
 )
+# A newer CMake beside Ubuntu's 3.22, in /opt/cmake, only for a build that names it (docs/linux-base.md): its maker's own
+# archive, by its published checksum (cmake-3.31.6-SHA-256.txt there).
+CMAKE=cmake-3.31.6-linux-x86_64.tar.gz
+CMAKE_URL=https://github.com/Kitware/CMake/releases/download/v3.31.6/$CMAKE
+CMAKE_SUM=5a1133ff103c71eb5120e2cc3de922733e7d8a26a98ae716397e8676adb367bf
 # What Chromium's library loads: the package carries copies of these (tools/window/libraries.py).
 CHROMIUM="libnss3 libnspr4 libglib2.0-0 libatk1.0-0 libatk-bridge2.0-0 libatspi2.0-0 libcups2 libxcomposite1 libxdamage1
   libgbm1 libexpat1 libcairo2 libpango-1.0-0 libudev1 libasound2"
@@ -110,6 +115,9 @@ C
       sed "s|^includedir=.*|includedir=/opt/headers/$name/usr/include|" "$pc" > "$BASE/opt/headers/$(basename "$pc")"
     done
   done
+  fetch "$CMAKE_URL" "$BASE/opt/$CMAKE" "$CMAKE_SUM"
+  mkdir "$BASE/opt/cmake"; tar -xzf "$BASE/opt/$CMAKE" -C "$BASE/opt/cmake" --no-same-owner --strip-components=1
+  rm -f "$BASE/opt/$CMAKE"
   for p in cc=gcc c++=g++ gcc=gcc g++=g++; do ln -s "/usr/bin/${p#*=}-12" "$BASE/usr/local/bin/${p%=*}"; done
   audit=$(inside no dpkg --audit); [ -z "$audit" ] || { echo "$audit" >&2; exit 1; }
   if [ -n "$DEBS" ]; then find "$BASE/var/cache/apt/archives" -maxdepth 1 -name '*.deb' -exec cp -t "$DEBS" {} +; fi
