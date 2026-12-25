@@ -8,6 +8,9 @@ the launcher at mw3-re). It lets a game find or take the player's own copy of
 the original game, from an installed folder, the disc, a disc image or an
 archive, on Mac, Windows and Linux, without running the original installer.
 
+It has a whole game launcher in it as well, whose screens are web pages. To make one for
+your own games: [docs/make-a-launcher.md](docs/make-a-launcher.md).
+
 No game's files are included or downloaded: every game still needs your own
 copy of the original.
 

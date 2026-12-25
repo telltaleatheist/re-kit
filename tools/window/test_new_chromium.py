@@ -158,6 +158,34 @@ class NewChromium(unittest.TestCase):
         with self.assertRaisesRegex(chromium.Refused, 'another CEF'):
             self.take(self.index(self.build(NEW)))
 
+    def test_get(self):
+        """What the kit names, by the kit's own sum, for one system."""
+        self.pins()
+        old, newer = self.build(OLD), self.build(NEW)
+        index, to = self.index(newer, old), self.d / 'mine/cef'
+        text = chromium.NAMED.read_text()
+        for system, platform in new.PLATFORMS.items():
+            text = new.re.sub(rf'\b({platform}\s+)[0-9a-f]{{40}}', lambda m: m[1] + old[platform]['files'][1]['sha1'], text)
+        chromium.NAMED.write_text(text)
+        get = lambda: self.said(new.get_ours, lambda: index, to, 'linux', fetch=self.fetch)
+        self.assertEqual(get()[0], 0)
+        self.assertEqual(self.asked, [f'cef_binary_{OLD}_linux64_minimal.tar.xz'])
+        self.assertIn(OLD, (to / 'include/cef_version.h').read_text())
+        self.assertEqual([f.name for f in to.parent.iterdir()], ['cef'])   # nothing left beside it
+        self.assertIn('already', get()[1])
+        self.assertEqual(len(self.asked), 1)
+        (to / 'include/cef_version.h').write_text('another')
+        with self.assertRaisesRegex(chromium.Refused, 'something else'):
+            get()
+        shutil.rmtree(to)
+        self.packages[self.asked[0]] = b'other'
+        with self.assertRaisesRegex(chromium.Refused, 'not the file the kit was tried with'):
+            get()
+        self.assertEqual(list(to.parent.iterdir()), [])
+        with self.assertRaisesRegex(chromium.Refused, 'no longer offers'):
+            index = self.index(newer)
+            get()
+
 
 if __name__ == '__main__':
     unittest.main()

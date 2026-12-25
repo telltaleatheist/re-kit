@@ -63,5 +63,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
     code = launcher.wait(30)
     said = log()
     others = [w for w in ("battletech", "mechwarrior", "mw3:", "MW3_") if w in said]
+    if "is not using UTF-8" in said:
+        others.append("on Windows, starter/src/utf8.manifest isn't in it")
     print(f"the starter: exit {code}, {'its pages came up' if 'its pages have come up' in said else 'NO PAGES'}, another family's words: {others or 'none'}")
     sys.exit(code or "its pages have come up" not in said or bool(others))

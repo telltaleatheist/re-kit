@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Another Chromium for the launcher's window (docs/new-chromium.md).
+"""The Chromium of the launcher's window (docs/new-chromium.md).
 
+    new_chromium.py get <folder>              the one the kit has, for this computer's system, unpacked as <folder>: CEF_ROOT
     new_chromium.py look                      what the kit has, and what CEF offers for all systems. Exit 3: something newer
                                               on the kit's line, or a line to move to
     new_chromium.py take <CEF version> <folder>
@@ -13,6 +14,7 @@ import hashlib
 import json
 import mmap
 import pathlib
+import platform as computer
 import re
 import sys
 import tarfile
@@ -198,8 +200,44 @@ def take(index, version, folder, fetch=get):
     return 0
 
 
+def here():
+    """This computer's system, as PLATFORMS has it."""
+    if sys.platform == 'darwin':
+        return 'mac-arm64' if computer.machine() == 'arm64' else 'mac-intel'
+    return 'windows' if sys.platform == 'win32' else 'linux'
+
+
+def get_ours(index, folder, system, fetch=get):
+    """For who builds a launcher: the sum is the kit's own, so it is the file the kit was tried with."""
+    folder, version, platform = pathlib.Path(folder), pinned(), PLATFORMS[system]
+    if folder.exists():
+        about = folder / 'include/cef_version.h'
+        if not about.is_file() or f'#define CEF_VERSION "{version}"' not in about.read_text(encoding='utf-8'):
+            raise chromium.Refused(f'{folder} is there and holds something else than {version}: remove it, or name another folder')
+        print(f'{folder} has {version} already')
+        return 0
+    wanted = re.search(rf'\b{platform}\s+([0-9a-f]{{40}})', chromium.NAMED.read_text(encoding='utf-8'))[1]
+    b = next((f for v in index()[platform]['versions'] if v['cef_version'] == version for f in v['files'] if f['type'] == 'minimal'), None)
+    if not b:
+        raise chromium.Refused(f'CEF no longer offers {version} for {platform}: take a newer kit')
+    package = folder.with_name(folder.name + '.download')
+    folder.absolute().parent.mkdir(parents=True, exist_ok=True)
+    print(f'{b["name"]}: {b["size"] / 1e6:.0f} MB', flush=True)
+    try:
+        fetch(SITE + urllib.parse.quote(b['name']), package)
+        if sha1_of(package) != wanted:
+            raise chromium.Refused(f'{b["name"]}: not the file the kit was tried with')
+        unpack(package, folder)
+    finally:
+        package.unlink(missing_ok=True)
+    print(f'{version} is in {folder}')
+    return 0
+
+
 def main(argv):
     index = lambda: json.loads(get(SITE + 'index.json'))
+    if len(argv) == 2 and argv[0] == 'get':
+        return get_ours(index, argv[1], here())
     if argv == ['look']:
         return look(index())
     if len(argv) == 3 and argv[0] == 'take':

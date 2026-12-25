@@ -2,6 +2,7 @@
 
 The launcher's window has Chromium in it, as CEF builds it (launcher-window.md). Every few weeks there is a newer one with
 security fixes. This says when to take it and how. `tools/window/new_chromium.py` does the parts that are easy to get wrong.
+Who only builds a launcher needs none of this: `new_chromium.py get <folder>` gets the one the kit has (make-a-launcher.md, 2).
 
 ## When
 
