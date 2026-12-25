@@ -51,6 +51,7 @@ for (;;) { window.wait(ms); window.tick(); /* its own work */ }
 | `answer <id> <JSON>`, `event <name> <JSON>` | to the page |
 | `ask <n> <question>`, `unask <n>` | a question over the page; taken back |
 | `input <name> <again>` | the controller: `up`, `down`, `left`, `right`, `press`, `back`, `tab_left`, `tab_right`, `more`, `extra`, `scroll_up`, `scroll_down`; `again`: it is held |
+| `keys <true or false>` | the keyboard is being set up: its keys go to the launcher, not to the page |
 | `rest <true or false>` | a game runs |
 | `front`, `close` | |
 
@@ -62,6 +63,7 @@ for (;;) { window.wait(ms); window.tick(); /* its own work */ }
 | `answered <n> <choice>` | the question's answer; no choice: it couldn't be shown |
 | `dropped <JSON>`, `front <true or false>`, `close` | the player |
 | `using <keys or mouse>` | what was touched last, when it changes |
+| `key <code> <down or up>` | while the keyboard is being set up: `KeyboardEvent.code`; every down has its up |
 | `handle <number>` | the system's own handle of the window, for a file window to be over |
 | `drawn` | the page has drawn for the first time, and the window shows it |
 | `up <n>` | `Options.pages`' n-th came up |
@@ -169,6 +171,14 @@ What a page is told is in plan-launcher-pages.md, 2.5 and 2.7. Keys are the page
 read by the launcher: `sdlfe::PadInput` (`launcher/src/frontend/sdl/pad_input.h`) turns SDL's events into `Window::input`'s
 words, A and B by the kit's `pad_press()`, with the repeat the launcher always had. An open question gets them, and the page
 doesn't. `listen(false)` while a game starts, a file window is open or the window isn't in front.
+
+`window.keys(true)` while a game's keyboard is set up: each key goes to `Handlers.key` by its place on the keyboard
+(`KeyboardEvent.code`), without repeats, and the page hears of none. `base/page.js` takes them before any script of the page
+could. Alt+F4, and Cmd with a key on the Mac, stay the system's. A key held while the window leaves the front, a question
+opens, the page ends or `keys(false)` comes goes up by itself.
+Print Screen (Windows says only that it went up) and the Mac's Caps Lock are down and up at once, and on the Mac every key goes
+up when Cmd does, as the system says no more of them. A key that was down before `keys(true)` isn't one of these. While a
+page loads again it has its keys for a moment.
 
 ## While a game runs
 

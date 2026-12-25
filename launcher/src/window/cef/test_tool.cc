@@ -22,7 +22,7 @@ namespace rekit::window {
 
 // "eval ID JS" -> "ID <JSON>" (or "ID threw ..."), "click ID SELECTOR" -> "ID true", "lose": the next piece of the state
 // isn't told, "ready ID" -> "ID true" once the page has drawn, "ready-over ID" once what is over it has. "at over" and
-// "at page": where the next ones go. "hang". "key ID NAME", "drag ID FILE[|FILE...]", "drop ID", "leave ID", "hide ID true|false", "size ID W H", "slow ID MS",
+// "at page": where the next ones go. "hang". "key ID NAME" (after it " down" or " up" alone), "drag ID FILE[|FILE...]", "drop ID", "leave ID", "hide ID true|false", "size ID W H", "slow ID MS",
 // "patience ID MS MS": how long pages may take to come up, and to have something to press.
 // "picture ID FILE.png": of both together. Through DevTools' own protocol in the process: no port.
 class Tool : public TestTool, public CefDevToolsMessageObserver {
@@ -46,7 +46,7 @@ class Tool : public TestTool, public CefDevToolsMessageObserver {
     if (!browser(h_)) return Host::say("test " + id + " threw no page");
     if (what == "eval") evaluate(std::string(l), [id](const std::string& answer) { Host::say("test " + id + " " + answer); });
     if (what == "click") click(id, std::string(l));
-    if (what == "key") key(std::string(l)), later(id, 60);
+    if (what == "key") key(l), later(id, 60);
     if (what == "drag") {  // as a window passes it on: to the page, then to what is over it by then
       drag_ = CefDragData::Create();
       for (size_t at = 0; at <= l.size();) {
@@ -121,18 +121,29 @@ class Tool : public TestTool, public CefDevToolsMessageObserver {
     return e;
   }
 
-  void key(const std::string& name) {
-    struct Key { const char* name; int windows, mac; char16_t character; };
-    static constexpr Key kKeys[] = {{"Up", 0x26, 126, 0xF700}, {"Down", 0x28, 125, 0xF701}, {"Left", 0x25, 123, 0xF702}, {"Right", 0x27, 124, 0xF703},
-                                    {"PageDown", 0x22, 121, 0xF72D}, {"F1", 0x70, 122, 0xF704}, {"Enter", 0x0D, 36, 13}, {"Escape", 0x1B, 53, 27}, {"Tab", 0x09, 48, 9}, {"Space", 0x20, 49, 32}};
+  void key(std::string_view l) {
+    const std::string name(word(&l));
+    struct Key { const char* name; int windows, mac; char16_t character; int scan, x11; };  // scan: 0x100 and more, an extended one
+    static constexpr Key kKeys[] = {{"Up", 0x26, 126, 0xF700, 0x148, 111}, {"Down", 0x28, 125, 0xF701, 0x150, 116}, {"Left", 0x25, 123, 0xF702, 0x14B, 113}, {"Right", 0x27, 124, 0xF703, 0x14D, 114},
+                                    {"PageDown", 0x22, 121, 0xF72D, 0x151, 117}, {"F1", 0x70, 122, 0xF704, 0x3B, 67}, {"Enter", 0x0D, 36, 13, 0x1C, 36}, {"Escape", 0x1B, 53, 27, 0x01, 9}, {"Tab", 0x09, 48, 9, 0x0F, 23}, {"Space", 0x20, 49, 32, 0x39, 65},
+                                    {"A", 0x41, 0, u'a', 0x1E, 38}, {"PrintScreen", 0x2C, 105, 0xF72E, 0x137, 107}};
     CefKeyEvent e;
     e.size = sizeof e;
     for (const Key& k : kKeys)
-      if (name == k.name) e.windows_key_code = k.windows, e.native_key_code = k.mac, e.character = e.unmodified_character = k.character;
+      if (name == k.name) {
+        e.windows_key_code = k.windows, e.character = e.unmodified_character = k.character;
+#if defined(OS_WIN)
+        e.native_key_code = (k.scan & 0xFF) | (k.scan > 0xFF ? 0xE000 : 0);
+#elif defined(OS_LINUX)
+        e.native_key_code = k.x11;
+#else
+        e.native_key_code = k.mac;
+#endif
+      }
     CefRefPtr<CefBrowserHost> b = browser(h_)->GetHost();
-    e.type = KEYEVENT_RAWKEYDOWN, b->SendKeyEvent(e);
-    if (e.character < 0xF700) e.type = KEYEVENT_CHAR, b->SendKeyEvent(e);
-    e.type = KEYEVENT_KEYUP, b->SendKeyEvent(e);
+    if (l != "up") e.type = KEYEVENT_RAWKEYDOWN, b->SendKeyEvent(e);
+    if (l.empty() && e.character < 0xF700) e.type = KEYEVENT_CHAR, b->SendKeyEvent(e);
+    if (l != "down") e.type = KEYEVENT_KEYUP, b->SendKeyEvent(e);
   }
 
   bool picture(const std::string& file) {

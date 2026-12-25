@@ -152,6 +152,10 @@ void Window::answered(const std::string& choice) {
   if (handlers_.answered) handlers_.answered(a.id, real ? choice : a.back);
 }
 
+void Window::keys(bool yes) {
+  if (link_) link_->send(yes ? "keys true" : "keys false", "keys");
+}
+
 void Window::front() {
   if (link_) link_->send("front", "front");
 }
@@ -228,6 +232,9 @@ void Window::line(const std::string& whole) {
     if (handlers_.page_error) handlers_.page_error(std::string(rest));
   } else if (what == "log") {
     if (handlers_.log) handlers_.log("window: " + std::string(rest));
+  } else if (what == "key") {
+    const std::string code(word(&rest));
+    if (handlers_.key) handlers_.key(code, rest == "down");
   } else if (what == "front") {
     if (handlers_.front) handlers_.front(rest == "true");
   } else if (what == "using") {

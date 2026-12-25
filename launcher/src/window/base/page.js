@@ -20,6 +20,26 @@
   };
   const put = parts => (state = {...state, ...parts}, tell("change", Object.keys(parts)));
 
+  // The keyboard is being set up: every key is the launcher's, and nobody else on the page hears of it (window.h, keys()).
+  let keys = false;
+  const down = new Set();
+  const letGo = code => down.delete(code) && send(`key ${code} up`);
+  const mac = /^Mac/.test(navigator.platform);
+  const hit = code => (down.add(code), send(`key ${code} down`));
+  for (const type of ["keydown", "keyup", "keypress"]) addEventListener(type, e => {
+    if (!keys || !e.isTrusted) return;
+    const cmd = e.code.startsWith("Meta");
+    if (type === "keydown" && ((e.altKey && e.code === "F4") || (mac && e.metaKey && !cmd))) return;
+    e.preventDefault(), e.stopImmediatePropagation();
+    // Windows gives Print Screen's up alone; the Mac's Caps Lock is down while it is on. Any other up without its down is
+    // of a key pressed before this began.
+    const once = (mac && e.code === "CapsLock") || e.code === "PrintScreen";
+    if (type === "keyup") once && !down.has(e.code) && hit(e.code), letGo(e.code);
+    else if (type === "keydown" && !e.repeat && !down.has(e.code)) hit(e.code), once && mac && letGo(e.code);
+    if (type === "keyup" && mac && cmd) [...down].forEach(letGo);  // the Mac says no up of a key let go while Cmd is down
+  }, true);
+  addEventListener("blur", e => { if (e.target === window) [...down].forEach(letGo); }, true);
+
   // Keys, mouse and controller (docs/plan-launcher-pages.md, 2.7). The page hears of a move or a press first, and has done
   // it itself when it returns true; else the focus goes to the nearest thing that way, by the rule the launcher always had.
   const kThings = "button, a[href], input, select, textarea, [tabindex]";
@@ -82,6 +102,7 @@
   let asking = false;
   const take = message => {
     if (message.input) return pad(message.input, message.again);
+    if ("keys" in message) return void ((keys = message.keys) || down.clear());
     if (message.event) return tell(message.event, message.data);
     if (message.all) return at = message.n, put(message.all);
     if (message.n === at + 1) return at = message.n, put(message.parts);

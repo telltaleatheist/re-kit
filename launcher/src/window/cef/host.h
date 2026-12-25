@@ -88,6 +88,8 @@ class Host : public CefMessageRouterBrowserSide::Handler {
   void came_up();
   void show();
   void flush();
+  void keys(bool yes);
+  void keys_up();  // those held
   void put_over(const std::string& json, std::function<void(const std::string& answer)> then);
   void take_over();
   void check(std::string_view line);
@@ -112,6 +114,8 @@ class Host : public CefMessageRouterBrowserSide::Handler {
   int browsers_ = 0, over_n_ = 0, size_[2] = {};
   std::set<std::string> changed_;                                  // parts the page hasn't been told of
   std::pair<int64_t, CefRefPtr<Callback>> listening_{-1, nullptr};  // the page's one ear
+  bool keys_ = false;                                              // the keyboard is being set up
+  std::set<std::string> held_;                                     // its keys that are down, as the launcher knows
   std::map<std::string, Asked> asked_;                             // actions without an answer yet
   int next_action_ = 0, lose_ = 0, lately_ = 0;
   double since_ = 0;

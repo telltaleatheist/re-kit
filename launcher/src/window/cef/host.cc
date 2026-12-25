@@ -1,6 +1,7 @@
 #include "window/cef/host.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstdarg>
 #include <cstdio>
@@ -250,6 +251,8 @@ void Host::line(const std::string& whole) {
     if (resting_) look();  // that press only brings the page back
     else if (over_) over_->input(name);
     else if (listening_.second) listening_.second->Success("{\"input\":" + text_of(name) + ",\"again\":" + (rest == "again" ? "true" : "false") + "}");
+  } else if (what == "keys") {
+    keys(rest == "true");
   } else if (what == "rest") {
     this->rest(rest == "true");
   } else if (what == "front") {
@@ -316,10 +319,16 @@ bool Host::OnQuery(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, int
   if (what == "listen" && persistent) {
     listening_ = {id, callback};
     if (std::atoi(std::string(rest).c_str()) != pages_->number()) callback->Success(pages_->all());  // something changed since it was served
+    if (keys_) keys(true);
   } else if (persistent) {
     callback->Failure(400, "only listening goes on");
   } else if (what == "using") {
     if (rest == "keys" || rest == "mouse") say("using " + std::string(rest));
+    callback->Success("true");
+  } else if (what == "key") {
+    const std::string code(word(&rest));
+    const bool down = rest == "down", named = !code.empty() && code.size() <= 30 && std::all_of(code.begin(), code.end(), [](unsigned char c) { return std::isalnum(c); });
+    if (keys_ && named && (down ? held_.insert(code).second : held_.erase(code) > 0)) say("key " + code + (down ? " down" : " up"));
     callback->Success("true");
   } else if (what == "all") {
     callback->Success(pages_->all());
@@ -355,7 +364,7 @@ bool Host::OnQuery(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, int
 
 // The page is gone, or another: what it asked has nobody to answer.
 void Host::OnQueryCanceled(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, int64_t id) {
-  if (listening_.first == id) listening_ = {-1, nullptr};
+  if (listening_.first == id) listening_ = {-1, nullptr}, keys_up();
   for (auto i = asked_.begin(); i != asked_.end();) i = i->second.query == id ? asked_.erase(i) : std::next(i);
 }
 
@@ -367,6 +376,15 @@ void Host::front(bool yes) {
     CefPostDelayedTask(TID_UI, base::BindOnce([] {
       if (get() && !get()->front_) get()->try_rest();
     }), kRestAgainSeconds * 1000);
+}
+
+void Host::keys(bool yes) {
+  if (!(keys_ = yes)) keys_up();
+  if (listening_.second) listening_.second->Success(yes ? "{\"keys\":true}" : "{\"keys\":false}");
+}
+
+void Host::keys_up() {
+  for (const std::string& code : std::exchange(held_, {})) say("key " + code + " up");
 }
 
 void Host::rest(bool yes) {

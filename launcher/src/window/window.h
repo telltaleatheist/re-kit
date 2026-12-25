@@ -78,6 +78,9 @@ struct Handlers {  // called inside tick() alone
   std::function<void(size_t n)> up;
   std::function<void(size_t n, const std::string& code, const std::string& words)> passed;
   std::function<void(const std::string& wrong)> checked;  // check()'s question has been looked at: "" it can be read
+  // While keys(true): a key of the keyboard went down (no repeats) or up, by where it is: KeyboardEvent.code, "KeyA". Each
+  // that went down goes up, also when the window left the front, the page is gone or keys(false) came first.
+  std::function<void(const std::string& code, bool down)> key;
 };
 
 class Link;
@@ -108,6 +111,9 @@ class Window {
   // A controller's press: up, down, left, right, press, back, tab_left, tab_right, more, extra, scroll_up, scroll_down
   // (frontend/sdl/pad_input.h). An open question gets it, else the page. again: it is held.
   void input(std::string_view name, bool again = false);
+  // The keyboard is being set up: its keys are Handlers.key's, and no page hears of them. Alt+F4 and the Mac's Cmd with a
+  // key stay the system's; an open question's keys its own.
+  void keys(bool yes);
   // A game runs: the page is closed, its memory given back, and the window keeps its last picture. The page is back when
   // the player looks at the window, or with rest(false).
   void rest(bool yes);

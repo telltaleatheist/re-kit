@@ -55,6 +55,7 @@ struct Launcher {
   std::string program = ::program(), drop_words;
   int closes = 0;  // its close button, pressed
   std::vector<std::string> pages;  // "0 error a script's error: ...", "1 up": what became of Options.pages
+  std::vector<std::string> keys;  // "KeyA+" down, "KeyA-" up
   int turns = 0;  // of the loop
   bool ready = false, looked_at = false;
 
@@ -66,7 +67,8 @@ struct Launcher {
         [this](const std::string& code, const std::string& words) { failed = code, failed_words = words; },
         [this](const std::string& l) { log.push_back(l), l.find(": again") == std::string::npos && std::printf("    %s\n", l.substr(0, 300).c_str()); },
         [this](const std::string& r) { answers.push_back(r); }, [this](size_t n) { pages.push_back(std::to_string(n) + " up"); },
-        [this](size_t n, const std::string& c, const std::string& w) { pages.push_back(std::to_string(n) + " " + c + " " + w); }}) {}
+        [this](size_t n, const std::string& c, const std::string& w) { pages.push_back(std::to_string(n) + " " + c + " " + w); },
+        [this](const std::string& code, bool down) { keys.push_back(code + (down ? "+" : "-")); }}) {}
 
   Options options(const std::string& pages) {
     Options o;
@@ -1087,6 +1089,50 @@ std::string given_screen() {
 }  // namespace
 
 constexpr char kMoving[] = "(() => { let n = 0; const go = () => { document.body.style.opacity = .5 + ++n % 50 / 100; requestAnimationFrame(go); }; go(); })()";
+
+// The keyboard being set up: each key is the launcher's by its place, with its up whatever comes between, and no script of the
+// page hears of one, not even one that listens before any other.
+TEST(window_keys) {
+  Launcher l;
+  EXPECT(l.open(kExample));
+  l.eval("(window.heard = [], ['keydown', 'keyup', 'keypress'].forEach(n => [window, document].forEach(o => o.addEventListener(n, () => heard.push(n), true))), launcher.on('back', () => heard.push('back')), launcher.on('move', () => heard.push('move')), document.getElementById('next').focus(), 1)");
+  const auto are = [&](const std::vector<std::string>& all) {
+    const bool yes = l.until([&] { return l.keys.size() >= all.size(); }, 5) && l.keys == all;
+    if (!yes)
+      for (const std::string& k : l.keys) std::printf("  %s\n", k.c_str());
+    return l.keys.clear(), yes;
+  };
+  l.ask("key Space down"), l.window.keys(true), rest(l, .1), l.eval("(heard.length = 0, 1)"), l.ask("key Space up");  // pressed before: not one of these
+#if !defined(__APPLE__)
+  l.ask("key PrintScreen up");  // Windows says no more of it
+  EXPECT(are({"PrintScreen+", "PrintScreen-"}));
+#endif
+  l.ask("key Tab"), l.ask("key Escape"), l.ask("key Enter"), l.ask("key Space"), l.ask("key Up"), l.ask("key A");
+  EXPECT(are({"Tab+", "Tab-", "Escape+", "Escape-", "Enter+", "Enter-", "Space+", "Space-", "ArrowUp+", "ArrowUp-", "KeyA+", "KeyA-"}));
+  EXPECT(l.eval("[heard.length, document.activeElement.id].join()") == "\"0,next\"");
+  // Held: down once. A script's own key isn't one.
+  l.ask("key A down"), l.ask("key A down"), l.eval("(dispatchEvent(new KeyboardEvent('keydown', {code: 'KeyB'})), 1)"), l.ask("key A up");
+  EXPECT(are({"KeyA+", "KeyA-"}));
+  // A question over the page takes the keyboard: what is held goes up, its keys are its own.
+  l.ask("key A down");
+  EXPECT(shows(l, uninstall()));
+  EXPECT(are({"KeyA+", "KeyA-"}));
+  rest(l), l.ask("key Escape");
+  EXPECT(l.until([&] { return l.answered.size() == 1; }) && l.keys.empty());
+  l.window.test("at page");
+  EXPECT(l.becomes("document.hasFocus()", "true"));
+  // The page loads again with one held, and the keyboard is still the launcher's.
+  l.ask("key A down"), l.eval("(setTimeout(() => location.reload(), 20), window.old = 1)");
+  EXPECT(are({"KeyA+", "KeyA-"}));
+  EXPECT(l.becomes("!window.old && document.readyState === 'complete' && document.hasFocus()", "true"));
+  l.ask("key Escape");
+  EXPECT(are({"Escape+", "Escape-"}));
+  // Over with one held: it goes up, and the page has its keys again.
+  l.ask("key A down"), l.window.keys(false);
+  EXPECT(are({"KeyA+", "KeyA-"}));
+  l.ask("key A up"), l.eval("(window.heard = [], launcher.on('back', () => heard.push('back')), 1)"), l.ask("key Escape");
+  EXPECT(l.becomes("heard.join()", "\"back\"") && l.keys.empty());
+}
 
 // Keys and a controller as one: the nearest thing that way, a press, back. The page may do it itself; a question gets it first.
 TEST(window_input) {
