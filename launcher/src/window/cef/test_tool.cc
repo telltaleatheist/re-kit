@@ -22,7 +22,7 @@ namespace rekit::window {
 
 // "eval ID JS" -> "ID <JSON>" (or "ID threw ..."), "click ID SELECTOR" -> "ID true", "lose": the next piece of the state
 // isn't told, "ready ID" -> "ID true" once the page has drawn, "ready-over ID" once what is over it has. "at over" and
-// "at page": where the next ones go. "hang". "key ID NAME" (after it " down" or " up" alone), "drag ID FILE[|FILE...]", "drop ID", "leave ID", "hide ID true|false", "size ID W H", "slow ID MS",
+// "at page": where the next ones go. "hang". "fail CODE": as if the window couldn't go on. "key ID NAME" (after it " down" or " up" alone), "drag ID FILE[|FILE...]", "drop ID", "leave ID", "hide ID true|false", "size ID W H", "slow ID MS",
 // "patience ID MS MS": how long pages may take to come up, and to have something to press.
 // "picture ID FILE.png": of both together. Through DevTools' own protocol in the process: no port.
 class Tool : public TestTool, public CefDevToolsMessageObserver {
@@ -33,6 +33,7 @@ class Tool : public TestTool, public CefDevToolsMessageObserver {
     const std::string_view what = word(&l);
     if (what == "lose") return static_cast<void>(lose(h_));
     if (what == "hang") return browser(h_)->GetMainFrame()->ExecuteJavaScript("for (;;) {}", "", 0);  // not by DevTools: a page they are on may hang
+    if (what == "fail") return Host::failed(std::string(l).c_str(), "a test wants it");
     if (what == "at") return static_cast<void>(at_over_ = l == "over");
     const std::string id(word(&l));
     if (what == "patience") {

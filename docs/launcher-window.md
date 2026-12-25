@@ -220,6 +220,12 @@ package was being opened: then the file says so, and the launcher passes that pa
 For both, and any other `failed`, `sdlfe::window_failed` and `ask_plainly` (`launcher/src/frontend/sdl/plain_box.h`) ask in
 the system's own box: UPDATE, TRY AGAIN or QUIT. It needs no Chromium, so an update can put it right.
 
+In the launcher (`page_launcher.cpp`, `without_window`), the rest of it goes on meanwhile: what is being installed, a game that
+runs. UPDATE asks for the newest version and puts it in as the button on the page does, with a small window of SDL's own that
+says how far it is; what goes wrong is said in the box, which comes again. TRY AGAIN opens the window anew; on the Mac, where
+Chromium starts once in a process, the launcher starts anew. While Windows shuts down there is no box: it ends Chromium first.
+A question of the launcher's own (a quit that would stop an install) is asked in the box too.
+
 A page that hangs is ended after Chromium's 15 seconds with a key or click unanswered, and loaded again.
 
 ## Dropped files
@@ -330,7 +336,6 @@ made again at the next start. Who takes it away:
 
 ## Open
 
-- **`failed`** still ends the launcher: the system's box with update, try again and quit comes next.
 - **A real graphics driver that fails** hasn't been seen: the test ends the graphics process again and again instead, and
   the order of tries with a card is from one run on the Mac.
 - **A question hides the page in a real window** (BT-270): its browser isn't see-through there as it is in hidden runs.

@@ -31,6 +31,7 @@ bool ending(const std::string& folder) {
   std::string s;
   return std::getline(f, s) && s == "ending";
 }
+}  // namespace
 
 long process() {
 #if defined(_WIN32)
@@ -39,7 +40,6 @@ long process() {
   return static_cast<long>(getpid());
 #endif
 }
-}  // namespace
 
 Only only_launcher(core::Locks* locks, const Came& what) {
   const std::string folder = locks->folder();

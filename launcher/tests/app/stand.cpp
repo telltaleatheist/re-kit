@@ -1,6 +1,8 @@
 // A game as the launcher meets it, whichever a test wants: what it answers is in a file beside it named for what it is
 // asked ("status", "describe", "search", "look", "install", "copies", "add", "first-run", "controls"), and what it was
 // asked goes into "asked". While "hold-<that>" is there it waits first; told to cancel, it says it stopped. Started to
+// A file "start" beside it (Windows): the program and its arguments there, a line each after NAME=VALUE ones, are started
+// in its place. Started to
 // play or to be configured, it runs until "stop" is there, or a while.
 #include <chrono>
 #include <cstdio>
@@ -11,6 +13,11 @@
 #include <iterator>
 #include <string>
 #include <thread>
+#include <vector>
+
+#if defined(_WIN32)
+#include <process.h>
+#endif
 
 #ifndef STAMP
 #define STAMP ""
@@ -20,6 +27,18 @@ const char kStamp[] = STAMP;
 
 int main(int argc, char** argv) {
   namespace fs = std::filesystem;
+#if defined(_WIN32)
+  if (std::ifstream start(fs::path(argv[0]).parent_path() / "start"); start) {
+    std::vector<std::string> lines;
+    for (std::string l; std::getline(start, l);)
+      if (lines.empty() && l.find('=') != std::string::npos) _putenv(l.c_str());
+      else lines.push_back(l);
+    std::vector<const char*> args;
+    for (const std::string& l : lines) args.push_back(l.c_str());
+    args.push_back(nullptr);
+    return _spawnv(_P_DETACH, args[0], args.data()) == -1;
+  }
+#endif
   const fs::path here = fs::path(argv[0]).parent_path();
   std::string all, verb;
   for (int i = 1; i < argc; ++i) {

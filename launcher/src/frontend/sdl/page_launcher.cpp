@@ -14,7 +14,12 @@
 #include <utility>
 #include <vector>
 
-#if defined(__APPLE__)
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#elif defined(__APPLE__)
 #include <objc/message.h>
 #include <objc/runtime.h>
 #endif
@@ -26,8 +31,10 @@
 #include "frontend/sdl/launcher_settings.h"
 #include "frontend/sdl/one_window.h"
 #include "frontend/sdl/pad_input.h"
+#include "frontend/sdl/plain_box.h"
 #include "frontend/sdl/sdl_focus.h"
 #include "frontend/sdl/sdl_quit.h"
+#include "frontend/sdl/sdl_update.h"
 #include "frontend/sdl/setup_pads.h"
 #include "rekit/portable.h"
 #include "window/check.h"
@@ -136,6 +143,12 @@ class PageLauncher : public App, private FileAsk, private SetupPads {
   SDL_Window* over();    // for a file window to be over the launcher's
   bool setting_up_keys() const { return screen_ == kControls && controllers_.capture() && controllers_.device() == 0 && !asking(); }
   void follow();         // the window is told what goes on: a game runs, keys are set up, the controller is for something else
+  void without_window();  // it failed: the system's box, until there is one again or the launcher ends
+  std::string plain_box(const state::Question& q);
+  std::string update_plainly();  // the launcher's own update with no window: why it didn't go in, "" the new one starts
+  std::string ask_app(const std::string& action);  // act(), its answer waited for: what went wrong, "" nothing
+  void go_on();          // a turn of the loop without a window
+  bool start_again();    // this program anew
   void others();         // starts that found this launcher open
   void play_at_start(const std::string& key);  // a game named on the command line
   void check_page();     // checks: a test's lines for the page
@@ -147,6 +160,8 @@ class PageLauncher : public App, private FileAsk, private SetupPads {
   SDL_JoystickID pad_ = 0;        // the last one touched
   std::string using_ = "mouse";   // mouse | keys | pad: what was
   SDL_Window* over_ = nullptr;
+  std::string boxes_ = sdlfe::family::sdl_env("LAUNCHER_BOX") ? sdlfe::family::sdl_env("LAUNCHER_BOX") : "";  // checks: the hidden launcher's answers to its boxes in turn, "again,quit"
+  std::string failed_;            // failed()'s code, until it is asked about
   Uint64 came_at_ = 0;
   bool rests_ = false, keys_ = false;  // as the window was told
   bool front_ = false, stale_ = true;
@@ -194,9 +209,9 @@ rekit::window::Handlers PageLauncher::handlers() {
     else controllers_.input({rekit::Input::kKeyboard, name}, down, SDL_GetTicks()), stale_ = true;
   };
   h.close = [this] { ask_quit("the window's close button"); };
-  h.failed = [this](const std::string& code, const std::string&) {
-    std::fprintf(stderr, "mw3: launcher: its window can't go on (%s)\n", code.c_str());
-    done_ = true;
+  h.failed = [this](const std::string& code, const std::string& words) {
+    std::fprintf(stderr, "mw3: launcher: its window can't go on (%s: %s)\n", code.c_str(), words.c_str());
+    failed_ = code;
   };
   h.up = [this](size_t n) {
     std::printf("mw3: launcher: its pages have come up (%zu) %.0f ms after the start\n", n + 1, since_start());
@@ -328,7 +343,106 @@ void PageLauncher::controls_starts(int device) {
   App::controls_starts(device);
 }
 
+// The rest of the launcher goes on: its work, a game that runs, a quit.
+void PageLauncher::go_on() {
+  answers(), events(), step();
+  if (const std::optional<state::Question> q = asking() ? question() : std::nullopt) answer(q->id, plain_box(*q));  // a quit's
+  SDL_Delay(20);
+}
+
+std::string PageLauncher::ask_app(const std::string& action) {
+  std::optional<std::string> said;
+  act(action, "{}", [&said](const std::string& answer) { said = answer; });
+  while (!said && !done_) go_on();
+  if (!said) return "";
+  upgrades::update::detail::Json a;
+  upgrades::update::detail::Reader(*said).value(&a);
+  const auto* error = a.at("error");
+  const auto* words = error ? error->at("words") : nullptr;
+  return !words ? "" : words->s.empty() ? "That didn't work." : words->s;
+}
+
+std::string PageLauncher::plain_box(const state::Question& q) {
+  if (!o_.hidden) return ask_plainly(q);
+  const size_t end = std::min(boxes_.find(','), boxes_.size());
+  const std::string pressed = boxes_.empty() ? q.back : boxes_.substr(0, end);
+  boxes_.erase(0, end + 1);
+  std::string words;
+  for (const std::string& l : q.lines) words += l + " ";
+  std::printf("mw3: launcher: box: %s: %s(%s)\n", q.title.c_str(), words.c_str(), pressed.c_str());
+  return pressed;
+}
+
+std::string PageLauncher::update_plainly() {
+  if (asking())
+    if (const std::optional<state::Question> q = question()) answer(q->id, q->back);  // nobody can see it
+  if (!own_update_.newer() && !own_update_.checking())
+    if (const std::string wrong = ask_app("check_updates"); !wrong.empty()) return wrong;
+  while (!done_ && (own_update_.checking() || own_update_.staging())) go_on();  // what has come by itself is taken as it is
+  if (done_) return "";
+  if (!own_update_.newer()) return "There is no newer version of the launcher, or it couldn't be asked for.";
+  if (const std::string wrong = ask_app("update_launcher"); !wrong.empty()) return wrong;
+  // Its download may take minutes: a small window of SDL's own says how far it is.
+  const std::string what = "Updating the " + family::get().launcher;
+  SDL_Window* w = nullptr;
+  SDL_Renderer* r = nullptr;
+  if (!o_.hidden && !SDL_CreateWindowAndRenderer(what.c_str(), 640, 110, 0, &w, &r)) std::fprintf(stderr, "mw3: launcher: no window for the update's progress: %s\n", SDL_GetError());
+  while (!done_ && work()) {
+    go_on();
+    if (!r) continue;
+    char part[32] = "";
+    if (const double f = work() ? work()->progress().fraction : 1; f > 0) std::snprintf(part, sizeof part, " %d%%", static_cast<int>(f * 100));
+    SDL_SetRenderScale(r, 2, 2), SDL_SetRenderDrawColor(r, 11, 14, 18, 255), SDL_RenderClear(r);
+    SDL_SetRenderDrawColor(r, 228, 230, 232, 255), SDL_RenderDebugText(r, 16, 18, (what + part).c_str());
+    SDL_RenderDebugText(r, 16, 34, "It opens again by itself."), SDL_RenderPresent(r);
+  }
+  if (r) SDL_DestroyRenderer(r);
+  if (w) SDL_DestroyWindow(w);
+  return done_ ? "" : status_;
+}
+
+bool PageLauncher::start_again() {
+  const std::string program = (fs::u8path(o_.program_dir) / (family::get().program +
+#if defined(_WIN32)
+                                                             ".exe"
+#else
+                                                             ""
+#endif
+                                                             )).u8string();
+  std::printf("mw3: launcher: it starts again\n");
+  if (check_) std::ofstream(std::string(check_) + "/do", std::ios::trunc);  // the next one begins with none
+  return start_detached(program, o_.game_args);  // its own folder and window
+}
+
+void PageLauncher::without_window() {
+  const std::string code = std::exchange(failed_, "");
+  window_.close();
+#if defined(_WIN32)
+  if (GetSystemMetrics(SM_SHUTTINGDOWN)) return static_cast<void>(done_ = true);  // Windows ends Chromium first
+#endif
+  for (std::string wrong; !done_;) {
+    state::Question q = window_failed(code, family::get().launcher);
+    if (!wrong.empty()) q.lines = {wrong};
+    const std::string pressed = plain_box(q);
+    std::printf("mw3: launcher: its window can't go on (%s): %s\n", code.c_str(), pressed.c_str());
+    if (pressed == "update") {
+      wrong = update_plainly();
+    } else if (pressed == "again") {
+#if defined(__APPLE__)
+      if (start_again()) return static_cast<void>(done_ = true);  // Chromium starts once in a process
+      wrong = "The launcher can't be started again: open it by hand.";
+#else
+      open_window();
+      return;  // what goes wrong now is asked about anew
+#endif
+    } else {
+      done_ = true;
+    }
+  }
+}
+
 void PageLauncher::others() {
+  if (done_) return;  // one that comes now waits until this one has ended, and opens then
   if (SDL_GetTicks() - came_at_ < static_cast<Uint64>(kComeMs) || o_.locks->folder().empty()) return;
   came_at_ = SDL_GetTicks();
   for (const Came& c : others_came(o_.locks->folder())) {
@@ -479,6 +593,7 @@ void PageLauncher::run() {
   SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
   SDL_InitSubSystem(SDL_INIT_GAMEPAD);
   needs_follow();  // as found: only what moves from now on
+  if (check_) std::ofstream(std::string(check_) + "/pid") << process() << "\n";
   open_window();
   std::printf("mw3: launcher: its window asked for %.0f ms after the start\n", since_start());
   for (const auto& [wanted, at] : {std::pair{o_.play, kMw3At}, {o_.play_pm, kPmAt}, {o_.play_mw1, kMw1At}})
@@ -486,6 +601,7 @@ void PageLauncher::run() {
   while (!done_) {
     answers();
     events();
+    if (!failed_.empty()) without_window();
     look_at_pick();
     step();
     check_page();

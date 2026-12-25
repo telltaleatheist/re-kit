@@ -19,6 +19,7 @@ Only only_launcher(core::Locks* locks, const Came& what);
 
 // The first's side, in its loop: what others that were started asked for since. It has answered them by that.
 std::vector<Came> others_came(const std::string& folder);
+long process();  // this one's id
 void say_ending(const std::string& folder);  // it answers no more: who comes waits until it has ended
 
 }  // namespace sdlfe
