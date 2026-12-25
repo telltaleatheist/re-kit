@@ -1,0 +1,123 @@
+{
+  "catalog": 1,
+  "revision": 1,
+  "homes": [
+    {
+      "key": "home",
+      "releases": "https://example.invalid/{repo}/releases.json?count={count}",
+      "order": 1
+    }
+  ],
+  "featured": [],
+  "families": [
+    {
+      "key": "example",
+      "name": "Example Games",
+      "order": 1
+    }
+  ],
+  "games": [
+    {
+      "key": "kite",
+      "family": "example",
+      "series": "EXAMPLE GAMES",
+      "order": 1,
+      "state": "released",
+      "name": "Kite",
+      "title": "KITE",
+      "heading": "KITE",
+      "button": "KITE",
+      "description": "Fly a kite over the hills.",
+      "files_title": "YOUR COPY OF THE GAME",
+      "repo": "kite",
+      "tag_prefix": "v",
+      "program": "kite",
+      "assets": {
+        "windows": "Kite-{tag}-windows.zip",
+        "mac": "Kite-{tag}-mac.dmg",
+        "linux": "Kite-{tag}-linux.AppImage"
+      },
+      "badge": "cover_kite.png",
+      "cover": "cover_kite.png",
+      "banner": "scene_kite.png",
+      "needs": [],
+      "min_launcher": "0.0.0",
+      "system": {
+        "key": "windows",
+        "name": "Windows"
+      },
+      "year": 1998,
+      "look": {
+        "color": "#4f8fc0"
+      }
+    },
+    {
+      "key": "harbor",
+      "family": "example",
+      "series": "EXAMPLE GAMES",
+      "order": 2,
+      "state": "released",
+      "name": "Harbor",
+      "title": "HARBOR",
+      "heading": "HARBOR",
+      "button": "HARBOR",
+      "description": "Bring the ships in. It plays from your own copy of the game.",
+      "files_title": "YOUR COPY OF THE GAME",
+      "repo": "harbor",
+      "tag_prefix": "v",
+      "program": "harbor",
+      "assets": {
+        "windows": "Harbor-{tag}-windows.zip",
+        "mac": "Harbor-{tag}-mac.dmg",
+        "linux": "Harbor-{tag}-linux.AppImage"
+      },
+      "badge": "cover_harbor.png",
+      "cover": "cover_harbor.png",
+      "banner": "scene_harbor.png",
+      "needs": [],
+      "min_launcher": "0.0.0",
+      "system": {
+        "key": "windows",
+        "name": "Windows"
+      },
+      "year": 1999,
+      "look": {
+        "color": "#3f9a7c"
+      }
+    },
+    {
+      "key": "lantern",
+      "family": "example",
+      "series": "EXAMPLE GAMES",
+      "order": 3,
+      "state": "coming_soon",
+      "name": "Lantern",
+      "title": "LANTERN",
+      "heading": "LANTERN",
+      "button": "LANTERN",
+      "description": "Light the way home.",
+      "files_title": "YOUR COPY OF THE GAME",
+      "repo": "lantern",
+      "tag_prefix": "v",
+      "program": "lantern",
+      "assets": {
+        "windows": "Lantern-{tag}-windows.zip",
+        "mac": "Lantern-{tag}-mac.dmg",
+        "linux": "Lantern-{tag}-linux.AppImage"
+      },
+      "badge": "cover_lantern.png",
+      "cover": "cover_lantern.png",
+      "banner": "scene_lantern.png",
+      "needs": [],
+      "min_launcher": "0.0.0",
+      "system": {
+        "key": "windows",
+        "name": "Windows"
+      },
+      "year": 2001,
+      "look": {
+        "color": "#c08a3e"
+      }
+    }
+  ]
+}

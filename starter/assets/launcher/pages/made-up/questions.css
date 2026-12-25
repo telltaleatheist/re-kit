@@ -1,0 +1,10 @@
+/* The question box of an ordinary browser, near enough to the launcher's own to see your questions.css on it. */
+@layer base {
+  dialog.made-up { border: 0; padding: 0; background: none; }
+  dialog.made-up::backdrop { background: #06070ac8; }
+  .ask { box-sizing: border-box; width: min(46rem, 94vw); padding: 1.6rem 1.8rem; font: 1.15rem/1.45 var(--ask-font); color: var(--ask-text);
+         background: var(--ask-back); border: var(--ask-border) solid var(--ask-accent); border-radius: var(--ask-corner); }
+  .ask-title { margin: 0 0 1rem; font-size: 1.6rem; color: var(--ask-accent); }
+  .ask-choices { display: flex; flex-wrap: wrap; gap: .7rem; margin-top: 1rem; }
+}
+.ask-choice[data-danger] { background: var(--ask-danger); }

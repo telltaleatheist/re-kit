@@ -1,0 +1,47 @@
+/* The look. Change the colors here first; everything is sized in rem, which grows with the window. */
+:root {
+  --back: #20262f; --panel: #2d3744; --text: #dfe5ec; --soft: #9fb0c3; --accent: #f2a51f; --on-accent: #20262f;
+  --bad: #ff9a7a; --danger: #b8432f; --font: system-ui, sans-serif;
+  font-size: clamp(9px, 2.2vmin, 34px);
+}
+* { box-sizing: border-box; }
+body { margin: 0; height: 100vh; display: flex; flex-direction: column; background: var(--back); color: var(--text); font: 1.15rem/1.4 var(--font); }
+h1, h2, h3, p { margin: 0; overflow-wrap: anywhere; }
+h1 { font-size: 1.6rem; flex: 1; }
+h2 { font-size: 2.2rem; line-height: 1.15; }
+h3 { font-size: 1.2rem; }
+li { margin-left: 1.4rem; }
+.series, .hints, small { color: var(--soft); }
+.hints { white-space: pre-wrap; }
+.bad { color: var(--bad); }
+
+button { padding: .6rem 1.2rem; border: 0; border-radius: .2rem; background: var(--panel); color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
+button small { display: block; font-size: .8em; font-weight: 400; }
+button:hover:enabled { filter: brightness(1.15); }
+button:focus-visible { outline: .2rem solid #fff; outline-offset: .1rem; }
+button:disabled { opacity: .55; cursor: default; }
+button.main { background: var(--accent); color: var(--on-accent); }
+button.main small { color: inherit; }
+button.danger { background: var(--danger); }
+[aria-pressed=true] { box-shadow: inset 0 -.2rem var(--accent); }
+progress { width: 100%; accent-color: var(--accent); }
+
+#top { display: flex; align-items: center; gap: .6rem; padding: .8rem 1.4rem; background: #0002; }
+#screen { flex: 1; min-height: 0; overflow: hidden auto; padding: 1.4rem; scrollbar-color: var(--soft) transparent; }
+#screen > section { display: flex; flex-direction: column; align-items: stretch; gap: 1rem; min-height: 100%; }
+#bottom { padding: .6rem 1.4rem; display: grid; gap: .5rem; background: #0002; }
+#bottom:empty { display: none; }
+.row { display: flex; flex-wrap: wrap; gap: .6rem; }
+.work, .message, .news, .setting { display: flex; align-items: center; gap: 1rem; }
+.work > p, .message > p, .news > p, .setting > div { flex: 1; min-width: 0; }
+.work progress { flex: 1; }
+.setting { padding: .8rem 1rem; background: #0002; }
+.news { padding: .4rem 1rem; background: var(--panel); }
+
+.picked { position: relative; flex: 1; min-height: 17rem; display: flex; align-items: center; background: var(--panel); overflow: hidden; }
+.picked > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.picked > .words { position: relative; width: 65%; align-self: stretch; padding: 1.4rem; display: flex; flex-direction: column; justify-content: center; gap: .6rem; background: linear-gradient(90deg, var(--back) 40%, transparent); }
+.games { display: grid; grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); gap: .8rem; }
+.games button { padding: 0 0 .5rem; overflow: hidden; }
+.games img { display: block; width: 100%; height: 8rem; object-fit: cover; margin-bottom: .4rem; }
+@media (prefers-reduced-motion: no-preference) { button { transition: filter .1s; } }

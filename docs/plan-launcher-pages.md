@@ -3,7 +3,8 @@
 The launcher's screens may become web pages: each launcher (BattleTech, retro-re, later others) brings its own HTML,
 CSS and JavaScript, on one shared C++ base. This file says what today's launcher shows and does (section 1), and the
 one fixed list of data, actions and events a page works with (section 2, "the interface"). How the C++ comes apart to
-offer it, the steps and the open questions are in plan-launcher-core.md. An example page is in examples/launcher-page/.
+offer it, the steps and the open questions are in plan-launcher-core.md. An example page is in examples/launcher-page/, a whole
+launcher to copy and change in ../starter/.
 
 The interface doesn't depend on Chromium. The screens drawn by RmlUi today, a web page and a terminal command can all
 stand on it, so it is worth having whatever is decided about web pages.

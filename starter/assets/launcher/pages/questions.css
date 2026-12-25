@@ -1,0 +1,4 @@
+/* The launcher's questions ("Uninstall this?") are drawn by the base over the page, which can't change or answer them.
+   This is their look: these variables, or rules of your own for the .ask names (docs/plan-launcher-pages.md, 2.4). */
+.ask { --ask-font: system-ui, sans-serif; --ask-back: #2d3744; --ask-text: #dfe5ec; --ask-accent: #f2a51f; --ask-danger: #b8432f;
+       --ask-border: 1px; --ask-corner: .2rem; }

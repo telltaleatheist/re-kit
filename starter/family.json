@@ -1,0 +1,39 @@
+{
+  "family": 1,
+  "name": "Example Games",
+  "title": "EXAMPLE GAMES",
+  "window_title": "Example Launcher",
+  "launcher": "Example Launcher",
+  "program": "example-launcher",
+  "program_words": "Example Launcher",
+  "temp_stem": "Example-Launcher-",
+  "user_agent": "example-launcher",
+  "env_prefix": "EXAMPLE_",
+  "owner_address": "github.com/your_name",
+  "product": "Example Launcher",
+  "app": "Example Launcher",
+  "box_title": "Example Launcher",
+  "own_folder": "Launcher",
+  "old_folder": "",
+  "root_record": "example-games-root.txt",
+  "settings_file": "example-launcher.cfg",
+  "counts_host": "example.invalid",
+  "report_name": "example",
+  "log_word": "example",
+  "saves_words": "saves",
+  "setup_app_id": "00000000-0000-4000-8000-000000000000",
+  "self_repos": [
+    "example-launcher"
+  ],
+  "self_stems": [
+    "Example-Launcher-"
+  ],
+  "sources": {
+    "sources": 1,
+    "catalog": [
+      "https://example.invalid/catalog/games.json"
+    ],
+    "keys": [],
+    "unsigned_sums": []
+  }
+}

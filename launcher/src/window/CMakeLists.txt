@@ -177,7 +177,7 @@ endif()
 
 if(PROJECT_IS_TOP_LEVEL AND REKIT_WINDOW_TEST)
   set(T ${HERE}/../../../tests)
-  add_executable(rekit_window_tests ${T}/window/main.cpp ${T}/window/test_window.cpp ${T}/window/window_support.cpp ${HERE}/../frontend/sdl/launcher_state.cpp)
+  add_executable(rekit_window_tests ${T}/window/main.cpp ${T}/window/test_window.cpp ${T}/window/test_starter.cpp ${T}/window/window_support.cpp ${HERE}/../frontend/sdl/launcher_state.cpp)
   target_include_directories(rekit_window_tests PRIVATE ${T} .. ${HERE}/../../../src)
   target_link_libraries(rekit_window_tests PRIVATE rekit_window_check rekit_window rekit)
   if(APPLE)
