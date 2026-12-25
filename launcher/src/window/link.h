@@ -16,6 +16,7 @@ class Link {
   virtual bool start(const Options& options, Queue* in, std::string* words) = 0;
   virtual bool send(std::string line, const std::string& key) = 0;  // never waits; false: the window takes nothing any more
   virtual void wait(int ms) = 0;
+  const char* code = "start";  // start()'s False: why, by name
   bool failed = false;  // it is ended at once, not asked
 };
 

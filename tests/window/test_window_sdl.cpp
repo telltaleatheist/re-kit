@@ -72,6 +72,9 @@ TEST(window_plain_box) {
   press = 1; EXPECT(sdlfe::ask_plainly(q, show) == "again");
   press = -1; EXPECT(sdlfe::ask_plainly(q, show) == "quit");
   shown = false, press = 0; EXPECT(sdlfe::ask_plainly(q, show) == "quit");  // no box can be shown either
+  shown = true, press = 1;
+  EXPECT(sdlfe::ask_plainly(sdlfe::window_failed("libraries", "BattleTech launcher", "libX11.so.6 libgbm.so.1"), show) == "again");  // an update puts no library in
+  EXPECT(words.find("libX11.so.6 libgbm.so.1") != std::string::npos && buttons == "Update Try again* Quit! ");
   // What can't be undone is never the one Enter gives.
   shown = true;
   sdlfe::state::Question risky;

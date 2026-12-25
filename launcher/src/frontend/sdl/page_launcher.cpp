@@ -161,7 +161,7 @@ class PageLauncher : public App, private FileAsk, private SetupPads {
   std::string using_ = "mouse";   // mouse | keys | pad: what was
   SDL_Window* over_ = nullptr;
   std::string boxes_ = sdlfe::family::sdl_env("LAUNCHER_BOX") ? sdlfe::family::sdl_env("LAUNCHER_BOX") : "";  // checks: the hidden launcher's answers to its boxes in turn, "again,quit"
-  std::string failed_;            // failed()'s code, until it is asked about
+  std::string failed_, failed_words_;  // failed()'s, until it is asked about
   Uint64 came_at_ = 0;
   bool rests_ = false, keys_ = false;  // as the window was told
   bool front_ = false, stale_ = true;
@@ -211,7 +211,7 @@ rekit::window::Handlers PageLauncher::handlers() {
   h.close = [this] { ask_quit("the window's close button"); };
   h.failed = [this](const std::string& code, const std::string& words) {
     std::fprintf(stderr, "mw3: launcher: its window can't go on (%s: %s)\n", code.c_str(), words.c_str());
-    failed_ = code;
+    failed_ = code, failed_words_ = words;
   };
   h.up = [this](size_t n) {
     std::printf("mw3: launcher: its pages have come up (%zu) %.0f ms after the start\n", n + 1, since_start());
@@ -421,7 +421,7 @@ void PageLauncher::without_window() {
   if (GetSystemMetrics(SM_SHUTTINGDOWN)) return static_cast<void>(done_ = true);  // Windows ends Chromium first
 #endif
   for (std::string wrong; !done_;) {
-    state::Question q = window_failed(code, family::get().launcher);
+    state::Question q = window_failed(code, family::get().launcher, failed_words_);
     if (!wrong.empty()) q.lines = {wrong};
     const std::string pressed = plain_box(q);
     std::printf("mw3: launcher: its window can't go on (%s): %s\n", code.c_str(), pressed.c_str());

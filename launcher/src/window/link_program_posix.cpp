@@ -12,7 +12,9 @@
 #include <chrono>
 #include <cstring>
 #include <thread>
+#include <vector>
 
+#include "window/libraries_linux.h"
 #include "window/link.h"
 
 namespace rekit::window {
@@ -34,6 +36,19 @@ class ProgramLink : public Link {
   }
 
   bool start(const Options& o, Queue* in, std::string* words) override {
+    const Libraries libraries = find_libraries(o.program);
+    if (!libraries.missing.empty()) {
+      code = "libraries", words->clear();
+      for (const std::string& l : libraries.missing) *words += (words->empty() ? "" : ", ") + l;
+      return false;
+    }
+    std::vector<std::string> env;
+    for (char** e = environ; *e; ++e)
+      if (std::strncmp(*e, "LD_LIBRARY_PATH=", 16) != 0) env.emplace_back(*e);
+    if (!libraries.path.empty()) env.push_back("LD_LIBRARY_PATH=" + libraries.path);
+    std::vector<char*> envp;
+    for (std::string& e : env) envp.push_back(e.data());
+    envp.push_back(nullptr);
     int two[2];
     if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, two)) return *words = std::string("no pair of sockets: ") + std::strerror(errno), false;
     const std::string link = "--launcher-link=3";
@@ -50,7 +65,7 @@ class ProgramLink : public Link {
       if (two[1] == 3) fcntl(3, F_SETFD, 0);
       else dup2(two[1], 3);
       syscall(SYS_close_range, 4u, ~0u, 4u /* CLOSE_RANGE_CLOEXEC */);  // the launcher's open files stay its own; an old Linux goes without
-      execv(args[0], const_cast<char* const*>(args));
+      execve(args[0], const_cast<char* const*>(args), envp.data());
       const int e = errno;
       (void)!write(told[1], &e, sizeof e);
       _exit(127);

@@ -42,6 +42,9 @@ extern/re-kit/tools/macos/sign_notarize.sh notarize "$APP"  # its own ticket, be
 extern/re-kit/tools/macos/sign_notarize.sh dmg "$DMG" "$APP"
 ```
 
+An app with a framework that was signed before (Chromium's, `tools/window/chromium.py`) keeps it as it is with
+`app "$APP" --signed <its path in the app>`; `framework` signs one by itself.
+
 The identity and the notary profile come from the environment
 (`RE_SIGN_IDENTITY`, `RE_NOTARY_PROFILE`; the older `MW3_` names are read
 too), so no name or team ID is ever in a repo. A build that would not be

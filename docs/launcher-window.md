@@ -16,7 +16,8 @@ Windows needs a program of its own: Chromium's sandbox works only in a process b
 (`bootstrap.exe`, here under the window's name). Linux does the same, so the launcher needs none of Chromium's libraries.
 On the Mac the Dock icon, the menu and the window have to be one app's, so it is a library there.
 
-The folder is named after Chromium's version, so an update can put a new one beside the old one.
+The folder is named after Chromium's version, so an update can put a new one beside the old one. On Linux the window finds
+its libraries in its own folder and the system's, never in the folder the launcher was started in.
 
 ## The launcher's loop
 
@@ -101,7 +102,8 @@ A test build has `test` both ways (`cef/test_tool.h`). A package must be built w
 - An answer to a page that is gone (loaded again meanwhile) is dropped, and the log says so.
 - A window that failed is ended at once. One that is well gets 3 seconds to close.
 
-`failed` is one of: `missing` (a file of it isn't there), `version`, `no_answer`, `ended`, `sandbox`, `start`, `pages`
+`failed` is one of: `missing` (a file of it isn't there), `libraries` (Linux: the system lacks the ones in its words, by
+name), `version`, `no_answer`, `ended`, `sandbox`, `start`, `pages`
 (no `page.json`, one that can't be read, or for another interface), `graphics`, `last_time` (both below), `protocol`, `stuck`.
 
 ## Which pages
@@ -259,6 +261,44 @@ Ubuntu 23.10 and later refuse it to programs they don't know. For the guide:
 > ```
 
 The profile's form was tried on Ubuntu 24.04 with the prototype, also inside an AppImage. With this path it still has to be.
+
+## A package's Chromium
+
+A launcher's package has the files the target `rekit_window_files` lays out, built with `REKIT_WINDOW_TEST=OFF`, and CEF's
+`LICENSE.txt` and `CREDITS.html`. `tools/window/chromium-files.txt` names each of Chromium's own files with its SHA-256,
+for each system. `tools/window/chromium.py` is the one place that says a file is Chromium's.
+
+Chromium's library has web addresses in it that look like a folder of a build computer (`/home/...`), so a package's check
+for local paths has to let it through. **It does so by the file's sum, never by its name or its folder:**
+
+| Sum | Checked against | When | Where |
+|---|---|---|---|
+| Each file as CEF built it | `chromium-files.txt` | before anything is built, and again as it is packed | `chromium.py cef`, `packed` |
+| `launcher-window.exe` | the same file's `bootstrap.exe`: CEF's starter under the window's name | as it is packed | `packed` |
+| Linux's `libcef.so`, which the build strips | CEF's own, checked, stripped again there and then | as it is packed | `packed` |
+| The Mac's framework, which we sign | before it is signed as every other file; after, the sums taken as it was signed | `packed`, then `sign` | `chromium.py` |
+| The kept signed framework | its `SHA256SUMS`, its `FROM` (the sums it was made from) and its signature | each time it is taken | `sign` |
+
+`packed` and `sign` write the sums that passed into a list. The launcher's own check for local paths is given that list,
+and searches those files only for the builder's name. `launcher-window` and its library are ours: they are never in the
+list, and are checked in full. A file with no sum in `chromium-files.txt` stops the package. **To add one, unpack CEF's
+build, compare its SHA-1 with the one CEF publishes, and take the lines of `chromium.py name`:** don't widen the check.
+
+**One signed framework for each Chromium (Mac).** Each signing gives other bytes, because the time is in it. A small update
+is only possible when the next version has the same framework, so the first one signed is kept, by Chromium's version and
+kind of Mac (`sign --kept <folder>`), and every later package takes that copy. The folder must outlive any checkout. When it
+is lost, the package is still right, but its update is a whole download for every player on a Mac. When a copy isn't what was signed, the
+package is refused: put it back from a backup.
+
+## A package's libraries (Linux)
+
+`libcef.so` needs about thirty libraries of the system, with theirs about eighty. `tools/window/libraries.py` puts copies of
+them into the package's `chromium-<version>/libraries/<name>/<name>`, each with its license, but for those that belong to the
+system: glibc, X11's own, graphics, sound and the system's services (`LEFT` in it).
+
+At every start `find_libraries` (`window/libraries_linux.h`) asks the system's own loader what is missing. Only that is
+taken from the package, so nothing of a system's is ever replaced. What neither has stops the start: `failed libraries`,
+with the names. `window_failed` then tells the player which.
 
 ## When the launcher is gone
 

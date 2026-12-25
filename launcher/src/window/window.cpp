@@ -72,7 +72,10 @@ bool Window::open(const Options& o) {
   opening(true);
   std::string words;
   link_ = make_link();
-  if (!link_->start(o, in_.get(), &words)) return link_.reset(), in_->reset(), opening(false), fail("start", words), false;
+  if (!link_->start(o, in_.get(), &words)) {
+    const char* const code = link_->code;
+    return link_.reset(), in_->reset(), opening(false), fail(code, words), false;
+  }
   answers_ = std::make_shared<Answers>(), answers_->wakes = in_.get();
   hello_by_ = now() + kHelloSeconds;
   std::string pages;

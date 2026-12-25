@@ -19,11 +19,14 @@
 #   sign_notarize.sh check
 #       Before anything is built: prints "notarize" or "unsigned" (allowed, and why, on stderr); exit 1 when
 #       refused.
-#   sign_notarize.sh app APP [--entitlements FILE] [--entitlements-for PATH FILE]...
+#   sign_notarize.sh app APP [--entitlements FILE] [--entitlements-for PATH FILE]... [--signed PATH]...
 #       Every Mach-O in APP (libraries, helper programs), then every bundle inside it (deepest first), then APP.
 #       With an identity: the hardened runtime and a secure timestamp, as notarization requires. --entitlements
-#       is APP's own; --entitlements-for gives a file inside APP (a path relative to APP) its own. Then
-#       codesign --verify --deep --strict.
+#       is APP's own; --entitlements-for gives a file inside APP (a path relative to APP) its own. --signed names a
+#       bundle inside APP that is signed already (the framework command) and stays byte for byte: refused unless it is
+#       signed whole, by the same team as APP. Then codesign --verify --deep --strict.
+#   sign_notarize.sh framework FRAMEWORK
+#       A framework by itself, as app signs one inside an app: its libraries, then the framework.
 #   sign_notarize.sh notarize APP
 #       When notarizing: APP zipped (ditto), submitted (--wait), refused with Apple's log unless Accepted, its
 #       ticket stapled to APP, validated, and Gatekeeper's verdict checked. Run it before any image is made from
@@ -75,20 +78,24 @@ cmd_app() {
   local app="${1:?sign_notarize.sh app APP}"; shift
   [ -d "$app/Contents" ] || { echo "not an app: $app" >&2; exit 1; }
   app="${app%/}"
-  local own="" ; local -a rel=() ents=()
+  local own="" ; local -a rel=() ents=() signed=()
   while [ $# -gt 0 ]; do
     case "$1" in
       --entitlements) own="${2:?--entitlements FILE}"; shift 2 ;;
       --entitlements-for) rel+=("${2:?--entitlements-for PATH FILE}"); ents+=("${3:?--entitlements-for PATH FILE}"); shift 3 ;;
+      --signed) signed+=("$app/${2:?--signed PATH}"); shift 2 ;;
       *) usage ;;
     esac
   done
   decide
   sign_flags
   [ "$ID" = "-" ] && echo "note: signed ad hoc: macOS asks once before the first open" >&2
+  local s
+  for s in ${signed[@]+"${signed[@]}"}; do codesign --verify --strict "$s" || { echo "not signed, or changed since: $s" >&2; exit 1; }; done
+  kept() { local k; for k in ${signed[@]+"${signed[@]}"}; do case "$1" in "$k"|"$k"/*) return 0 ;; esac; done; return 1; }
   # Inner bundles (.app, .framework, .bundle, .appex, .xpc), deepest first; their main executables.
   local -a bundles=() mains=()
-  while IFS= read -r b; do bundles+=("$b"); done < <(find "$app/Contents" -type d \( -name '*.app' -o -name '*.framework' \
+  while IFS= read -r b; do kept "$b" || bundles+=("$b"); done < <(find "$app/Contents" -type d \( -name '*.app' -o -name '*.framework' \
       -o -name '*.bundle' -o -name '*.appex' -o -name '*.xpc' \) | awk '{ print gsub("/", "/"), $0 }' | sort -rn | cut -d' ' -f2-)
   for b in "$app" ${bundles[@]+"${bundles[@]}"}; do
     while IFS= read -r m; do mains+=("$m"); done < <(main_of "$b")
@@ -102,6 +109,7 @@ cmd_app() {
   }
   local f m skip
   while IFS= read -r -d '' f; do
+    kept "$f" && continue
     [[ "$(file -b "$f")" == Mach-O* ]] || continue
     skip=0
     for m in ${mains[@]+"${mains[@]}"}; do [ "$f" = "$m" ] && skip=1; done
@@ -115,6 +123,24 @@ cmd_app() {
   done
   if [ -n "$own" ]; then codesign "${SIGN[@]}" --entitlements "$own" "$app"; else codesign "${SIGN[@]}" "$app"; fi
   codesign --verify --deep --strict --verbose=2 "$app"
+  for s in ${signed[@]+"${signed[@]}"}; do
+    [ "$(team_of "$s")" = "$(team_of "$app")" ] || { echo "$s is signed by $(team_of "$s"), the app by $(team_of "$app")" >&2; exit 1; }
+  done
+}
+team_of() { codesign -dv "$1" 2>&1 | sed -n 's/^TeamIdentifier=//p'; }
+
+cmd_framework() {
+  local fw="${1:?sign_notarize.sh framework FRAMEWORK}" f
+  [ -d "$fw" ] || { echo "no framework: $fw" >&2; exit 1; }
+  decide
+  sign_flags
+  while IFS= read -r -d '' f; do
+    [ "$f" = "$fw/$(basename "$fw" .framework)" ] && continue  # signed with the framework
+    [[ "$(file -b "$f")" == Mach-O* ]] || continue
+    codesign "${SIGN[@]}" "$f"
+  done < <(find "$fw" -type f -print0)
+  codesign "${SIGN[@]}" "$fw"
+  codesign --verify --strict "$fw"
 }
 
 # limited SECS CMD...: CMD run in a process group of its own; past SECS the group is stopped (TERM, then KILL 5 s on)
@@ -227,6 +253,7 @@ case "${1:-}" in
     decide
     if [ "$NOTARIZE" = 1 ]; then echo notarize; else echo "note: not notarized: $WHY (RE_ALLOW_UNSIGNED=1)" >&2; echo unsigned; fi ;;
   app) shift; cmd_app "$@" ;;
+  framework) shift; cmd_framework "$@" ;;
   notarize) shift; cmd_notarize "$@" ;;
   dmg) shift; cmd_dmg "$@" ;;
   *) usage ;;

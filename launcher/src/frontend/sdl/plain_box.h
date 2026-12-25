@@ -10,8 +10,8 @@
 
 namespace sdlfe {
 
-// What the player is asked when the window can't be opened, by failed()'s code. Its choices: update, again, quit.
-state::Question window_failed(const std::string& code, const std::string& launcher);
+// What the player is asked when the window can't be opened, by failed()'s code and words. Its choices: update, again, quit.
+state::Question window_failed(const std::string& code, const std::string& launcher, const std::string& words = {});
 
 // The question's answer: a choice's id; `back` when the box is closed, or there can't even be one.
 using ShowBox = std::function<bool(const SDL_MessageBoxData* data, int* button)>;

@@ -4,18 +4,19 @@
 
 namespace sdlfe {
 
-state::Question window_failed(const std::string& code, const std::string& launcher) {
+state::Question window_failed(const std::string& code, const std::string& launcher, const std::string& words) {
   state::Question q;
   q.id = "window_failed", q.title = "The " + launcher + "'s window can't be opened";
   if (code == "graphics") q.lines = {"The part of it that draws stops again and again on this computer. That is often the graphics driver."};
   else if (code == "sandbox") q.lines = {"The protection its pages run in can't start on this computer, and it doesn't run without."};
   else if (code == "missing" || code == "version" || code == "pages") q.lines = {"A part of it is missing or from another version."};
   else if (code == "last_time") q.lines = {"The launcher ended while its window was opening, the last time it was started."};
+  else if (code == "libraries") q.lines = {"This Linux system lacks libraries it needs: " + words + ".", "Install the packages that have them, then try again."};
   else q.lines = {"It stopped by itself."};
   q.lines.push_back("Your games, saves and settings are as they were.");
-  q.lines.push_back("An update may put it right. It needs no window: the launcher starts again when it is in.");
+  if (code != "libraries") q.lines.push_back("An update may put it right. It needs no window: the launcher starts again when it is in.");
   q.choices = {{"update", "Update", "", false}, {"again", "Try again", "", false}, {"quit", "Quit", "", false}};
-  q.start_on = "update", q.back = "quit";
+  q.start_on = code == "libraries" ? "again" : "update", q.back = "quit";
   return q;
 }
 

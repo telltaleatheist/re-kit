@@ -21,6 +21,9 @@
 #include "zip_maker.h"
 #include "frontend/sdl/launcher_state.h"
 #include "window/check.h"
+#if defined(__linux__)
+#include "window/libraries_linux.h"
+#endif
 #include "window/lines.h"
 #include "window/window.h"
 #include "window/words_seen.h"
@@ -699,6 +702,41 @@ TEST(window_that_cannot_open_says_why) {
   }
 #endif
 }
+
+#if defined(__linux__)
+// Linux: what the window's program lacks is named, and the package's own copy is taken for that alone.
+TEST(window_libraries) {
+  const std::string at = std::string(REKIT_TEST_TMP) + "/libraries", program = at + "/needs", a = "librekit_test_needed_a.so", b = "librekit_test_needed_b.so";
+  const char* const given = std::getenv("LD_LIBRARY_PATH");  // the test run's own
+  const std::string own = given ? given : "";
+  unsetenv("LD_LIBRARY_PATH");
+  fs::remove_all(at), fs::create_directories(at);
+  fs::copy_file(REKIT_TEST_NEEDS, program);
+  const auto pack = [&](const std::string& l) {
+    fs::create_directories(at + "/libraries/" + l);
+    return fs::copy_file(std::string(REKIT_TEST_NEEDED) + "/" + l, at + "/libraries/" + l + "/" + l);
+  };
+  EXPECT(find_libraries(program).missing == std::vector<std::string>{a});
+  Launcher w;
+  Options o = w.options(kExample);
+  o.program = program;
+  EXPECT(!w.window.open(o));
+  w.window.tick();
+  EXPECT(w.failed == "libraries" && w.failed_words == a);
+  EXPECT(pack(a));
+  Libraries l = find_libraries(program);
+  EXPECT(l.missing == std::vector<std::string>{b});  // the package's own needs one too
+  EXPECT(pack(b));
+  l = find_libraries(program);
+  EXPECT(l.missing.empty() && l.path == at + "/libraries/" + a + ":" + at + "/libraries/" + b);
+  EXPECT(WEXITSTATUS(std::system(("LD_LIBRARY_PATH='" + l.path + "' '" + program + "'").c_str())) == 7);
+  set_env("LD_LIBRARY_PATH", REKIT_TEST_NEEDED);  // a system that has them: the package's aren't looked at
+  EXPECT(find_libraries(program).path == REKIT_TEST_NEEDED);
+  unsetenv("LD_LIBRARY_PATH");
+  EXPECT(find_libraries("/bin/true").missing.empty() && find_libraries("/bin/true").path.empty());
+  if (given) set_env("LD_LIBRARY_PATH", own);
+}
+#endif
 
 // Half lines wait for their rest, one past the limit is the end, and a state still waiting is replaced.
 TEST(window_lines_and_queue) {
