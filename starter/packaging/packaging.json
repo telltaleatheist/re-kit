@@ -1,0 +1,22 @@
+{
+  "packaging": 1,
+  "family": "family.json",
+  "built_in_list": "catalog/games.json",
+  "list": "catalog/games.json",
+  "list_art": "assets/launcher",
+  "publisher": "Example Games",
+  "about": "The launcher for the Example Games.",
+  "comment": "Kite, Harbor and Lantern",
+  "program_comment": "Installs, updates and starts the Example Games.",
+  "kept": "Your settings and saves",
+  "copyright": "Made by Example Games.",
+  "mac_app": "Example Launcher",
+  "mac_bundle_id": "com.example.example-launcher",
+  "menu_comment": "Kite, Harbor and Lantern",
+  "menu_keywords": ["Kite", "Harbor", "Lantern"],
+  "files_named": "example-launcher",
+  "art": ["*.png", "pages/"],
+  "licenses": {},
+  "public_hosts": [],
+  "never_in_package": []
+}

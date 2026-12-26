@@ -723,7 +723,7 @@ each release's SHA256SUMS with it too.
   catalog's `next_keys` (docs/launcher.md there); the kit has no cache to
   remember them in, so a game relies on the lines.
 - **The kit never signs.** The private key is kept outside every repo.
-  mw3-re's `tools/package/sign.py` signs, with the key's path in an
+  `tools/list/sign.py` signs, with the key's path in an
   environment variable. The checks sign with test keys only
   (`tests/test_keys.h`, seeded from one byte).
 - **Fresh copies.** A catalog and its `.sig` are asked with

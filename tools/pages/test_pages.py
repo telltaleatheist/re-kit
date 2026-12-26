@@ -14,10 +14,12 @@ import zipfile
 from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'package'))
+import made_up  # noqa: E402
 import pages  # noqa: E402
 
 SIGN = '''import hashlib, pathlib
-def keys(): return ["good"]
+def keys(repo): return ["good"]
 def one(data, k): return hashlib.sha512(k.encode() + data).hexdigest()
 def sign_file(path, ks):
     pathlib.Path(str(path) + ".sig").write_text("".join(one(pathlib.Path(path).read_bytes(), k) + "\\n" for k in ks))
@@ -43,11 +45,12 @@ class World(unittest.TestCase):
         t = tempfile.TemporaryDirectory()
         self.addCleanup(t.cleanup)
         self.root = pathlib.Path(t.name)
-        for d in ('repo/catalog', 'repo/tools/package', 'repo/assets/launcher', 'site', 'launchers', 'out'):
+        for d in ('repo/catalog', 'site', 'launchers', 'out'):
             (self.root / d).mkdir(parents=True)
         self.repo = self.root / 'repo'
-        (self.repo / 'tools/package/sign.py').write_text(SIGN)
-        (self.repo / 'assets/launcher/family.json').write_text('{"sources": {"keys": ["good"]}}')
+        (self.root / 'sign.py').write_text(SIGN)
+        sources = made_up.settings.read(made_up.STARTER / 'family.json')['sources']
+        made_up.repo(self.repo, {'sources': {**sources, 'keys': ['good']}})
         (self.repo / 'catalog/games.json').write_text(LIST)
         self.write_store({'pages': 'zephyr', 'repo': 'someone/zephyr', 'tag': 'launcher-pages',
                           'addresses': ['https://site.invalid/pages/{file}', 'https://hub.invalid/{file}', 'https://mirror.invalid/{file}'],
@@ -56,7 +59,7 @@ class World(unittest.TestCase):
         self.release = {'prerelease': True, 'draft': False, 'immutable': False, 'assets': []}
         self.parents, self.hub, self.synced, self.calls = [], {}, False, []
         self.wrong = {}  # by address: what it gives instead
-        for name, to in (('gh', self.gh), ('fetch', self.fetch), ('WAIT_FOR_MIRROR', 0)):
+        for name, to in (('sign_tool', lambda: pages.tool(self.root / 'sign.py')), ('gh', self.gh), ('fetch', self.fetch), ('WAIT_FOR_MIRROR', 0)):
             p = mock.patch.object(pages, name, to)
             p.start(), self.addCleanup(p.stop)
         sync = f'"{pathlib.Path(sys.executable).as_posix()}" -c "open({str(self.root / "synced")!r}, chr(119)).close()"' if os.name != 'nt' else f'"{pathlib.Path(sys.executable).as_posix()}" -c pass'
@@ -222,7 +225,7 @@ class World(unittest.TestCase):
         with mock.patch.object(pages, 'run_launcher', executable):
             self.refused('SHA256SUMS.sig is not good', 'check', z, '--launchers', self.root / 'launchers', '--system', 'linux')
             (self.root / 'sign').mkdir()
-            pages.sign_tool(self.repo).sign_file(sums, ['good'])
+            pages.sign_tool().sign_file(sums, ['good'])
             self.hub['SHA256SUMS.sig'] = pathlib.Path(str(sums) + '.sig').read_bytes()
             self.assertEqual(self.run_it('check', z, '--launchers', self.root / 'launchers', '--system', 'linux'), 0, self.said)
         self.assertNotIn(f'home {os.environ.get("HOME")}\n', self.said)

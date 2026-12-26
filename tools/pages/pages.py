@@ -12,7 +12,7 @@ is out:
     pages.py pack <folder> [--out <folder>]     the package: <name>-pages-<number>.zip. The same files give the same bytes
     pages.py check <zip> --launchers <folder>   tried in the oldest and the newest launcher that would show it, on this
                                                 system; <folder>/<version>/<system> has them, a missing one is fetched
-    pages.py sign <zip>                         with the repo's tools/package/sign.py and its key
+    pages.py sign <zip>                         with tools/list/sign.py and the family's key
     pages.py publish <zip> [--not-for-newest] [--dry-run]
                                                 put out, fetched back from every address, then written into catalog/games.json
     pages.py released <version> <page.json>     a launcher is out, with these pages in it
@@ -294,21 +294,26 @@ def fetch(url):
         return r.read()
 
 
-def sign_tool(repo):
-    at = pathlib.Path(repo) / 'tools' / 'package' / 'sign.py'
-    spec = importlib.util.spec_from_file_location('launcher_sign', at)
-    if spec is None or not at.is_file():
-        raise Refused(f'{at}: not there')
+def tool(at):
+    spec = importlib.util.spec_from_file_location(f'kit_{at.stem}', at)
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
     return m
 
 
+def sign_tool():
+    return tool(pathlib.Path(__file__).resolve().parents[1] / 'list/sign.py')
+
+
 def public_keys(repo):
-    keys = json.loads((pathlib.Path(repo) / 'assets' / 'launcher' / 'family.json').read_text(encoding='utf-8'))['sources'].get('keys', [])
-    if not keys:
-        raise Refused('assets/launcher/family.json has no key: this launcher takes no fetched list, so no packages either')
-    return keys
+    settings = tool(pathlib.Path(__file__).resolve().parents[1] / 'package/settings.py')
+    try:
+        s = settings.Settings(repo)
+    except settings.Refused as e:
+        raise Refused(str(e))
+    if not s.keys:
+        raise Refused(f'{s.p["family"]} has no key: this launcher takes no fetched list, so no packages either')
+    return s.keys
 
 
 def get_launcher(store, v, system, to):
@@ -320,7 +325,7 @@ def get_launcher(store, v, system, to):
         d = pathlib.Path(d)
         for f in ('SHA256SUMS', 'SHA256SUMS.sig', name):
             (d / f).write_bytes(fetch(base + f))
-        if not sign_tool(store.repo).check(d / 'SHA256SUMS', public_keys(store.repo)):
+        if not sign_tool().check(d / 'SHA256SUMS', public_keys(store.repo)):
             raise Refused(f'{tag}: its SHA256SUMS.sig is not good')
         sha = hashlib.sha256((d / name).read_bytes()).hexdigest()
         if not any(l.split() == [sha, name] or l.split() == [sha, '*' + name] for l in (d / 'SHA256SUMS').read_text().splitlines()):
@@ -419,8 +424,8 @@ def check(store, a):
 
 def sign(store, a):
     read_package(a.zip, store.name)
-    tool = sign_tool(store.repo)
-    print(tool.sign_file(a.zip, tool.keys()))
+    t = sign_tool()
+    print(t.sign_file(a.zip, t.keys(store.repo)))
 
 
 def gh(*args):
@@ -514,7 +519,7 @@ def publish(store, a):
         lack = [l['version'] for l in (sees[0], sees[-1]) if l['version'] not in have]
         if lack:
             raise Refused(f'no good check on {system} with launcher {", ".join(dict.fromkeys(lack))}: pages.py check')
-    if not sig_path.is_file() or not sign_tool(store.repo).check(a.zip, public_keys(store.repo)):
+    if not sig_path.is_file() or not sign_tool().check(a.zip, public_keys(store.repo)):
         raise Refused(f'{sig_path}: not signed with a key the launcher knows: pages.py sign')
     entry = {'number': about['number'], 'launcher': about['launcher'], 'file': file_name(about), 'size': len(data), 'sha256': note['sha256'],
              'sig': [l.strip() for l in sig_path.read_text().splitlines() if l.strip()], 'urls': [u.format(file=file_name(about)) for u in store.doc['addresses']]}
