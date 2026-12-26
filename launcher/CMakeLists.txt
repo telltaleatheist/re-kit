@@ -56,16 +56,18 @@ if(REKIT_WINDOW)
 endif()
 set(REKIT_LAUNCHER_DIR ${CMAKE_CURRENT_SOURCE_DIR} CACHE INTERNAL "the launcher module's folder")
 
-# rekit_add_launcher(<target> FAMILY <family.json> CATALOG <games.json> VERSION <v> [ASSETS_DIR <dir>] [PACKAGE]
+# rekit_add_launcher(<target> FAMILY <family.json> CATALOG <games.json> VERSION <v> [NUMBER <n>] [ASSETS_DIR <dir>] [PACKAGE]
 #                    [SOURCES <the family's .cpp files>...])
 # The family's launcher program: the module's main, built with the family's settings (FAMILY: its names, addresses,
 # keys and variable prefix; docs/plan-family-launcher.md, What each family's repo keeps) and its built-in games
 # catalog, both built in as text, with the family's own sources (its hooks). VERSION is the program's (--version, the
 # update check); ASSETS_DIR its art's folder in a development build (a package carries its art beside the program);
-# PACKAGE a build for players.
+# PACKAGE a build for players; NUMBER the build's, for Windows (rekit_launcher_version gives both). A repo with
+# packaging/packaging.json gets what its package needs with it (package.cmake).
 include(${CMAKE_CURRENT_LIST_DIR}/family_source.cmake)
+include(${CMAKE_CURRENT_LIST_DIR}/package.cmake)
 function(rekit_add_launcher target)
-  cmake_parse_arguments(A "PACKAGE" "FAMILY;CATALOG;VERSION;ASSETS_DIR" "SOURCES" ${ARGN})
+  cmake_parse_arguments(A "PACKAGE" "FAMILY;CATALOG;VERSION;NUMBER;ASSETS_DIR" "SOURCES" ${ARGN})
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${A_FAMILY} ${A_CATALOG})
   file(READ ${A_FAMILY} family)
   string(JSON program GET "${family}" program)
@@ -131,5 +133,13 @@ function(rekit_add_launcher target)
   if(A_PACKAGE)
     target_compile_definitions(rekit_launcher PRIVATE REKIT_LAUNCHER_PACKAGE)
     target_compile_definitions(rekit_launcher_app PRIVATE REKIT_LAUNCHER_PACKAGE)
+  endif()
+  if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/packaging/packaging.json)
+    if(NOT A_NUMBER)
+      set(A_NUMBER 0)
+    endif()
+    rekit_launcher_packaging(${target} ${A_FAMILY} "${A_VERSION}" ${A_NUMBER})
+  elseif(A_PACKAGE)
+    message(WARNING "No packaging/packaging.json: this build can't be made into a package (docs/make-a-launcher.md, 13)")
   endif()
 endfunction()

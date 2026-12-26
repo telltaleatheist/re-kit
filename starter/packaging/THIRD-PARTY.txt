@@ -1,0 +1,5 @@
+[games]
+The games
+=
+No game is in this {package}: the launcher downloads each game from its own
+release. Each game's own package lists the libraries it uses.

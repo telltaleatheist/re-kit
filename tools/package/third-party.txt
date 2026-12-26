@@ -1,0 +1,155 @@
+Third-party software in this {package}
+=
+
+[mac]
+The launcher uses the libraries below; SDL 3 is in Contents/Frameworks, the
+rest are built into the launcher itself. Each library's own license files are
+in Contents/Resources/licenses/<library>/. Each was built unmodified from its
+official release source. Thank you to all of their authors.
+[linux]
+{program} uses the libraries below; SDL 3 and SDL_ttf are in usr/lib,
+the rest are built into the launcher itself. Each library's own license
+files are in licenses/<library>/ beside this file. Each was built unmodified
+from its official release source. Thank you to all of their authors.
+[windows]
+{program} uses the libraries below. Each library's own license files,
+as its release shipped them, are in licenses\ under the folder the library
+came in. Thank you to all of their authors.
+[]
+
+
+[mac]
+SDL 3 (libSDL3), version 3.4.20
+=
+[linux]
+SDL 3 (libSDL3)
+=
+[windows]
+SDL 3 (SDL3.dll)
+=
+[]
+Simple DirectMedia Layer, https://www.libsdl.org/
+Copyright (C) 1997-2026 Sam Lantinga and others. zlib license
+[mac]
+(licenses/SDL3-3.4.20/LICENSE.txt).
+[linux,windows]
+(licenses/SDL3-*/LICENSE.txt).
+[]
+
+
+[linux]
+SDL_ttf 3 (libSDL3_ttf)
+=
+https://github.com/libsdl-org/SDL_ttf. Copyright (C) 1997-2025 Sam Lantinga
+and others. zlib license (licenses/SDL3_ttf-*/LICENSE.txt). The fonts the
+launcher finds on the system for letters its own fonts lack. FreeType
+(below) is built into it too.
+
+
+[]
+FreeType 2.14.3 (built into {launcher})
+=
+https://freetype.org/. Portions of this software are copyright (C) The
+FreeType Project (www.freetype.org). All rights reserved. Under the FreeType
+License (FTL, licenses/freetype-2.14.3/FTL.TXT), https://freetype.org/license.html.
+RmlUi's text (below).
+[windows]
+Built from its release source.
+[]
+
+
+[carried]
+miniz's inflate, tinfl (built into {launcher})
+=
+Rich Geldreich, RAD Game Tools and Valve Software,
+https://github.com/richgel999/miniz. MIT license (licenses/miniz/LICENSE).
+It unpacks zip files for the setup kit.
+
+Monocypher 4.0.2 with its optional Ed25519 (built into {launcher})
+=
+Loup Vaillant, Michael Savage and Fabio Scotoni, https://monocypher.org.
+CC0 or the BSD 2-clause license, either (licenses/monocypher/LICENCE.md).
+It checks the signatures of the games catalog and of each release's SHA256SUMS.
+
+
+libarchive 3.7.9 (built into {launcher})
+=
+https://www.libarchive.org/. Copyright (c) 2003-2018 Tim Kientzle and
+others. Two-clause BSD license (licenses/libarchive-3.7.9/COPYING, which also
+names the few source files under other terms). It reads a game's Windows zip
+and what a game's files are picked from: zip, 7z, RAR, tar and disc images.
+
+Copyright (c) 2003-2018 <author(s)>
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer
+   in this position and unchanged.
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE AUTHOR(S) ``AS IS'' AND ANY EXPRESS OR
+IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
+OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
+IN NO EVENT SHALL THE AUTHOR(S) BE LIABLE FOR ANY DIRECT, INDIRECT,
+INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
+NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+
+zlib 1.3.1 (built into {launcher})
+=
+https://zlib.net/. (C) 1995-2022 Jean-loup Gailly and Mark Adler. zlib
+license (licenses/zlib-1.3.1/LICENSE). libarchive's deflate (zip).
+
+
+liblzma from XZ Utils 5.8.1 (built into {launcher})
+=
+https://tukaani.org/xz/. Lasse Collin and the XZ Utils contributors. liblzma
+is under the BSD Zero Clause License, 0BSD (licenses/xz-5.8.1/COPYING.0BSD;
+licenses/xz-5.8.1/COPYING says which license covers which part of XZ
+Utils: only liblzma is used). libarchive's LZMA and LZMA2 (7z, xz).
+
+
+[windows]
+Microsoft Visual C++ runtime (msvcp140.dll, vcruntime140*.dll)
+---------------------------------------------------------------
+Redistributable files of Microsoft Visual Studio, included as its license
+allows for programs built with it. Copyright (C) Microsoft Corporation.
+
+
+[]
+RmlUi 6.3 (built into {launcher})
+=
+The launcher's screens, https://github.com/mikke89/RmlUi. MIT license
+(licenses/rmlui/LICENSE.txt; the containers it carries, robin_hood
+and itlib, also MIT: LICENSE-containers.txt beside it). Its text is drawn
+with FreeType 2.14.3 (above).
+Copyright (c) 2008-2014 CodePoint Ltd, Shift Technology Ltd, and contributors
+Copyright (c) 2019-2026 The RmlUi Team, and contributors
+
+
+[linux]
+The AppImage's start program
+=
+The AppImage runtime, with libfuse (LGPL 2.1) in it: licenses/appimage-runtime/NOTICE.txt.
+
+
+[]
+[games]
+
+
+Chromium and the Chromium Embedded Framework
+--------------------------------------------
+The launcher's screens are web pages, drawn by Chromium, https://www.chromium.org/, in the build of the Chromium
+Embedded Framework, https://bitbucket.org/chromiumembedded/cef. Copyright The Chromium Authors, and Marshall A.
+Greenblatt and others. BSD licenses (licenses/chromium/LICENSE.txt). The software in it, FFmpeg (LGPL 2.1) among it,
+and all of its licenses: licenses/chromium/CREDITS.html. Its files are in the folder chromium-<version> (on the Mac in
+the app's Frameworks).

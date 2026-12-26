@@ -3,7 +3,7 @@
 Every setting has to be there; one that is missing, empty, unknown or no good stops the build by its name.
 
     settings.py check                 the repo's, as far as they can be told before a build
-    settings.py sh <build folder>     the names for the package scripts, from the family.json that was built in
+    settings.py sh [<build folder>]   the names for the package scripts, from the family.json that was built in; with no build, before one
     settings.py cmd <build folder> <to.cmd>
     settings.py get <setting>         one of packaging.json's
 Run in the family's repo.
@@ -152,9 +152,9 @@ def built(folder, repo='.'):
     return Settings(repo, text(at, said, 'family')).for_package(), text(at, said, 'version')
 
 
-def names(s, version):
-    f = s.f
-    return {'P_NAME': f['name'], 'P_PROGRAM': f['program'], 'P_STEM': s.stem + version, 'P_VERSION': version, 'P_FILES': s.p['files_named'], 'P_SHOWN': f['window_title'],
+def names(s, version='', build=None):
+    f, said = s.f, read(pathlib.Path(build) / BUILT) if build else {}
+    return {**{f'P_{k.upper()}': text(BUILT, said, k) for k in ('target', 'window') if build}, 'P_PAGES': f.get('pages', ''), 'P_NAME': f['name'], 'P_PROGRAM': f['program'], 'P_STEM': s.stem + version, 'P_VERSION': version, 'P_FILES': s.p['files_named'], 'P_SHOWN': f['window_title'],
             'P_MAC_APP': s.p['mac_app'], 'P_BUNDLE_ID': s.p['mac_bundle_id'], 'P_ENV': f['env_prefix'], 'P_FAMILY': str(s.family_at)}
 
 
@@ -163,15 +163,16 @@ def main():
     try:
         if a == ['check']:
             Settings()
-        elif len(a) == 2 and a[0] == 'sh':
-            for k, v in names(*built(a[1])).items():
+        elif len(a) in (1, 2) and a[0] == 'sh':
+            for k, v in (names(*built(a[1]), a[1]) if len(a) == 2 else names(Settings())).items():
                 print(f'{k}={shlex.quote(v)}')
         elif len(a) == 3 and a[0] == 'cmd':
-            said = names(*built(a[1]))
-            for k in ('P_NAME', 'P_PROGRAM', 'P_STEM', 'P_VERSION'):
+            said = names(*built(a[1]), a[1])
+            said['P_WINDOW'] = said['P_WINDOW'].replace('/', '\\')
+            for k in ('P_NAME', 'P_PROGRAM', 'P_STEM', 'P_VERSION', 'P_TARGET', 'P_WINDOW'):
                 if re.search(r'[&^!]', said[k]):
                     raise Refused(f'{said["P_FAMILY"]}: {said[k]}: Windows\' scripts can\'t take & ^ !')
-            pathlib.Path(a[2]).write_text(''.join(f'set "{k}={v}"\n' for k, v in said.items() if k in ('P_NAME', 'P_PROGRAM', 'P_STEM', 'P_VERSION')), encoding='utf-8')
+            pathlib.Path(a[2]).write_text(''.join(f'set "{k}={v}"\n' for k, v in said.items() if k in ('P_NAME', 'P_PROGRAM', 'P_STEM', 'P_VERSION', 'P_TARGET', 'P_WINDOW')), encoding='utf-8')
         elif len(a) == 2 and a[0] == 'get':
             v = Settings().p.get(a[1])
             if v is None:
