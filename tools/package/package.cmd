@@ -40,6 +40,7 @@ set B=build-win-pkg
 if exist %B% rmdir /s /q %B%
 cmake -S . -B %B% -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl ^
   -DLAUNCHER_PACKAGE=ON "-DSDL3_DIR=%SDL3_DIR%" "-DSDL3_ttf_DIR=%SDL3_ttf_DIR%" ^
+  "-DREKIT_LIBARCHIVE_INCLUDE=%CD:\=/%/deps/archive/include" "-DREKIT_LIBARCHIVE_LIB=%CD:\=/%/deps/archive/lib/archive.lib" ^
   -DREKIT_WINDOW=ON -DREKIT_WINDOW_TEST=OFF "-DCEF_ROOT=%CEF:\=/%" || exit /b 1
 python -I "%PACK%\settings.py" cmd %B% %B%\names.cmd || exit /b 1
 call %B%\names.cmd || exit /b 1

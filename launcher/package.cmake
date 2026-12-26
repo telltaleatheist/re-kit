@@ -40,6 +40,9 @@ endfunction()
 # Called by rekit_add_launcher. What was built, for the package scripts (tools/package/settings.py); on Windows the
 # program's version resource, icon and UTF-8 code page, no console, and the DLLs it loads beside it.
 function(rekit_launcher_packaging target family version number)
+  if(NOT REKIT_LIBARCHIVE_INCLUDE OR NOT REKIT_LIBARCHIVE_LIB)  # such a launcher installs no game and no update
+    message(FATAL_ERROR "A launcher for players needs libarchive (docs/make-a-launcher.md, 13)")
+  endif()
   set(said "{}")
   string(JSON said SET "${said}" version "\"${version}\"")
   string(JSON said SET "${said}" target "\"${target}\"")
