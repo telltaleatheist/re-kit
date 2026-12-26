@@ -71,7 +71,7 @@ foreach ($k in $Keys) { if (Test-Path $k) { throw "a stand-in registration is le
 $Twin = Join-Path $Work 'twin'
 $RealLocal = $env:LOCALAPPDATA
 $also = @("$RealLocal\Programs\BattleTech", "$RealLocal\BattleTech", "$env:ProgramFiles\BattleTech", "${env:ProgramFiles(x86)}\BattleTech")
-$before = Watch-Lines @('B7E5F') $also
+$before = Watch-Lines @('B7E5F') $also @('BattleTech')
 [IO.File]::WriteAllLines("$Work\real-before.txt", $before)
 New-Item -ItemType Directory -Force "$Work\temp", "$Work\local", "$Work\logs" | Out-Null
 $envs = @{ TEMP = "$Work\temp"; TMP = "$Work\temp"; SDL_VIDEO_DRIVER = 'dummy'; SDL_AUDIO_DRIVER = 'dummy'; RE_KIT_TEST = '1'
@@ -273,7 +273,7 @@ try {
   foreach ($k in $saved.Keys) { if ($null -eq $saved[$k]) { Remove-Item "env:$k" -ErrorAction SilentlyContinue } else { Set-Item "env:$k" $saved[$k] } }
   foreach ($k in $Keys) { if (Test-Path $k) { $fails += "$k left"; Log "    FAIL  a stand-in registration was left, removed now: $k"; Remove-Item $k -Recurse -Force } }
   foreach ($d in $Pf, "$Work\copy", $Twin, "$Work\setups", "$Work\iss", "$Work\temp", "$Work\local") { if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force } }
-  $after = Watch-Lines @('B7E5F') $also
+  $after = Watch-Lines @('B7E5F') $also @('BattleTech')
   [IO.File]::WriteAllLines("$Work\real-after.txt", $after)
   $d = @(Watch-Diff $before $after)
   Check "no real place changed ($($before.Count) before, $($after.Count) after)" (-not $d.Count) ($d -join '; ')

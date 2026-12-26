@@ -60,7 +60,7 @@ foreach ($k in $envs.Keys) { Set-Item "env:$k" $envs[$k] }
 # --- The real places --------------------------------------------------------------------------------------------
 # Other checks' stand-ins (all B7E5F...) may come and go beside this run; this one's own are checked by Leftovers.
 $also = @("$RealLocal\Programs\BattleTech", "$RealLocal\BattleTech", "$env:ProgramFiles\BattleTech", "${env:ProgramFiles(x86)}\BattleTech")
-$real = Watch-Lines @('B7E5F') $also
+$real = Watch-Lines @('B7E5F') $also @('BattleTech')
 Log "real places: $($real.Count) lines"
 $results = @()
 function Row([string]$case, [string]$name, [bool]$ok, [string]$more = '') {
@@ -68,7 +68,7 @@ function Row([string]$case, [string]$name, [bool]$ok, [string]$more = '') {
   if (-not $ok) { Log "    FAIL  $name$(if ($more) { ": $more" })" }
 }
 function Check-Real([string]$case) {
-  $d = @(Watch-Diff $script:real (Watch-Lines @('B7E5F') $also))
+  $d = @(Watch-Diff $script:real (Watch-Lines @('B7E5F') $also @('BattleTech')))
   Row $case 'no real place changed' (-not $d.Count) ($d -join '; ')
 }
 

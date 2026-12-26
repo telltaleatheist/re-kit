@@ -9,11 +9,13 @@
 # -ByMode (the launcher's Setup, which runs in both modes and handles the other mode's shortcuts): this user's and all
 # users' Start menu and desktop each get their own folder (<Dir>\user, <Dir>\common), {autoprograms} and {autodesktop}
 # follow the install mode at run time (a [Code] function, TwinAuto), and {commonappdata} (its swap folder) goes to
-# <Dir>\commonappdata.
+# <Dir>\commonappdata. {localappdata} goes to <Dir>\localappdata only as {localappdata}\<name>, a folder of the launcher's
+# own (Chromium's cache, which its uninstaller removes): the bare folder is refused, and so is a family's (-Families, and
+# the .iss's own FamilyName), where the downloaded games are.
 #
 # Watch-Lines: every real place a twin could write, as lines (path, size, time, sum): the Start menu's Programs (this
-# user's and all users'), both desktops, the taskbar pins, %APPDATA%\BattleTech (the family record, the games' user
-# folders) and %ProgramData%\BattleTech, and every Uninstall key's name and values (HKLM, its 32-bit view, HKCU) but the
+# user's and all users'), both desktops, the taskbar pins, each of -Families' folders in %APPDATA% (the family record, the
+# games' user folders) and in %ProgramData%, and every Uninstall key's name and values (HKLM, its 32-bit view, HKCU) but the
 # twin's own stand-ins. Watch-Diff gives what changed; a case script fails the run on any line, before it puts anything back.
 # -Also adds folders to watch as if they were real ones (a break: a twin's own folder, never a real write).
 
@@ -22,10 +24,35 @@ $TwinRefused = @('{userprograms}', '{commonprograms}', '{userdesktop}', '{common
                  '{autoappdata}', '{localappdata}', '{userdocs}', '{commondocs}', '{autodocs}', '{usersavedgames}', '{sendto}',
                  '{userfavorites}', '{commonfavorites}', '{autofavorites}', '{usertemplates}', '{commontemplates}', '{autotemplates}')
 
-function Twin-Iss([string]$text, [string]$dir, [switch]$ByMode) {
+# Whether $path is $of or in it.
+function Is-Under([string]$path, [string]$of) {
+  $p = [IO.Path]::GetFullPath($path).TrimEnd('\') + '\'
+  return $p.StartsWith([IO.Path]::GetFullPath($of).TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)
+}
+
+function Check-LocalAppData([string]$text, [string]$dir, [string[]]$families) {
+  $def = { param($name) [regex]::Match($text, "(?m)^#define $name `"([^`"]*)`"").Groups[1].Value }
+  $families = @(@($families) + @(& $def 'FamilyName') | Where-Object { $_ })
+  if (-not $families.Count) { throw 'Twin-Iss: {localappdata} in the .iss, and no family is known: give -Families' }
+  foreach ($m in [regex]::Matches($text, "(?i)\{localappdata\}([^'`"\r\n;]*)")) {
+    $rest = $m.Groups[1].Value
+    foreach ($d in [regex]::Matches($rest, '\{#(?:Pas\()?(\w+)\)?\}')) { if ($v = & $def $d.Groups[1].Value) { $rest = $rest.Replace($d.Value, $v) } }
+    if ($rest -notmatch '^\\(\w[\w .-]*)(\\|$)' -or $rest.Contains('..')) { throw "Twin-Iss: {localappdata}$rest is no folder of the launcher's own" }
+    $name = $Matches[1].TrimEnd(' .')
+    if ($families -contains $name) { throw "Twin-Iss: {localappdata}\$name is a family's folder, with its games" }
+    if (-not (Is-Under (Join-Path $dir "localappdata$rest") (Join-Path $dir 'localappdata'))) { throw "Twin-Iss: {localappdata}$rest leaves the twin's folder" }
+  }
+}
+
+function Twin-Iss([string]$text, [string]$dir, [switch]$ByMode, [string[]]$Families = @()) {
   if ($dir.Contains("'") -or $dir.Contains('{') -or $dir.Contains('"')) { throw "Twin-Iss: $dir has a quote or a brace" }
+  if (-not [IO.Path]::IsPathRooted($dir)) { throw "Twin-Iss: $dir is not a whole path" }
+  $local = [Environment]::GetFolderPath('LocalApplicationData')
+  foreach ($r in $local, [Environment]::GetFolderPath('ApplicationData'), [Environment]::GetFolderPath('CommonApplicationData'), $env:ProgramFiles, ${env:ProgramFiles(x86)}) {
+    if ($r -and (Is-Under $dir $r) -and -not (($r -eq $local) -and (Is-Under $dir "$local\Temp"))) { throw "Twin-Iss: $dir is in a real folder, $r" }
+  }
   if ($ByMode) {
-    $map = [ordered]@{ '{userappdata}' = 'appdata'; '{commonappdata}' = 'commonappdata'
+    $map = [ordered]@{ '{userappdata}' = 'appdata'; '{commonappdata}' = 'commonappdata'; '{localappdata}' = 'localappdata'
                        '{userprograms}' = 'user\programs'; '{commonprograms}' = 'common\programs'
                        '{userdesktop}' = 'user\desktop'; '{commondesktop}' = 'common\desktop' }
     $auto = @{ '{autoprograms}' = '{code:TwinAuto|programs}'; '{autodesktop}' = '{code:TwinAuto|desktop}' }
@@ -36,6 +63,7 @@ function Twin-Iss([string]$text, [string]$dir, [switch]$ByMode) {
   $moved = @($map.Keys) + @($auto.Keys)
   $low = $text.ToLowerInvariant()
   foreach ($c in $TwinRefused) { if ($moved -notcontains $c -and $low.Contains($c)) { throw "Twin-Iss: the .iss uses $c, which a twin does not move: add it to twin_safe.ps1" } }
+  if ($ByMode -and $low.Contains('{localappdata}')) { Check-LocalAppData $text $dir $Families }
   if (-not $low.Contains('{autoprograms}')) { throw 'Twin-Iss: no {autoprograms} in the .iss: not an installer.iss of ours?' }
   foreach ($c in $map.Keys) {
     $to = Join-Path $dir $map[$c]
@@ -64,12 +92,13 @@ function Watch-Files([string]$dir) {
   })
 }
 
-function Watch-Lines([string[]]$standIns = @(), [string[]]$Also = @()) {
+function Watch-Lines([string[]]$standIns = @(), [string[]]$Also = @(), [string[]]$Families = @()) {
+  if (-not @($Families | Where-Object { $_ }).Count) { throw 'Watch-Lines: -Families: whose folders are watched' }
   $lines = @()
   foreach ($d in @([Environment]::GetFolderPath('Programs'), [Environment]::GetFolderPath('CommonPrograms'),
                    [Environment]::GetFolderPath('DesktopDirectory'), [Environment]::GetFolderPath('CommonDesktopDirectory'),
-                   (Join-Path $env:APPDATA 'Microsoft\Internet Explorer\Quick Launch\User Pinned'),
-                   (Join-Path $env:APPDATA 'BattleTech'), (Join-Path $env:ProgramData 'BattleTech')) + @($Also | Where-Object { $_ })) {
+                   (Join-Path $env:APPDATA 'Microsoft\Internet Explorer\Quick Launch\User Pinned')) +
+                 @($Families | ForEach-Object { Join-Path $env:APPDATA $_; Join-Path $env:ProgramData $_ }) + @($Also | Where-Object { $_ })) {
     $lines += Watch-Files $d
   }
   $stand = @($standIns | Where-Object { $_ } | ForEach-Object { $_.Trim('{}').ToUpperInvariant() })

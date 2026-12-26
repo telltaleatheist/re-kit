@@ -1,0 +1,1 @@
+This copy keeps its settings, and the games it installs, in this folder. Delete this file to use your user folder instead.

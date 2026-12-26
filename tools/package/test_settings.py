@@ -65,9 +65,12 @@ class All(unittest.TestCase):
         (self.at / 'build/family.json').write_text(json.dumps(family))
         run = lambda *a: subprocess.run([sys.executable, '-I', settings.__file__, *a], cwd=self.at, capture_output=True, text=True)
         self.assertIn('launcher-package.json: not there', run('sh', 'build').stderr)
-        (self.at / 'build' / settings.BUILT).write_text(json.dumps({'version': 'v1.2.3', 'family': str(self.at / 'build/family.json')}))
+        (self.at / 'build' / settings.BUILT).write_text(json.dumps({'version': 'v1.2.3', 'target': 'it', 'window': 'C:/b/files', 'family': str(self.at / 'build/family.json')}))
         got = subprocess.run(['bash', '-c', run('sh', 'build').stdout + '\nprintf "%s|%s|%s" "$P_SHOWN" "$P_STEM" "$P_PROGRAM"'], capture_output=True, text=True).stdout
         self.assertEqual(got, "Pirate's Launcher|Example-Launcher-v1.2.3|example-launcher")
+        self.assertEqual(run('cmd', 'build', 'names.cmd').returncode, 0)
+        self.assertEqual((self.at / 'names.cmd').read_text(), 'set "P_TARGET=it"\nset "P_WINDOW=C:\\b\\files"\nset "P_NAME=Example Games"\nset "P_PROGRAM=example-launcher"\n'
+                         'set "P_STEM=Example-Launcher-v1.2.3"\nset "P_VERSION=v1.2.3"\n')
         self.assertEqual(run('get', 'mac_app').stdout, 'Example Launcher\n')
 
 
