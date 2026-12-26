@@ -1,0 +1,24 @@
+{
+  "theme": 1,
+  "_read_me": "The look of a game's setup screen, where a game built on the base draws one. Colors are #rrggbb or #rrggbbaa. \"font\", \"font_body\" (.ttf), \"click\" and \"hover\" (.wav) name files beside this one; without them it takes the system's font and makes no sound. A file's license goes in packaging/THIRD-PARTY.txt and packaging.json's \"licenses\".",
+  "colours": {
+    "bg": "#20262f",
+    "band": "#262d38",
+    "rule": "#465364",
+    "panel": "#2d3744",
+    "text": "#dfe5ec",
+    "dim": "#9fb0c3",
+    "accent": "#6fb1e0",
+    "plate": "#36424f",
+    "plate_off": "#2a323d",
+    "plate_edge": "#566678",
+    "plate_text": "#dfe5ec",
+    "on_accent": "#16202b",
+    "good": "#dfe5ec",
+    "bad": "#ff9a7a",
+    "ready": "#8fd0a0",
+    "scrim": "#10141ab8",
+    "nav_on": "#3a4656",
+    "well": "#1a2028"
+  }
+}

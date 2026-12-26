@@ -22,6 +22,7 @@
 #include <unistd.h>
 #endif
 
+#include "../src/sdl/kit_assets.h"
 #include "check.h"
 #include "file_url.h"
 #include "rekit/family_root.h"
@@ -722,7 +723,7 @@ TEST(setup_screen_default_look) {
   env.set("REKIT_SETUP_SHOT", shot);
   env.set("REKIT_SETUP_PREVIEW", "files");
   go(run, downloads(run), Theme{}, options(run, tmp("u-default")));
-  EXPECT(run.has("font the kit's Saira Condensed Bold") && run.has("font the kit's Saira Condensed Medium"));
+  if (rekit::sdl::detail::kit_font_bold().size) EXPECT(run.has("font the kit's Saira Condensed Bold") && run.has("font the kit's Saira Condensed Medium"));
   EXPECT(run.has("screen files: USE THIS, PICK A FILE, PICK A FOLDER, SEARCH AGAIN, DOWNLOAD, QUIT"));
   const Shot s(shot, 960, 540);
   EXPECT(s.s != nullptr);
@@ -739,6 +740,29 @@ TEST(setup_screen_default_look) {
   go(run2, downloads(run2), t, options(run2, tmp("u-default2")));
   const Shot s2(shot, 960, 540);
   EXPECT(s2.s && s2.at(783, 199) == 0xF2A51F);
+}
+
+// A family whose theme file names no font and no sound (starter/theme.json): the system's font, readable, in its colors.
+//   cmake -S . -B <build> -DREKIT_FAMILY_THEME=<kit>/starter/theme.json && REKIT_TEST=setup_screen_with_no_font_of_its_own <build>/rekit_tests
+TEST(setup_screen_with_no_font_of_its_own) {
+  if (rekit::sdl::detail::kit_font_bold().size) return;  // BattleTech's look: it has one
+  Run run;
+  Env env;
+  const char* keep = SDL_getenv("REKIT_SETUP_TEST_SHOTS");
+  const std::string shot = keep && *keep ? std::string(keep) + "/no-font.bmp" : tmp("no-font.bmp");
+  fs::create_directories(fs::path(shot).parent_path());
+  env.set("REKIT_SETUP_SHOT", shot), env.set("REKIT_SETUP_PREVIEW", "files");
+  go(run, downloads(run), Theme{}, options(run, tmp("u-no-font")));
+  EXPECT(run.starts("font the system's /") || run.starts("font the system's C:"));
+  EXPECT(!run.has("could not be read"));
+  const Shot s(shot, 960, 540);
+  EXPECT(s.s != nullptr);
+  if (!s.s) return;
+  EXPECT(s.at(950, 300) == 0x20262F && s.at(1, 100) == 0x6FB1E0);  // the window; GAME FILES' bar
+  int ink = 0;  // the first panel's words
+  for (int y = 85; y < 190; ++y)
+    for (int x = 210; x < 700; ++x) ink += s.at(x, y) == 0xDFE5EC;
+  EXPECT(ink > 100);
 }
 
 namespace {

@@ -134,29 +134,39 @@ else()
   message(STATUS "rekit: no libarchive (folders, drives, .iso and .cue only)")
 endif()
 
+option(REKIT_LAUNCHER "build the launcher module (a family's launcher)" OFF)  # below
 # The SDL layer (pickers, helper programs, the setup screen): rekit_sdl, when SDL3 is there.
 if(NOT TARGET SDL3::SDL3)
   find_package(SDL3 CONFIG QUIET)
 endif()
 if(TARGET SDL3::SDL3)
   # The setup screen draws its text with stb_truetype and reads PNG art with stb_image (third_party/stb). Its look is
-  # the family's theme file (BT-85): its colours, fonts and sounds built in, only that family's.
+  # the family's theme file (BT-85): its colours, fonts and sounds built in, only that family's. A launcher names its own:
+  # the default is BattleTech's, for that family's games. A font or a sound it leaves out: the system's font, no sound.
+  if(REKIT_LAUNCHER AND NOT PROJECT_IS_TOP_LEVEL AND NOT DEFINED REKIT_FAMILY_THEME)
+    message(FATAL_ERROR "Set REKIT_FAMILY_THEME to your launcher's own theme file before add_subdirectory (docs/make-a-launcher.md)")
+  endif()
   set(REKIT_FAMILY_THEME "${CMAKE_CURRENT_SOURCE_DIR}/assets/battletech-theme.json" CACHE FILEPATH "the family's theme file (DESIGN.md, The rule)")
   include(cmake/embed_assets.cmake)
   file(READ "${REKIT_FAMILY_THEME}" theme_json)
   get_filename_component(theme_dir "${REKIT_FAMILY_THEME}" DIRECTORY)
   foreach(k font font_body click hover)
-    string(JSON theme_${k} GET "${theme_json}" ${k})
+    string(JSON theme_${k} ERROR_VARIABLE none GET "${theme_json}" ${k})
+    if(none)
+      set(theme_${k} "-")
+    else()
+      string(PREPEND theme_${k} "${theme_dir}/")
+    endif()
   endforeach()
   set(REKIT_ASSETS_CPP "${CMAKE_CURRENT_BINARY_DIR}/rekit_assets.cpp")
   rekit_embed_assets("${REKIT_ASSETS_CPP}"
     kit_theme_json "${REKIT_FAMILY_THEME}"
-    kit_font_bold "${theme_dir}/${theme_font}"
-    kit_font_body "${theme_dir}/${theme_font_body}"
-    kit_click_wav "${theme_dir}/${theme_click}"
-    kit_hover_wav "${theme_dir}/${theme_hover}")
+    kit_font_bold "${theme_font}"
+    kit_font_body "${theme_font_body}"
+    kit_click_wav "${theme_click}"
+    kit_hover_wav "${theme_hover}")
   set(theme_notices "")
-  string(JSON n_notices LENGTH "${theme_json}" notices)
+  string(JSON n_notices ERROR_VARIABLE none LENGTH "${theme_json}" notices)
   if(n_notices GREATER 0)
     math(EXPR last_notice "${n_notices} - 1")
     foreach(i RANGE 0 ${last_notice})
@@ -236,7 +246,6 @@ endif()
 # A family's launcher (launcher/CMakeLists.txt, docs/plan-family-launcher.md): rekit_launcher and rekit_add_launcher,
 # for a family's repo that builds its launcher. Games never build it. Its parts that know no screen, and their tests,
 # need nothing but the kit (launcher/src/core).
-option(REKIT_LAUNCHER "build the launcher module (a family's launcher)" OFF)
 if(REKIT_LAUNCHER OR PROJECT_IS_TOP_LEVEL)
   add_subdirectory(launcher/src/core)
   add_subdirectory(launcher/src/pages)

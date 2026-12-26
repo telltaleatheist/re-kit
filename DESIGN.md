@@ -41,7 +41,9 @@ its colours (`#rrggbb` or `#rrggbbaa`), its two fonts, its click and hover
 sounds and the notices its files need. CMake builds the file named by
 `REKIT_FAMILY_THEME` into `rekit_sdl` with the files beside it, so a family's
 games carry its assets and no other family's, and changing the look is an
-edit to that file. A family whose `rekit::Family::theme` holds a theme file's
+edit to that file. Fonts, sounds and notices may be left out: then it is the
+system's font and no sound (`starter/theme.json`). A launcher's own repo has to
+name its file before it adds the kit. A family whose `rekit::Family::theme` holds a theme file's
 text draws with that instead (its files read as paths). BattleTech's is
 `assets/battletech-theme.json`, the launcher's look (2026-11-27,
 `rekit/sdl/theme.h`): dark slate panels with #3c4552 edges, the amber accent

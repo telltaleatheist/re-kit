@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <set>
 #include <tuple>
 
 // stb's own code, static in this file (a game's imgui keeps its copy static too), its warnings not ours.
@@ -322,6 +323,19 @@ std::string system_font() {
   std::error_code ec;
   for (const std::string& p : c)
     if (std::filesystem::is_regular_file(p, ec)) return p;
+#if !defined(_WIN32) && !defined(__APPLE__)
+  // None of the usual ones: the first by name with Latin letters, or the screen would have no words.
+  std::set<std::string> all;
+  for (const char* at : {"/usr/share/fonts", "/usr/local/share/fonts"})
+    for (std::filesystem::recursive_directory_iterator f(at, std::filesystem::directory_options::skip_permission_denied, ec), end; !ec && f != end; f.increment(ec))
+      if (f->path().extension() == ".ttf") all.insert(f->path().string());
+  for (const std::string& p : all) {
+    const std::vector<unsigned char> bytes = read_file(p);
+    stbtt_fontinfo font{};
+    const int offset = bytes.empty() ? -1 : stbtt_GetFontOffsetForIndex(bytes.data(), 0);
+    if (offset >= 0 && stbtt_InitFont(&font, bytes.data(), offset) && stbtt_FindGlyphIndex(&font, 'a')) return p;
+  }
+#endif
   return "";
 }
 

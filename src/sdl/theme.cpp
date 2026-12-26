@@ -6,6 +6,7 @@
 
 #include "../json.h"
 #include "kit_assets.h"
+#include "setup_text.h"
 #include "rekit/family.h"
 
 namespace rekit::sdl {
@@ -29,8 +30,8 @@ std::vector<unsigned char> file_or(const std::string& path, detail::Asset kit) {
 }  // namespace
 
 std::vector<unsigned char> theme_font(const Theme& t, bool body) {
-  if (!body) return file_or(t.font, detail::kit_font_bold());
-  return file_or(t.font_body.empty() ? t.font : t.font_body, detail::kit_font_body());
+  std::vector<unsigned char> bytes = body ? file_or(t.font_body.empty() ? t.font : t.font_body, detail::kit_font_body()) : file_or(t.font, detail::kit_font_bold());
+  return bytes.empty() ? file_or(detail::system_font(), {}) : bytes;
 }
 
 std::vector<unsigned char> theme_sound(const Theme& t, bool hover) {

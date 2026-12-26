@@ -15,7 +15,7 @@ const madeUp = (() => {
   const does = more => ({...game("", "").can, install: false, play: true, uninstall: true, open_folder: true, ...more});
   return {
     launcher: {name: "Example Launcher", title: "EXAMPLE GAMES", version: "0.1.0", platform: "windows", online: true, checking: false,
-               update: null, pages: null, data_folders: [{game: null, folder: "C:/Users/Player/AppData/Roaming/Example Games", movable: true, elsewhere: false}],
+               update: null, pages: null, data_folders: [{game: null, folder: "D:/Example Games/Data", movable: true, elsewhere: false}],
                front: true, quiet: false},
     input: {using: "keys", hints: {press: "Enter", back: "Esc", more: "F1", extra: "F2", tab_left: "Ctrl+PgUp", tab_right: "Ctrl+PgDn"}},
     picking: false, picking_what: null, asking: false,

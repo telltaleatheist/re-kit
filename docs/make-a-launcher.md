@@ -13,7 +13,7 @@ see those. You need no knowledge of C++, but you should be at home in a terminal
 | **6 to 8** | Its look, a page of your own, a page left out |
 | **9 to 11** | Your games, your key, your list on the web |
 | **12** | What must never change once a player has it |
-| **13** | What isn't here yet: packages for players |
+| **13** | Packages for players, and the next version |
 | **14** | When something goes wrong |
 
 ## 1. Get the tools
@@ -79,7 +79,9 @@ You have now:
 | `catalog/games.json` | The list of games built into it (step 9) |
 | `assets/launcher/` | `icon.png` and the games' pictures |
 | `assets/launcher/pages/` | The screens (steps 6 to 8) |
-| `src/` | Two empty lists, and a line for Windows. Leave it as it is |
+| `src/` | Two empty lists. Leave it as it is |
+| `packaging/` | What only a package for players needs (step 13) |
+| `theme.json` | The look of a game's setup screen. The launcher has its pages instead: leave it |
 | `CMakeLists.txt` | How it is built. Change the name in `project(...)` if you like |
 | `extern/re-kit/` | This kit. Never change anything in it: you would lose it with the next version |
 | `cef/`, `build/` | Chromium, and what the build makes. Neither goes into git |
@@ -304,9 +306,9 @@ Sign it, each time you changed it. This writes `games.json.sig` beside it:
 
     openssl pkeyutl -sign -rawin -inkey ~/meadow-signing-key.pem -in catalog/games.json | od -An -v -tx1 | tr -d ' \n' > catalog/games.json.sig
 
-Put both files on your website, in the same folder, and the address into `family.json`, in `sources`. It has to begin with `https://`:
+Put both files on your website, in the same folder, as `catalog.json` and `catalog.json.sig`, and the address into `family.json`, in `sources`. It has to begin with `https://`:
 
-    "catalog": ["https://meadow.example/launcher/games.json"]
+    "catalog": ["https://meadow.example/launcher/catalog.json"]
 
 A new game's picture goes into a folder `art` beside the list, and its checksum into the list: `"cover_sha256": "..."` beside `"cover"`,
 the same for `banner` and `badge`. Without the checksum it isn't fetched.
@@ -336,21 +338,151 @@ place it finds nothing, or a stranger's:
 | `root_record`, `settings_file` | It no longer knows where the games are, or what the player chose |
 | `program` | An update puts a second program beside the old one; the Dock's, the taskbar's and the Start menu's icons go nowhere |
 | `setup_app_id` | Windows installs a second launcher beside the first, and the first is never updated again |
+| `mac_app` (step 13) | An update puts a second app beside the old one |
+| `mac_bundle_id` (step 13) | macOS takes it for another app and asks for every permission again |
 | `env_prefix`, `log_word` | Nothing for players. Every script, note and bug report that names them is wrong |
 | `self_repos`, `self_stems` | The old launcher doesn't find the new one. **Add** a new name in front, and never take one out |
 | Your key | The launchers that are out take nothing from you (step 10) |
 | A game's `key` | It is another game: the old one stays on the disk and is never updated |
 
-What may change any time: `title`, `window_title`, `launcher`, `product`, `box_title`, the pages, the pictures, and every word in the list.
+`product` is only words, whatever its name says. What may change any time: `title`, `window_title`, `launcher`, `product`, `box_title`, the pages, the pictures, and every word in the list.
 
-## 13. What isn't here yet
+## 13. Give it to players
 
-What you have runs on your own computer. To give it to players it has to become a package: a Setup for Windows, a disk image for the
-Mac, an AppImage for Linux, each with its own Chromium files, signed so that the systems trust it, and with the notices of all the libraries in it.
-Then come its own updates and new pages without a new launcher. The kit's scripts for these are being made ready for everybody.
-Until then, please don't send your `build` folder to anyone: it holds paths of your computer and doesn't start on another.
+What you have in `build` runs on your own computer only: it holds paths of yours and doesn't start on another. For players it becomes a
+package: a Setup and two zips for Windows, two disk images for the Mac (Apple's own processors, and Intel's), an AppImage for Linux.
+Each is made on its own system, by one command, from a version you have tagged. A package that isn't right isn't made: the command stops
+and says what is missing.
 
-When a newer kit is out:
+### Its last names
+
+`packaging/packaging.json` has what only a package needs. As in `family.json`, every line has to be there with something in it; only
+the last three may stay empty.
+
+| Line | What it is | In the example |
+|---|---|---|
+| `family` | Where `family.json` is. Leave it | |
+| `list`, `built_in_list` | The list you sign, and the one built in: one file in the starter. Leave them | |
+| `list_art` | Where the pictures are that the list names | `assets/launcher` |
+| `publisher`, `about`, `program_comment` | Your name and a few words, in what Windows shows about the Setup and the program | `Meadow Games` |
+| `copyright` | The same line on the Mac, in the app's Get Info | `Made by Meadow Games.` |
+| `comment` | What Windows shows when the mouse rests on its icon | `Kite and Harbor` |
+| `kept` | What an uninstall leaves alone, for the uninstaller's last words | `Your settings and saves` |
+| `mac_app` | The app's name on the Mac, without `.app` | `Meadow Launcher` |
+| `mac_bundle_id` | How macOS knows it: your website turned round, and the launcher's name. **Never keep the one with `com.example`** | `example.meadow.launcher` |
+| `menu_comment`, `menu_keywords` | A Linux menu shows the first and finds the launcher by the others | |
+| `files_named` | The name of its icon and menu files on Linux. Lowercase letters, digits and `-` | `meadow-launcher` |
+| `art` | What goes along from `assets/launcher`. A file or folder that no line names stays at home | `*.png`, `pages/` |
+| `licenses` | More licenses to put in: `{"my-font/OFL.txt": "assets/my-font/OFL.txt"}` | `{}` |
+| `public_hosts` | A package with your computer's user name in it is refused. It may be there as part of `github.com/<name>`; name other sites here whose addresses hold it | `[]` |
+| `never_in_package` | File names that must never be in it: a game's own program, for one | `[]` |
+
+Beside it are the files players read or see. Change their words to yours:
+
+- `README-windows.txt`, `README-mac.txt`, `README-linux.txt`. In the Mac's, lines after `[unsigned]` are only in a package that Apple hasn't
+  seen, lines after `[notarized]` only in one that it has.
+- `THIRD-PARTY.txt`: the notices of what you added yourself, a font for example. Those of everything in this kit come by themselves.
+- `icons/256.png`: the icon. More sizes, `16.png` to `1024.png`, look better; without them the kit makes them smaller from the largest.
+
+Steps of your own in the Windows Setup are possible, in `packaging/installer-extra.iss`. Few launchers need any;
+`tools/package/installer.py` says how.
+
+### Once, on each system
+
+Python's `cryptography` package, for the signatures: `python3 -m pip install cryptography`. Where that is refused, make a place for it:
+`python3 -m venv ~/meadow-python`, `. ~/meadow-python/bin/activate`, and the same again. Then the libraries that go into a package. They are
+built from their makers' own sources, for older systems than yours too; those of step 1 are only for you.
+
+**Windows.** In Visual Studio's installer add "C++ Clang tools for Windows", and get [Inno Setup](https://jrsoftware.org/isinfo.php). Unpack
+SDL3's `SDL3-devel-3...-VC.zip` from [its releases](https://github.com/libsdl-org/SDL/releases) into a folder `deps`, so that you have
+`deps\SDL3-3.4.20\cmake`. Then, in the window of step 1:
+
+    extern\re-kit\tools\deps\build_deps_ttf.cmd
+    extern\re-kit\tools\deps\build_deps_archive.cmd
+
+**macOS.** The libraries are built with the first package (`--deps` below). You need the Chromium of both kinds of Mac:
+
+    python3 extern/re-kit/tools/window/new_chromium.py get cef/arm64 mac-arm64
+    python3 extern/re-kit/tools/window/new_chromium.py get cef/intel mac-intel
+
+Step 2 put one of them into `cef` itself: remove that folder first, and give the build of step 5 `-DCEF_ROOT=$PWD/cef/arm64` (or `intel`).
+
+**Linux.** A program built on a new Linux doesn't start on an older one. So the kit makes an Ubuntu 22.04 in a folder and builds
+in there; it needs no root and changes nothing on your system ([linux-base.md](linux-base.md)):
+
+    extern/re-kit/tools/linux/build_base.sh ~/base make ~/base-packages
+    extern/re-kit/tools/linux/build_base.sh ~/base run extern/re-kit/tools/deps/build_deps.sh linux
+
+`build-deps` and `deps` don't go into git.
+
+### Make the packages
+
+Commit everything, then name the version and build it. The name is always `v` and three numbers, and each one is higher than the last:
+
+    git tag v1.0.0
+
+| | |
+|---|---|
+| Windows | `extern\re-kit\tools\package\combined.cmd v1.0.0 cef` |
+| macOS | `RE_ALLOW_UNSIGNED=1 extern/re-kit/tools/package/combined.sh mac v1.0.0 --deps --cef cef/arm64 cef/intel` |
+| Linux | `RE_LINUX_BASE=~/base extern/re-kit/tools/package/combined.sh linux v1.0.0 build-deps/linux/prefix ~/appimage-tools cef` |
+
+They take the tagged version, never what you changed since. The packages are then in `build-pkg/dist`, in a folder for each system:
+
+| | |
+|---|---|
+| `Meadow-Launcher-v1.0.0-windows-setup.exe` | The Setup. This is what most players take |
+| `...-windows.zip`, `...-windows-portable.zip` | The same to unpack; the portable one keeps its files and the games in its own folder |
+| `...-mac-arm64.dmg`, `...-mac-intel.dmg` | For the Mac |
+| `...-linux.AppImage` | For Linux |
+| `....update` | Small ones, for a launcher that has the same Chromium already. Nobody downloads them by hand |
+
+Try each on a computer that isn't the one it was built on, before you give it away.
+
+**What the systems say of it.** Windows warns of a Setup it doesn't know, and a Mac doesn't open an app that Apple hasn't seen until the player
+allows it in the settings; the read-me says how. For the Mac there is a cure, Apple's developer program, which costs a yearly fee: with
+`RE_SIGN_IDENTITY` and `RE_NOTARY_PROFILE` in place of `RE_ALLOW_UNSIGNED` the package is signed and shown to Apple. The first lines of
+`tools/macos/sign_notarize.sh` say what goes into the two, and [launcher-window.md](launcher-window.md) what `RE_SIGNED_CHROMIUM` spares your players.
+
+### Put them out
+
+Bring the files of all three systems into one folder, and sign their sums. The variable begins with your `env_prefix`:
+
+    MEADOW_SIGNING_KEY=~/meadow-signing-key.pem python3 -I extern/re-kit/tools/list/sums.py release
+
+It writes `SHA256SUMS` and `SHA256SUMS.sig`. Then `git push origin v1.0.0`, and make a release of that tag on the GitHub repo that comes first in
+`self_repos`, with every file in the folder. Not a draft and not a prerelease.
+
+### The next version
+
+A launcher learns of a newer one from your list. In the list, `homes` needs the address of a release's files, once, beside `releases`:
+
+    "downloads": "https://github.com/your_name/{repo}/releases/download/{tag}/{name}"
+
+Each package left a small file in `build-pkg`, `next-windows.json` for one, with the oldest system it runs on and its size. With all four
+of them in one place:
+
+    python3 -I extern/re-kit/tools/package/next_offer.py offer catalog/launcher-next.json next-windows.json next-linux.json next-mac-arm64.json next-mac-intel.json
+
+This writes `catalog/launcher-next.json`. **Its `"offer"` is `false` until you make it `true`:** nobody is offered anything before that. Set back to
+`false`, and with the list signed again, it is taken back. Do this for each version, once its release is out.
+
+### Let the kit write the list
+
+Step 11 signs the list as you wrote it. This command first writes in what is new: each game's newest release, your launcher's, and
+the pictures' checksums. It needs GitHub's own tool, [gh](https://cli.github.com), signed in with `gh auth login`:
+
+    MEADOW_SIGNING_KEY=~/meadow-signing-key.pem python3 -I extern/re-kit/tools/list/publish_catalog.py site
+
+It raises `revision` by itself. If a release lacks a file, its sums or a good signature, it says so and signs nothing. The folder `site` then has
+`catalog.json`, `catalog.json.sig` and `art`: put all of it on your website, where step 11 put the list. Commit `catalog/games.json` and its
+`.sig` too. Run it after every release, a game's or the launcher's. Then see what players see:
+
+    python3 -I extern/re-kit/tools/list/catalog_latest.py --live
+
+New pages can reach players without a new launcher: [plan-launcher-pages.md](plan-launcher-pages.md), 3, and `tools/pages/pages.py`.
+
+### A newer kit
 
     git -C extern/re-kit pull origin main
     git add extern/re-kit
@@ -370,3 +502,8 @@ for only grows, or the number in `page.json` changes and [plan-launcher-pages.md
 | It ends at once with `a check run never uses the player's own folders` | `MEADOW_PREF_ROOT` wasn't set, but another of its variables was |
 | A box says that the launcher's window can't be opened | A script has an error or a file is missing. The log has a line with the file and the place. The same error is in your browser's console (F12) |
 | A game says NOT AVAILABLE NOW | No connection, no release found, or none for this system. The log has a line for it |
+| `... is missing`, `is empty` or `was not filled in`, and a name in quotes | That line of `family.json` or `packaging/packaging.json` (step 13) |
+| `"setup_app_id" is still the starter's` | Step 4: make your own |
+| `sign.py needs the cryptography package` | Step 13, "Once, on each system" |
+| `RE_ALLOW_UNSIGNED` is asked for (macOS) | Step 13: the package isn't signed for Apple, and you have to say that you know it |
+| `local path or user name in the package`, and a file | A path like `C:/Users/...` or `/home/...` is in a file of yours, in a page for example. Take it out: every player would have it |

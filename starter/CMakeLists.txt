@@ -18,26 +18,29 @@ if(NOT EXISTS ${kit}/launcher/CMakeLists.txt)
 endif()
 
 set(CEF_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/cef CACHE PATH "Chromium, as new_chromium.py get unpacked it")
-set(LAUNCHER_VERSION "v0.1.0" CACHE STRING "this launcher's version")
+set(LAUNCHER_VERSION "" CACHE STRING "this launcher's version; empty: the newest vX.Y.Z tag in its git repo")
 option(LAUNCHER_PACKAGE "for players: the files beside the program, no path of this computer in it" OFF)
 
 find_package(SDL3 CONFIG REQUIRED)
 set(REKIT_LAUNCHER ON CACHE BOOL "" FORCE)
 set(REKIT_WINDOW ON CACHE BOOL "" FORCE)
+set(REKIT_FAMILY_THEME ${CMAKE_CURRENT_SOURCE_DIR}/theme.json CACHE FILEPATH "" FORCE)
 add_subdirectory(${kit} re-kit EXCLUDE_FROM_ALL)
 
 set(art ASSETS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/assets)
 if(LAUNCHER_PACKAGE)
   set(art PACKAGE)
+  set(package PACKAGE)
+endif()
+set(version ${LAUNCHER_VERSION})
+set(number 0)
+if(NOT version AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/.git)
+  rekit_launcher_version(version number ${package})
+elseif(NOT version)
+  set(version v0.1.0)
 endif()
 rekit_add_launcher(launcher FAMILY ${CMAKE_CURRENT_SOURCE_DIR}/family.json CATALOG ${CMAKE_CURRENT_SOURCE_DIR}/catalog/games.json
-                   VERSION ${LAUNCHER_VERSION} ${art} SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/family.cpp)
-if(WIN32)  # folders and names in any language
-  target_sources(launcher PRIVATE src/utf8.manifest)
-endif()
-if(MSVC)  # no console window beside it
-  target_link_options(launcher PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)
-endif()
+                   VERSION ${version} NUMBER ${number} ${art} SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/family.cpp)
 if(TARGET launcher_app)  # the Mac: Chromium runs only in an app
   add_custom_target(app ALL DEPENDS launcher_app)
 endif()

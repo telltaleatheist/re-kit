@@ -1,7 +1,7 @@
 # The kit's default look (assets/README.md) as bytes in a C++ file, so a game ships no files for it: run at configure
 # time, the file rewritten only when its text changes (no rebuild otherwise).
 #   rekit_embed_assets(<out.cpp> <symbol> <file> [<symbol> <file> ...])
-# Each <symbol> becomes `rekit::sdl::detail::Asset <symbol>()` (src/sdl/kit_assets.h).
+# Each <symbol> becomes `rekit::sdl::detail::Asset <symbol>()` (src/sdl/kit_assets.h); <file> "-": one of no bytes.
 function(rekit_embed_assets out)
   set(text "// Made by cmake/embed_assets.cmake from assets/: do not edit.\n#include \"kit_assets.h\"\n\nnamespace rekit::sdl::detail {\nnamespace {\n")
   set(funcs "")
@@ -12,6 +12,10 @@ function(rekit_embed_assets out)
     math(EXPR j "${i} + 1")
     list(GET args ${i} symbol)
     list(GET args ${j} file)
+    if(file STREQUAL "-")
+      string(APPEND funcs "Asset ${symbol}() { return {}; }\n")
+      continue()
+    endif()
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${file}")
     file(READ "${file}" hex HEX)
     file(SIZE "${file}" size)

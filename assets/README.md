@@ -4,7 +4,7 @@ The launcher's look, built into `rekit_sdl` (CMake makes `rekit_assets.cpp` from
 these files) so every game's setup has it with no files of its own to ship.
 `battletech-theme.json` names them and holds the colours (BT-85, DESIGN.md, The
 rule); another family's theme file (`REKIT_FAMILY_THEME`) brings its own files
-in their place.
+in their place, or none (`starter/theme.json`: the system's font, no sounds).
 
 | file | what | from |
 | --- | --- | --- |

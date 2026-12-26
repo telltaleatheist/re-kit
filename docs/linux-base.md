@@ -8,8 +8,8 @@ a few lines from the loader, from a file manager nothing at all. Nothing in our 
 (user namespaces; WSL has them):
 
     tools/linux/build_base.sh ~/base make ~/base-packages
-    tools/linux/build_base.sh ~/base run tools/deps/build_deps.sh linux
-    tools/linux/build_base.sh ~/base --show ~/appimage-tools run tools/linux/make-appimage.sh build-deps/linux/prefix ~/appimage-tools
+    tools/linux/build_base.sh ~/base run extern/re-kit/tools/deps/build_deps.sh linux
+    tools/linux/build_base.sh ~/base --show ~/appimage-tools --show ~/cef run extern/re-kit/tools/package/make-appimage.sh build-deps/linux/prefix ~/appimage-tools ~/cef
     tools/linux/build_base.sh ~/base check build-linux-pkg/AppDir
 
 - **The same base again later.** Ubuntu's base archive is pinned by its checksum, the packages by their day at

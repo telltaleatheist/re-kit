@@ -530,5 +530,5 @@ given to it: `REKIT_WINDOW_TEST_SCREEN=:97`, an Xvfb's. With one, `window_rests`
 too, and need it: in slice 3 a question's browser stayed behind after its answer, which no hidden run could show.
 The `window_starter_*` tests keep the starter's pages (`starter/`) in step: every button of its screens is pressed, with
 everything there is in the state, and the made-up games of its browser version must have the launcher's own fields. A field
-or an action added, changed or removed fails there until the starter follows. `tests/starter/run.py` starts the whole starter, built as anyone would.
+or an action added, changed or removed fails there until the starter follows. `tests/starter/run.py` starts the whole starter, built as anyone would; `tests/starter/update.py` lets its package take the next version from its own signed list.
 `window_page_picture` tries the tool above, from `build/page-picture`. `window_controller_words` and `window_plain_box` are there when the build has SDL, with virtual controllers alone.

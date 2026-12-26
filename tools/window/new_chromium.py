@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The Chromium of the launcher's window (docs/new-chromium.md).
 
-    new_chromium.py get <folder>              the one the kit has, for this computer's system, unpacked as <folder>: CEF_ROOT
+    new_chromium.py get <folder> [<system>]   the one the kit has, for this computer's system, unpacked as <folder>: CEF_ROOT.
+                                              <system> for another's: windows, linux, mac-arm64 or mac-intel
     new_chromium.py look                      what the kit has, and what CEF offers for all systems. Exit 3: something newer
                                               on the kit's line, or a line to move to
     new_chromium.py take <CEF version> <folder>
@@ -236,8 +237,8 @@ def get_ours(index, folder, system, fetch=get):
 
 def main(argv):
     index = lambda: json.loads(get(SITE + 'index.json'))
-    if len(argv) == 2 and argv[0] == 'get':
-        return get_ours(index, argv[1], here())
+    if len(argv) in (2, 3) and argv[0] == 'get' and (len(argv) == 2 or argv[2] in PLATFORMS):
+        return get_ours(index, argv[1], argv[2] if len(argv) == 3 else here())
     if argv == ['look']:
         return look(index())
     if len(argv) == 3 and argv[0] == 'take':

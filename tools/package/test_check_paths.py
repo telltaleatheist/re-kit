@@ -4,6 +4,7 @@ Chromium's own files. Run: python3 -I -m unittest discover -s tools/package -p '
 import getpass
 import hashlib
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -46,6 +47,11 @@ class Paths(unittest.TestCase):
             self.assertEqual(self.check(address + me + b'/x\0'), 0, address)
         for address in (b'https://git.example.org/', b'https://other.example.com/', b''):  # nobody's named: refused
             self.assertEqual(self.check(address + me + b'/x\0'), 1 if LONG else 0, address)
+
+    def test_the_starter(self):
+        """What a launcher made from it puts in its package."""
+        shutil.copytree(made_up.STARTER / 'assets', self.folder / 'assets')
+        self.assertEqual(self.check(b''), 0)
 
 
 if __name__ == '__main__':

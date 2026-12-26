@@ -30,6 +30,7 @@
 #include "../narrow.h"
 #include "../search_stop.h"
 #include "file_list.h"
+#include "kit_assets.h"
 #include "setup_ops.h"
 #include "setup_text.h"
 
@@ -1922,8 +1923,9 @@ void Screen::load_look() {
     if (!text.open_memory(bytes.data(), bytes.size())) say("font %s: it could not be read, its text will be blank", own ? want : kit);
     else say("font %s", own ? want : kit);
   };
-  fonts(title_, false, "the kit's Saira Condensed Bold");
-  fonts(body_, true, "the kit's Saira Condensed Medium");
+  const std::string found = detail::system_font(), system = found.empty() ? "of the system's, none found" : "the system's " + found;
+  fonts(title_, false, detail::kit_font_bold().size ? "the kit's Saira Condensed Bold" : system.c_str());
+  fonts(body_, true, detail::kit_font_body().size ? "the kit's Saira Condensed Medium" : system.c_str());
   auto tex = [&](const std::string& path, int* w = nullptr, int* h = nullptr) -> SDL_Texture* {
     if (path.empty()) return nullptr;
     SDL_Surface* s = detail::load_png(path);
@@ -1944,6 +1946,7 @@ void Screen::load_look() {
     std::error_code ec;
     if (!path.empty() && !fs::is_regular_file(path, ec)) say("theme: %s could not be read", path);
     const std::vector<unsigned char> bytes = theme_sound(t_, hover);
+    if (bytes.empty()) return;
     SDL_IOStream* io = SDL_IOFromConstMem(bytes.data(), bytes.size());
     if (!io || !SDL_LoadWAV_IO(io, true, &s->spec, &s->buf, &s->len)) say("theme: %s could not be read", path.empty() ? "a kit sound" : path);
     s->gain = hover ? 0.7f : 1.0f;  // as the launcher plays them

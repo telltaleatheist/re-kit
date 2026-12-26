@@ -37,8 +37,8 @@ struct Theme {
   std::string click_wav, hover_wav;        // a button pressed, under the pointer (at 0.7); else the kit's (the launcher's)
 };
 
-// A theme's font or sound as bytes: the game's file when the theme names one and it reads, else the kit's built-in
-// one. `body` picks font_body (else the game's `font`, else Saira Condensed Medium); `hover` picks hover_wav.
+// A theme's font or sound as bytes: the game's file when the theme names one and it reads, else the one built in with
+// the family's theme file; with none there, the system's font, no sound. `body` picks font_body (else the game's `font`, else Saira Condensed Medium); `hover` picks hover_wav.
 std::vector<unsigned char> theme_font(const Theme& theme, bool body);
 // The look the kit draws with: the defaults, with the game's header and badge. `dropped` names what else the game set
 // ("accent, rule, font"), for its log; "" when nothing.

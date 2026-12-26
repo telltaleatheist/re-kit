@@ -1352,7 +1352,7 @@ void clear_update_leftovers(const std::string& dir) {
 
 #if defined(_WIN32)
 namespace {
-// The launcher's own Setup registration (tools/windows/installer.iss, LauncherAppId). MW3_LAUNCHER_APP_ID (checks: a
+// The launcher's own Setup registration (tools/package/installer.iss, LauncherAppId). MW3_LAUNCHER_APP_ID (checks: a
 // twin built with a stand-in AppId) names another.
 std::string launcher_uninstall_key() {
   const char* id = sdlfe::family::env("LAUNCHER_APP_ID");

@@ -18,7 +18,7 @@ struct Family {
   std::string user_agent;      // the downloads' User-Agent, before "/<version>"
   std::string env_prefix;      // its check and setting variables' ("MW3_": MW3_CATALOG_URL)
   std::string owner;           // the GitHub owner of its repos and games (family.json's owner_address: github.com/<owner>)
-  std::string product;         // its older name, still in its update words and its folders' marks ("MechWarrior 3 Rebuild")
+  std::string product;         // what its update words call it; only words, free to change ("MechWarrior 3 Rebuild")
   std::string app;             // its Mac app in a sentence ("MW3 Rebuild": "the MW3 Rebuild app")
   std::string box_title;       // its error boxes' title ("MechWarrior 3")
   // Names on the player's disk, never changed once a family has a release:

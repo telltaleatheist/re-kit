@@ -3,7 +3,7 @@
 // published with a detached signature, `<file>.sig`, a few lines of 128 hex digits, each a signature of the whole
 // file by one key. More than one line lets a file carry its old key's and its next key's signatures while launchers
 // and games move from one to the other (DESIGN.md, Signed data). Keys are 64 hex digits (32 bytes). The kit never
-// signs: tools/package/sign.py in mw3-re does, with a private key kept outside every repo.
+// signs: tools/list/sign.py does, with a private key kept outside every repo.
 #include <string>
 #include <vector>
 
