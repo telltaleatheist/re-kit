@@ -2,7 +2,8 @@
 """The parts of a launcher's package that are made from the family's settings and its packaging folder (docs/make-a-launcher.md, 13).
 Run in the family's repo; <build>: the build folder, <system>: windows, mac or linux.
 
-    parts.py art <to>                            assets/launcher as packaging.json's "art" names it, into <to>/assets/launcher
+    parts.py art <build> <to>                    assets/launcher as packaging.json's "art" names it, into <to>/assets/launcher; its pages/
+                                                 from the build, when that makes them (rekit_add_launcher's PAGES_DIR)
     parts.py licenses <to>                       the licenses of what every launcher has built in, and packaging.json's
     parts.py notices <system> <build> <to>       THIRD-PARTY.txt
     parts.py readme <system> <to> [notarized]    packaging/README-<system>.txt; its lines after [notarized] or [unsigned] only in that build
@@ -11,7 +12,7 @@ Run in the family's repo; <build>: the build folder, <system>: windows, mac or l
     parts.py icon <to>                           ... and as the picture of a Linux menu
     parts.py desktop <build> <to>                the Linux menu's entry
     parts.py plist <build> <oldest macOS> <app>  the app's Info.plist and the name it is shown by
-    parts.py nothing-else <system> <package>     no file that packaging.json's "never_in_package" names, and no font but its own
+    parts.py nothing-else <system> <build> <package>  no file that packaging.json's "never_in_package" names, and no font but its own
 """
 import fnmatch
 import pathlib
@@ -46,24 +47,30 @@ def need(at):
     return at
 
 
-def art_files(s):
-    """The launcher's own files that go in a package, by their path in assets/launcher."""
-    found = []
+def art_files(s, build):
+    """The launcher's own files that go in a package: {their path in assets/launcher: where each is}."""
+    found = {}
+    made = settings.pages(build)
+    if made:
+        if (s.art / 'pages').exists():
+            raise Refused(f'{s.art / "pages"}: the build makes the pages, so none may be here too')
+        found = {pathlib.Path('pages') / f.relative_to(made): f for f in sorted(made.rglob('*')) if f.is_file()}
     for name in s.p['art']:
+        if made and name == 'pages/':
+            continue
         if name.endswith('/'):
             here = [f for f in sorted((s.art / name).rglob('*')) if f.is_file()]
         else:
             here = [f for f in sorted(s.art.glob(name)) if f.is_file()]
         if not here:
             raise Refused(f'{s.repo / settings.FILE}: "art" names {name}, and {s.art} has nothing by that name')
-        found += [f.relative_to(s.art) for f in here]
-    return sorted(set(found))
+        found.update({f.relative_to(s.art): f for f in here})
+    return found
 
 
-def art(to):
-    s = settings.Settings()
-    for f in art_files(s):
-        put(s.art / f, pathlib.Path(to) / 'assets/launcher' / f)
+def art(build, to):
+    for f, source in art_files(settings.Settings(), build).items():
+        put(source, pathlib.Path(to) / 'assets/launcher' / f)
 
 
 def licenses(to):
@@ -220,20 +227,20 @@ def plist(build, oldest, app):
     (at / 'Resources/en.lproj/InfoPlist.strings').write_text(f'CFBundleName = "{shown}";\nCFBundleDisplayName = "{shown}";\n', encoding='utf-8')
 
 
-def nothing_else(system, package):
+def nothing_else(system, build, package):
     s = settings.Settings()
     never = [n.lower() for n in s.p['never_in_package']]
     if system == 'windows':
         never += [f'{n}.exe' for n in never if '.' not in n]
-    own = {f.name for f in art_files(s)}
+    own = {f.name for f in art_files(s, build)}
     bad = [f for f in sorted(pathlib.Path(package).rglob('*')) if not f.is_dir() and
            (any(fnmatch.fnmatchcase(f.name.lower(), n) for n in never) or (f.suffix.lower() in ('.ttf', '.otf') and f.name not in own))]
     if bad:
         raise Refused('\n'.join(f'{f.relative_to(package)} should not be in the package' for f in bad))
 
 
-DO = {'art': (art, 1), 'licenses': (licenses, 1), 'notices': (notices, 3), 'readme': (readme, 2, 3), 'ico': (ico, 1), 'iconset': (iconset, 1), 'icon': (icon, 1),
-      'desktop': (desktop, 2), 'plist': (plist, 3), 'nothing-else': (nothing_else, 2)}
+DO = {'art': (art, 2), 'licenses': (licenses, 1), 'notices': (notices, 3), 'readme': (readme, 2, 3), 'ico': (ico, 1), 'iconset': (iconset, 1), 'icon': (icon, 1),
+      'desktop': (desktop, 2), 'plist': (plist, 3), 'nothing-else': (nothing_else, 3)}
 
 if __name__ == '__main__':
     what, *args = sys.argv[1:] or ['']

@@ -39,7 +39,7 @@ APPDIR=$B/AppDir
 DOC="$APPDIR/usr/share/doc/$P_FILES"
 mkdir -p "$APPDIR/usr/bin" "$DOC/licenses"
 cp "$B/$P_PROGRAM" "$APPDIR/usr/bin/"
-python3 -I "$PARTS" art "$APPDIR/usr/bin"  # beside the program, where SDL_GetBasePath finds it
+python3 -I "$PARTS" art $B "$APPDIR/usr/bin"  # beside the program, where SDL_GetBasePath finds it
 python3 -I "$PARTS" licenses "$DOC/licenses"
 python3 -I "$PARTS" readme linux "$DOC/README.txt"
 python3 -I "$PARTS" notices linux $B "$DOC/THIRD-PARTY.txt"
@@ -89,7 +89,7 @@ python3 -I "$KIT/tools/window/libraries.py" "$(echo "$APPDIR"/usr/bin/chromium-*
 step "the AppDir's checks"
 # The launcher alone, as the entry (AppRun follows the desktop file's Exec): no game program in it.
 [ -x "$APPDIR/usr/bin/$P_PROGRAM" ] || { echo "no $P_PROGRAM in the AppDir" >&2; exit 1; }
-python3 -I "$PARTS" nothing-else linux "$APPDIR"
+python3 -I "$PARTS" nothing-else linux $B "$APPDIR"
 grep -qxF "Exec=$P_PROGRAM" "$APPDIR"/*.desktop || { echo "the AppImage does not start the launcher" >&2; exit 1; }
 # No local path or user name in anything shipped.
 python3 -I "$KIT/tools/package/check_paths.py" "$APPDIR" --known "$KNOWN"

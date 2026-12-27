@@ -22,7 +22,7 @@ LISTS = ('menu_keywords', 'art', 'public_hosts', 'never_in_package')  # an empty
 # family.json's, as launcher/src/frontend/sdl/family.cpp asks for them
 FAMILY = ('name', 'title', 'window_title', 'launcher', 'program', 'program_words', 'temp_stem', 'user_agent', 'env_prefix', 'owner_address', 'product', 'app', 'box_title',
           'own_folder', 'root_record', 'settings_file', 'counts_host', 'report_name', 'log_word', 'saves_words', 'setup_app_id')
-BUILT = 'launcher-package.json'  # written into the build folder by rekit_add_launcher: {"version", "family"}
+BUILT = 'launcher-package.json'  # written into the build folder by rekit_add_launcher: {"version", "target", "family", "window"}, and "pages" when the build makes them
 
 
 class Refused(Exception):
@@ -152,9 +152,21 @@ def built(folder, repo='.'):
     return Settings(repo, text(at, said, 'family')).for_package(), text(at, said, 'version')
 
 
+def pages(build):
+    """The folder of the finished pages, when the build made them (rekit_add_launcher's PAGES_DIR), or None."""
+    at = pathlib.Path(build) / BUILT
+    said = read(at)
+    if 'pages' not in said:
+        return None
+    folder = pathlib.Path(text(at, said, 'pages'))
+    if not (folder / 'index.html').is_file():
+        raise Refused(f'{at}: "pages" is {folder}, and no index.html is there: did the build make them?')
+    return folder
+
+
 def names(s, version='', build=None):
     f, said = s.f, read(pathlib.Path(build) / BUILT) if build else {}
-    return {**{f'P_{k.upper()}': text(BUILT, said, k) for k in ('target', 'window') if build}, 'P_PAGES': f.get('pages', ''), 'P_NAME': f['name'], 'P_PROGRAM': f['program'], 'P_STEM': s.stem + version, 'P_VERSION': version, 'P_FILES': s.p['files_named'], 'P_SHOWN': f['window_title'],
+    return {**{f'P_{k.upper()}': text(BUILT, said, k) for k in ('target', 'window') if build}, 'P_PAGES': f.get('pages', ''), 'P_PAGES_DIR': str(build and 'pages' in said and said['pages'] or s.art / 'pages'), 'P_NAME': f['name'], 'P_PROGRAM': f['program'], 'P_STEM': s.stem + version, 'P_VERSION': version, 'P_FILES': s.p['files_named'], 'P_SHOWN': f['window_title'],
             'P_MAC_APP': s.p['mac_app'], 'P_BUNDLE_ID': s.p['mac_bundle_id'], 'P_ENV': f['env_prefix'], 'P_FAMILY': str(s.family_at)}
 
 

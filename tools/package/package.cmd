@@ -64,7 +64,7 @@ for /d %%d in ("%VCToolsRedistDir%x64\Microsoft.VC*.CRT") do (
 
 rem The family's parts: its read-me, the art, the notices, the licenses.
 python -I "%PACK%\parts.py" readme windows "%DIST%\README.txt" || exit /b 1
-python -I "%PACK%\parts.py" art "%DIST%" || exit /b 1
+python -I "%PACK%\parts.py" art %B% "%DIST%" || exit /b 1
 python -I "%PACK%\parts.py" notices windows %B% "%DIST%\THIRD-PARTY.txt" || exit /b 1
 python -I "%PACK%\parts.py" licenses "%DIST%\licenses" || exit /b 1
 if exist LICENSE copy /y LICENSE "%DIST%\LICENSE.txt" >nul
@@ -98,7 +98,7 @@ for /d %%d in ("%DIST%\licenses\*") do dir /b /a-d "%%d" >nul 2>nul || echo Warn
 
 rem Every DLL the launcher loads is in the folder or part of Windows, and nothing is that shouldn't be.
 powershell -NoProfile -ExecutionPolicy Bypass -File "%PACK%\check_dist.ps1" "%DIST%" -Known "%KNOWN%" -Program %P_PROGRAM% || exit /b 1
-python -I "%PACK%\parts.py" nothing-else windows "%DIST%" || exit /b 1
+python -I "%PACK%\parts.py" nothing-else windows %B% "%DIST%" || exit /b 1
 rem Every program in it carries the UTF-8 code page in its manifest: without it, a user or folder name outside the
 rem system's code page is read wrong.
 python -I "%PACK%\code_page.py" "%DIST%" || exit /b 1

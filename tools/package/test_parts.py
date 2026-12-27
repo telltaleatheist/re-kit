@@ -4,6 +4,8 @@ Run: python3 -I -m unittest discover -s tools/package -p 'test_parts.py'"""
 import json
 import plistlib
 import re
+import shlex
+import shutil
 import struct
 import subprocess
 import sys
@@ -59,14 +61,33 @@ class Parts(unittest.TestCase):
     def test_art_and_licenses(self):
         (self.repo / 'mine.txt').write_text('mine')
         self.set(licenses={'font/OFL.txt': 'mine.txt'}, art=['*.png', 'pages/'])
-        self.run_it('art', self.d / 'to')
+        self.run_it('art', self.b, self.d / 'to')
         self.assertEqual({p.relative_to(self.d / 'to/assets/launcher') for p in (self.d / 'to').rglob('*') if p.is_file()},
                          {p.relative_to(self.repo / 'assets/launcher') for p in (self.repo / 'assets/launcher').rglob('*') if p.is_file()})
         self.run_it('licenses', self.d / 'lic')
         self.assertEqual(sorted(p.relative_to(self.d / 'lic').as_posix() for p in (self.d / 'lic').rglob('*') if p.is_file()),
                          ['font/OFL.txt', 'miniz/LICENSE', 'monocypher/LICENCE.md', 'rmlui/LICENSE-containers.txt', 'rmlui/LICENSE.txt'])
         self.set(art=['*.png', 'ui/'])
-        self.run_it('art', self.d / 'to2', refused='"art" names ui/')
+        self.run_it('art', self.b, self.d / 'to2', refused='"art" names ui/')
+
+    def test_pages_the_build_makes(self):
+        made = self.d / 'made'
+        (made / 'fonts').mkdir(parents=True)
+        self.set(art=['*.png', 'pages/'])
+        said = json.loads((self.b / 'launcher-package.json').read_text())
+        (self.b / 'launcher-package.json').write_text(json.dumps({**said, 'pages': str(made)}))
+        self.run_it('art', self.b, self.d / 'to', refused='no index.html is there')
+        (made / 'index.html').write_text('made')
+        (made / 'fonts/page.ttf').write_text('')
+        self.run_it('art', self.b, self.d / 'to', refused='the build makes the pages')
+        shutil.rmtree(self.repo / 'assets/launcher/pages')
+        self.run_it('art', self.b, self.d / 'to')
+        to = self.d / 'to/assets/launcher'
+        self.assertEqual(sorted(p.relative_to(to / 'pages').as_posix() for p in (to / 'pages').rglob('*') if p.is_file()), ['fonts/page.ttf', 'index.html'])
+        self.assertTrue((to / 'icon.png').is_file())
+        self.run_it('nothing-else', 'mac', self.b, self.d / 'to')  # the pages' own font may be there
+        r = subprocess.run([sys.executable, '-I', str(HERE / 'settings.py'), 'sh', str(self.b)], cwd=self.repo, capture_output=True, text=True)
+        self.assertIn(f'P_PAGES_DIR={shlex.quote(str(made))}\n', r.stdout, r.stderr)
 
     def test_readme(self):
         for how, there in (('notarized', False), ('unsigned', True)):
@@ -112,10 +133,10 @@ class Parts(unittest.TestCase):
         p.mkdir(parents=True)
         (p / 'kite.txt').write_text('')
         for s in ('windows', 'linux', 'mac'):
-            self.run_it('nothing-else', s, self.d / 'package')
+            self.run_it('nothing-else', s, self.b, self.d / 'package')
         for system, name in (('windows', 'Kite.exe'), ('linux', 'kite'), ('mac', 'a.WAV'), ('windows', 'stray.ttf')):
             (p / name).write_text('')
-            self.run_it('nothing-else', system, self.d / 'package', refused=f'{name} should not be in the package')
+            self.run_it('nothing-else', system, self.b, self.d / 'package', refused=f'{name} should not be in the package')
             (p / name).unlink()
 
 

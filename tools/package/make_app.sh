@@ -88,7 +88,7 @@ RES="$APP/Contents/Resources"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks" "$RES"
 cp "$B/$P_PROGRAM" "$APP/Contents/MacOS/$P_PROGRAM"
-python3 -I "$PARTS" art "$RES"  # where SDL's base path is
+python3 -I "$PARTS" art $B "$RES"  # where SDL's base path is
 
 step "Chromium"
 "$KIT/launcher/src/window/mac/in_app.sh" "$P_WINDOW" "$APP" "$P_PROGRAM"
@@ -136,11 +136,11 @@ python3 -I "$SMALL" list "mac-$CPU" "$KNOWN" "$FRAMEWORK" "$RES/chromium-files.t
   --entitlements-for "Contents/Frameworks/$P_PROGRAM Helper (Renderer).app" "$KIT/tools/package/pages.entitlements"
 # The launcher alone, as the app's executable: no game program in it.
 [ -x "$APP/Contents/MacOS/$P_PROGRAM" ] || { echo "no $P_PROGRAM in the app" >&2; exit 1; }
-python3 -I "$PARTS" nothing-else mac "$APP"
+python3 -I "$PARTS" nothing-else mac $B "$APP"
 [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")" = "$P_PROGRAM" ] || { echo "the app does not start the launcher" >&2; exit 1; }
 # A copy started hidden: the hardened runtime stops what an unsigned build does.
 step "the signed app started"
-python3 -I "$KIT/tools/window/start_mac.py" "$APP" assets/launcher/pages "${P_PAGES:-own}"
+python3 -I "$KIT/tools/window/start_mac.py" "$APP" "$P_PAGES_DIR" "${P_PAGES:-own}"
 # Notarizing: the app's own ticket stapled before it goes into the DMG, or the app a player drags out asks Apple online
 # at its first open. Nothing may start the app before this: a launched bundle cannot be stapled (stapler error 73).
 if [ "$NOTARIZE" = 1 ]; then step "notarizing the app"; "$SIGNER" notarize "$APP"; fi

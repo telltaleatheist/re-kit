@@ -372,7 +372,7 @@ the last three may stay empty.
 | `mac_bundle_id` | How macOS knows it: your website turned round, and the launcher's name. **Never keep the one with `com.example`** | `example.meadow.launcher` |
 | `menu_comment`, `menu_keywords` | A Linux menu shows the first and finds the launcher by the others | |
 | `files_named` | The name of its icon and menu files on Linux. Lowercase letters, digits and `-` | `meadow-launcher` |
-| `art` | What goes along from `assets/launcher`. A file or folder that no line names stays at home | `*.png`, `pages/` |
+| `art` | What goes along from `assets/launcher`. A file or folder that no line names stays at home. When your build makes the pages, give their finished folder to `rekit_add_launcher` as `PAGES_DIR`: the package takes them from there, and `assets/launcher` may have no `pages/` | `*.png`, `pages/` |
 | `licenses` | More licenses to put in: `{"my-font/OFL.txt": "assets/my-font/OFL.txt"}` | `{}` |
 | `public_hosts` | A package with your computer's user name in it is refused. It may be there as part of `github.com/<name>`; name other sites here whose addresses hold it | `[]` |
 | `never_in_package` | File names that must never be in it: a game's own program, for one | `[]` |
