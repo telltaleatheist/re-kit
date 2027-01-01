@@ -161,6 +161,66 @@ TEST(controls_capture_refuses_an_input_taken) {
   EXPECT(cap.done() && got(cap, "hotkey") == "back" && got(cap, "circle_pad") == "left");
 }
 
+// BT-303: one held and another pressed, where the entry allows it.
+TEST(controls_pad_input_reads_one_or_two) {
+  rekit::PadInput in{"x", "y"};
+  EXPECT(rekit::read_pad_input("north", &in) && in.held.empty() && in.pressed == "north");
+  EXPECT(rekit::read_pad_input("rightstick+dpup", &in) && in.held == "rightstick" && in.pressed == "dpup");
+  EXPECT(rekit::pad_input(in) == "rightstick+dpup" && rekit::pad_input({"", "north"}) == "north");
+  for (const char* bad : {"", "+", "north+", "+north", "north+north", "a+b", "left", "left+north", "back+north+south", "north + south"})
+    EXPECT(!rekit::read_pad_input(bad, &in));
+  EXPECT(in.held == "rightstick" && in.pressed == "dpup");  // as it was
+}
+
+TEST(controls_capture_takes_a_combination) {
+  Controls c;
+  c.entries = {{"aim", "AIM", ControlEntry::kButton, false, {}, true, false}};
+  for (const char* id : {"up", "left", "zoom", "map", "last"}) c.entries.push_back({id, id, ControlEntry::kButton, true, {}, true, true});
+  const auto steps = rekit::capture_steps(c, Input::kPad);
+  EXPECT(!steps[0].combo && steps[1].combo && !steps.back().combo);
+  for (const rekit::CaptureStep& s : rekit::capture_steps(c, Input::kKeyboard)) EXPECT(!s.combo);
+  Capture cap(steps, Input::kPad);
+  uint64_t now = 0;
+  const auto two = [&](const char* held, const char* pressed, bool held_up_first) {
+    cap.press(pad(held), now), cap.press(pad(pressed), now + 50);
+    const std::string first = cap.release(pad(held_up_first ? held : pressed), now + 100);
+    EXPECT(first.empty());
+    const std::string said = cap.release(pad(held_up_first ? pressed : held), now + 200);
+    now += 1000;
+    return said;
+  };
+  cap.press(pad("rightstick"), now), cap.press(pad("dpup"), now + 10);  // not allowed here: the first alone
+  cap.release(pad("dpup"), now + 20), cap.release(pad("rightstick"), now + 30);
+  EXPECT(cap.at() == 1 && got(cap, "aim") == "rightstick");
+  // The held one a control of its own, and shared by two.
+  EXPECT(two("rightstick", "dpup", false).empty() && got(cap, "up") == "rightstick+dpup");
+  EXPECT(two("rightstick", "dpup", false) == "ALREADY TAKEN BY up");
+  EXPECT(two("dpup", "rightstick", false) == "ALREADY TAKEN BY up");
+  EXPECT(two("rightstick", "dpleft", true).empty() && got(cap, "left") == "rightstick+dpleft");
+  // Held long with a second button: no skip.
+  cap.press(pad("lefttrigger"), now), cap.press(pad("north"), now + 900);
+  EXPECT(cap.hold(now + 950) == 0 && cap.tick(now + 2000).empty() && cap.at() == 3);
+  cap.release(pad("north"), now + 2100);
+  EXPECT(cap.at() == 3);  // the trigger is still down
+  cap.release(pad("lefttrigger"), now + 2200), now += 3000;
+  EXPECT(got(cap, "zoom") == "lefttrigger+north");
+  // A stick moved meanwhile plays no part; one button, and a skip, as ever.
+  cap.press(pad("west"), now), cap.press(pad("left"), now + 10), cap.release(pad("left"), now + 20), cap.release(pad("west"), now + 30), now += 1000;
+  EXPECT(got(cap, "map") == "west");
+  cap.press(pad("misc1"), now);
+  EXPECT(cap.tick(now + 1000) == "SKIPPED");
+  cap.release(pad("misc1"), now + 1100), now += 2000;
+  // The hotkey: its North is a control's combination already.
+  EXPECT(tap(cap, pad("lefttrigger"), &now) == "ALREADY TAKEN BY zoom");
+  EXPECT(tap(cap, pad("rightstick"), &now).empty() && cap.done());
+  Toml f;
+  rekit::save_capture(&f, cap, Input::kPad, "0300abcd", "Pro Controller");
+  std::vector<std::string> v;
+  for (const char* table : {"gamepad", "gamepad_device.0300abcd"})
+    EXPECT(f.strings(table, "up", &v) && v == std::vector<std::string>({"rightstick+dpup"}));
+  EXPECT(!f.strings("gamepad", "last", &v));
+}
+
 TEST(controls_save_shared_and_device_tables) {
   Controls c = albw();
   Toml f{kAlbwFile};
@@ -282,7 +342,8 @@ TEST(controls_generic_mapping) {
 // BT-164: the launcher's question. ALBW's recipe written by --controls and read back by a launcher: every entry, its
 // kind, skip, on_pad and stick keys, the defaults and the file, a path with a quote and a backslash kept.
 TEST(controls_launcher_answer_round_trips) {
-  const Controls c = albw();
+  Controls c = albw();
+  c.entries[3].combo = true;
   const std::string file = "C:\\Users\\a \"b\"/settings.toml";
   const std::string json = rekit::controls_json(c, file);
   Controls back;
@@ -294,7 +355,7 @@ TEST(controls_launcher_answer_round_trips) {
   int same = 0;
   for (size_t k = 0; k < back.entries.size() && k < c.entries.size(); ++k) {
     const ControlEntry &a = c.entries[k], &b = back.entries[k];
-    same += a.id == b.id && a.label == b.label && a.kind == b.kind && a.skippable == b.skippable && a.on_pad == b.on_pad &&
+    same += a.id == b.id && a.label == b.label && a.kind == b.kind && a.skippable == b.skippable && a.on_pad == b.on_pad && a.combo == b.combo &&
             (a.kind != ControlEntry::kStick || a.keys == b.keys);
   }
   EXPECT(same == static_cast<int>(c.entries.size()));

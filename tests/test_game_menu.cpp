@@ -1766,6 +1766,44 @@ TEST(game_menu_controls_pad_capture_writes_both_tables) {
   EXPECT(pad_got(host) == "back+");
 }
 
+// The names the combinations know are the ones the pads' events have; and one set up on the page, with a trigger held (BT-303).
+TEST(game_menu_controls_pad_combination) {
+  int named = 0;
+  for (int b = 0; b < SDL_GAMEPAD_BUTTON_COUNT; ++b)
+    if (const std::string n = rekit::sdl::pad_button_name(b); !n.empty()) {
+      ++named;
+      EXPECT(rekit::is_pad_button(n));
+    }
+  EXPECT(named >= 20 && rekit::is_pad_button("lefttrigger") && rekit::is_pad_button("righttrigger"));
+  Env env;
+  env.set("RE_KIT_TEST", nullptr), env.set("RE_LAUNCHER", "2.2.0");
+  NoRealPads np;
+  VirtualPad vp(true, "Test Pad", 7);
+  Host host;
+  const std::string file = tmp("user") + "/controls-combo.toml";
+  fs::remove(file);
+  MenuHooks h = host.hooks();
+  h.controls = demo_controls(true, "controls-combo.toml");
+  for (rekit::ControlEntry& e : h.controls.entries) e.combo = true;  // a stick's is ignored
+  GameMenu m(std::move(h), {});
+  to_controllers(m), down(m), enter(m);
+  m.event(pad_axis(vp.id, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 30000));
+  m.event(pad_button(vp.id, SDL_GAMEPAD_BUTTON_DPAD_UP, true));
+  host.now += 2 * rekit::Capture::kHoldToSkipMs;
+  host.frame(m);
+  m.event(pad_button(vp.id, SDL_GAMEPAD_BUTTON_DPAD_UP, false));
+  m.event(pad_axis(vp.id, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 0));
+  host.shot(m, "controls-combo");
+  pad_tap(m, vp.id, SDL_GAMEPAD_BUTTON_EAST);
+  m.event(pad_axis(vp.id, SDL_GAMEPAD_AXIS_LEFTX, 30000)), m.event(pad_axis(vp.id, SDL_GAMEPAD_AXIS_LEFTX, 0));
+  pad_tap(m, vp.id, SDL_GAMEPAD_BUTTON_BACK);
+  EXPECT(host.logged("controls: TEST PAD saved"));
+  const std::string text = read_text(file);
+  EXPECT(strings(text, "gamepad", "a") == std::vector<std::string>({"lefttrigger+dpup"}));
+  EXPECT(strings(text, "gamepad", "b") == std::vector<std::string>({"east"}));
+  EXPECT(strings(text, "gamepad", "move") == std::vector<std::string>({"left"}));
+}
+
 // An unknown joystick: the generic layout pass first, its mapping kept and added, then the game's buttons on the pad it
 // makes.
 TEST(game_menu_controls_generic_pass_makes_a_gamepad) {

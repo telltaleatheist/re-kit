@@ -332,6 +332,7 @@ std::string controls_json(const Controls& c, const std::string& file_path) {
     o += std::string(k ? ", " : "") + "{\"id\": " + quoted(e.id) + ", \"label\": " + quoted(e.label) +
          ", \"kind\": " + (e.kind == ControlEntry::kStick ? "\"stick\"" : "\"button\"") +
          ", \"skippable\": " + (e.skippable ? "true" : "false") + ", \"on_pad\": " + (e.on_pad ? "true" : "false");
+    if (e.combo) o += ", \"combo\": true";
     if (e.kind == ControlEntry::kStick) o += ", \"keys\": " + list({e.keys.begin(), e.keys.end()});
     o += "}";
   }
@@ -365,6 +366,7 @@ bool parse_controls(const std::string& json, Controls* out, std::string* file_pa
     e.kind = r.scalars[at + "kind"] == "stick" ? ControlEntry::kStick : ControlEntry::kButton;
     e.skippable = r.scalars[at + "skippable"] == "true";
     e.on_pad = r.scalars[at + "on_pad"] != "false";
+    e.combo = r.scalars[at + "combo"] == "true";
     if (e.kind == ControlEntry::kStick) {
       const std::vector<std::string>& keys = r.lists[at + "keys"];
       if (keys.size() != 4) return bad("the stick " + e.id + " without its four keys");

@@ -23,6 +23,7 @@ struct ControlEntry {
   // under these action ids in up, down, left, right order.
   std::array<std::string, 4> keys;
   bool on_pad = true;      // false: asked on the keyboard only (ALBW's rstick: the game reads the other stick itself)
+  bool combo = false;      // a button on a pad: two may be given, one held and another pressed (BT-303; PadInput)
 };
 
 // The recipe's controls. Empty entries: the kit's controller setup is off for the game (no page, no hook, no hotkey).
@@ -48,6 +49,17 @@ struct Input {
   std::string name;
   bool operator==(const Input& o) const { return device == o.device && name == o.name; }
 };
+
+// What a control's list holds for a pad (BT-303): a button's name, or two joined by kComboJoin, the held one first:
+// "north", "rightstick+dpup". The game presses the control when `pressed` goes down with `held` down (empty: none).
+constexpr char kComboJoin = '+';
+struct PadInput {
+  std::string held, pressed;
+};
+bool is_pad_button(const std::string& name);  // one of the button names above, the triggers among them (no stick moved)
+// False, nothing taken: a name that isn't one, more than two, or one button twice.
+bool read_pad_input(const std::string& s, PadInput* out);
+std::string pad_input(const PadInput& in);    // as the file has it
 
 // --- The settings file: a small TOML subset (tables, dotted table names, string, list-of-strings, number and bool
 // values, # comments). Edits keep every other line as it was.
@@ -95,6 +107,7 @@ struct CaptureStep {
   std::string label;    // "A", "CIRCLE PAD UP", "HOTKEY"
   bool skippable = false;
   bool stick = false;   // a pad's whole stick: only a stick moved answers it
+  bool combo = false;   // on a pad: one button, or one held and another pressed
 };
 // The steps for a device: on the keyboard a stick's four keys and no hotkey, on a pad (and a mapped joystick) a stick
 // whole, the on_pad == false entries left out and the hotkey last (always skippable).
@@ -106,7 +119,8 @@ class Capture {
   Capture(std::vector<CaptureStep> steps, Input::Device device);
   // An input pressed or let go (another device's is ignored). A press is taken when it is let go; held for
   // kHoldToSkipMs on a step that may be skipped, the step is skipped instead (tick says so). Each returns what it did,
-  // for the page: "" nothing, else words ("ALREADY TAKEN BY A", "SKIPPED").
+  // for the page: "" nothing, else words ("ALREADY TAKEN BY A", "SKIPPED"). On a combo step a second button pressed
+  // with the first held makes the two one input, taken when both are let go; such a hold never skips.
   std::string press(const Input& in, uint64_t now);
   std::string release(const Input& in, uint64_t now);
   std::string tick(uint64_t now);
@@ -126,7 +140,8 @@ class Capture {
   std::map<std::string, std::string> taken_;
   bool hotkey_skipped_ = false;
   bool holding_ = false, skipped_held_ = false;
-  Input held_;
+  Input held_, second_;  // second_: a combo step's other button ("" none)
+  bool held_down_ = false, second_down_ = false;
   uint64_t held_from_ = 0;
   std::string take(const Input& in);
 };

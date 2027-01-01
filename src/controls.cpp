@@ -291,6 +291,23 @@ std::vector<std::string> controls_hotkey(const Toml& f, const std::string& guid,
   return v;
 }
 
+bool is_pad_button(const std::string& name) {
+  static const char* const kNames[] = {"south", "east", "west", "north", "back", "guide", "start", "leftstick", "rightstick",
+                                       "leftshoulder", "rightshoulder", "dpup", "dpdown", "dpleft", "dpright", "misc1", "paddle1",
+                                       "paddle2", "paddle3", "paddle4", "touchpad", "lefttrigger", "righttrigger"};
+  return std::any_of(std::begin(kNames), std::end(kNames), [&](const char* n) { return name == n; });
+}
+bool read_pad_input(const std::string& s, PadInput* out) {
+  PadInput in;
+  const size_t at = s.find(kComboJoin);
+  if (at != std::string::npos) in.held = s.substr(0, at);
+  in.pressed = at == std::string::npos ? s : s.substr(at + 1);
+  if (!is_pad_button(in.pressed) || (at != std::string::npos && (!is_pad_button(in.held) || in.held == in.pressed))) return false;
+  *out = in;
+  return true;
+}
+std::string pad_input(const PadInput& in) { return in.held.empty() ? in.pressed : in.held + kComboJoin + in.pressed; }
+
 std::vector<CaptureStep> capture_steps(const Controls& c, Input::Device device) {
   static const char* const kDir[4] = {" UP", " DOWN", " LEFT", " RIGHT"};
   std::vector<CaptureStep> out;
@@ -303,7 +320,8 @@ std::vector<CaptureStep> capture_steps(const Controls& c, Input::Device device) 
           out.push_back({e.keys[static_cast<size_t>(d)], e.label + kDir[d], e.skippable, false});
       continue;
     }
-    out.push_back({e.id, e.label, e.skippable, e.kind == ControlEntry::kStick});
+    out.push_back({e.id, e.label, e.skippable, e.kind == ControlEntry::kStick,
+                   e.combo && device == Input::kPad && e.kind == ControlEntry::kButton});
   }
   if (pad) out.push_back({kHotkeyId, "HOTKEY", true, false});
   return out;
@@ -312,12 +330,19 @@ std::vector<CaptureStep> capture_steps(const Controls& c, Input::Device device) 
 Capture::Capture(std::vector<CaptureStep> steps, Input::Device device) : steps_(std::move(steps)), device_(device) {}
 
 std::string Capture::press(const Input& in, uint64_t now) {
-  if (done() || in.device != device_ || holding_) return "";
-  holding_ = true, skipped_held_ = false, held_ = in, held_from_ = now;
+  if (done() || in.device != device_) return "";
+  if (holding_) {
+    if (in == held_) held_down_ = true;
+    else if (in == second_) second_down_ = true;
+    else if (second_.name.empty() && !skipped_held_ && steps_[at_].combo && is_pad_button(held_.name) && is_pad_button(in.name))
+      second_ = in, second_down_ = true;
+    return "";
+  }
+  holding_ = held_down_ = true, skipped_held_ = false, held_ = in, held_from_ = now, second_ = Input{}, second_down_ = false;
   return "";
 }
 std::string Capture::tick(uint64_t now) {
-  if (done() || !holding_ || skipped_held_ || !steps_[at_].skippable || now - held_from_ < kHoldToSkipMs) return "";
+  if (done() || !holding_ || skipped_held_ || !second_.name.empty() || !steps_[at_].skippable || now - held_from_ < kHoldToSkipMs) return "";
   const CaptureStep& s = steps_[at_];
   if (s.id == kHotkeyId) hotkey_skipped_ = true;
   taken_.erase(s.id);
@@ -325,6 +350,13 @@ std::string Capture::tick(uint64_t now) {
   return "SKIPPED";
 }
 std::string Capture::release(const Input& in, uint64_t now) {
+  if (holding_ && !second_.name.empty()) {  // a combination: taken once both are up
+    if (in == held_) held_down_ = false;
+    else if (in == second_) second_down_ = false;
+    if (held_down_ || second_down_) return "";
+    holding_ = false;
+    return take({device_, pad_input({held_.name, second_.name})});
+  }
   if (!holding_ || !(in == held_)) return "";
   const std::string skip = tick(now);  // a release seen after the hold's time, with no tick between
   holding_ = false;
@@ -340,6 +372,10 @@ std::string Capture::take(const Input& in) {
     const auto t = taken_.find(steps_[i].id);
     if (t != taken_.end() && t->second == in.name && s.id != kHotkeyId && steps_[i].id != kHotkeyId)
       return "ALREADY TAKEN BY " + steps_[i].label;
+    PadInput two;  // the same two the other way round; and the kit's own, the hotkey with North or Start
+    if (t == taken_.end() || steps_[i].id == kHotkeyId || !read_pad_input(t->second, &two) || two.held.empty()) continue;
+    if (in.name == pad_input({two.pressed, two.held}) || (s.id == kHotkeyId && in.name == two.held && (two.pressed == "north" || two.pressed == "start")))
+      return "ALREADY TAKEN BY " + steps_[i].label;
   }
   taken_[s.id] = in.name;
   if (s.id == kHotkeyId) hotkey_skipped_ = false;
@@ -347,7 +383,7 @@ std::string Capture::take(const Input& in) {
   return "";
 }
 double Capture::hold(uint64_t now) const {
-  if (done() || !holding_ || skipped_held_ || !steps_[at_].skippable) return 0;
+  if (done() || !holding_ || skipped_held_ || !second_.name.empty() || !steps_[at_].skippable) return 0;
   return std::min(1.0, static_cast<double>(now - held_from_) / kHoldToSkipMs);
 }
 

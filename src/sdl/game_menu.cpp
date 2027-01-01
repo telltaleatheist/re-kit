@@ -1183,6 +1183,10 @@ struct GameMenu::Impl {
       top += 46;
       words(body, "Step " + std::to_string(c.at() + 1) + " of " + std::to_string(c.steps().size()), 16, t.dim, x, top + 10);
       top += 26;
+      if (s.combo) {
+        words(body, "One button, or hold one and press another.", 16, t.dim, x, top + 10);
+        top += 22;
+      }
       if (s.skippable) {
         words(body, cap.keyboard ? "Hold any key to skip this one." : "Hold any button to skip this one.", 16, t.dim, x, top + 10);
         top += 22;

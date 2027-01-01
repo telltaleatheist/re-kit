@@ -310,7 +310,9 @@ class App {
   std::optional<state::Finder> fill_finder();
   std::optional<state::Controls> fill_controls();
   std::string ctl_stop_words() const {  // what stops a device's setup, by the letter printed (BT-198)
-    return controllers_.device() ? "Esc on the keyboard stops it." : "Every key is the game's here: CANCEL with the mouse or a controller's " + pad_back_words() + ".";
+    const rekit::Capture* cap = controllers_.capture();
+    const bool combo = cap && !cap->done() && cap->steps()[cap->at()].combo;  // BT-303
+    return controllers_.device() ? std::string(combo ? "It can be two buttons: hold one and press another. " : "") + "Esc on the keyboard stops it." : "Every key is the game's here: CANCEL with the mouse or a controller's " + pad_back_words() + ".";
   }
   bool disc_adds() const { return files_pm_ ? pm_lacks_music_ || pm_lacks_sounds_ : lacks_music_ || lacks_movies_; }  // ADD FROM MY DISC is offered
   bool asking() const;  // question() has one

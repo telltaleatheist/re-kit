@@ -30,6 +30,8 @@ hooks.controls = c;
     its id.
   - On the keyboard, it asks for the four keys, saved under the four action ids.
   - `on_pad = false` means it is asked on the keyboard only.
+- **A combination** (BT-303): a button entry with `combo = true` takes one button, or one held and another pressed.
+  Controllers only: on the keyboard it is asked as one key.
 - **The hotkey** is the kit's own last entry, asked on pads only. It can always be skipped, and skipping it saves
   `hotkey = []` (no hotkey).
 
@@ -59,6 +61,11 @@ a = ["east"]
   - Pad buttons are positional (`south east west north`) or SDL's names (`back guide start leftstick rightstick
     leftshoulder rightshoulder dpup dpdown dpleft dpright misc1 paddle1-4 touchpad`), plus `lefttrigger` and
     `righttrigger`.
+  - A combination is one string, the held button first: `grapple = ["rightstick+dpup"]`. A list may hold both kinds.
+    Any two buttons or triggers will do, never a stick's movement.
+  - A game reads each string with `rekit::read_pad_input`, which knows the names: `held` (empty for one button) and
+    `pressed`. What the two buttons' own controls do meanwhile is the game's. The advice: the combination wins, and the
+    second button's own control doesn't fire.
   - A capture replaces an action's list with the one input pressed.
 - **A save** writes both `[gamepad]` and that pad's device table.
 - **Reading:** a game reading the layers looks in the device table first, then `[gamepad]`
@@ -73,6 +80,9 @@ CONTROLLERS sits in the kit's menu after GAME FILES (and DISPLAY).
   that may be skipped.
 - **Refused inputs:** an input already taken by an earlier step is refused ("ALREADY TAKEN BY A"), except for the
   hotkey.
+- **A combination** is taken once both buttons are let go, and a second press ends the hold that would skip. Several
+  may share the held button, which may also be a control of its own. Refused: the same two buttons again, either way
+  round, and a hotkey whose North or Start is already a control's combination.
 - **Stopping:**
   - Keyboard setup takes every key, so it stops with CANCEL (the mouse) or any button on a connected controller
     (BT-301). Nothing is saved, and the page says the controller is ready. While a controller is connected, the setup
