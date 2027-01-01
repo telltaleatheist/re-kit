@@ -68,6 +68,8 @@ a = ["east"]
     second button's own control doesn't fire.
   - A capture replaces an action's list with the one input pressed.
 - **A save** writes both `[gamepad]` and that pad's device table.
+- **The file is read again just before a save,** so settings the game wrote there since its start stay. One that is there
+  and can't be read is left alone, and the page says it could not save.
 - **Reading:** a game reading the layers looks in the device table first, then `[gamepad]`
   (`rekit::controls_strings`).
 

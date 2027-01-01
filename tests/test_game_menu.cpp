@@ -1642,6 +1642,32 @@ TEST(game_menu_controls_start_hook) {
   EXPECT(!run("controls-hook4.toml", "", true, false));                       // keyboard-first: never
 }
 
+// A settings file that is there and can't be read is not written over (BT-311): one without read permission.
+#if !defined(_WIN32)
+TEST(game_menu_controls_unreadable_file_is_left_alone) {
+  Env env;
+  env.set("RE_KIT_TEST", nullptr), env.set("RE_LAUNCHER", "2.2.0");
+  NoRealPads np;
+  Host host;
+  const std::string file = tmp("user") + "/controls-locked.toml", was = "[keyboard]\nb = [\"Z\"]\n";
+  std::error_code ec;
+  write_text(file, was);
+  MenuHooks h = host.hooks();
+  h.controls = demo_controls(false, "controls-locked.toml");
+  GameMenu m(std::move(h), {});
+  host.frame(m);
+  to_controllers(m);
+  enter(m);
+  fs::permissions(file, fs::perms::owner_write, ec);
+  for (const auto& [k, sc] : {std::pair{SDLK_X, SDL_SCANCODE_X}, {SDLK_Q, SDL_SCANCODE_Q}, {SDLK_W, SDL_SCANCODE_W},
+                              {SDLK_S, SDL_SCANCODE_S}, {SDLK_A, SDL_SCANCODE_A}, {SDLK_D, SDL_SCANCODE_D}})
+    tap(m, k, sc);
+  EXPECT(host.logged("controls: not saved"));
+  fs::permissions(file, fs::perms::owner_all, ec);
+  EXPECT(read_text(file) == was);
+}
+#endif
+
 // The keyboard's setup: each key in turn, a held key skips B, MOVE's four keys; saved into [keyboard] with the rest of
 // the file kept, the game told to read it again, and none of the keys reaching the game.
 TEST(game_menu_controls_keyboard_capture_saves) {
@@ -1662,6 +1688,7 @@ TEST(game_menu_controls_keyboard_capture_saves) {
   enter(m);  // the keyboard's SET UP
   EXPECT(host.logged("controls: set up KEYBOARD"));
   host.shot(m, "controls-capture");
+  write_text(file, "# the game's own\n[keyboard]\nb = [\"Z\"]\n\n[gamepad]\ndeadzone = 0.5\n\n[display]\nshape = 1\n");  // the game's, since the start (BT-311)
   tap(m, SDLK_X, SDL_SCANCODE_X);
   hold_skip(host, m, key(true, SDLK_Q, SDL_SCANCODE_Q, SDL_KMOD_NONE), key(false, SDLK_Q, SDL_SCANCODE_Q, SDL_KMOD_NONE));
   tap(m, SDLK_W, SDL_SCANCODE_W), tap(m, SDLK_S, SDL_SCANCODE_S), tap(m, SDLK_A, SDL_SCANCODE_A), tap(m, SDLK_D, SDL_SCANCODE_D);
@@ -1671,7 +1698,7 @@ TEST(game_menu_controls_keyboard_capture_saves) {
   EXPECT(strings(text, "keyboard", "b") == std::vector<std::string>({"Z"}));  // skipped: kept
   EXPECT(strings(text, "keyboard", "move_up") == std::vector<std::string>({"W"}));
   EXPECT(strings(text, "keyboard", "move_right") == std::vector<std::string>({"D"}));
-  EXPECT(text.find("# the game's own\n") == 0 && text.find("deadzone = 0.25") != std::string::npos);
+  EXPECT(text.find("# the game's own\n") == 0 && text.find("deadzone = 0.5") != std::string::npos && text.find("[display]\nshape = 1") != std::string::npos);
   EXPECT(!has_key(host.got, SDL_EVENT_KEY_DOWN, SDL_SCANCODE_X) && !has_key(host.got, SDL_EVENT_KEY_DOWN, SDL_SCANCODE_W));
   EXPECT(m.is_open());
   host.shot(m, "controls-page");
@@ -1858,6 +1885,7 @@ TEST(game_menu_controls_generic_pass_makes_a_gamepad) {
   down(m);
   enter(m);
   EXPECT(host.logged("controls: set up ODD STICK (its layout first)"));
+  write_text(file, "[display]\nshape = 1\n");  // the game's, since the start (BT-311)
   for (const Uint8 v : {SDL_HAT_UP, SDL_HAT_DOWN, SDL_HAT_LEFT, SDL_HAT_RIGHT}) m.event(joy_hat(odd.id, v)), m.event(joy_hat(odd.id, SDL_HAT_CENTERED));
   for (const int b : {9, 8, 0, 1, 2, 3, 4, 5}) m.event(joy_button(odd.id, b, true)), m.event(joy_button(odd.id, b, false));
   for (int i = 0; i < 2; ++i) hold_skip(host, m, joy_button(odd.id, 6, true), joy_button(odd.id, 6, false));  // no triggers
@@ -1870,6 +1898,7 @@ TEST(game_menu_controls_generic_pass_makes_a_gamepad) {
   SDL_GUIDToString(SDL_GetJoystickGUIDForID(odd.id), g, sizeof g);
   const std::vector<std::string> mapping = strings(read_text(file), "gamepad_mapping", g);
   EXPECT(mapping.size() == 1 && mapping[0].find(",a:b0,b:b1,") != std::string::npos && mapping[0].find("dpup:h0.1") != std::string::npos);
+  EXPECT(read_text(file).find("[display]\nshape = 1\n") == 0);
   EXPECT(host.logged("controls: set up ODD STICK") && host.logged("controls: Odd Stick connected (known)"));
 }
 

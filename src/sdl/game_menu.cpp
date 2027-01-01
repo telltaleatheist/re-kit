@@ -883,6 +883,15 @@ struct GameMenu::Impl {
     return rekit::controls_file(h.controls, h.user_folder);
   }
   void read_controls_file() { cfile.text = read_controls_text(controls_path()); }
+  // The file as it is now, before a change to it: the game may have written its own settings there since (BT-311). False
+  // for one that is there and can't be read: it is left alone.
+  bool fresh_controls_file() {
+    const std::string text = read_controls_text(controls_path());
+    std::error_code ec;
+    if (text.empty() && fs::exists(fs::path(controls_path()), ec) && (fs::file_size(fs::path(controls_path()), ec) > 0 || ec)) return false;
+    cfile.text = text;
+    return true;
+  }
   bool write_controls_file() { return write_controls_text(controls_path(), cfile.text); }
   void set_hotkey(Pad& p) {
     if (!p.gp) return p.hk.set({}, false);
@@ -1094,9 +1103,10 @@ struct GameMenu::Impl {
     if (cap.generic) {
       Pad& p = pads[cap.dev];
       const std::string mapping = rekit::generic_mapping(*cap.c, p.guid, p.name);
+      const bool fresh = fresh_controls_file();
       cfile.set(rekit::kMappingTable, p.guid, rekit::toml_quote(mapping));
       const bool added = SDL_AddGamepadMapping(mapping.c_str()) >= 0;
-      if (added && !write_controls_file()) log("controls: the layout not saved");  // kept if the game's pass stops
+      if (added && !(fresh && write_controls_file())) log("controls: the layout not saved");  // kept if the game's pass stops
       log("controls: " + p.name + "'s layout: " + (added ? "added" : std::string("refused by SDL: ") + SDL_GetError()));
       if (added) add_pad(p.id);
       if (!added || !p.gp) {
@@ -1111,12 +1121,13 @@ struct GameMenu::Impl {
     }
     const bool kb = cap.keyboard;
     const Pad* p = kb ? nullptr : &pads[cap.dev];
+    const bool fresh = fresh_controls_file();
     rekit::save_capture(&cfile, *cap.c, kb ? rekit::Input::kKeyboard : rekit::Input::kPad, kb ? "" : p->guid,
                         kb ? "" : p->name);
     const std::string who = cap.name, words_who = kb ? std::string("The keyboard") : p->name;
     cap = Cap{};
     hot = kNav + static_cast<int>(kControls);
-    if (!write_controls_file()) return say("Could not save " + controls_path() + ".", true), log("controls: not saved");
+    if (!(fresh && write_controls_file())) return say("Could not save " + controls_path() + ".", true), log("controls: not saved");
     for (auto& [id, q] : pads) set_hotkey(q);
     log("controls: " + who + " saved");
     if (h.controls.reload) h.controls.reload();
