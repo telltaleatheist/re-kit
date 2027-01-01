@@ -1654,6 +1654,79 @@ TEST(game_menu_controls_keyboard_capture_saves) {
   host.shot(m, "controls-page");
 }
 
+// A controller plugged in while the keyboard is set up (BT-301): its button ends the setup, nothing saved, and the press
+// stays the kit's. The page that opened for want of a controller closes; one the player opened stays and says so.
+TEST(game_menu_controls_a_pad_ends_the_keyboards_setup) {
+  Env env;
+  env.set("RE_KIT_TEST", nullptr), env.set("RE_LAUNCHER", "2.2.0");
+  NoRealPads np;
+  const auto added = [](GameMenu& m, SDL_JoystickID id, bool known) {
+    SDL_Event e{};
+    e.type = SDL_EVENT_JOYSTICK_ADDED, e.jdevice.which = id;
+    m.event(e);
+    if (known) e.type = SDL_EVENT_GAMEPAD_ADDED, e.gdevice.which = id, m.event(e);
+  };
+  const auto hooks = [](Host& host, const char* file, bool keyboard_first) {
+    fs::remove(tmp("user") + "/" + file);
+    MenuHooks h = host.hooks();
+    h.controls = demo_controls(keyboard_first, file);
+    return h;
+  };
+  {  // the start hook's page, with a setup under way
+    Host host;
+    GameMenu m(hooks(host, "controls-plug1.toml", false), {});
+    host.frame(m);
+    EXPECT(m.is_open());
+    right(m), enter(m);
+    EXPECT(host.logged("controls: set up KEYBOARD"));
+    tap(m, SDLK_X, SDL_SCANCODE_X);
+    VirtualPad vp(true, "Switch Pro", 0x2009, 0x057e);
+    added(m, vp.id, true);
+    EXPECT(m.is_open());  // the setup isn't cut off by the plug alone
+    host.shot(m, "controls-keyboard-pad-connected");
+    SDL_Event j = joy_button(vp.id, 0, true);
+    m.event(j);  // the same press as a joystick's: not counted
+    EXPECT(m.is_open() && !host.logged("stopped (a controller's button)"));
+    pad_tap(m, vp.id, SDL_GAMEPAD_BUTTON_EAST);
+    EXPECT(host.logged("controls: setting up KEYBOARD stopped (a controller's button)"));
+    EXPECT(!m.is_open() && pad_got(host).empty());
+    EXPECT(read_text(tmp("user") + "/controls-plug1.toml").empty());
+    pad_tap(m, vp.id, SDL_GAMEPAD_BUTTON_EAST);
+    EXPECT(pad_got(host) == "b+ b-");  // the next press is the game's
+  }
+  {  // the same page with nothing under way: the plug alone closes it
+    Host host;
+    GameMenu m(hooks(host, "controls-plug2.toml", false), {});
+    host.frame(m);
+    EXPECT(m.is_open());
+    VirtualPad vp(true, "Switch Pro", 0x2009, 0x057e);
+    added(m, vp.id, true);
+    EXPECT(!m.is_open() && host.logged("controls: Switch Pro is ready: CONTROLLERS closes"));
+  }
+  {  // a game with its own rule
+    Host host;
+    GameMenu m(hooks(host, "controls-plug3.toml", true), {});
+    m.show_until_controller();
+    EXPECT(m.is_open());
+    VirtualPad vp(true, "Switch Pro", 0x2009, 0x057e);
+    added(m, vp.id, true);
+    EXPECT(!m.is_open());
+  }
+  {  // the player's own page stays, and an unknown controller's button counts too
+    Host host;
+    GameMenu m(hooks(host, "controls-plug4.toml", true), {});
+    to_controllers(m);
+    enter(m);
+    VirtualPad odd(false, "Odd Stick", 0x0061);
+    added(m, odd.id, false);
+    EXPECT(m.is_open());
+    m.event(joy_button(odd.id, 3, true)), m.event(joy_button(odd.id, 3, false));
+    EXPECT(m.is_open() && host.logged("controls: setting up KEYBOARD stopped (a controller's button)"));
+    enter(m);  // its SET UP is the one lit
+    EXPECT(host.logged("controls: set up ODD STICK (its layout first)"));
+  }
+}
+
 // A pad's setup: buttons, the stick whole, the hotkey; saved into [gamepad] and the pad's own table.
 TEST(game_menu_controls_pad_capture_writes_both_tables) {
   Env env;

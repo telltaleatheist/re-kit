@@ -164,6 +164,9 @@ class GameMenu {
   // shows, up to its fade-out, when the game's start fades in under it. pause/resume are called at the same moments.
   bool holds_game() const;
   void show();   // the game's own button: opens on GAME FILES
+  // CONTROLLERS, opened by the game itself for want of a controller: it closes once one SDL knows is connected (during a
+  // setup, once a button is pressed on it). The kit's own start hook opens it this way.
+  void show_until_controller();
   void hide();   // as Esc
   void set_report_url(const std::string& url);  // a catalog's "report" (https only; anything else is ignored)
 

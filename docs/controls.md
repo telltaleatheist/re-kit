@@ -74,7 +74,9 @@ CONTROLLERS sits in the kit's menu after GAME FILES (and DISPLAY).
 - **Refused inputs:** an input already taken by an earlier step is refused ("ALREADY TAKEN BY A"), except for the
   hotkey.
 - **Stopping:**
-  - Keyboard setup takes every key, so it stops with CANCEL (the mouse).
+  - Keyboard setup takes every key, so it stops with CANCEL (the mouse) or any button on a connected controller
+    (BT-301). Nothing is saved, and the page says the controller is ready. While a controller is connected, the setup
+    names it and says so.
   - Pad setup stops with Esc.
 - **An unknown joystick** (one not in SDL's database) is set up in two passes:
   1. EmulationStation's generic layout list, saved as an SDL mapping in `[gamepad_mapping]`. That makes it a pad.
@@ -86,6 +88,10 @@ This applies only to a game with `keyboard_first = false`. The page opens after 
 
 - an unknown pad is connected, or
 - no pad is connected and `[keyboard]` is missing from the file.
+
+Opened because there was no controller, the page closes by itself once one SDL knows is connected. If something is
+being set up then, it goes on, and a button on the controller stops a keyboard's setup and closes the page. A game
+with its own rule for opening the page (`keyboard_first = true`) gets the same with `GameMenu::show_until_controller()`.
 
 It also opens when an unknown joystick is plugged in during play. Keyboard-first games never open it by themselves.
 `RE_KIT_TEST=1` turns the start hook off.

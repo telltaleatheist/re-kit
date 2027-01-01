@@ -516,6 +516,7 @@ struct GameMenu::Impl {
     for (auto& [id, p] : pads) p.hk.reset();  // a hotkey held back as the menu opens is the menu's
     const bool held = splash_on && splash_paused;  // the splash's pause carries on as the menu's
     if (splash_on) splash_on = splash_paused = false, log("menu: the splash ends (the menu opens)");
+    until_pad = false;
     open = true, page = p, confirm_change = false, confirm_reset = false, confirm_update = false, status.clear(), pending_entry = -1,
          hint_on = notice = note_on = note_pending = hint_after = false;
     hot = kNav + page, dirty = true;
@@ -865,6 +866,7 @@ struct GameMenu::Impl {
     InputReader rd;  // the capture's (rekit/sdl/controls_input.h)
   };
   bool controls_on = false, pads_inited = false, start_hook_done = false;
+  bool until_pad = false;  // the page opened for want of a controller: one SDL knows closes it (BT-301)
   rekit::Toml cfile;
   std::map<SDL_JoystickID, Pad> pads;
   std::vector<SDL_JoystickID> pad_order;
@@ -930,6 +932,28 @@ struct GameMenu::Impl {
     set_hotkey(p);
     dirty = true;
     log("controls: " + p.name + " connected (" + (p.gp ? "known" : "unknown: it can be set up") + ")");
+    if (p.gp && !capturing()) pad_answers(p);
+  }
+  // The page that waited for a controller has one: closed. A setup under way goes on until a button is pressed on it.
+  bool pad_answers(const Pad& p) {
+    if (!open || !until_pad || page != kControls) return false;
+    log("controls: " + p.name + " is ready: CONTROLLERS closes");
+    hide();
+    return true;
+  }
+  // A button pressed on a controller while the keyboard is set up: that one is meant (BT-301). Nothing is saved.
+  bool pad_ends_keyboard(const SDL_Event& e) {
+    const bool known = e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+    if (!known && e.type != SDL_EVENT_JOYSTICK_BUTTON_DOWN) return false;
+    const SDL_JoystickID id = known ? e.gbutton.which : e.jbutton.which;
+    auto it = pads.find(id);
+    if (it == pads.end() || known != (it->second.gp != nullptr)) return false;  // a known one's come as both
+    cancel_capture("a controller's button");
+    if (known && pad_answers(it->second)) return true;
+    const int at = static_cast<int>(std::find(pad_order.begin(), pad_order.end(), id) - pad_order.begin());
+    if (at + 1 < kCtlDevices) hot = kCtlSetUp + 1 + at;
+    say(it->second.name + (known ? " is connected and ready." : " is connected. Press SET UP for it."), false);
+    return true;
   }
   void remove_pad(SDL_JoystickID id) {
     auto it = pads.find(id);
@@ -1050,7 +1074,7 @@ struct GameMenu::Impl {
       if ((e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) || e.type == SDL_EVENT_KEY_UP) {
         in(rekit::Input::kKeyboard, SDL_GetKeyName(e.key.key), e.type == SDL_EVENT_KEY_DOWN);
       }
-      return is_input(e.type);
+      return pad_ends_keyboard(e) || is_input(e.type);
     }
     if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_ESCAPE && !e.key.repeat) {
       cancel_capture("Esc");
@@ -1122,6 +1146,7 @@ struct GameMenu::Impl {
         log(std::string("controls: at start, ") + (unknown ? "an unknown controller" : "no controller and no keyboard set up") +
             ": CONTROLLERS opens");
         show(kControls);
+        until_pad = !unknown;
       }
     }
   }
@@ -1170,8 +1195,11 @@ struct GameMenu::Impl {
     top += 10;
     page_button(kCtlCancel, "CANCEL", x, top);
     top += 56;
-    para(body, cap.keyboard ? "Every key is the game's here: click CANCEL to stop." : "Esc on the keyboard stops it.", 15,
-         t.dim, x, top, w);
+    para(body, !cap.keyboard ? "Esc on the keyboard stops it."
+               : pads.empty() ? "Every key is the game's here: click CANCEL to stop."
+               : (pad_order.size() == 1 ? pads[pad_order[0]].name + " is" : std::string("Controllers are")) +
+                     " connected: press a button on it to stop and use it instead. Every key is the game's here.",
+         15, t.dim, x, top, w);
   }
 
   // --- UPDATES.
@@ -2178,6 +2206,11 @@ void GameMenu::frame() { impl_->frame(); }
 bool GameMenu::is_open() const { return impl_->open; }
 bool GameMenu::holds_game() const { return impl_->open || (impl_->splash_on && !impl_->splash_fading); }
 void GameMenu::show() { impl_->show(kFiles); }
+void GameMenu::show_until_controller() {
+  if (impl_->open) return;
+  impl_->show(kControls);
+  impl_->until_pad = impl_->open && impl_->page == kControls;
+}
 void GameMenu::hide() { impl_->hide(); }
 void GameMenu::set_report_url(const std::string& url) {
   if (url.rfind("https://", 0) != 0) return;
