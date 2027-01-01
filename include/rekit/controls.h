@@ -32,7 +32,8 @@ struct Controls {
   // device is connected, and when an unknown joystick is plugged in. True (a keyboard-first PC game): never by itself.
   bool keyboard_first = true;
   std::string file = "settings.toml";  // the game's settings, under the menu's user_folder
-  // The hotkey's default, in order: the first button the pad has. Skipping the hotkey entry saves none.
+  // The hotkey's default, in order: the first button the pad has (on a Mac, after "guide", the next one too:
+  // controls_hotkey). Skipping the hotkey entry saves none.
   std::vector<std::string> hotkey_default = {"back"};
   std::function<void()> reload;        // after a save: the game reads its bindings again
 };
@@ -78,9 +79,15 @@ constexpr const char* kHotkeyId = "hotkey";
 bool controls_strings(const Toml& f, Input::Device device, const std::string& guid, const std::string& key,
                       std::vector<std::string>* out);
 // The pad's hotkey: the file's (device, then shared), else the first of `defaults` that `has` says the pad has.
-// Empty: none (skipped on the page).
+// Empty: none (skipped on the page). `home_taken`: the system takes the Home button (macOS 26 opens its games app), so
+// where "guide" is the first, the next the pad has is a hotkey as well (BT-302).
+#if defined(__APPLE__)
+constexpr bool kHomeTaken = true;
+#else
+constexpr bool kHomeTaken = false;
+#endif
 std::vector<std::string> controls_hotkey(const Toml& f, const std::string& guid, const std::vector<std::string>& defaults,
-                                         const std::function<bool(const std::string&)>& has);
+                                         const std::function<bool(const std::string&)>& has, bool home_taken = kHomeTaken);
 
 // --- The page's capture: one device, the recipe's entries in order.
 struct CaptureStep {

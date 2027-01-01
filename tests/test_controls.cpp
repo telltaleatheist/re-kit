@@ -189,8 +189,15 @@ TEST(controls_save_shared_and_device_tables) {
   // The hotkey's default: the first the pad has.
   Toml empty;
   auto no_guide = [](const std::string& b) { return b != "guide"; };
-  EXPECT(rekit::controls_hotkey(empty, "", c.hotkey_default, nullptr) == std::vector<std::string>({"guide"}));
-  EXPECT(rekit::controls_hotkey(empty, "", c.hotkey_default, no_guide) == std::vector<std::string>({"back"}));
+  for (const bool home_taken : {false, true}) {
+    EXPECT(rekit::controls_hotkey(empty, "", c.hotkey_default, no_guide, home_taken) == std::vector<std::string>({"back"}));
+    EXPECT(rekit::controls_hotkey(empty, "", {"back", "start"}, nullptr, home_taken) == std::vector<std::string>({"back"}));
+    EXPECT(rekit::controls_hotkey(empty, "", {"guide"}, nullptr, home_taken) == std::vector<std::string>({"guide"}));
+  }
+  EXPECT(rekit::controls_hotkey(empty, "", c.hotkey_default, nullptr, false) == std::vector<std::string>({"guide"}));
+  // Where the system takes Home, the next one too (BT-302); what the player set up stays alone.
+  EXPECT(rekit::controls_hotkey(empty, "", {"guide", "back", "start"}, nullptr, true) == std::vector<std::string>({"guide", "back"}));
+  EXPECT(rekit::controls_hotkey(Toml{"[gamepad]\nhotkey = [\"guide\"]\n"}, "", c.hotkey_default, nullptr, true) == std::vector<std::string>({"guide"}));
   EXPECT(rekit::controls_hotkey(f, "0300abcd", c.hotkey_default, nullptr).empty());
   // The keyboard's save goes to [keyboard] only.
   Capture kb(rekit::capture_steps(c, Input::kKeyboard), Input::kKeyboard);

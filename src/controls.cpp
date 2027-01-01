@@ -280,12 +280,15 @@ bool controls_strings(const Toml& f, Input::Device device, const std::string& gu
 }
 
 std::vector<std::string> controls_hotkey(const Toml& f, const std::string& guid, const std::vector<std::string>& defaults,
-                                         const std::function<bool(const std::string&)>& has) {
+                                         const std::function<bool(const std::string&)>& has, bool home_taken) {
   std::vector<std::string> v;
   if (controls_strings(f, Input::kPad, guid, kHotkeyId, &v)) return v;
-  for (const std::string& d : defaults)
-    if (!has || has(d)) return {d};
-  return {};
+  for (const std::string& d : defaults) {
+    if (has && !has(d)) continue;
+    v.push_back(d);
+    if (!home_taken || d != "guide") break;
+  }
+  return v;
 }
 
 std::vector<CaptureStep> capture_steps(const Controls& c, Input::Device device) {

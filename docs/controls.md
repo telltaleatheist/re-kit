@@ -19,7 +19,7 @@ c.entries = {
 };
 c.keyboard_first = false;            // never assumed a keyboard: the start hook may open the page
 c.file = "settings.toml";            // under the menu's user_folder
-c.hotkey_default = {"guide", "back"}; // the first one the pad has
+c.hotkey_default = {"guide", "back"}; // the first one the pad has (on a Mac both: The hotkey)
 c.reload = [] { /* read the bindings again */ };
 hooks.controls = c;
 ```
@@ -97,6 +97,11 @@ It also opens when an unknown joystick is plugged in during play. Keyboard-first
 `RE_KIT_TEST=1` turns the start hook off.
 
 ## The hotkey (as RetroPie's)
+
+On macOS 26 the Home button (`guide`) opens the system's games app. So on a Mac, where a game's default begins with
+`guide`, the next button of the list that the pad has is a hotkey as well (BT-302); either one works. A hotkey the
+player has set up is used alone. That next button, pressed on its own, reaches the game when it is let go, as any
+hotkey's press does.
 
 The hotkey works on every pad the kit opened, while the menu is closed:
 
