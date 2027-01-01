@@ -482,6 +482,43 @@ TEST(game_menu_display_page_picks_the_games_choices) {
   EXPECT(!n.is_open() && bare.has("pick"));
 }
 
+// Five settings, the most DISPLAY takes (BT-313): the last row's choices end above the line said at the panel's foot, which
+// ends at the panel's edge, 650 of the design's 720.
+TEST(game_menu_display_page_holds_five) {
+  Env env;
+  env.set("RE_KIT_TEST", nullptr), env.set("RE_LAUNCHER", "2.2.0");
+  Host host;
+  MenuHooks h = host.hooks();
+  int at[5] = {};
+  for (int i = 0; i < 5; ++i)
+    h.display.push_back(DisplaySetting{"Setting " + std::to_string(i + 1), {"One", "Two"}, [&at, i] { return at[i]; },
+                                       [&at, i](int c) { return at[i] = c, std::string("Takes effect at the next start."); }});
+  GameMenu m(std::move(h), {});
+  m.show();
+  down(m), right(m);
+  for (int i = 0; i < 9; ++i) down(m);
+  enter(m);  // the fifth's second choice, said at the foot
+  EXPECT(at[4] == 1 && at[3] == 0);
+  host.shot(m, "display-five");
+  // Under the last choices and over the foot's line: the panel's own plain color, from edge to edge of the page.
+  host.game_and_menu(m);
+  const SDL_Color plain = host.pixel(1080, 400);
+  int ys = 0;
+  for (int y = 560; y < 640; ++y) {
+    bool same = true;
+    for (int x = 440; x < 1070 && same; x += 3) {
+      const SDL_Color c = host.pixel(x, y);
+      same = c.r == plain.r && c.g == plain.g && c.b == plain.b;
+    }
+    if (same) ++ys;
+  }
+  EXPECT(ys >= 4);
+  for (int x = 440; x < 1070; x += 2) {  // nothing of the page on the panel's lower edge
+    const SDL_Color c = host.pixel(x, 647);
+    EXPECT(c.r == plain.r && c.g == plain.g && c.b == plain.b);
+  }
+}
+
 // UPDATES and CHECK MY FILES left out (BT-310): the column is GAME FILES, REPORT A PROBLEM, RESET SETTINGS, GAME DATA, then
 // the entry. A game with an update source keeps UPDATES.
 TEST(game_menu_leaves_pages_out) {

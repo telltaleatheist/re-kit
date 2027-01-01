@@ -1918,15 +1918,21 @@ struct GameMenu::Impl {
   }
   void display_page(float x, float top, float w) {
     top += para(body, "How the game is shown. A choice is saved as you pick it.", 17, t.dim, x, top, w) + 14;
-    for (int i = 0; i < static_cast<int>(h.display.size()) && i < kDisplaySettings; ++i) {
+    const int rows = std::min(static_cast<int>(h.display.size()), static_cast<int>(kDisplaySettings));
+    const bool close = rows > 4;  // five: lower buttons and closer rows, clear of the line said at the panel's foot (BT-313)
+    const float label = close ? 21 : 28, step = close ? 73 : 90, lower = close ? 9 : 0;
+    for (int i = 0; i < rows; ++i) {
       const DisplaySetting& d = h.display[static_cast<size_t>(i)];
       words(bold, upper(d.label), 18, t.text, x, top + 10);
-      top += 28;
+      const float row = top;
+      top += label;
       const int now = d.current ? d.current() : -1;
       float bx = x;
-      for (int c = 0; c < static_cast<int>(d.choices.size()) && c < kDisplayChoices; ++c)
+      for (int c = 0; c < static_cast<int>(d.choices.size()) && c < kDisplayChoices; ++c) {
         bx = page_button(kDisplayChoice + i * kDisplayChoices + c, upper(d.choices[static_cast<size_t>(c)]), bx, c == now ? top : top + 2, c == now) + 12;
-      top += 62;
+        buttons.back().r.h -= lower;
+      }
+      top = row + step;
     }
   }
   void choose_display(int id) {
