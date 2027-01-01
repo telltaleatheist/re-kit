@@ -482,6 +482,29 @@ TEST(game_menu_display_page_picks_the_games_choices) {
   EXPECT(!n.is_open() && bare.has("pick"));
 }
 
+// UPDATES and CHECK MY FILES left out (BT-310): the column is GAME FILES, REPORT A PROBLEM, RESET SETTINGS, GAME DATA, then
+// the entry. A game with an update source keeps UPDATES.
+TEST(game_menu_leaves_pages_out) {
+  Env env;
+  env.set("RE_KIT_TEST", nullptr), env.set("RE_LAUNCHER", "2.2.0");
+  auto run = [](bool updates, bool check, bool source, int downs) {
+    Host host;
+    MenuHooks h = host.hooks();
+    h.no_updates_page = updates, h.no_check_page = check;
+    if (source) h.update.recipe.repo = "example/demo";
+    h.entries.push_back(MenuEntry{"Upgrades", [&host] { host.said.push_back("pick"); }});
+    GameMenu m(std::move(h), {});
+    m.show();
+    if (updates && check && !source) host.shot(m, "pages-left-out");
+    down(m, downs), enter(m);
+    return !m.is_open() && host.has("pick");
+  };
+  EXPECT(run(true, true, false, 4));
+  EXPECT(run(true, false, false, 5) && run(false, true, false, 5));
+  EXPECT(run(true, true, true, 5));
+  EXPECT(run(false, false, false, 6));
+}
+
 // REPORT A PROBLEM: the log's folder opened (a file:// address, escaped), its path copied, the report page opened (a
 // catalog's address in place of the game's built-in one; anything not https:// ignored).
 TEST(game_menu_report_page_opens_and_copies) {
@@ -1711,6 +1734,19 @@ TEST(game_menu_controls_a_pad_ends_the_keyboards_setup) {
     VirtualPad vp(true, "Switch Pro", 0x2009, 0x057e);
     added(m, vp.id, true);
     EXPECT(!m.is_open());
+  }
+  {  // a game's own CONTROLLERS entry (BT-310): the page stays; GAME FILES for a game without controls
+    Host host;
+    GameMenu m(hooks(host, "controls-plug5.toml", true), {});
+    m.show_controllers();
+    EXPECT(m.is_open() && host.logged("menu: open (CONTROLLERS)"));
+    VirtualPad vp(true, "Switch Pro", 0x2009, 0x057e);
+    added(m, vp.id, true);
+    EXPECT(m.is_open());
+    Host bare;
+    GameMenu n(bare.hooks(), {});
+    n.show_controllers();
+    EXPECT(n.is_open() && bare.logged("menu: open (GAME FILES)"));
   }
   {  // the player's own page stays, and an unknown controller's button counts too
     Host host;

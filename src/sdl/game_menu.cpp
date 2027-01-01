@@ -506,6 +506,7 @@ struct GameMenu::Impl {
   // keeps DISPLAY, CONTROLLERS and RESET SETTINGS alone.
   bool listed_page(int p) const {
     if ((p == kDisplay && h.display.empty()) || (p == kControls && !controls_on) || (p == kReset && !h.reset_settings && h.settings_only)) return false;
+    if ((p == kUpdates && h.no_updates_page && h.update.recipe.repo.empty()) || (p == kCheck && h.no_check_page)) return false;
     return !h.settings_only || p == kDisplay || p == kControls || p == kReset;
   }
   void show(int p) {
@@ -2210,6 +2211,7 @@ void GameMenu::frame() { impl_->frame(); }
 bool GameMenu::is_open() const { return impl_->open; }
 bool GameMenu::holds_game() const { return impl_->open || (impl_->splash_on && !impl_->splash_fading); }
 void GameMenu::show() { impl_->show(kFiles); }
+void GameMenu::show_controllers() { impl_->show(kControls); }
 void GameMenu::show_until_controller() {
   if (impl_->open) return;
   impl_->show(kControls);

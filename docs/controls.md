@@ -102,6 +102,7 @@ This applies only to a game with `keyboard_first = false`. The page opens after 
 Opened because there was no controller, the page closes by itself once one SDL knows is connected. If something is
 being set up then, it goes on, and a button on the controller stops a keyboard's setup and closes the page. A game
 with its own rule for opening the page (`keyboard_first = true`) gets the same with `GameMenu::show_until_controller()`.
+A game's own menu entry uses `GameMenu::show_controllers()`, which stays open when a controller is connected.
 
 It also opens when an unknown joystick is plugged in during play. Keyboard-first games never open it by themselves.
 `RE_KIT_TEST=1` turns the start hook off.

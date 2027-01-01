@@ -136,6 +136,9 @@ struct MenuHooks {
   // holds DISPLAY, CONTROLLERS and RESET SETTINGS (each when the game has it), no entries; the header says SETTINGS and
   // its button DONE; no splash, hint, notices, update check or live reads. show() opens the first of those pages.
   bool settings_only = false;
+  // Pages left out of the column: UPDATES for a game with no update source (`update` empty; with one it stays), CHECK MY
+  // FILES for one whose game files it can say nothing about (BT-310).
+  bool no_updates_page = false, no_check_page = false;
   // Each log line ("menu: open"); null: printed on stdout after "rekit: ".
   std::function<void(const std::string&)> log;
   // --- For checks; each null: the real thing.
@@ -164,6 +167,9 @@ class GameMenu {
   // shows, up to its fade-out, when the game's start fades in under it. pause/resume are called at the same moments.
   bool holds_game() const;
   void show();   // the game's own button: opens on GAME FILES
+  // CONTROLLERS, for the game's own menu entry: it stays open until the player closes it. GAME FILES when the game has no
+  // `controls`. Nothing while the menu is open.
+  void show_controllers();
   // CONTROLLERS, opened by the game itself for want of a controller: it closes once one SDL knows is connected (during a
   // setup, once a button is pressed on it). The kit's own start hook opens it this way.
   void show_until_controller();
