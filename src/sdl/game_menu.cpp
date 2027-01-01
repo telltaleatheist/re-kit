@@ -507,6 +507,7 @@ struct GameMenu::Impl {
   bool listed_page(int p) const {
     if ((p == kDisplay && h.display.empty()) || (p == kControls && !controls_on) || (p == kReset && !h.reset_settings && h.settings_only)) return false;
     if ((p == kUpdates && h.no_updates_page && h.update.recipe.repo.empty()) || (p == kCheck && h.no_check_page)) return false;
+    if ((p == kReport && h.no_report_page) || (p == kReset && h.no_reset_page)) return false;
     return !h.settings_only || p == kDisplay || p == kControls || p == kReset;
   }
   void show(int p) {
@@ -2150,7 +2151,10 @@ struct GameMenu::Impl {
     if (splash_on) {
       if (!splash_started) {
         splash_started = true, splash_from = n;
-        if (!splash_fading && h.pause) h.pause(), splash_paused = true;
+        if (!splash_fading) {
+          if (h.pause) h.pause();
+          splash_paused = true;  // the game's resume follows, with a pause hook or without (BT-314)
+        }
       }
       if (!splash_fading && n - splash_from >= splash_part(5)) fade_splash(n, "done");
       if (splash_fading && n - splash_fade_from >= splash_part(0.8)) end_splash();

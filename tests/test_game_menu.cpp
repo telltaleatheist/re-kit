@@ -540,6 +540,18 @@ TEST(game_menu_leaves_pages_out) {
   EXPECT(run(true, false, false, 5) && run(false, true, false, 5));
   EXPECT(run(true, true, true, 5));
   EXPECT(run(false, false, false, 6));
+  // REPORT A PROBLEM and RESET SETTINGS (BT-314): each alone, then all four, which leaves GAME FILES and the data folder.
+  for (int i = 0; i < 3; ++i) {
+    Host host;
+    MenuHooks h = host.hooks();
+    h.no_report_page = i != 1, h.no_reset_page = i != 0, h.no_updates_page = h.no_check_page = i == 2;
+    h.entries.push_back(MenuEntry{"Upgrades", [&host] { host.said.push_back("pick"); }});
+    GameMenu m(std::move(h), {});
+    m.show();
+    if (i == 2) host.shot(m, "four-left-out");
+    down(m, i == 2 ? 2 : 5), enter(m);
+    EXPECT(!m.is_open() && host.has("pick"));
+  }
 }
 
 // REPORT A PROBLEM: the log's folder opened (a file:// address, escaped), its path copied, the report page opened (a
@@ -1396,7 +1408,7 @@ struct SplashRun {
   Host host;
   HintSeen seen;
   std::unique_ptr<GameMenu> m;
-  SplashRun(const char* seconds, const std::string& line = "", const char* kit_test = nullptr) {
+  SplashRun(const char* seconds, const std::string& line = "", const char* kit_test = nullptr, bool pause_hook = true) {
     env.set("RE_KIT_TEST", kit_test), env.set("RE_LAUNCHER", nullptr);
     std::error_code ec;
     fs::remove_all(tmp("user"), ec);
@@ -1404,6 +1416,7 @@ struct SplashRun {
     host.now = 1000;
     MenuHooks h = hint_hooks(host, seen);
     h.splash_line = line;
+    if (!pause_hook) h.pause = nullptr;
     m = std::make_unique<GameMenu>(std::move(h), rekit::sdl::Theme{});
   }
   ~SplashRun() {
@@ -1516,6 +1529,11 @@ TEST(game_menu_splash_skip_keeps_the_input) {
     if (kind == 0) tap(*r.m, SDLK_SPACE, SDL_SCANCODE_SPACE);
     EXPECT(kind != 0 || r.host.got.size() == before + 2);  // after it, keys are the game's again
   }
+  SplashRun r(nullptr, "", nullptr, false);  // no pause hook: resume all the same (BT-314)
+  r.at(0), r.at(1000);
+  tap(*r.m, SDLK_SPACE, SDL_SCANCODE_SPACE);
+  r.at(1800);
+  EXPECT(r.count("pause") == 0 && r.count("resume") == 1);
 }
 
 // The game's line, or the kit's when it gives none; splash_seconds 0 and RE_KIT_TEST=1 show none (no hold, no pause),

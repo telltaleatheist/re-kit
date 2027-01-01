@@ -72,7 +72,7 @@ struct MenuHooks {
   std::function<void(const MenuImage&)> draw;        // the picture over the frame, each frame there is one
   std::function<void(const SDL_Event&)> deliver;     // an event that is the game's, in order
   // --- The game's clock: frozen while the menu is open (fixed-step ticks, timed narration, per-frame polls), so
-  // closing it causes no catch-up burst. Null: nothing paused.
+  // closing it causes no catch-up burst. Null: nothing paused. Each is called whether or not the other is given.
   std::function<void()> pause, resume;
   // True while the game keeps running under the open menu even so (a network game, which cannot stop for one player):
   // the header says THE GAME IS NOT PAUSED. Asked at each frame while the menu is open. Null: paused.
@@ -137,8 +137,9 @@ struct MenuHooks {
   // its button DONE; no splash, hint, notices, update check or live reads. show() opens the first of those pages.
   bool settings_only = false;
   // Pages left out of the column: UPDATES for a game with no update source (`update` empty; with one it stays), CHECK MY
-  // FILES for one whose game files it can say nothing about (BT-310).
-  bool no_updates_page = false, no_check_page = false;
+  // FILES for one whose game files it can say nothing about (BT-310), REPORT A PROBLEM for one with no page for reports,
+  // RESET SETTINGS for one without reset_settings that says elsewhere how to reset them (BT-314).
+  bool no_updates_page = false, no_check_page = false, no_report_page = false, no_reset_page = false;
   // Each log line ("menu: open"); null: printed on stdout after "rekit: ".
   std::function<void(const std::string&)> log;
   // --- For checks; each null: the real thing.
